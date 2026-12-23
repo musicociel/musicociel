@@ -1,0 +1,285 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #faf5ff;
+  --color-brand-100: #f3e8ff;
+  --color-brand-200: #e9d5ff;
+  --color-brand-300: #d8b4fe;
+  --color-brand-400: #c084fc;
+  --color-brand-500: #a855f7;
+  --color-brand-600: #9333ea;
+  --color-brand-700: #7e22ce;
+  --color-brand-800: #6b21a8;
+  --color-brand-900: #581c87;
+  --color-brand-950: #3b0764;
+  --color-magenta-50: #fdf4ff;
+  --color-magenta-100: #fae8ff;
+  --color-magenta-200: #f5d0fe;
+  --color-magenta-300: #f0abfc;
+  --color-magenta-400: #e879f9;
+  --color-magenta-500: #d946ef;
+  --color-magenta-600: #c026d3;
+  --color-magenta-700: #a21caf;
+  --color-magenta-800: #86198f;
+  --color-magenta-900: #701a75;
+  --color-neutral-50: #fafafa;
+  --color-neutral-100: #f4f4f5;
+  --color-neutral-200: #e4e4e7;
+  --color-neutral-300: #d4d4d8;
+  --color-neutral-400: #a1a1aa;
+  --color-neutral-500: #71717a;
+  --color-neutral-600: #52525b;
+  --color-neutral-700: #3f3f46;
+  --color-neutral-800: #27272a;
+  --color-neutral-900: #18181b;
+  --color-neutral-950: #09090b;
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+html {
+  color-scheme: light;
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+  font-synthesis: none;
+  background: #faf9fc;
+  color: #211c29;
+}
+
+html.dark {
+  color-scheme: dark;
+  background: #100d16;
+  color: #f5f1fa;
+}
+
+body {
+  min-height: 100dvh;
+  background: inherit;
+  color: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[tabindex]:not([tabindex="-1"]) {
+  outline-color: #a855f7;
+}
+
+:focus-visible {
+  outline: 2px solid #a855f7;
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+p,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.18em;
+}
+
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: -10000px;
+  z-index: 100;
+  border-radius: 0.5rem;
+  background: white;
+  padding: 0.75rem 1rem;
+  color: #18181b;
+}
+
+.skip-link:focus {
+  left: 0.5rem;
+}
+
+.reader {
+  --song-size: 24px;
+  width: 100%;
+  min-width: 0;
+  padding: 0.75rem;
+  column-width: calc(var(--song-size) * 17);
+  column-gap: 2.5rem;
+  font-size: var(--song-size);
+  line-height: 1.55;
+}
+
+.song-section {
+  break-inside: avoid;
+  margin: 0 0 1.5rem;
+  padding: 0.25rem 0.35rem 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.song-section.active {
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, #9333ea 8%, transparent);
+}
+
+.song-section.selectable {
+  cursor: pointer;
+  border-radius: 0.625rem;
+  transition: background-color 120ms ease;
+}
+
+.song-section.selectable:hover {
+  background: color-mix(in srgb, #9333ea 5%, transparent);
+}
+
+.song-section.selectable:active {
+  background: color-mix(in srgb, #9333ea 10%, transparent);
+}
+
+.song-section.selectable:focus-visible {
+  outline: 2px solid #9333ea;
+  outline-offset: 2px;
+}
+
+.dark .song-section.selectable:hover {
+  background: color-mix(in srgb, #d8b4fe 8%, transparent);
+}
+
+.song-section h2 {
+  margin: 0 0 0.5rem;
+  color: #71717a;
+  font-size: 0.68em;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.dark .song-section h2 {
+  color: #a1a1aa;
+}
+
+.plan-row[data-live="true"] {
+  box-shadow: inset 4px 0 0 var(--color-brand-600);
+}
+
+.dark .plan-row[data-live="true"] {
+  box-shadow: inset 4px 0 0 var(--color-brand-400);
+}
+
+.song-line {
+  min-height: 1.45em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chord-segment {
+  display: inline-grid;
+  grid-template-rows: minmax(0, 0.82em) auto;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.chord-symbol {
+  color: #7e22ce;
+  font-size: 0.68em;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.dark .chord-symbol {
+  color: #d8b4fe;
+}
+
+.lyric-segment {
+  min-height: 1.3em;
+  white-space: pre-wrap;
+}
+
+.projector-screen {
+  display: flex;
+  width: 100%;
+  height: 100dvh;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+}
+
+.projector-screen .reader {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100vw;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 5vh 5vw;
+  column-width: auto;
+  column-count: 1;
+}
+
+.projector-screen .reader.projector-overflow {
+  justify-content: flex-start;
+  overflow-y: auto;
+}
+
+.projector-screen .song-section {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+}
+
+.projector-screen .projector-comment {
+  max-width: 18ch;
+  margin: 0 auto;
+  font-weight: 600;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.projector-screen .song-section h2 {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .reader {
+    column-width: auto;
+    column-count: 1;
+    padding: 0.5rem;
+  }
+}

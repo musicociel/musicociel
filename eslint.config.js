@@ -1,4 +1,5 @@
 import js from "@eslint/js";
+import svelte from "eslint-plugin-svelte";
 import tseslint from "typescript-eslint";
 
 const genericPackages = [
@@ -15,7 +16,11 @@ export default tseslint.config(
       "**/dist/**",
       "node_modules/**",
       "coverage/**",
+      "**/.svelte-kit/**",
+      "packages/musicociel/src/client/lib/paraglide/**",
       "packages/musicociel/build/**",
+      "playwright-report/**",
+      "test-results/**",
     ],
   },
   js.configs.recommended,
@@ -31,10 +36,41 @@ export default tseslint.config(
         clearInterval: "readonly",
         fetch: "readonly",
         URL: "readonly",
+        URLSearchParams: "readonly",
+        Response: "readonly",
+        Headers: "readonly",
+        Request: "readonly",
+        TextDecoder: "readonly",
+        TextEncoder: "readonly",
+        localStorage: "readonly",
+        navigator: "readonly",
+        document: "readonly",
+        window: "readonly",
+        location: "readonly",
+        crypto: "readonly",
+        BroadcastChannel: "readonly",
+        caches: "readonly",
+        self: "readonly",
+        indexedDB: "readonly",
+        IDBRequest: "readonly",
+        IDBDatabase: "readonly",
+        Event: "readonly",
+        KeyboardEvent: "readonly",
+        MouseEvent: "readonly",
+        HTMLInputElement: "readonly",
+        HTMLTextAreaElement: "readonly",
+        HTMLSelectElement: "readonly",
+        HTMLDetailsElement: "readonly",
+        HTMLElement: "readonly",
+        WebSocket: "readonly",
+        requestAnimationFrame: "readonly",
+        $state: "readonly",
+        $derived: "readonly",
       },
     },
   },
   ...tseslint.configs.recommended,
+  ...svelte.configs["flat/recommended"],
   {
     files: ["**/*.ts"],
     languageOptions: {
@@ -60,21 +96,25 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.{ts,js}"],
+    files: ["**/*.svelte"],
+    languageOptions: {
+      parserOptions: { parser: tseslint.parser },
+    },
     rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          patterns: ["svelte", "@sveltejs/*", "$app/*"],
-        },
-      ],
+      "svelte/no-navigation-without-resolve": "off",
+    },
+  },
+  {
+    files: ["**/*.svelte.ts"],
+    languageOptions: {
+      parser: tseslint.parser,
     },
   },
   {
     files: [
-      "packages/musicociel/src/core/**/*",
-      "packages/musicociel/src/protocol/**/*",
-      "packages/musicociel/src/client/**/*",
+      "packages/musicociel/src/core/**/*.{ts,js}",
+      "packages/musicociel/src/protocol/**/*.{ts,js}",
+      "packages/musicociel/src/client/lib/**/*.{ts,js}",
     ],
     rules: {
       "no-restricted-imports": [

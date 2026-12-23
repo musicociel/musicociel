@@ -2,6 +2,10 @@
   "name": "musicociel",
   "version": "0.0.0",
   "type": "module",
+  "imports": {
+    "#lib": "./src/client/lib",
+    "#lib/*": "./src/client/lib/*"
+  },
   "license": "MIT",
   "engines": {
     "node": ">=26"
@@ -35,10 +39,23 @@
     "qrcode": "^1.5.4"
   },
   "scripts": {
-    "build": "tsc -b",
+    "paraglide:compile": "paraglide-js compile --project ../../project.inlang --outdir ./src/client/lib/paraglide --strategy localStorage preferredLanguage baseLocale --emit-ts-declarations",
+    "build": "npm run sync && tsc -b && npm run build:client",
+    "prebuild:client": "npm run paraglide:compile",
+    "build:client": "vite build",
+    "sync": "svelte-kit sync",
+    "pretypecheck:client": "npm run paraglide:compile",
+    "typecheck:client": "svelte-check --tsconfig ./tsconfig.client.json",
+    "pretest": "npm run paraglide:compile",
     "test": "vitest run"
   },
   "devDependencies": {
-    "@types/qrcode": "^1.5.6"
+    "@sveltejs/adapter-static": "^4.0.2",
+    "@sveltejs/kit": "^3.7.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/qrcode": "^1.5.6",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "vite": "^8.4.5"
   }
 }

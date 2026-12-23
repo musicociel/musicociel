@@ -1,0 +1,15 @@
+format: musicociel/1
+type: setlist
+title: E2E setlist
+entries:
+  - id: amazing
+    extends: amazing-grace.cho
+  - id: vision
+    extends: be-thou-my-vision.cho
+  - id: creatures
+    extends: all-creatures.cho
+  - id: swing-low
+    extends: swing-low.cho
+  - id: grid
+    extends: grid-chords.cho
+    key: D

@@ -1,0 +1,98 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { X } from "@lucide/svelte";
+  import * as m from "../paraglide/messages.js";
+  import IconButton from "./IconButton.svelte";
+
+  interface Props {
+    open: boolean;
+    title: string;
+    onClose: () => void;
+    children: Snippet;
+  }
+
+  let { open, title, onClose, children }: Props = $props();
+  let panel: HTMLElement | undefined = $state();
+
+  $effect(() => {
+    if (!open || !panel) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : undefined;
+    const focusable = panel.querySelector<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    requestAnimationFrame(() => (focusable ?? panel)?.focus());
+
+    function handleKeydown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !panel) return;
+      const elements = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (!elements.length) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === elements[0]) {
+        event.preventDefault();
+        elements.at(-1)?.focus();
+      } else if (
+        !event.shiftKey &&
+        document.activeElement === elements.at(-1)
+      ) {
+        event.preventDefault();
+        elements[0]?.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleKeydown);
+    return () => {
+      document.removeEventListener("keydown", handleKeydown);
+      previousFocus?.focus();
+    };
+  });
+</script>
+
+{#if open}
+  <div class="fixed inset-0 z-40">
+    <button
+      type="button"
+      aria-label={`${m.close()} ${title}`}
+      class="absolute inset-0 h-full w-full cursor-default bg-neutral-950/35 backdrop-blur-[1px]"
+      onclick={onClose}
+    ></button>
+    <div
+      bind:this={panel}
+      class="absolute inset-x-0 bottom-0 z-10 flex max-h-[88dvh] min-h-0 flex-col overflow-hidden rounded-t-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-700 dark:bg-neutral-900 md:inset-y-0 md:left-auto md:right-0 md:h-dvh md:max-h-none md:w-[min(28rem,92vw)] md:rounded-none md:rounded-l-2xl"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      tabindex="-1"
+    >
+      <header
+        class="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800"
+      >
+        <h2 class="text-base font-semibold text-neutral-900 dark:text-white">
+          {title}
+        </h2>
+        <IconButton
+          icon={X}
+          label={`${m.close()} ${title}`}
+          onclick={onClose}
+        />
+      </header>
+      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+        {@render children()}
+      </div>
+    </div>
+  </div>
+{/if}

@@ -1,0 +1,263 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import {
+    sectionLines,
+    sections,
+    transposeGridLine,
+  } from "@musicociel/chordpro";
+  import type { ChordProSong } from "@musicociel/chordpro";
+  import {
+    layoutChordLine,
+    projectorCommentText,
+    transposeForKeyAndCapo,
+    type Notation,
+  } from "./song-layout.js";
+  import { sectionLabel } from "./section-label.js";
+  import * as m from "./paraglide/messages.js";
+
+  interface Props {
+    song: ChordProSong;
+    showChords?: boolean;
+    semitones?: number;
+    capo?: number;
+    sourceKey?: string;
+    targetKey?: string;
+    displayNotation?: Notation;
+    fontSize?: number;
+    onlySection?: number;
+    activeSection?: number;
+    onSelectSection?: (section: number) => void;
+    autoFit?: boolean;
+    showCommentSections?: boolean;
+  }
+
+  let {
+    song,
+    showChords = true,
+    semitones = 0,
+    capo = 0,
+    sourceKey,
+    targetKey,
+    displayNotation,
+    fontSize = 24,
+    onlySection,
+    activeSection,
+    onSelectSection,
+    autoFit = false,
+    showCommentSections = false,
+  }: Props = $props();
+  let root: HTMLElement | undefined = $state();
+  let fitFrame = 0;
+  let pointerOrigin: { x: number; y: number } | undefined;
+  let pointerDragged = false;
+  const songSections = $derived(sections(song));
+  const visibleSections = $derived(
+    onlySection === undefined
+      ? songSections
+      : songSections.filter((section) => section.index === onlySection),
+  );
+
+  function fitText() {
+    if (!root) return;
+    if (!autoFit) {
+      root.classList.remove("projector-overflow");
+      return;
+    }
+    const section = root.querySelector<HTMLElement>(".song-section");
+    if (!section) {
+      root.classList.remove("projector-overflow");
+      return;
+    }
+    const style = window.getComputedStyle(root);
+    const availableWidth =
+      root.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight);
+    const availableHeight =
+      root.clientHeight -
+      parseFloat(style.paddingTop) -
+      parseFloat(style.paddingBottom);
+    if (availableWidth <= 0 || availableHeight <= 0) return;
+
+    let low = 8;
+    let high = Math.min(900, availableHeight);
+    let best = low;
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const size = (low + high) / 2;
+      root.style.setProperty("--song-size", `${size}px`);
+      if (
+        section.scrollHeight <= availableHeight * 0.88 &&
+        section.scrollWidth <= availableWidth + 1
+      ) {
+        best = size;
+        low = size;
+      } else {
+        high = size;
+      }
+    }
+    root.style.setProperty("--song-size", `${best}px`);
+    root.classList.toggle(
+      "projector-overflow",
+      section.scrollHeight > availableHeight + 1 ||
+        section.scrollWidth > availableWidth + 1,
+    );
+  }
+
+  function scheduleFit() {
+    window.cancelAnimationFrame(fitFrame);
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      fitText();
+    });
+  }
+
+  function transposeGrid(raw: string) {
+    return transposeGridLine(raw, (chord) =>
+      transposeForKeyAndCapo(
+        chord,
+        sourceKey,
+        targetKey,
+        semitones,
+        capo,
+        displayNotation,
+      ),
+    );
+  }
+
+  function handlePointerDown(event: MouseEvent) {
+    pointerOrigin = { x: event.clientX, y: event.clientY };
+    pointerDragged = false;
+  }
+
+  function handlePointerMove(event: MouseEvent) {
+    if (!pointerOrigin) return;
+    if (
+      Math.hypot(
+        event.clientX - pointerOrigin.x,
+        event.clientY - pointerOrigin.y,
+      ) > 8
+    )
+      pointerDragged = true;
+  }
+
+  function handlePointerUp(event: MouseEvent) {
+    handlePointerMove(event);
+    pointerOrigin = undefined;
+  }
+
+  function handleSectionClick(event: MouseEvent, sectionIndex: number) {
+    const selection = window.getSelection()?.toString();
+    if (selection || pointerDragged) {
+      pointerDragged = false;
+      return;
+    }
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest("a,button,input,select,textarea")
+    )
+      return;
+    onSelectSection?.(sectionIndex);
+  }
+
+  function handleSectionKeydown(event: KeyboardEvent, sectionIndex: number) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onSelectSection?.(sectionIndex);
+  }
+
+  onMount(() => {
+    if (!autoFit || !root) return;
+    const observer = new window.ResizeObserver(scheduleFit);
+    observer.observe(root);
+    window.addEventListener("resize", scheduleFit);
+    scheduleFit();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", scheduleFit);
+      window.cancelAnimationFrame(fitFrame);
+    };
+  });
+
+  $effect(() => {
+    if (autoFit) {
+      void visibleSections;
+      scheduleFit();
+    }
+  });
+</script>
+
+<article bind:this={root} class="reader" style={`--song-size: ${fontSize}px`}>
+  {#each visibleSections as section (section.index)}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <section
+      class={{
+        "song-section": true,
+        active: activeSection === section.index,
+        selectable: Boolean(onSelectSection),
+      }}
+      id={`section-${section.index}`}
+      role={onSelectSection ? "button" : undefined}
+      tabindex={onSelectSection ? 0 : undefined}
+      aria-current={activeSection === section.index ? "true" : undefined}
+      aria-label={onSelectSection
+        ? m.selectSection({ title: sectionLabel(section, songSections) })
+        : undefined}
+      onclick={(event) => handleSectionClick(event, section.index)}
+      onkeydown={(event) => handleSectionKeydown(event, section.index)}
+      onpointerdown={handlePointerDown}
+      onpointermove={handlePointerMove}
+      onpointerup={handlePointerUp}
+      onpointercancel={() => {
+        pointerOrigin = undefined;
+        pointerDragged = false;
+      }}
+    >
+      {#if showCommentSections && projectorCommentText(song, section)}
+        <p class="projector-comment">
+          {projectorCommentText(song, section)}
+        </p>
+      {:else}
+        <h2>{sectionLabel(section, songSections)}</h2>
+      {/if}
+      {#each sectionLines(song, section) as line, lineIndex (`${section.index}-${lineIndex}`)}
+        {#if line.type === "lyrics"}
+          {#if section.type === "grid"}
+            {#if showChords}
+              <div class="song-grid whitespace-pre font-mono">
+                {transposeGrid(line.raw)}
+              </div>
+            {/if}
+          {:else}
+            <div class="song-line">
+              {#each layoutChordLine(line) as segment, segmentIndex (`${lineIndex}-${segmentIndex}`)}
+                {#if showChords}
+                  <span class="chord-segment">
+                    <span class="chord-symbol">
+                      {segment.chord
+                        ? transposeForKeyAndCapo(
+                            segment.chord,
+                            sourceKey,
+                            targetKey,
+                            semitones,
+                            capo,
+                            displayNotation,
+                          )
+                        : "\u00a0"}
+                    </span>
+                    <span class="lyric-segment">
+                      {segment.lyrics || "\u00a0"}
+                    </span>
+                  </span>
+                {:else}
+                  <span class="lyric-segment">{segment.lyrics}</span>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        {:else if line.type === "empty"}
+          <div class="song-line" aria-hidden="true">&nbsp;</div>
+        {/if}
+      {/each}
+    </section>
+  {/each}
+</article>

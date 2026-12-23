@@ -1,0 +1,350 @@
+<script lang="ts">
+  import { page } from "$app/state";
+  import { onMount } from "svelte";
+  import { ArrowLeft, Settings2 } from "@lucide/svelte";
+  import { metadata, parse } from "@musicociel/chordpro";
+  import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
+  import {
+    authHeaders,
+    hasLibraryRight,
+    libraryFileUrl,
+    loadApiConfig,
+  } from "#lib/api";
+  import {
+    chordNameStyleFromStorage,
+    defaultSongFontSize,
+    notationForChordNameStyle,
+    songFontSizeFromStorage,
+    transposeForKeyAndCapo,
+    type ChordNameStyle,
+  } from "#lib/song-layout";
+  import { capoFromInput } from "#lib/capo";
+  import {
+    cacheOnlineSongContent,
+    resolveSongContent,
+    SongNotFoundError,
+  } from "#lib/song-loading";
+  import { labelValue } from "#lib/label-value";
+  import * as m from "#lib/paraglide/messages.js";
+  import SongControls from "#lib/SongControls.svelte";
+  import SongText from "#lib/SongText.svelte";
+  import { IndexedDbPublicationStore } from "#lib/storage";
+  import { connectivityState } from "#lib/connectivity.svelte";
+  import BrandMark from "#lib/BrandMark.svelte";
+  import Badge from "#lib/ui/Badge.svelte";
+  import Button from "#lib/ui/Button.svelte";
+  import Drawer from "#lib/ui/Drawer.svelte";
+  import IconButton from "#lib/ui/IconButton.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+
+  let source = $state<ChordProSong>();
+  let songMetadata = $state<SongMetadata>({});
+  let loading = $state(true);
+  let error = $state("");
+  let canEdit = $state(false);
+  let baseCommit = $state("");
+  let deleteConfirmOpen = $state(false);
+  let deletingSong = $state(false);
+  let showChords = $state(true);
+  let chordNames = $state<ChordNameStyle>("source");
+  let semitones = $state(0);
+  let capo = $state(0);
+  let fontSize = $state(24);
+  const library = $derived(page.params.library ?? "");
+  const path = $derived(page.params.path ?? "");
+  let settingsOpen = $state(false);
+  const currentKey = $derived(
+    songMetadata.key
+      ? transposeForKeyAndCapo(
+          songMetadata.key,
+          songMetadata.key,
+          undefined,
+          semitones,
+          capo,
+          notationForChordNameStyle(chordNames),
+        )
+      : undefined,
+  );
+
+  function toggleSettings() {
+    settingsOpen = !settingsOpen;
+    localStorage.setItem("musicociel.settingsOpen", String(settingsOpen));
+  }
+
+  async function load() {
+    loading = true;
+    error = "";
+    const store = new IndexedDbPublicationStore(library);
+    try {
+      const [response, config] = await Promise.all([
+        fetch(libraryFileUrl(library, path), { cache: "no-store" }).catch(
+          () => undefined,
+        ),
+        loadApiConfig().catch(() => undefined),
+      ]);
+      if (response) connectivityState.server = "online";
+      else connectivityState.server = "offline";
+      baseCommit = response?.headers.get("etag")?.replace(/^"|"$/g, "") ?? "";
+      const content = await resolveSongContent(
+        response,
+        async () => (await store.get(path))?.bytes,
+        () => store.delete(path),
+        (bytes, onlineResponse) =>
+          cacheOnlineSongContent(
+            store,
+            path,
+            bytes,
+            onlineResponse.headers.get("etag"),
+          ),
+      );
+      source = parse(content.text);
+      songMetadata = metadata(source);
+      capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
+      canEdit = Boolean(
+        config?.superuser ||
+        config?.rights.server.includes("edit") ||
+        hasLibraryRight(config?.rights.libraries, library, "edit"),
+      );
+      const savedMode = localStorage.getItem("musicociel.songMode");
+      showChords = savedMode !== "lyrics";
+      semitones = Number(localStorage.getItem("musicociel.transpose") ?? 0);
+      const savedFontSize = localStorage.getItem("musicociel.fontSize");
+      fontSize = songFontSizeFromStorage(
+        savedFontSize,
+        defaultSongFontSize(window.innerWidth),
+      );
+    } catch (cause) {
+      error =
+        cause instanceof SongNotFoundError ? m.songNoLongerExists() : m.error();
+    } finally {
+      await store.close().catch(() => {});
+      loading = false;
+    }
+  }
+
+  function changeMode(value: boolean) {
+    showChords = value;
+    localStorage.setItem("musicociel.songMode", value ? "chords" : "lyrics");
+  }
+
+  function changeChordNames(value: ChordNameStyle) {
+    chordNames = value;
+    localStorage.setItem("musicociel.chordNames", value);
+  }
+
+  function changeTranspose(value: number) {
+    semitones = value;
+    localStorage.setItem("musicociel.transpose", String(value));
+  }
+
+  function changeCapo(value: number) {
+    capo = capoFromInput(String(value)) ?? 0;
+  }
+
+  function changeFontSize(value: number) {
+    fontSize = songFontSizeFromStorage(
+      String(value),
+      defaultSongFontSize(window.innerWidth),
+    );
+    localStorage.setItem("musicociel.fontSize", String(fontSize));
+  }
+
+  function requestDeleteSong() {
+    if (!canEdit) return;
+    if (!baseCommit) {
+      error = m.error();
+      return;
+    }
+    error = "";
+    deleteConfirmOpen = true;
+  }
+
+  async function deleteSong() {
+    if (!canEdit || !baseCommit || deletingSong) return;
+    deleteConfirmOpen = false;
+    deletingSong = true;
+    error = "";
+    try {
+      const response = await fetch(libraryFileUrl(library, path), {
+        method: "DELETE",
+        headers: authHeaders({ "X-Base-Commit": baseCommit }),
+      });
+      if (response.status === 409) {
+        error = m.conflict();
+        return;
+      }
+      if (response.status === 403) {
+        error = m.forbidden();
+        return;
+      }
+      if (response.status === 404) {
+        error = m.songNoLongerExists();
+        return;
+      }
+      if (!response.ok) {
+        error = m.error();
+        return;
+      }
+      const store = new IndexedDbPublicationStore(library);
+      try {
+        await store.delete(path);
+      } catch (cause) {
+        console.warn("Could not evict deleted song from offline cache", cause);
+      } finally {
+        await store.close().catch(() => undefined);
+      }
+      location.href = "/";
+    } catch {
+      error = m.error();
+    } finally {
+      deletingSong = false;
+    }
+  }
+
+  onMount(() => {
+    settingsOpen = localStorage.getItem("musicociel.settingsOpen") === "true";
+    chordNames = chordNameStyleFromStorage(
+      localStorage.getItem("musicociel.chordNames"),
+    );
+    void load();
+  });
+</script>
+
+<svelte:head>
+  <title>{songMetadata.title ?? path} · {m.appName()}</title>
+</svelte:head>
+
+<div
+  class="flex h-dvh min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+>
+  <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
+  <header
+    class="z-10 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+  >
+    <BrandMark />
+    <a
+      href="/"
+      aria-label={m.back()}
+      title={m.back()}
+      class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+    >
+      <ArrowLeft size={20} aria-hidden="true" />
+    </a>
+    <div class="min-w-0 flex-1">
+      <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
+        {songMetadata.title ?? path.split("/").at(-1) ?? path}
+      </h1>
+      <div
+        class="hidden min-w-0 items-center gap-2 truncate text-xs text-neutral-500 dark:text-neutral-400 sm:flex"
+      >
+        {#if songMetadata.artist}<span class="truncate">
+            {songMetadata.artist}
+          </span>{/if}
+        {#if currentKey}
+          <span>{labelValue(m.key(), currentKey)}</span>
+        {/if}
+      </div>
+    </div>
+    {#if connectivityState.server === "offline"}
+      <span
+        class="h-2 w-2 shrink-0 rounded-full bg-red-500 sm:hidden"
+        role="status"
+        aria-label={m.offline()}
+      ></span>
+      <Badge variant="danger" class="hidden sm:inline-flex">
+        {m.offline()}
+      </Badge>
+    {/if}
+    <IconButton
+      icon={Settings2}
+      label={m.settings()}
+      expanded={settingsOpen}
+      controls="song-settings"
+      onclick={toggleSettings}
+    />
+    <MoreMenu
+      fileActionLabel={canEdit ? m.delete() : undefined}
+      onFileAction={canEdit ? requestDeleteSong : undefined}
+    />
+  </header>
+
+  {#if settingsOpen}
+    <section
+      class="z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-3 py-0 sm:py-1 dark:border-neutral-800 dark:bg-neutral-900 md:px-4 md:py-2"
+      id="song-settings"
+      data-song-controls
+    >
+      <SongControls
+        {showChords}
+        {chordNames}
+        {semitones}
+        {capo}
+        {fontSize}
+        editHref={canEdit
+          ? `/lib/${encodeURIComponent(library)}/edit/${path.split("/").map(encodeURIComponent).join("/")}`
+          : undefined}
+        onModeChange={changeMode}
+        onChordNamesChange={changeChordNames}
+        onTransposeChange={changeTranspose}
+        onCapoChange={changeCapo}
+        onFontSizeChange={changeFontSize}
+      />
+    </section>
+  {/if}
+
+  {#if loading}
+    <p role="status" class="shrink-0 px-3 py-2 text-sm text-neutral-500">
+      {m.loading()}
+    </p>
+  {/if}
+  {#if error}
+    <p
+      role="alert"
+      class="shrink-0 px-3 py-2 text-sm text-red-700 dark:text-red-300"
+    >
+      {error}
+    </p>
+  {/if}
+
+  <main
+    id="song-content"
+    class="min-h-0 flex-1 overflow-auto overscroll-contain"
+    tabindex="-1"
+  >
+    {#if source}
+      <SongText
+        song={source}
+        {showChords}
+        sourceKey={songMetadata.key}
+        {semitones}
+        {capo}
+        displayNotation={notationForChordNameStyle(chordNames)}
+        {fontSize}
+      />
+    {/if}
+  </main>
+</div>
+
+<Drawer
+  open={deleteConfirmOpen}
+  title={m.deleteSong()}
+  onClose={() => (deleteConfirmOpen = false)}
+>
+  <div class="grid gap-4">
+    <p class="text-sm text-neutral-700 dark:text-neutral-200">
+      {m.confirmDeleteSong()}
+    </p>
+    <div class="flex justify-end gap-2">
+      <Button
+        variant="secondary"
+        disabled={deletingSong}
+        onclick={() => (deleteConfirmOpen = false)}
+      >
+        {m.cancel()}
+      </Button>
+      <Button disabled={deletingSong} onclick={() => void deleteSong()}>
+        {m.delete()}
+      </Button>
+    </div>
+  </div>
+</Drawer>

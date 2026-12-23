@@ -1,0 +1,130 @@
+<script lang="ts">
+  import { page } from "$app/state";
+  import { onMount, setContext } from "svelte";
+  import "../lib/app.css";
+  import { ArrowLeft } from "@lucide/svelte";
+  import {
+    APP_HEADER_CONTEXT,
+    isImmersiveRoute,
+    type AppHeaderAction,
+    type AppHeaderContext,
+  } from "#lib/app-header";
+  import * as m from "#lib/paraglide/messages.js";
+  import { connectivityState } from "#lib/connectivity.svelte";
+  import BrandMark from "#lib/BrandMark.svelte";
+  import Badge from "#lib/ui/Badge.svelte";
+  import Button from "#lib/ui/Button.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+
+  let { children } = $props();
+  let headerTitle = $state<string | undefined>();
+  let headerActions = $state<AppHeaderAction[]>([]);
+  setContext<AppHeaderContext>(APP_HEADER_CONTEXT, {
+    setTitle(title) {
+      headerTitle = title;
+    },
+    setActions(actions) {
+      headerActions = actions ?? [];
+    },
+  });
+  const projector = $derived(
+    page.url.pathname === "/projector" ||
+      page.url.searchParams.get("display") === "projector",
+  );
+  const routeId = $derived(page.route.id ?? null);
+  const immersivePage = $derived(isImmersiveRoute(routeId));
+  const isHome = $derived(page.url.pathname === "/");
+  const routeTitle = $derived.by(() => {
+    if (isHome) return m.home();
+    if (routeId === "/join") return m.joinSession();
+    if (routeId === "/devices") return m.access();
+    if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
+    if (routeId === "/lib/[library]/setlist/[...path]") return m.setlist();
+    return m.appName();
+  });
+  const pageTitle = $derived(headerTitle ?? routeTitle);
+  onMount(() => {
+    if (
+      "serviceWorker" in navigator &&
+      (location.protocol === "https:" || location.hostname === "localhost")
+    )
+      void navigator.serviceWorker
+        .register("/service-worker.js")
+        .catch((error: unknown) =>
+          console.error("Could not register the service worker", error),
+        );
+  });
+</script>
+
+<svelte:head>
+  <meta name="theme-color" content="#7e22ce" />
+</svelte:head>
+
+{#if projector}
+  {@render children()}
+{:else if immersivePage}
+  <main id="main" class="h-dvh min-h-0 overflow-hidden">
+    {@render children()}
+  </main>
+{:else}
+  <a class="skip-link" href="#main">{m.skipToContent()}</a>
+  <div
+    class="flex h-dvh flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+  >
+    <header
+      class="z-20 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+    >
+      <BrandMark />
+      {#if !isHome}
+        <a
+          href="/"
+          aria-label={m.home()}
+          title={m.home()}
+          class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        >
+          <ArrowLeft size={20} aria-hidden="true" />
+        </a>
+      {/if}
+      <h1
+        class="min-w-0 flex-1 truncate text-base font-semibold tracking-tight"
+      >
+        {pageTitle}
+      </h1>
+      {#if headerActions.length}
+        <div class="flex shrink-0 items-center gap-1">
+          {#each headerActions as action (action.label)}
+            <Button
+              variant={action.variant}
+              size="sm"
+              icon={action.icon}
+              disabled={action.disabled}
+              title={action.title ?? action.label}
+              onclick={action.onclick}
+              class="max-sm:px-2 sm:px-3"
+            >
+              <span class="sr-only sm:not-sr-only">{action.label}</span>
+            </Button>
+          {/each}
+        </div>
+      {/if}
+      {#if connectivityState.server === "offline"}
+        <span
+          class="h-2 w-2 shrink-0 rounded-full bg-red-500 sm:hidden"
+          role="status"
+          aria-label={m.offline()}
+        ></span>
+        <Badge variant="danger" class="hidden sm:inline-flex">
+          {m.offline()}
+        </Badge>
+      {/if}
+      <MoreMenu />
+    </header>
+    <main
+      id="main"
+      class="min-h-0 flex-1 overflow-auto overscroll-contain"
+      tabindex="-1"
+    >
+      {@render children()}
+    </main>
+  </div>
+{/if}
