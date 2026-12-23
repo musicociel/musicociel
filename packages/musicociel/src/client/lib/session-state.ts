@@ -1,0 +1,417 @@
+import { metadata, parse } from "@musicociel/chordpro";
+import {
+  isSessionState,
+  type SessionPlanEntry,
+  type SessionState,
+} from "../../protocol/index.js";
+import type { IndexedDbPublicationStore } from "./storage.js";
+
+export interface SessionSnapshot {
+  plan: SessionPlanEntry[];
+  state: SessionState | null;
+}
+
+export interface PendingSessionPlanEdit {
+  baseVersion: number;
+  entries: SessionPlanEntry[];
+}
+
+export function isEditableKeyboardTarget(
+  target: { tagName?: string; isContentEditable?: boolean } | null,
+): boolean {
+  const tagName = target?.tagName?.toLowerCase();
+  return (
+    target?.isContentEditable === true ||
+    tagName === "input" ||
+    tagName === "select" ||
+    tagName === "textarea"
+  );
+}
+
+export function isInteractiveKeyboardTarget(
+  target: {
+    tagName?: string;
+    isContentEditable?: boolean;
+    role?: string | null;
+  } | null,
+): boolean {
+  const tagName = target?.tagName?.toLowerCase();
+  return (
+    isEditableKeyboardTarget(target) ||
+    tagName === "button" ||
+    tagName === "a" ||
+    tagName === "summary" ||
+    target?.role === "button"
+  );
+}
+
+export function shouldIgnoreSessionShortcut(
+  target: {
+    tagName?: string;
+    isContentEditable?: boolean;
+    role?: string | null;
+    closest?: (selector: string) => unknown;
+  } | null,
+  key: string,
+): boolean {
+  return (
+    Boolean(
+      target?.closest?.('[role="dialog"],[role="menu"],[role="listbox"]'),
+    ) ||
+    isEditableKeyboardTarget(target) ||
+    (isInteractiveKeyboardTarget(target) &&
+      ["Enter", " ", "Spacebar"].includes(key))
+  );
+}
+
+export function viewedEntryAfterLiveChange(
+  viewedEntryId: string,
+  previousLiveEntryId: string | undefined,
+  nextLiveEntryId: string | undefined,
+  plan: Pick<SessionPlanEntry, "id">[],
+): string {
+  const hasEntry = (id: string | undefined) =>
+    id !== undefined && plan.some((entry) => entry.id === id);
+  const fallback = hasEntry(nextLiveEntryId)
+    ? nextLiveEntryId!
+    : (plan[0]?.id ?? "");
+  if (
+    !hasEntry(viewedEntryId) ||
+    viewedEntryId === previousLiveEntryId ||
+    viewedEntryId === nextLiveEntryId
+  )
+    return fallback;
+  return viewedEntryId;
+}
+
+export function sessionSlideSection(
+  state: SessionState | null,
+  viewedEntryId: string,
+): number {
+  return state?.entry === viewedEntryId && state.slide?.entry === state.entry
+    ? state.slide.section
+    : 0;
+}
+
+export function clampSlideSection(
+  section: number,
+  sectionCount: number,
+): number {
+  if (sectionCount <= 0) return 0;
+  const maximum = Math.max(0, Math.trunc(sectionCount) - 1);
+  return Math.min(maximum, Math.max(0, Math.trunc(section)));
+}
+
+export function nextSessionEntryId(
+  plan: Pick<SessionPlanEntry, "id">[],
+  currentId: string,
+  offset: number,
+): string | undefined {
+  const index = plan.findIndex((entry) => entry.id === currentId);
+  const nextIndex = index + offset;
+  if (
+    index < 0 ||
+    !Number.isInteger(offset) ||
+    nextIndex < 0 ||
+    nextIndex >= plan.length
+  )
+    return undefined;
+  return plan[nextIndex]?.id;
+}
+
+export function sessionSongContent<T>(
+  hasActiveEntry: boolean,
+  song: T | undefined,
+  text: string,
+): { song: T | undefined; text: string } {
+  return hasActiveEntry && song
+    ? { song, text }
+    : { song: undefined, text: "" };
+}
+
+export interface PreloadResult {
+  completed: number;
+  total: number;
+  missing: string[];
+}
+
+export interface SessionEntryViewSettings {
+  capo: number;
+  transpose: number;
+}
+
+export function sessionEntryViewSettingsKey(
+  entryId: string,
+  sourceKey: string,
+  entryCapo: number | undefined,
+): string {
+  return JSON.stringify([entryId, sourceKey, entryCapo]);
+}
+
+export function sessionEntryViewSettings(
+  settings: Map<string, Partial<SessionEntryViewSettings>>,
+  entryId: string,
+  defaults: SessionEntryViewSettings,
+): SessionEntryViewSettings {
+  const stored = settings.get(entryId);
+  return {
+    capo: stored?.capo ?? defaults.capo,
+    transpose: stored?.transpose ?? defaults.transpose,
+  };
+}
+
+export function rememberSessionEntryViewSettings(
+  settings: Map<string, Partial<SessionEntryViewSettings>>,
+  entryId: string,
+  value: Partial<SessionEntryViewSettings>,
+): void {
+  settings.set(entryId, { ...settings.get(entryId), ...value });
+}
+
+function stateForPlan(
+  value: unknown,
+  plan: SessionPlanEntry[],
+): SessionState | null {
+  if (!isSessionState(value)) return null;
+  if (!plan.some((entry) => entry.id === value.entry)) return null;
+  if (
+    value.slide?.entry === value.entry &&
+    !plan.some((entry) => entry.id === value.slide?.entry)
+  )
+    return null;
+  return value;
+}
+
+export function sessionPlanEntryFromSource(
+  base: Pick<SessionPlanEntry, "id" | "library" | "path" | "commit">,
+  source: string,
+  overrides: Partial<
+    Pick<SessionPlanEntry, "title" | "artist" | "key" | "capo" | "comment">
+  > = {},
+): SessionPlanEntry {
+  const songMetadata = metadata(parse(source));
+  const overrideTitle = overrides.title?.trim();
+  const fileName = base.path.split("/").at(-1);
+  const title =
+    (overrideTitle && overrideTitle !== fileName ? overrideTitle : undefined) ||
+    songMetadata.title ||
+    overrideTitle;
+  const artist = overrides.artist?.trim() || songMetadata.artist;
+  const key = overrides.key?.trim();
+  return {
+    ...base,
+    ...(title ? { title } : {}),
+    ...(artist ? { artist } : {}),
+    ...(key ? { key } : {}),
+    ...(overrides.capo !== undefined ? { capo: overrides.capo } : {}),
+    ...(overrides.comment ? { comment: overrides.comment } : {}),
+  };
+}
+
+export async function sessionPlanEntryFromCurrentHead(
+  base: Pick<SessionPlanEntry, "id" | "library" | "path">,
+  getCurrentHead: (library: string) => Promise<string>,
+  loadSource: (
+    library: string,
+    path: string,
+    commit: string,
+  ) => Promise<string>,
+): Promise<SessionPlanEntry> {
+  const commit = await getCurrentHead(base.library);
+  const source = await loadSource(base.library, base.path, commit);
+  return sessionPlanEntryFromSource({ ...base, commit }, source);
+}
+
+export function sessionSongKey(
+  entry: Pick<SessionPlanEntry, "key"> | undefined,
+  currentSongKey?: string,
+): string | undefined {
+  return entry?.key ?? currentSongKey;
+}
+
+export function isEndedJoinError(
+  message: { type?: unknown; code?: unknown },
+  joining: boolean,
+): boolean {
+  return (
+    joining &&
+    message.type === "error" &&
+    (message.code === "not_found" || message.code === "ended")
+  );
+}
+
+export function isRevokedJoinError(
+  message: { type?: unknown; code?: unknown },
+  joining: boolean,
+): boolean {
+  return (
+    message.type === "access_revoked" ||
+    message.type === "accessRevoked" ||
+    (message.type === "error" &&
+      (message.code === "access_revoked" ||
+        message.code === "access_denied" ||
+        (joining && message.code === "forbidden")))
+  );
+}
+
+export function sessionEntryTitle(
+  entry: Pick<SessionPlanEntry, "path" | "title">,
+): string {
+  return entry.title ?? entry.path.split("/").at(-1) ?? entry.path;
+}
+
+export function applySessionMessage(
+  current: SessionSnapshot,
+  message: Record<string, unknown>,
+): SessionSnapshot {
+  if (message.type === "joined") {
+    const plan = Array.isArray(message.plan)
+      ? (message.plan as SessionPlanEntry[])
+      : current.plan;
+    return {
+      plan,
+      state: plan.length ? stateForPlan(message.state, plan) : null,
+    };
+  }
+  if (message.type === "plan" && Array.isArray(message.plan)) {
+    const plan = message.plan as SessionPlanEntry[];
+    return {
+      ...current,
+      plan,
+      state: plan.length ? stateForPlan(current.state, plan) : null,
+    };
+  }
+  if (message.type === "ended") return { plan: [], state: null };
+  if (message.type === "state")
+    return {
+      ...current,
+      state: stateForPlan(message.state, current.plan),
+    };
+  return current;
+}
+
+export function pendingPlanEntriesAfterAcknowledgement(
+  serverPlan: SessionPlanEntry[],
+  sentEntries: SessionPlanEntry[],
+  pendingEntries: SessionPlanEntry[],
+): SessionPlanEntry[] | undefined {
+  if (
+    JSON.stringify(serverPlan) !== JSON.stringify(sentEntries) ||
+    JSON.stringify(pendingEntries) === JSON.stringify(sentEntries)
+  )
+    return undefined;
+  return pendingEntries;
+}
+
+export function saveSessionSnapshot(room: string, snapshot: SessionSnapshot) {
+  if (typeof localStorage === "undefined") return;
+  localStorage.setItem(`musicociel.session.${room}`, JSON.stringify(snapshot));
+}
+
+export function savePendingPlanEdit(
+  room: string,
+  edit: PendingSessionPlanEdit,
+  storage?: Pick<Storage, "setItem">,
+): void {
+  const target =
+    storage ?? (typeof localStorage === "undefined" ? undefined : localStorage);
+  target?.setItem(`musicociel.pendingPlan.${room}`, JSON.stringify(edit));
+}
+
+export function loadPendingPlanEdit(
+  room: string,
+  storage?: Pick<Storage, "getItem">,
+): PendingSessionPlanEdit | undefined {
+  const target =
+    storage ?? (typeof localStorage === "undefined" ? undefined : localStorage);
+  if (!target) return undefined;
+  try {
+    const value: unknown = JSON.parse(
+      target.getItem(`musicociel.pendingPlan.${room}`) ?? "null",
+    );
+    if (!value || typeof value !== "object") return undefined;
+    const edit = value as { baseVersion?: unknown; entries?: unknown };
+    if (
+      !Number.isSafeInteger(edit.baseVersion) ||
+      (edit.baseVersion as number) < 0 ||
+      !Array.isArray(edit.entries)
+    )
+      return undefined;
+    return {
+      baseVersion: edit.baseVersion as number,
+      entries: edit.entries as SessionPlanEntry[],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearPendingPlanEdit(
+  room: string,
+  storage?: Pick<Storage, "removeItem">,
+): void {
+  const target =
+    storage ?? (typeof localStorage === "undefined" ? undefined : localStorage);
+  target?.removeItem(`musicociel.pendingPlan.${room}`);
+}
+
+export function clearSessionSnapshot(
+  room: string,
+  storage: Pick<Storage, "removeItem">,
+): void {
+  storage.removeItem(`musicociel.session.${room}`);
+  storage.removeItem(`musicociel.sessionVersion.${room}`);
+  storage.removeItem(`musicociel.viewed.${room}`);
+  clearPendingPlanEdit(room, storage);
+}
+
+export function loadSessionSnapshot(room: string): SessionSnapshot {
+  try {
+    if (typeof localStorage === "undefined") return { plan: [], state: null };
+    const value = JSON.parse(
+      localStorage.getItem(`musicociel.session.${room}`) ?? "null",
+    ) as Partial<SessionSnapshot> | null;
+    return {
+      plan: Array.isArray(value?.plan) ? value.plan : [],
+      state:
+        Array.isArray(value?.plan) && value.plan.length
+          ? stateForPlan(value.state, value.plan)
+          : null,
+    };
+  } catch {
+    return { plan: [], state: null };
+  }
+}
+
+export async function preloadSessionPlan(
+  plan: SessionPlanEntry[],
+  storeFor: (library: string) => IndexedDbPublicationStore,
+  fetcher: typeof fetch = fetch,
+  onProgress: (completed: number, total: number) => void = () => undefined,
+): Promise<PreloadResult> {
+  let completed = 0;
+  const missing: string[] = [];
+  for (const entry of plan) {
+    try {
+      const store = storeFor(entry.library);
+      if (!(await store.getSnapshot(entry.commit, entry.path))) {
+        const path = entry.path.split("/").map(encodeURIComponent).join("/");
+        const response = await fetcher(
+          `/api/libraries/${encodeURIComponent(entry.library)}/at/${entry.commit}/${path}`,
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        try {
+          await store.putSnapshot(entry.commit, entry.path, bytes);
+        } catch (cause) {
+          console.warn("Could not cache preloaded session song", cause);
+        }
+      }
+      completed++;
+    } catch {
+      missing.push(`${entry.library}/${entry.path}`);
+    }
+    onProgress(completed + missing.length, plan.length);
+  }
+  return { completed, total: plan.length, missing };
+}

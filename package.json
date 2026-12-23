@@ -9,10 +9,14 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "tsc -b",
+    "paraglide:compile": "npm --workspace musicociel run paraglide:compile",
+    "prebuild": "npm run paraglide:compile",
+    "build": "npm --workspace musicociel run sync && tsc -b && npm --workspace musicociel run build:client",
+    "pretest": "npm run paraglide:compile",
     "test": "npm run build && vitest run",
+    "test:e2e": "playwright test --config packages/musicociel/playwright.config.ts",
     "lint": "eslint .",
-    "typecheck": "tsc -b --pretty false",
+    "typecheck": "npm run paraglide:compile && npm --workspace musicociel run sync && tsc -b --pretty false && tsc -p packages/musicociel/tsconfig.e2e.json --pretty false && npm --workspace musicociel run typecheck:client",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "npm run build && changeset publish",
@@ -22,15 +26,24 @@
   "devDependencies": {
     "@changesets/cli": "^2.28.1",
     "@eslint/js": "^9.21.0",
+    "@inlang/paraglide-js": "^3.5.1",
+    "@inlang/plugin-message-format": "^4.6.4",
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.5.14",
     "eslint": "^9.21.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "fake-indexeddb": "^6.2.9",
     "prettier": "^3.5.3",
-    "typescript": "^5.8.2",
+    "prettier-plugin-svelte": "^4.2.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
     "typescript-eslint": "^8.26.1",
     "vitest": "^4.1.12"
   },
   "dependencies": {
+    "@lucide/svelte": "^1.96.0",
     "ajv": "^8.17.1",
     "ws": "^8.18.0",
     "yaml": "^2.7.0"

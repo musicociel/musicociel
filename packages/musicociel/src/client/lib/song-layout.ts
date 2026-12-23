@@ -1,0 +1,168 @@
+import { parseChord, transposeChord, type Notation } from "@musicociel/chords";
+import { sectionLines } from "@musicociel/chordpro";
+export type { Notation } from "@musicociel/chords";
+import type {
+  ChordProLine,
+  ChordProSong,
+  SongSection,
+} from "@musicociel/chordpro";
+
+export interface LayoutSegment {
+  chord?: string;
+  lyrics: string;
+}
+
+export type ChordNameStyle = "source" | Notation;
+
+export function chordNameStyleFromStorage(
+  value: string | null,
+): ChordNameStyle {
+  return value === "english" || value === "german" || value === "latin"
+    ? value
+    : "source";
+}
+
+export function notationForChordNameStyle(
+  style: ChordNameStyle,
+): Notation | undefined {
+  return style === "source" ? undefined : style;
+}
+
+export function defaultSongFontSize(viewportWidth: number): number {
+  return viewportWidth < 640 ? 20 : 24;
+}
+
+export function songFontSizeFromStorage(
+  value: string | null,
+  fallback: number,
+): number {
+  const fontSize = value === null ? fallback : Number(value);
+  if (!Number.isFinite(fontSize)) return fallback;
+  return Math.min(40, Math.max(10, Math.round(fontSize)));
+}
+
+export function projectorCommentText(
+  song: ChordProSong,
+  section: SongSection,
+): string | undefined {
+  if (section.type !== "comment") return undefined;
+  if (sectionLines(song, section).some((line) => line.type === "lyrics"))
+    return undefined;
+  return section.label?.trim() || undefined;
+}
+
+export function layoutChordLine(line: ChordProLine): LayoutSegment[] {
+  return (
+    line.segments?.map(({ chord, lyrics }) => ({
+      ...(chord ? { chord } : {}),
+      lyrics,
+    })) ?? [{ lyrics: line.raw }]
+  );
+}
+
+export function transposeForCapo(
+  chord: string,
+  semitones: number,
+  capo: number,
+): string {
+  return transposeChord(chord, semitones - capo);
+}
+
+function parsedKey(key: string) {
+  const compact = key.replace(/\s+/gu, "");
+  if (latinChord(compact)) return parseChord(compact, { notation: "latin" });
+  return (
+    parseChord(compact) ??
+    parseChord(compact, { notation: "latin" }) ??
+    parseChord(compact, { notation: "german" })
+  );
+}
+
+function latinChord(chord: string): boolean {
+  const parsed = parseChord(chord, { notation: "latin" });
+  return (
+    parsed !== null &&
+    [parsed.root, parsed.bass].some((note) =>
+      /^(?:Do|Ré|Re|Mi|Fa|Sol|La|Si|Ti)/iu.test(note ?? ""),
+    )
+  );
+}
+
+function chordNotation(chord: string): Notation {
+  if (latinChord(chord)) return "latin";
+  if (
+    parseChord(chord, { notation: "english" }) === null &&
+    parseChord(chord, { notation: "german" }) !== null
+  )
+    return "german";
+  return "english";
+}
+
+function isMinorKey(quality: string): boolean {
+  return quality.startsWith("m") && !quality.startsWith("maj");
+}
+
+function compatibleKeys(fromKey?: string, toKey?: string) {
+  if (!fromKey || !toKey) return undefined;
+  const from = parsedKey(fromKey);
+  const to = parsedKey(toKey);
+  if (!from || !to || isMinorKey(from.quality) !== isMinorKey(to.quality))
+    return undefined;
+  const fromPitch = from.rootPitch;
+  const toPitch = to.rootPitch;
+  if (fromPitch === undefined || toPitch === undefined) return undefined;
+  return { from, to, fromPitch, toPitch };
+}
+
+export function keyTransposition(fromKey?: string, toKey?: string): number {
+  const keys = compatibleKeys(fromKey, toKey);
+  return keys ? (keys.toPitch - keys.fromPitch + 12) % 12 : 0;
+}
+
+export function transposeForKeyAndCapo(
+  chord: string,
+  fromKey: string | undefined,
+  toKey: string | undefined,
+  semitones: number,
+  capo: number,
+  display?: Notation,
+): string {
+  const transposition = keyTransposition(fromKey, toKey) + semitones - capo;
+  const baseKey = toKey ?? fromKey;
+  const targetKey = baseKey
+    ? transposeChord(baseKey, semitones - capo, {
+        notation: chordNotation(baseKey),
+      })
+    : undefined;
+  const options = {
+    ...(targetKey ? { key: targetKey } : {}),
+    notation: chordNotation(chord),
+    outputNotation: display ?? chordNotation(chord),
+  };
+  return transposeChord(chord, transposition, options);
+}
+
+export function transposeSongKey(
+  key: string | undefined,
+  semitones: number,
+  capo: number,
+  display?: Notation,
+): string | undefined {
+  return key
+    ? transposeForKeyAndCapo(key, key, key, semitones, capo, display)
+    : undefined;
+}
+
+export function displayedSongKey(
+  sourceKey: string | undefined,
+  overrideKey: string | undefined,
+  semitones: number,
+  capo: number,
+  display?: Notation,
+): string | undefined {
+  const key =
+    compatibleKeys(sourceKey, overrideKey) && overrideKey
+      ? overrideKey
+      : sourceKey;
+  return transposeSongKey(key, semitones, capo, display);
+}

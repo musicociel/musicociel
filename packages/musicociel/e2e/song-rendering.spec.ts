@@ -1,0 +1,120 @@
+import { expect, test } from "./fixtures.js";
+
+test("grid chords transpose and disappear in lyrics-only mode", async ({
+  page,
+  server,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("musicociel.transpose", "2"),
+  );
+  await page.goto(`${server.url}/lib/e2e/song/grid-chords.cho`);
+  const gridRows = page.locator(".song-grid");
+  await expect(gridRows).toHaveCount(2);
+  await expect(gridRows.nth(0)).toContainText("D");
+  await expect(gridRows.nth(0)).toContainText("A");
+  await expect(gridRows.nth(1)).toContainText("D7(b9, #11)");
+  await expect(gridRows.nth(1)).toContainText("G");
+  expect(
+    await gridRows.first().evaluate((row) => getComputedStyle(row).whiteSpace),
+  ).toBe("pre");
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  const displayMode = page.getByRole("group", { name: "Display mode" });
+  await displayMode
+    .getByRole("button", { name: "Lyrics", exact: true })
+    .click();
+  await expect(gridRows).toHaveCount(0);
+  await displayMode.getByRole("button", { name: /chords/iu }).click();
+  await expect(gridRows).toHaveCount(2);
+});
+
+test("chord names can be reformatted and persist across reloads", async ({
+  page,
+  server,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("musicociel.theme", "light"),
+  );
+  await page.goto(`${server.localUrl}/lib/e2e/song/chord-style.cho`);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const chordNames = page.getByLabel("Chord names");
+  const chords = page.locator(".chord-symbol");
+
+  await expect(chordNames).toHaveValue("source");
+  await expect(chordNames.locator("option")).toHaveText([
+    "As written",
+    "English (C D E … B)",
+    "German (C D E … H)",
+    "Latin (Do Ré Mi …)",
+  ]);
+  await expect(chords.nth(0)).toHaveText("B");
+  await expect(chords.nth(1)).toHaveText("Bb");
+
+  await chordNames.selectOption("german");
+  await expect(chords.nth(0)).toHaveText("H");
+  await expect(chords.nth(1)).toHaveText("B");
+
+  await page.reload();
+  await expect(page.getByLabel("Chord names")).toHaveValue("german");
+  await expect(chords.nth(0)).toHaveText("H");
+  await expect(chords.nth(1)).toHaveText("B");
+
+  await page.getByLabel("Chord names").selectOption("latin");
+  await expect(chords.nth(0)).toHaveText("Si");
+  await expect(chords.nth(1)).toHaveText("Sib");
+
+  await page.getByLabel("Chord names").selectOption("source");
+  await expect(chords.nth(0)).toHaveText("B");
+  await expect(chords.nth(1)).toHaveText("Bb");
+
+  const screenshotDir = process.env.MUSICOCIEL_CHORD_STYLE_SCREENSHOT_DIR;
+  if (screenshotDir) {
+    await page.getByLabel("Chord names").selectOption("german");
+    await expect(chords.nth(0)).toHaveText("H");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+      path: `${screenshotDir}/chord-style-390x844.png`,
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({
+      path: `${screenshotDir}/chord-style-1280x800.png`,
+    });
+  }
+});
+
+test("negative setlist capos round-trip and song font size reaches 10px", async ({
+  page,
+  server,
+}) => {
+  const setlistUrl = `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`;
+  await page.goto(setlistUrl);
+  await expect(
+    page.getByRole("heading", { name: "E2E setlist" }),
+  ).toBeVisible();
+  const capo = page.getByRole("spinbutton", {
+    name: "Capo Amazing Grace",
+  });
+  await expect(capo).toHaveAttribute("min", "-11");
+  await expect(capo).toHaveAttribute("max", "11");
+  await capo.fill("-3");
+  const savedSetlist = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        "/api/libraries/e2e/files/e2e.setlist.musicociel" &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await savedSetlist;
+  await page.reload();
+  await expect(capo).toHaveValue("-3");
+
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const fontSizeDecrease = page.getByRole("button", {
+    name: "Font size −2",
+  });
+  for (let step = 0; step < 7; step += 1) await fontSizeDecrease.click();
+  await expect(fontSizeDecrease).toBeDisabled();
+  await expect(page.locator(".reader").first()).toHaveCSS("font-size", "10px");
+});

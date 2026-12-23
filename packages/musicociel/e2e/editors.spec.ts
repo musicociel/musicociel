@@ -1,0 +1,328 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import { selectSong, waitForServiceWorkerControl } from "./helpers.js";
+
+async function currentHead(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    const response = await fetch("/api/libraries", { cache: "no-store" });
+    const libraries = (await response.json()) as Array<{
+      name: string;
+      head: string;
+    }>;
+    return libraries.find((library) => library.name === "e2e")?.head ?? "";
+  });
+}
+
+test("song creation keeps edits typed during the first save", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/edit/new`);
+  await expect(page.getByRole("textbox", { name: "Source" })).toBeVisible();
+  const pathInput = page.getByLabel("File path", { exact: true });
+  await pathInput.fill("e2e-song-save-race.cho");
+  const source = page.getByRole("textbox", { name: "Source" });
+  const original = "{title: E2E first save}\n{key: C}\n[C]Original\n";
+  const updated =
+    "{title: E2E first save}\n{key: C}\n[C]Original and typed during save\n";
+  await source.fill(original);
+  const head = await currentHead(page);
+
+  let releaseCreate!: () => void;
+  let resolveCreateRequest!: () => void;
+  const requestSeen = new Promise<void>((resolveSeen) => {
+    resolveCreateRequest = resolveSeen;
+  });
+  const responseGate = new Promise<void>((resolveGate) => {
+    releaseCreate = resolveGate;
+  });
+  let fileChecks = 0;
+  let putRequests = 0;
+  let sentCreate = "";
+  let sentUpdate = "";
+  await page.route(
+    "**/api/libraries/e2e/files/e2e-song-save-race.cho*",
+    async (route) => {
+      const method = route.request().method();
+      if (method === "GET") {
+        fileChecks += 1;
+        await route.continue();
+        return;
+      }
+      if (method !== "PUT") {
+        await route.continue();
+        return;
+      }
+      expect(new URL(route.request().url()).pathname).toBe(
+        "/api/libraries/e2e/files/e2e-song-save-race.cho",
+      );
+      putRequests += 1;
+      if (putRequests === 1) {
+        sentCreate = route.request().postData() ?? "";
+        resolveCreateRequest();
+        await responseGate;
+      } else {
+        sentUpdate = route.request().postData() ?? "";
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ commit: head }),
+      });
+    },
+  );
+
+  const createSave = page
+    .getByRole("button", { name: "Save", exact: true })
+    .click();
+  await requestSeen;
+  expect(sentCreate).toBe(original);
+  await source.fill(updated);
+  const expectedNavigation = page.waitForURL(
+    (url) => url.pathname === "/lib/e2e/edit/e2e-song-save-race.cho",
+    { timeout: 15_000 },
+  );
+  releaseCreate();
+  await createSave;
+  await expectedNavigation;
+  await expect(
+    page.getByRole("status", { name: "Unsaved changes" }),
+  ).toBeVisible();
+  expect(fileChecks).toBe(1);
+
+  const updateResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        "/api/libraries/e2e/files/e2e-song-save-race.cho" &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await updateResponse;
+  expect(putRequests).toBe(2);
+  expect(fileChecks).toBe(1);
+  expect(sentUpdate).toBe(updated);
+});
+
+test("setlist paths normalize and saving preserves concurrent edits and offline content", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`);
+  await expect(
+    page.getByRole("heading", { name: "E2E setlist" }),
+  ).toBeVisible();
+  const originalEntryCount = await page.locator("[data-setlist-entry]").count();
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  const pathInput = page.getByLabel("File path", { exact: true });
+  const saveButton = page.getByRole("button", {
+    name: "Save",
+    exact: true,
+  });
+  await expect(pathInput).toBeVisible();
+  await expect(saveButton).toBeEnabled();
+  await pathInput.fill("./setlists//./e2e-save-race.setlist.musicociel");
+  await expect(pathInput).toHaveValue(
+    "setlists/e2e-save-race.setlist.musicociel",
+  );
+  await selectSong(page, "Amazing Grace");
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const head = await currentHead(page);
+
+  let releaseSave!: () => void;
+  const responseGate = new Promise<void>((resolveGate) => {
+    releaseSave = resolveGate;
+  });
+  let fileChecks = 0;
+  let putRequests = 0;
+  let sentSetlist = "";
+  let updatedSetlist = "";
+  const filePath = "setlists/e2e-save-race.setlist.musicociel";
+  await page.route(`**/api/libraries/e2e/files/${filePath}*`, async (route) => {
+    const method = route.request().method();
+    if (method === "GET") {
+      fileChecks += 1;
+      await route.continue();
+      return;
+    }
+    if (method !== "PUT") {
+      await route.continue();
+      return;
+    }
+    putRequests += 1;
+    if (putRequests === 1) {
+      await responseGate;
+    } else {
+      updatedSetlist = route.request().postData() ?? "";
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ commit: head }),
+    });
+  });
+
+  const firstSaveRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "PUT" &&
+      new URL(request.url()).pathname.startsWith("/api/libraries/e2e/files/"),
+    { timeout: 15_000 },
+  );
+  const saveInFlight = saveButton.click();
+  const request = await firstSaveRequest;
+  expect(new URL(request.url()).pathname).toBe(
+    `/api/libraries/e2e/files/${filePath}`,
+  );
+  sentSetlist = request.postData() ?? "";
+  expect(sentSetlist.length > 0).toBe(true);
+  await expect(pathInput).toBeDisabled();
+  const keyInput = page.getByRole("textbox", { name: "Key Amazing Grace" });
+  await keyInput.fill("D");
+  const expectedPath =
+    "/lib/e2e/setlist/setlists/e2e-save-race.setlist.musicociel";
+  const expectedNavigation = page.waitForURL(
+    (url) => url.pathname === expectedPath,
+    { timeout: 15_000 },
+  );
+  releaseSave();
+  await saveInFlight;
+  await expectedNavigation;
+  await expect(page.locator("[data-setlist-entry]")).toHaveCount(1);
+  await expect(keyInput).toHaveValue("D");
+  await selectSong(page, "Be Thou");
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  await expect(page.locator("[data-setlist-entry]")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toBeEnabled();
+  expect(fileChecks).toBe(1);
+  expect(sentSetlist).toContain("../amazing-grace.cho");
+
+  const updateResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        `/api/libraries/e2e/files/${filePath}` &&
+      response.request().method() === "PUT",
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await updateResponse;
+  expect(putRequests).toBe(2);
+  expect(fileChecks).toBe(1);
+  expect(updatedSetlist).toContain("../be-thou-my-vision.cho");
+  expect(updatedSetlist).toMatch(/key:\s*D/u);
+  const backNavigation = page.waitForURL(
+    `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`,
+    { timeout: 15_000 },
+  );
+  await page.goBack();
+  await backNavigation;
+  await expect(page).toHaveURL(
+    `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`,
+  );
+  await expect(
+    page.getByRole("heading", { name: "E2E setlist" }),
+  ).toBeVisible();
+  await expect(page.locator("[data-setlist-entry]")).toHaveCount(
+    originalEntryCount,
+  );
+
+  await page.unroute(`**/api/libraries/e2e/files/${filePath}*`);
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await page
+    .getByLabel("File path", { exact: true })
+    .fill("setlists/offline-cached.setlist.musicociel");
+  await selectSong(page, "Amazing Grace");
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const savedPath = page.waitForURL(
+    (url) =>
+      url.pathname ===
+      "/lib/e2e/setlist/setlists/offline-cached.setlist.musicociel",
+    { timeout: 15_000 },
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await savedPath;
+  await waitForServiceWorkerControl(page);
+  await page.context().setOffline(true);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page).toHaveURL(
+    `${server.localUrl}/lib/e2e/setlist/setlists/offline-cached.setlist.musicociel`,
+  );
+  await expect(
+    page.getByRole("link", { name: "Amazing Grace", exact: true }),
+  ).toBeVisible();
+});
+
+test("setlist load failures can be retried and song search scrolls", async ({
+  page,
+  server,
+}) => {
+  const setlistPath = "e2e.setlist.musicociel";
+  const apiPath = `**/api/libraries/e2e/files/${setlistPath}*`;
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/${setlistPath}`);
+  await expect(
+    page.getByRole("heading", { name: "E2E setlist" }),
+  ).toBeVisible();
+  await page.route(apiPath, (route) =>
+    route.fulfill({ status: 503, body: "unavailable" }),
+  );
+  let failedLoadPutRequests = 0;
+  const countFailedLoadPut = (request: { method(): string }) => {
+    if (request.method() === "PUT") failedLoadPutRequests += 1;
+  };
+  page.on("request", countFailedLoadPut);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByText(
+      "Could not load this setlist from the server. Retry before saving.",
+    ),
+  ).toBeVisible();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeDisabled();
+  await page.off("request", countFailedLoadPut);
+  await page.unroute(apiPath);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "E2E setlist" }),
+  ).toBeVisible();
+  await expect(page.getByText("Amazing Grace").first()).toBeVisible();
+
+  await page.evaluate(() => {
+    const state = window as Window & { __scrollIntoViewCalls?: unknown[] };
+    state.__scrollIntoViewCalls = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      state.__scrollIntoViewCalls?.push(options);
+      original?.call(this, options);
+    };
+  });
+  const picker = page.getByRole("combobox", { name: "Choose a song" });
+  await picker.fill("swing");
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await picker.press("ArrowDown");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (
+          window as Window & {
+            __scrollIntoViewCalls?: Array<{ block?: string }>;
+          }
+        ).__scrollIntoViewCalls?.some(
+          (options) => options?.block === "nearest",
+        ),
+      ),
+    )
+    .toBe(true);
+  await picker.press("Enter");
+  const addSong = page.getByRole("button", { name: "Add song", exact: true });
+  await expect(addSong).toBeEnabled();
+  await picker.fill("Amazing");
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(addSong).toBeDisabled();
+  await selectSong(page, "Amazing Grace");
+  await expect(addSong).toBeEnabled();
+
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toBeEnabled();
+  expect(failedLoadPutRequests).toBe(0);
+});
