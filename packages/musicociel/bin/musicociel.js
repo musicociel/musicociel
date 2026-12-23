@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+import { cliUsageText, runCli } from "../dist/server/start.js";
+
+const args = process.argv.slice(2);
+if (args.includes("-h") || args.includes("--help")) {
+  console.log(cliUsageText());
+} else {
+  const server = await runCli(args);
+  const stop = () => {
+    void server.close().finally(() => process.exit(0));
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}

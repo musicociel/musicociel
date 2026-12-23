@@ -1,0 +1,44 @@
+{
+  "name": "musicociel",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "musicociel": "./bin/musicociel.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server/start.d.ts",
+      "import": "./dist/server/start.js"
+    }
+  },
+  "files": [
+    "bin",
+    "dist",
+    "build"
+  ],
+  "dependencies": {
+    "@musicociel/auth": "*",
+    "@musicociel/chordpro": "*",
+    "@musicociel/format": "*",
+    "@musicociel/git-server": "*",
+    "@musicociel/live": "*",
+    "@musicociel/plain-yaml": "*",
+    "@musicociel/publication": "*",
+    "qrcode": "^1.5.4"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6"
+  }
+}

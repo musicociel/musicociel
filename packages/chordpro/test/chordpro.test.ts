@@ -1,0 +1,324 @@
+import { readFileSync } from "node:fs";
+import { transposeChord } from "@musicociel/chords";
+import { describe, expect, it } from "vitest";
+import {
+  format,
+  metadata,
+  parse,
+  sectionLines,
+  sections,
+  transpose,
+  transposeGridLine,
+} from "../src/index.js";
+
+const fixtures = [
+  "environment.cho",
+  "mixed.cho",
+  "paragraphs.cho",
+  "standalone-comments.cho",
+];
+
+function fixture(name: string): string {
+  return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+}
+
+describe("ChordPro", () => {
+  it.each([
+    "",
+    "{title: Amazing Grace}\r\n# preserved comment\r\n\r\n[G]Amazing [D]grace\n",
+    '{unknown:   value }\n{start_of_verse label="Verse 1"}\n[Am7/G]line\n{end_of_verse}\n',
+    "  {x_custom: keep exactly}  \nplain text",
+  ])("round-trips exact input", (source) => {
+    expect(format(parse(source))).toBe(source);
+  });
+
+  it("does not add a phantom line after a trailing newline", () => {
+    for (const source of ["line", "line\n", "line\n\n"]) {
+      const song = parse(source);
+      expect(song.lines).toHaveLength(source === "line\n\n" ? 2 : 1);
+      expect(format(song)).toBe(source);
+    }
+  });
+
+  it("ends an unclosed section on the last real line", () => {
+    const openSection = parse("{start_of_verse}\nline\n");
+    expect(sections(openSection)).toMatchObject([
+      { type: "verse", startLine: 0, endLine: 1 },
+    ]);
+  });
+
+  it("extracts metadata and stable sections", () => {
+    const song = parse("{title: Song}\n{sov}\nlyrics\n{eov}\n{comment: Intro}");
+    expect(metadata(song).title).toBe("Song");
+    expect(
+      sections(song).map(({ index, type, label }) => ({ index, type, label })),
+    ).toEqual([
+      { index: 0, type: "verse", label: undefined },
+      { index: 1, type: "comment", label: "Intro" },
+    ]);
+  });
+
+  for (const name of fixtures) {
+    it(`round-trips and snapshots sections for ${name}`, () => {
+      const source = fixture(name);
+      const song = parse(source);
+      expect(format(song)).toBe(source);
+      expect(
+        sections(song).map(({ index, type, label, startLine, endLine }) => ({
+          index,
+          type,
+          ...(label ? { label } : {}),
+          startLine,
+          endLine,
+        })),
+      ).toMatchSnapshot();
+    });
+  }
+
+  it("keeps comments inside environments and groups labeled paragraphs", () => {
+    const song = parse(fixture("environment.cho"));
+    const environment = sections(song);
+    expect(environment).toMatchObject([
+      { index: 0, type: "verse", label: "Verse 1" },
+      { index: 1, type: "chorus" },
+    ]);
+    expect(sectionLines(song, environment[0]!)[0]?.raw).toBe(
+      '{start_of_verse label="Verse 1"}',
+    );
+    expect(sectionLines(song, environment[0]!).at(-1)?.raw).toBe(
+      "{end_of_verse}",
+    );
+    expect(sectionLines(song, environment[0]!).map(({ raw }) => raw)).toContain(
+      "{comment: Take a breath}",
+    );
+
+    const paragraphs = sections(parse(fixture("paragraphs.cho")));
+    expect(paragraphs.map(({ type, label }) => ({ type, label }))).toEqual([
+      { type: "paragraph", label: "Verse 1" },
+      { type: "paragraph", label: "Chorus" },
+      { type: "paragraph", label: "Bridge" },
+    ]);
+  });
+
+  it("keeps comments without lyrics as standalone comment sections", () => {
+    expect(sections(parse(fixture("standalone-comments.cho")))).toMatchObject([
+      { type: "comment", label: "Intro spoken" },
+      { type: "paragraph" },
+      { type: "comment", label: "Production note" },
+      { type: "paragraph", label: "Verse" },
+    ]);
+    expect(
+      sections(parse("{comment: Spoken intro}\n\n[C]First verse\n")),
+    ).toMatchObject([
+      { type: "comment", label: "Spoken intro" },
+      { type: "paragraph" },
+    ]);
+  });
+
+  it("recognizes all comment aliases and CRLF paragraph boundaries", () => {
+    for (const directive of [
+      "comment",
+      "c",
+      "ci",
+      "cb",
+      "comment_italic",
+      "comment_box",
+    ]) {
+      expect(sections(parse(`{${directive}: Label}\n[C]Lyrics`))).toMatchObject(
+        [{ type: "paragraph", label: "Label" }],
+      );
+    }
+    const source = fixture("paragraphs.cho").replace(/\r?\n/g, "\r\n");
+    const song = parse(source);
+    expect(format(song)).toBe(source);
+    expect(sections(song).map(({ type, label }) => ({ type, label }))).toEqual([
+      { type: "paragraph", label: "Verse 1" },
+      { type: "paragraph", label: "Chorus" },
+      { type: "paragraph", label: "Bridge" },
+    ]);
+  });
+
+  it("reads meta directives and transposes key but not capo", () => {
+    const song = parse(
+      "{key: C}\n{capo: 2}\n{meta: tempo 96}\n{meta: title New Song}\n[C]Song\n",
+    );
+    expect(metadata(song)).toMatchObject({
+      key: "C",
+      capo: 2,
+      tempo: 96,
+      title: "New Song",
+    });
+    const transposed = transpose(song, 2);
+    expect(format(transposed)).toBe(
+      "{key: D}\n{capo: 2}\n{meta: tempo 96}\n{meta: title New Song}\n[D]Song\n",
+    );
+    expect(metadata(transposed).key).toBe("D");
+  });
+
+  it("transposes key directives with colon and whitespace separators", () => {
+    expect(format(transpose(parse("{key: C}\n"), 2))).toBe("{key: D}\n");
+    expect(format(transpose(parse("{key C}\n"), 2))).toBe("{key D}\n");
+  });
+
+  it("transposes key metadata with colon and whitespace separators", () => {
+    for (const [source, expected] of [
+      ["{meta: key C}\n", "{meta: key D}\n"],
+      ["{meta key C}\n", "{meta key D}\n"],
+    ]) {
+      const transposed = transpose(parse(source), 2);
+      expect(format(transposed)).toBe(expected);
+      expect(metadata(transposed).key).toBe("D");
+    }
+  });
+
+  it("normalizes colon-suffixed meta names for metadata and transposition", () => {
+    for (const [source, expected] of [
+      ["{meta: key: C}\n", "{meta: key: D}\n"],
+      ["{meta key: C}\n", "{meta key: D}\n"],
+      ["{meta: key:C}\n", "{meta: key:D}\n"],
+    ]) {
+      const song = parse(source);
+      expect(metadata(song).key).toBe("C");
+      const transposed = transpose(song, 2);
+      expect(format(transposed)).toBe(expected);
+      expect(metadata(transposed).key).toBe("D");
+    }
+  });
+
+  it("parses meta keys with spaces around their colon", () => {
+    const song = parse("{meta: key : C}\n");
+    expect(metadata(song).key).toBe("C");
+    const transposed = transpose(song, 2);
+    expect(format(transposed)).toBe("{meta: key : D}\n");
+    expect(metadata(transposed).key).toBe("D");
+  });
+
+  it("transposes chord tokens without changing lyrics or whitespace", () => {
+    const song = parse("[C]Hello [G7]world\n");
+    expect(format(transpose(song, 2))).toBe("[D]Hello [A7]world\n");
+  });
+
+  it("transposes chords with parenthesized qualities", () => {
+    const song = parse("[C(maj7)]Hello [C7(+5)]world\n");
+    expect(format(transpose(song, 2))).toBe("[D(maj7)]Hello [D7(+5)]world\n");
+  });
+
+  it("transposes unbracketed chords in grid blocks and preserves notation", () => {
+    const source = "{sog}\n| C . G . | Am . F . | x2 / |: :| ||\n{eog}\n";
+    expect(format(transpose(parse(source), 2))).toBe(
+      "{sog}\n| D . A . | Bm . G . | x2 / |: :| ||\n{eog}\n",
+    );
+  });
+
+  it("transposes grid blocks with long and mixed directive aliases", () => {
+    for (const [source, expected] of [
+      [
+        "{begin_grid}\n| C . F . |\n{end_grid}\n",
+        "{begin_grid}\n| D . G . |\n{end_grid}\n",
+      ],
+      ["{sog}\n| C . F . |\n{end_grid}\n", "{sog}\n| D . G . |\n{end_grid}\n"],
+    ]) {
+      expect(format(transpose(parse(source), 2))).toBe(expected);
+    }
+  });
+
+  it("transposes tokens in a grid line while preserving its spacing", () => {
+    expect(
+      transposeGridLine("|  C7(b9, #11)   . F |", (token) =>
+        transposeChord(token, 2),
+      ),
+    ).toBe("|  D7(b9, #11)   . G |");
+  });
+
+  it.each([
+    ["| C . G . |", "| D . A . |"],
+    ["|C . G .|", "|D . A .|"],
+    ["|:Am . . .:|", "|:Bm . . .:|"],
+    ["||Em|", "||F#m|"],
+    ["| C G | A tempo", "| D A | A tempo"],
+    ["Intro | C . | G . |", "Intro | D . | A . |"],
+    ["C . G", "D . A"],
+  ])("transposes grid chords beside barlines: %s", (source, expected) => {
+    expect(transposeGridLine(source, (token) => transposeChord(token, 2))).toBe(
+      expected,
+    );
+  });
+
+  it("keeps internal spaces in grid chord qualities while transposing", () => {
+    const source = "{sog}\n| C7(b9, #11) . F . |\n{eog}\n";
+    expect(format(transpose(parse(source), 2))).toBe(
+      "{sog}\n| D7(b9, #11) . G . |\n{eog}\n",
+    );
+  });
+
+  it("leaves prose in chord brackets untouched while transposing chords", () => {
+    const song = parse(
+      "[Break] [Bridge] [Coda] [A] [Am7b5] [Cmaj7] [Csus4] [C7(#9)] [Cadd9] [C°7] [Cm/Eb]\n",
+    );
+    expect(format(transpose(song, 2))).toBe(
+      "[Break] [Bridge] [Coda] [B] [Bm7b5] [Dmaj7] [Dsus4] [D7(#9)] [Dadd9] [D°7] [Dm/F]\n",
+    );
+  });
+
+  it.each([
+    [
+      "[G][C]",
+      [
+        { chord: "G", lyrics: "" },
+        { chord: "C", lyrics: "" },
+      ],
+    ],
+    ["text [G]", [{ lyrics: "text " }, { chord: "G", lyrics: "" }]],
+    ["[G]", [{ chord: "G", lyrics: "" }]],
+  ])("preserves chord-only segments in %s", (source, segments) => {
+    const song = parse(source);
+    expect(song.lines[0]).toMatchObject({ segments });
+    expect(format(song)).toBe(source);
+  });
+
+  it("segments a trailing chord and adjacent chords before lyrics", () => {
+    expect(parse("Hello [G]").lines[0]).toMatchObject({
+      segments: [{ lyrics: "Hello " }, { chord: "G", lyrics: "" }],
+    });
+    expect(parse("[G][C]x").lines[0]).toMatchObject({
+      segments: [
+        { chord: "G", lyrics: "" },
+        { chord: "C", lyrics: "x" },
+      ],
+    });
+  });
+
+  it("refreshes lyric segments after transposition", () => {
+    const transposed = transpose(parse("[C]Hello [G7]world\n"), 2);
+    expect(transposed.lines[0]).toMatchObject({
+      segments: [
+        { chord: "D", lyrics: "Hello " },
+        { chord: "A7", lyrics: "world" },
+      ],
+    });
+  });
+
+  it.each([
+    ["[C]C", 2, "[D]C"],
+    ["[Bb]Bb", 1, "[B]Bb"],
+    ["[Am/G]Am", -2, "[Gm/F]Am"],
+  ])("transposes a table of chord symbols", (source, interval, expected) => {
+    expect(format(transpose(parse(source), interval))).toBe(expected);
+  });
+
+  it("extracts arbitrary start_of_x sections", () => {
+    expect(
+      sections(parse("{start_of_custom label=Tag}\nline\n{end_of_custom}")),
+    ).toMatchObject([{ index: 0, type: "custom", label: "Tag" }]);
+  });
+
+  it("parses directive names with digits", () => {
+    const song = parse("{start_of_verse2}\nLyrics\n{end_of_verse2}\n");
+    expect(song.lines[0]).toMatchObject({
+      type: "directive",
+      name: "start_of_verse2",
+      args: "",
+    });
+    expect(sections(song)).toMatchObject([{ type: "verse2" }]);
+  });
+});

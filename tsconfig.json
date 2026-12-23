@@ -1,0 +1,14 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/chords" },
+    { "path": "./packages/plain-yaml" },
+    { "path": "./packages/chordpro" },
+    { "path": "./packages/format" },
+    { "path": "./packages/git-server" },
+    { "path": "./packages/publication" },
+    { "path": "./packages/auth" },
+    { "path": "./packages/live" },
+    { "path": "./packages/musicociel" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "references": [
+    { "path": "../auth" },
+    { "path": "../chords" },
+    { "path": "../chordpro" },
+    { "path": "../format" },
+    { "path": "../git-server" },
+    { "path": "../live" },
+    { "path": "../plain-yaml" },
+    { "path": "../publication" }
+  ],
+  "include": ["src/**/*.ts"]
+}
