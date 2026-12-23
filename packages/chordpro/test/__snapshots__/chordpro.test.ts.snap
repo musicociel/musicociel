@@ -1,0 +1,110 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ChordPro > round-trips and snapshots sections for environment.cho 1`] = `
+[
+  {
+    "endLine": 5,
+    "index": 0,
+    "label": "Verse 1",
+    "startLine": 1,
+    "type": "verse",
+  },
+  {
+    "endLine": 10,
+    "index": 1,
+    "startLine": 7,
+    "type": "chorus",
+  },
+]
+`;
+
+exports[`ChordPro > round-trips and snapshots sections for mixed.cho 1`] = `
+[
+  {
+    "endLine": 4,
+    "index": 0,
+    "label": "Verse 1",
+    "startLine": 1,
+    "type": "verse",
+  },
+  {
+    "endLine": 8,
+    "index": 1,
+    "label": "Refrain",
+    "startLine": 6,
+    "type": "paragraph",
+  },
+  {
+    "endLine": 13,
+    "index": 2,
+    "label": "Bridge",
+    "startLine": 10,
+    "type": "bridge",
+  },
+  {
+    "endLine": 16,
+    "index": 3,
+    "label": "Tag",
+    "startLine": 15,
+    "type": "paragraph",
+  },
+]
+`;
+
+exports[`ChordPro > round-trips and snapshots sections for paragraphs.cho 1`] = `
+[
+  {
+    "endLine": 5,
+    "index": 0,
+    "label": "Verse 1",
+    "startLine": 3,
+    "type": "paragraph",
+  },
+  {
+    "endLine": 9,
+    "index": 1,
+    "label": "Chorus",
+    "startLine": 7,
+    "type": "paragraph",
+  },
+  {
+    "endLine": 13,
+    "index": 2,
+    "label": "Bridge",
+    "startLine": 11,
+    "type": "paragraph",
+  },
+]
+`;
+
+exports[`ChordPro > round-trips and snapshots sections for standalone-comments.cho 1`] = `
+[
+  {
+    "endLine": 1,
+    "index": 0,
+    "label": "Intro spoken",
+    "startLine": 1,
+    "type": "comment",
+  },
+  {
+    "endLine": 4,
+    "index": 1,
+    "startLine": 4,
+    "type": "paragraph",
+  },
+  {
+    "endLine": 6,
+    "index": 2,
+    "label": "Production note",
+    "startLine": 6,
+    "type": "comment",
+  },
+  {
+    "endLine": 8,
+    "index": 3,
+    "label": "Verse",
+    "startLine": 7,
+    "type": "paragraph",
+  },
+]
+`;

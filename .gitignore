@@ -3,3 +3,4 @@ node_modules/
 *.tsbuildinfo
 coverage/
 .DS_Store
+packages/musicociel/build/
