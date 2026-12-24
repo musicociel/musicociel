@@ -109,6 +109,7 @@ import {
   sessionSlideSection,
   sessionEntryTitle,
   sessionSongContent,
+  appendPlanEntryOnce,
   sessionSongActions,
   sessionSongKey,
   viewedEntryAfterLiveChange,
@@ -653,6 +654,18 @@ describe("client helpers", () => {
     expect(
       sessionSongActions(plan, undefined, song, ["editPlan", "setSong"]),
     ).toMatchObject({ makeCurrentEntryId: "live" });
+  });
+
+  it("does not append the same pending plan entry after a rejoin", () => {
+    const entry: SessionPlanEntry = {
+      id: "pending-entry",
+      library: "e2e",
+      path: "amazing-grace.cho",
+      commit: "a".repeat(40),
+    };
+
+    expect(appendPlanEntryOnce([], entry)).toEqual([entry]);
+    expect(appendPlanEntryOnce([entry], entry)).toBeUndefined();
   });
 
   it("permits Add and make current only for unplanned songs with both rights", () => {

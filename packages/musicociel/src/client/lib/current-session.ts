@@ -4,6 +4,7 @@ import type { SessionPlanEntry } from "../../protocol/index.js";
 import * as m from "./paraglide/messages.js";
 import { authHeaders } from "./api.js";
 import {
+  appendPlanEntryOnce,
   loadSessionSnapshot,
   sessionSongActions,
 } from "./session-state.js";
@@ -328,6 +329,10 @@ export async function addToCurrentSession(
     showCurrentSessionToast({ message: error.message });
     throw error;
   }
+  const newEntry: SessionPlanEntry = {
+    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+    ...song,
+  };
   try {
     await withJoinedSession<void>(
       current.room,
@@ -353,12 +358,6 @@ export async function addToCurrentSession(
           finish(new Error(m.reconnectToMakeCurrent()));
           return;
         }
-        const newEntry: SessionPlanEntry = {
-          id:
-            globalThis.crypto?.randomUUID?.() ??
-            `${Date.now()}-${Math.random()}`,
-          ...song,
-        };
         const selectEntry = (entryId: string) => {
           if (!current.rights.includes("setSong")) {
             finish(new Error(m.reconnectToMakeCurrent()));
@@ -383,7 +382,12 @@ export async function addToCurrentSession(
             patch: { entry: entryId },
           });
         };
-        const updatedPlan = [...plan, newEntry];
+        const updatedPlan = appendPlanEntryOnce(plan, newEntry);
+        if (!updatedPlan) {
+          if (makeCurrent) selectEntry(newEntry.id);
+          else finish();
+          return;
+        }
         const baseline =
           typeof message.planVersion === "number" ? message.planVersion : 0;
         listen((update) => {

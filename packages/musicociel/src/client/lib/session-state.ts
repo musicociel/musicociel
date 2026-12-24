@@ -19,6 +19,14 @@ export interface SessionSongActions {
   makeCurrentEntryId?: string;
 }
 
+export function appendPlanEntryOnce(
+  plan: SessionPlanEntry[],
+  entry: SessionPlanEntry,
+): SessionPlanEntry[] | undefined {
+  if (plan.some((item) => item.id === entry.id)) return undefined;
+  return [...plan, entry];
+}
+
 export interface PendingSessionPlanEdit {
   baseVersion: number;
   entries: SessionPlanEntry[];
