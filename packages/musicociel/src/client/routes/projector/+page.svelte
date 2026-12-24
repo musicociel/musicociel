@@ -18,6 +18,7 @@
     clearSessionSnapshot,
     isEndedJoinError,
     isRevokedJoinError,
+    loadSessionSnapshot,
     sessionSlideSection,
   } from "#lib/session-state";
   import { loadPinnedSongSource } from "#lib/session-loading";
@@ -167,6 +168,10 @@
     window.addEventListener("online", retryConnection);
     document.addEventListener("visibilitychange", retryWhenVisible);
 
+    if (room) {
+      snapshot = loadSessionSnapshot(room);
+      loadCurrentSong();
+    }
     void startClient();
 
     return () => {
