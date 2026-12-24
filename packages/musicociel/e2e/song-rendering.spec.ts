@@ -36,6 +36,7 @@ test("global search loads the selected song when route parameters change", async
   await expect(
     page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Amazing Grace", exact: true }),
   ).toHaveCount(0);

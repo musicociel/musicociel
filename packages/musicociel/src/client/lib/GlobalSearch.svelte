@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
   import { X, Search } from "@lucide/svelte";
   import { getLibraries, browserFetch } from "#lib/api";
@@ -32,6 +33,9 @@
     onAddToPlan,
     onAddAndMakeCurrent,
   }: Props = $props();
+  afterNavigate(() => {
+    open = false;
+  });
   let query = $state("");
   let loading = $state(false);
   let error = $state("");
@@ -200,7 +204,11 @@
           <li
             class="grid min-w-0 gap-2 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"
           >
-            <a class="min-w-0" href={songHref(song)}>
+            <a
+              class="min-w-0"
+              href={songHref(song)}
+              onclick={() => (open = false)}
+            >
               <span class="block truncate font-semibold">{song.title}</span>
               {#if song.artist || song.key}
                 <span
