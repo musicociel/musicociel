@@ -245,6 +245,7 @@ test("small-phone routes fit at 320px and 360px", async ({
     .filter({ hasText: "Amazing Grace" })
     .first();
   await expect(searchedSong).toBeVisible({ timeout: 30_000 });
+  await expect(sessionSearch.locator("li")).toHaveCount(1);
   await expect(
     searchedSong.getByRole("button", { name: "Add to plan" }),
   ).toBeVisible();
