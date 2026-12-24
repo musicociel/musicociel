@@ -40,13 +40,14 @@
   let loading = $state(false);
   let error = $state("");
   let searchInput = $state<HTMLInputElement>();
-  let indexed = $state(false);
   let addingKey = $state("");
   let songs = $state<GlobalSearchSong[]>([]);
+  let indexGeneration = 0;
   const results = $derived(searchGlobalSongs(songs, query));
   const canAddAndMakeCurrent = $derived(canAddToPlan && canSetSong);
 
   async function loadIndex() {
+    const generation = ++indexGeneration;
     loading = true;
     error = "";
     const loaded: GlobalSearchSong[] = [];
@@ -96,15 +97,21 @@
           }
         }),
       );
+      if (generation !== indexGeneration) return;
       songs = loaded;
-      indexed = true;
       if (cacheUnavailable) error = m.searchCacheUnavailable();
     } catch {
+      if (generation !== indexGeneration) return;
+      songs = loaded;
       error = m.searchCacheUnavailable();
     } finally {
-      loading = false;
+      if (generation === indexGeneration) loading = false;
     }
   }
+
+  $effect(() => {
+    if (open) void loadIndex();
+  });
 
   async function addSong(
     song: GlobalSearchSong,
@@ -150,7 +157,6 @@
   });
 
   $effect(() => {
-    if (open && !indexed) void loadIndex();
     if (open) requestAnimationFrame(() => searchInput?.focus());
   });
 </script>
