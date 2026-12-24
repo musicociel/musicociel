@@ -8,6 +8,7 @@ import {
   openAccessLinks,
   openSessionPanel,
   redeemServerLink,
+  revokeAccessLink,
   startSession,
 } from "./helpers.js";
 
@@ -161,6 +162,83 @@ test("projector scrolls oversized sections to their last line", async ({
         }),
       )
       .toBe(true);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+test("projector clears cached song content when access is revoked", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E projector revocation admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(leader, server, "Revoked projector");
+    await openSessionPanel(leader);
+    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    const followLink = await createAccessLink(leader, {
+      label: "E2E revoked projector viewer",
+      preset: "follow",
+    });
+
+    const viewerContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(viewerContext);
+    const guestBaseUrl = `http://musicociel-test.localhost:${server.port}`;
+    await joinSession(
+      viewerContext,
+      server,
+      followLink.secret,
+      "Projector viewer",
+      {
+        baseUrl: guestBaseUrl,
+      },
+    );
+    const projector = await viewerContext.newPage();
+    await projector.goto(
+      `${guestBaseUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await expect(
+      projector.locator(".projector-screen .song-line").first(),
+    ).toBeVisible();
+    expect(
+      await projector.evaluate(
+        (room) => localStorage.getItem(`musicociel.session.${room}`),
+        roomId,
+      ),
+    ).not.toBeNull();
+
+    await revokeAccessLink(leader, "E2E revoked projector viewer", true);
+    await expect(
+      projector.getByRole("heading", {
+        name: "You no longer have access to this session.",
+      }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(projector.locator(".projector-screen .song-line")).toHaveCount(
+      0,
+    );
+    expect(
+      await projector.evaluate(
+        (room) => localStorage.getItem(`musicociel.session.${room}`),
+        roomId,
+      ),
+    ).toBeNull();
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

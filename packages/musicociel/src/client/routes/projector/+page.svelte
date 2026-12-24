@@ -13,7 +13,12 @@
     SessionState,
   } from "../../../protocol/index.js";
   import { deviceToken, ensureDevice } from "#lib/api";
-  import { applySessionMessage, sessionSlideSection } from "#lib/session-state";
+  import {
+    applySessionMessage,
+    clearSessionSnapshot,
+    isRevokedJoinError,
+    sessionSlideSection,
+  } from "#lib/session-state";
   import { loadPinnedSongSource } from "#lib/session-loading";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
@@ -22,6 +27,7 @@
 
   const room = $derived(page.url.searchParams.get("room") ?? "");
   let connected = $state(false);
+  let accessRevoked = $state(false);
   let snapshot = $state({
     plan: [] as SessionPlanEntry[],
     state: null as SessionState | null,
@@ -78,6 +84,16 @@
   }
 
   function applyMessage(message: SocketMessage) {
+    if (accessRevoked) return;
+    if (isRevokedJoinError(message, true)) {
+      accessRevoked = true;
+      snapshot = { plan: [], state: null };
+      loadedSourceKey = "";
+      songContents.clear();
+      if (room) clearSessionSnapshot(room, localStorage);
+      client?.close();
+      return;
+    }
     if (
       message.type !== "joined" &&
       message.type !== "plan" &&
@@ -138,22 +154,34 @@
 </svelte:head>
 
 <div class="projector-screen" data-connected={connected}>
-  <ProjectorExitControl />
-  {#if !connected}
-    <span
-      class="fixed right-3 top-3 z-10 h-2 w-2 rounded-full bg-red-500"
+  {#if accessRevoked}
+    <div
+      class="grid h-full place-items-center px-6 text-center text-white"
       role="status"
-      aria-label={m.disconnected()}
-    ></span>
-  {/if}
-  {#if liveEntry && currentSong}
-    <SongText
-      song={currentSong}
-      onlySection={visibleSection}
-      showChords={false}
-      fontSize={72}
-      autoFit
-      showCommentSections
-    />
+    >
+      <div class="grid gap-3">
+        <h1 class="text-xl font-semibold">{m.sessionAccessDenied()}</h1>
+        <a class="font-semibold underline" href="/">{m.goHome()}</a>
+      </div>
+    </div>
+  {:else}
+    <ProjectorExitControl />
+    {#if !connected}
+      <span
+        class="fixed right-3 top-3 z-10 h-2 w-2 rounded-full bg-red-500"
+        role="status"
+        aria-label={m.disconnected()}
+      ></span>
+    {/if}
+    {#if liveEntry && currentSong}
+      <SongText
+        song={currentSong}
+        onlySection={visibleSection}
+        showChords={false}
+        fontSize={72}
+        autoFit
+        showCommentSections
+      />
+    {/if}
   {/if}
 </div>
