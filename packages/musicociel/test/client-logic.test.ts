@@ -46,6 +46,9 @@ import {
 import { searchSongs, searchSongsLimited } from "../src/client/lib/search.js";
 import {
   extractGlobalSearchSong,
+  globalSearchResultPage,
+  GLOBAL_SEARCH_PAGE_SIZE,
+  nextGlobalSearchResultLimit,
   searchGlobalSongs,
 } from "../src/client/lib/global-search.js";
 import {
@@ -1058,6 +1061,24 @@ describe("client helpers", () => {
     expect(song.lyrics).toBe("First sung line Second sung line");
     expect(searchGlobalSongs([song], "gridonlytoken")).toEqual([]);
     expect(searchGlobalSongs([song], "tabonlytoken")).toEqual([]);
+  });
+
+  it("pages ranked global search results in groups of fifty", () => {
+    const rankedResults = Array.from({ length: 125 }, (_, index) => index);
+    const firstPage = globalSearchResultPage(
+      rankedResults,
+      GLOBAL_SEARCH_PAGE_SIZE,
+    );
+
+    expect(firstPage).toEqual(rankedResults.slice(0, 50));
+    expect(globalSearchResultPage(rankedResults, firstPage.length)).toEqual(
+      rankedResults.slice(0, 50),
+    );
+    const secondPageLimit = nextGlobalSearchResultLimit(firstPage.length);
+    expect(globalSearchResultPage(rankedResults, secondPageLimit)).toEqual(
+      rankedResults.slice(0, 100),
+    );
+    expect(nextGlobalSearchResultLimit(secondPageLimit)).toBe(150);
   });
 
   it("limits song-picker results for large libraries", () => {

@@ -1,6 +1,8 @@
 import { metadata, parse, sectionLines, sections } from "@musicociel/chordpro";
 import { normalizeSearch } from "./search.js";
 
+export const GLOBAL_SEARCH_PAGE_SIZE = 50;
+
 export interface GlobalSearchSong {
   library: string;
   path: string;
@@ -12,6 +14,17 @@ export interface GlobalSearchSong {
   key?: string;
   firstLyricLine: string;
   lyrics: string;
+}
+
+export function globalSearchResultPage<T>(
+  results: readonly T[],
+  visibleCount: number,
+): T[] {
+  return results.slice(0, visibleCount);
+}
+
+export function nextGlobalSearchResultLimit(current: number): number {
+  return current + GLOBAL_SEARCH_PAGE_SIZE;
 }
 
 export function extractGlobalSearchSong(

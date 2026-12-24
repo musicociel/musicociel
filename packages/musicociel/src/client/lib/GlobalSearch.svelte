@@ -6,6 +6,9 @@
   import { readLibraryCache, syncLibraryPublication } from "#lib/library";
   import {
     extractGlobalSearchSong,
+    globalSearchResultPage,
+    GLOBAL_SEARCH_PAGE_SIZE,
+    nextGlobalSearchResultLimit,
     searchGlobalSongs,
   } from "#lib/global-search";
   import { IndexedDbPublicationStore } from "#lib/storage";
@@ -42,9 +45,23 @@
   let searchInput = $state<HTMLInputElement>();
   let addingKey = $state("");
   let songs = $state<GlobalSearchSong[]>([]);
+  let debouncedQuery = $state("");
+  let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
   let indexGeneration = 0;
-  const results = $derived(searchGlobalSongs(songs, query));
+  const results = $derived(searchGlobalSongs(songs, debouncedQuery));
+  const visibleResults = $derived(
+    globalSearchResultPage(results, resultLimit),
+  );
   const canAddAndMakeCurrent = $derived(canAddToPlan && canSetSong);
+
+  $effect(() => {
+    const currentQuery = query;
+    resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
+    const timeout = setTimeout(() => {
+      debouncedQuery = currentQuery;
+    }, 100);
+    return () => clearTimeout(timeout);
+  });
 
   async function loadIndex() {
     const generation = ++indexGeneration;
@@ -257,7 +274,7 @@
         </p>
       {/if}
       <ul class="grid gap-2 py-3">
-        {#each results as song (`${song.library}\0${song.path}`)}
+        {#each visibleResults as song (`${song.library}\0${song.path}`)}
           <li
             class="flex min-w-0 items-center gap-2 rounded-xl border border-neutral-200 px-2.5 py-2 dark:border-neutral-800"
           >
@@ -308,6 +325,17 @@
           </li>
         {/each}
       </ul>
+      {#if results.length > visibleResults.length}
+        <Button
+          size="sm"
+          variant="secondary"
+          class="mb-3 w-full"
+          onclick={() =>
+            (resultLimit = nextGlobalSearchResultLimit(resultLimit))}
+        >
+          {m.showMore()}
+        </Button>
+      {/if}
     </div>
   </div>
 {/if}
