@@ -95,12 +95,25 @@ textarea,
 
 button:not(:disabled),
 [role="button"]:not([aria-disabled="true"]),
+a[href]:not([aria-disabled="true"]),
 summary,
-label[for] {
+label[for],
+select:not(:disabled),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+input[type="range"]:not(:disabled),
+input[type="color"]:not(:disabled) {
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+[role="button"][aria-disabled="true"],
+a[href][aria-disabled="true"],
+select:disabled,
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled,
+input[type="range"]:disabled,
+input[type="color"]:disabled {
   cursor: not-allowed;
 }
 
