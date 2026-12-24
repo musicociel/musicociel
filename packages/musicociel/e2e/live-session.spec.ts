@@ -186,6 +186,30 @@ test("live song and slide controls preserve local browsing", async ({
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
+    await follower
+      .locator(".session-song .song-section")
+      .nth(1)
+      .locator(".song-line")
+      .first()
+      .click();
+    await expect(
+      follower.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      follower.locator(".session-song .song-section[aria-current='true']"),
+    ).toHaveAttribute("id", "section-0");
+    await follower
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
+      .click();
+    await expect(
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
     await slideController
       .locator(".session-song .song-section[role='button']")
       .nth(1)
@@ -225,17 +249,20 @@ test("live song and slide controls preserve local browsing", async ({
     await slideController.mouse.wheel(0, 2000);
     await expect(
       slideController.getByRole("button", {
-        name: "Following song only",
+        name: "Not following — tap to follow",
         exact: true,
       }),
     ).toBeVisible();
     await slideController.getByRole("button", { name: "Next slide" }).click();
-    const following = slideController.getByRole("button", {
-      name: "Following",
+    const notFollowing = slideController.getByRole("button", {
+      name: "Not following — tap to follow",
       exact: true,
     });
-    await expect(following).toBeVisible();
-    await expect(following).toBeEnabled();
+    await expect(notFollowing).toBeVisible();
+    await notFollowing.click();
+    await expect(
+      slideController.getByRole("button", { name: "Following", exact: true }),
+    ).toBeEnabled();
     await slideController.setViewportSize(desktopViewport);
 
     await leader.getByRole("tab", { name: "Songs", exact: true }).click();
@@ -312,17 +339,27 @@ test("live song and slide controls preserve local browsing", async ({
 
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Songs", exact: true }).click();
-    const makeCurrent = leader
-      .locator(".plan-row")
-      .nth(2)
-      .getByRole("button", { name: "Make current", exact: true });
-    await makeCurrent.click();
-    const liveEntryAfterMakeCurrent = await leader
-      .locator(".session-song")
-      .getAttribute("data-live-entry");
     const viewedEntryAfterBrowse = await follower
       .locator(".session-song")
       .getAttribute("data-viewed-entry");
+    await leader
+      .locator(".plan-row")
+      .nth(1)
+      .getByRole("button", { name: "Make current", exact: true })
+      .click();
+    await expect
+      .poll(() =>
+        follower.locator(".session-song").getAttribute("data-live-entry"),
+      )
+      .toBe(viewedEntryAfterBrowse);
+    await leader
+      .locator(".plan-row")
+      .nth(2)
+      .getByRole("button", { name: "Make current", exact: true })
+      .click();
+    const liveEntryAfterMakeCurrent = await leader
+      .locator(".session-song")
+      .getAttribute("data-live-entry");
     await expect
       .poll(() =>
         follower.locator(".session-song").getAttribute("data-live-entry"),
@@ -361,12 +398,24 @@ test("live song and slide controls preserve local browsing", async ({
     await expect(
       follower.locator(".session-song .song-section").first(),
     ).toBeVisible();
-    await expect(
-      follower.locator(".session-song .song-section[role='button']"),
-    ).toHaveCount(0);
+    const locallySelectableSections = follower.locator(
+      ".session-song .song-section[role='button']",
+    );
+    await expect(locallySelectableSections).toHaveCount(3);
     await expect(
       follower.locator(".session-song .song-section.selectable"),
-    ).toHaveCount(0);
+    ).toHaveCount(3);
+    await locallySelectableSections
+      .first()
+      .locator(".song-line")
+      .first()
+      .click();
+    await expect(
+      follower.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(
       follower.locator(".session-song .song-section.active"),
     ).toHaveCount(0);
@@ -398,12 +447,17 @@ test("live song and slide controls preserve local browsing", async ({
     await expect(
       slideController.locator(".session-song .song-section").first(),
     ).toBeVisible();
+    const slideControllerSections = slideController.locator(
+      ".session-song .song-section[role='button']",
+    );
+    await expect(slideControllerSections).toHaveCount(3);
+    await slideControllerSections.first().locator(".song-line").first().click();
     await expect(
-      slideController.locator(".session-song .song-section[role='button']"),
-    ).toHaveCount(0);
-    await expect(
-      slideController.locator(".session-song .song-section.selectable"),
-    ).toHaveCount(0);
+      slideController.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(
       slideController.locator(".session-song .song-section.active"),
     ).toHaveCount(0);
@@ -452,7 +506,7 @@ test("live song and slide controls preserve local browsing", async ({
     await follower.mouse.wheel(0, 2000);
     await expect(
       follower.getByRole("button", {
-        name: "Following song only",
+        name: "Not following — tap to follow",
         exact: true,
       }),
     ).toBeEnabled();
@@ -474,12 +528,15 @@ test("live song and slide controls preserve local browsing", async ({
     ).toHaveCount(1);
     await expect(
       follower.getByRole("button", {
-        name: "Following song only",
+        name: "Not following — tap to follow",
         exact: true,
       }),
     ).toBeEnabled();
     await follower
-      .getByRole("button", { name: "Following song only", exact: true })
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
       .click();
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
@@ -667,6 +724,20 @@ test("Escape closes the access-link dialog without closing the session panel", a
   await page.keyboard.press("Escape");
   await expect(createLinkDialog).toHaveCount(0);
   await expect(panel).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await panel.getByRole("tab", { name: "Songs", exact: true }).click();
+  const planActions = page
+    .locator(".plan-row")
+    .first()
+    .getByRole("button", { name: "Actions", exact: true });
+  const planMenu = page.locator("#plan-actions-0");
+  await planActions.click();
+  await expect(planMenu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(planMenu).toBeHidden();
+  await expect(panel).toBeVisible();
+  await expect(planActions).toBeFocused();
 });
 
 test("minor key options preserve an unset capo override", async ({
@@ -833,4 +904,48 @@ test("global search does not send slide shortcuts to the session", async ({
   await expect(
     page.locator(".session-song .song-section[aria-current='true']"),
   ).toHaveAttribute("id", initialSectionId!);
+  await search
+    .locator("li")
+    .filter({ hasText: "Be Thou My Vision" })
+    .getByRole("link")
+    .click();
+  await expect(page).toHaveURL(/\/be-thou-my-vision\.cho$/u);
+  await page.getByRole("button", { name: /^Back to session:/u }).click();
+  await expect(
+    page.getByRole("button", {
+      name: "Not following — tap to follow",
+      exact: true,
+    }),
+  ).toBeVisible();
+});
+
+test("the current session button returns to the room and clears when it ends", async ({
+  page,
+  server,
+}) => {
+  const room = await startSession(page, server, "Current session return");
+  await page.goto(server.localUrl);
+  const returnButton = page.getByRole("button", {
+    name: /^Back to session:/u,
+  });
+  await expect(returnButton).toBeVisible();
+  await returnButton.click();
+  await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+
+  await openSessionPanel(page);
+  const panel = page.getByRole("dialog", { name: "Session", exact: true });
+  page.once("dialog", (dialog) => {
+    void dialog.accept();
+  });
+  await panel.getByRole("button", { name: "End session" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => localStorage.getItem("musicociel.currentSession")),
+    )
+    .toBeNull();
+
+  await page.goto(server.localUrl);
+  await expect(
+    page.getByRole("button", { name: /^Back to session:/u }),
+  ).toHaveCount(0);
 });

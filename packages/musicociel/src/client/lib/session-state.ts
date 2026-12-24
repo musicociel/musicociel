@@ -66,7 +66,7 @@ export function shouldIgnoreSessionShortcut(
 
 export function viewedEntryAfterLiveChange(
   viewedEntryId: string,
-  followSong: boolean,
+  following: boolean,
   nextLiveEntryId: string | undefined,
   plan: Pick<SessionPlanEntry, "id">[],
 ): string {
@@ -75,7 +75,7 @@ export function viewedEntryAfterLiveChange(
   const fallback = hasEntry(nextLiveEntryId)
     ? nextLiveEntryId!
     : (plan[0]?.id ?? "");
-  if (!hasEntry(viewedEntryId) || followSong) return fallback;
+  if (!hasEntry(viewedEntryId) || following) return fallback;
   return viewedEntryId;
 }
 

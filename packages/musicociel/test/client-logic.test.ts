@@ -53,6 +53,11 @@ import {
   searchGlobalSongs,
 } from "../src/client/lib/global-search.js";
 import {
+  clearCurrentSession,
+  readCurrentSession,
+  setCurrentSession,
+} from "../src/client/lib/current-session.js";
+import {
   cachePinnedSongSource,
   loadPinnedSongSource,
 } from "../src/client/lib/session-loading.js";
@@ -593,13 +598,16 @@ describe("client helpers", () => {
     expect(nextSessionEntryId(plan, "two", 1)).toBe("three");
   });
 
-  it("keeps local song browsing separate from the live entry", () => {
+  it("keeps the viewed song stable when the local view is not following", () => {
     const plan = [{ id: "one" }, { id: "two" }, { id: "three" }];
     expect(viewedEntryAfterLiveChange("one", true, "two", plan)).toBe("two");
     expect(viewedEntryAfterLiveChange("one", false, "one", plan)).toBe("one");
     expect(viewedEntryAfterLiveChange("three", false, "two", plan)).toBe(
       "three",
     );
+    expect(viewedEntryAfterLiveChange("one", false, "two", plan)).toBe("one");
+    expect(viewedEntryAfterLiveChange("one", false, "one", plan)).toBe("one");
+    expect(viewedEntryAfterLiveChange("one", false, "three", plan)).toBe("one");
     expect(viewedEntryAfterLiveChange("missing", false, "two", plan)).toBe(
       "two",
     );
@@ -1083,6 +1091,27 @@ describe("client helpers", () => {
       rankedResults.slice(0, 100),
     );
     expect(nextGlobalSearchResultLimit(secondPageLimit)).toBe(150);
+  });
+
+  it("persists and clears the current session record", () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    const record = {
+      room: "active-room",
+      name: "Choir practice",
+      rights: ["editPlan", "setSong"],
+    };
+
+    setCurrentSession(record, storage);
+    expect(readCurrentSession(storage)).toEqual(record);
+    clearCurrentSession("another-room", storage);
+    expect(readCurrentSession(storage)).toEqual(record);
+    clearCurrentSession(record.room, storage);
+    expect(readCurrentSession(storage)).toBeNull();
   });
 
   it("limits song-picker results for large libraries", () => {

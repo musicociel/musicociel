@@ -9,7 +9,6 @@
     ChevronUp,
     CirclePlay,
     Link,
-    Link2,
     ListMusic,
     Monitor,
     MoreHorizontal,
@@ -62,6 +61,7 @@
     usableServerUrls,
   } from "#lib/session-links";
   import { connectivityState } from "#lib/connectivity.svelte";
+  import { clearCurrentSession, setCurrentSession } from "#lib/current-session";
   import {
     chordNameStyleFromStorage,
     compatibleKeyOptions,
@@ -145,8 +145,7 @@
   let message = $state("");
   let viewedEntryId = $state("");
   let libraries = $state<LibraryHead[]>([]);
-  let followSlides = $state(true);
-  let followSong = $state(true);
+  let following = $state(true);
   let serverUrls = $state<string[]>([]);
   let selectedServerUrl = $state("");
   let preloadCompleted = $state(0);
@@ -290,22 +289,16 @@
   const isViewingLive = $derived(
     Boolean(activeEntry && liveEntry && activeEntry.id === liveEntry.id),
   );
-  const showSectionLabel = $derived(followSlides && isViewingLive);
-  const syncIcon = $derived(!followSong ? Unlink : followSlides ? Link : Link2);
+  const showSectionLabel = $derived(isViewingLive);
+  const syncIcon = $derived(following ? Link : Unlink);
   const syncLabel = $derived(
-    !followSong
-      ? m.notFollowingTapToFollow()
-      : followSlides
-        ? m.following()
-        : m.followingSongOnly(),
+    following ? m.following() : m.notFollowingTapToFollow(),
   );
   const syncClass = $derived(
     `${
-      !followSong
-        ? ""
-        : followSlides
-          ? "text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100"
-          : "text-brand-500 hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-950 dark:hover:text-brand-300"
+      following
+        ? "text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100"
+        : ""
     } max-sm:min-h-9 max-sm:min-w-9`,
   );
   const sectionTitle = $derived(
@@ -357,10 +350,10 @@
 
   function persistViewedEntry() {
     if (!activeRoom) return;
-    if (viewedEntryId || !followSong)
+    if (viewedEntryId || !following)
       localStorage.setItem(
         `musicociel.viewed.${activeRoom}`,
-        JSON.stringify({ entry: viewedEntryId, followSong }),
+        JSON.stringify({ entry: viewedEntryId, following }),
       );
     else localStorage.removeItem(`musicociel.viewed.${activeRoom}`);
   }
@@ -369,31 +362,31 @@
     const saved = localStorage.getItem(`musicociel.viewed.${room}`);
     if (!saved) {
       viewedEntryId = "";
-      followSong = true;
+      following = true;
       return;
     }
     try {
       const value: unknown = JSON.parse(saved);
       if (value && typeof value === "object") {
-        const state = value as { entry?: unknown; followSong?: unknown };
+        const state = value as { entry?: unknown; following?: unknown };
         viewedEntryId = typeof state.entry === "string" ? state.entry : "";
-        followSong =
-          typeof state.followSong === "boolean" ? state.followSong : true;
+        following =
+          typeof state.following === "boolean" ? state.following : true;
         return;
       }
     } catch {
       viewedEntryId = saved;
-      followSong = true;
+      following = true;
       return;
     }
     viewedEntryId = "";
-    followSong = true;
+    following = true;
   }
 
   function reconcileViewedEntry() {
     viewedEntryId = viewedEntryAfterLiveChange(
       viewedEntryId,
-      followSong,
+      following,
       snapshot.state?.entry,
       snapshot.plan,
     );
@@ -451,10 +444,20 @@
       if (!response.ok) return undefined;
       const sessions = (await response.json()) as Array<{
         id: string;
+        title?: string;
         rights?: string[];
       }>;
       const session = sessions.find(({ id }) => id === room);
       sessionRights = session?.rights ?? [];
+      if (session && !sessionEnded && !accessRevoked) {
+        setCurrentSession({
+          room,
+          name: session.title ?? m.session(),
+          rights: sessionRights,
+        });
+      } else if (!session) {
+        clearCurrentSession(room);
+      }
       return Boolean(session);
     } catch {
       return undefined;
@@ -472,7 +475,10 @@
     snapshot = { plan: [], state: null };
     viewedEntryId = "";
     message = "";
-    if (activeRoom) clearSessionSnapshot(activeRoom, localStorage);
+    if (activeRoom) {
+      clearSessionSnapshot(activeRoom, localStorage);
+      clearCurrentSession(activeRoom);
+    }
     clearSessionContent();
     client?.close();
   }
@@ -679,7 +685,10 @@
       snapshot = applySessionMessage(snapshot, { type: "ended" });
       viewedEntryId = "";
       persistViewedEntry();
-      persistSnapshot();
+      if (activeRoom) {
+        clearSessionSnapshot(activeRoom, localStorage);
+        clearCurrentSession(activeRoom);
+      }
       clearSessionContent();
       message = "";
       client?.close();
@@ -1002,18 +1011,20 @@
     const entry = snapshot.plan.find((item) => item.id === entryId);
     if (!entry) return;
     if (activeEntry?.id !== entryId) viewEntry(entryId);
-    followSong = true;
-    followSlides = true;
+    following = true;
     persistViewedEntry();
     patchState({ entry: entryId });
   }
 
+  function stopFollowing() {
+    if (!following) return;
+    following = false;
+    persistViewedEntry();
+  }
+
   function viewEntry(entryId: string) {
+    if (entryId !== viewedEntryId) stopFollowing();
     viewedEntryId = entryId;
-    if (entryId !== liveEntry?.id) {
-      followSong = false;
-      followSlides = false;
-    }
     persistViewedEntry();
     const entry = snapshot.plan.find((item) => item.id === entryId);
     if (entry) void loadSessionSong(entry);
@@ -1029,8 +1040,7 @@
 
   function syncToLive() {
     if (sessionEnded || !liveEntry) return;
-    followSong = true;
-    followSlides = true;
+    following = true;
     viewedEntryId = liveEntry.id;
     persistViewedEntry();
     void loadSessionSong(liveEntry);
@@ -1039,7 +1049,6 @@
   function setSlide(section: number) {
     if (sessionEnded || !canSetSlide || !isViewingLive || !liveEntry) return;
     const next = clampSlideSection(section, sectionList.length);
-    followSlides = true;
     patchState({ slide: { entry: liveEntry.id, section: next } });
   }
 
@@ -1051,19 +1060,23 @@
   function selectSection(section: number) {
     if (sessionEnded) return;
     const next = clampSlideSection(section, sectionList.length);
-    if (isViewingLive) {
-      if (canSetSlide) setSlide(next);
+    if (isViewingLive && canSetSlide) {
+      following = true;
+      persistViewedEntry();
+      setSlide(next);
       return;
     }
     if (canSetSong && canSetSlide && activeEntry) {
-      followSong = true;
-      followSlides = true;
+      following = true;
       persistViewedEntry();
       patchState({
         entry: activeEntry.id,
         slide: { entry: activeEntry.id, section: next },
       });
+      return;
     }
+    stopFollowing();
+    scrollToSection(next);
   }
 
   function scrollToSection(section: number) {
@@ -1079,7 +1092,7 @@
   }
 
   function handleSongScroll(event: Event) {
-    if (!followSlides || !isViewingLive) return;
+    if (!following || !isViewingLive) return;
     const now = Date.now();
     const userInitiated = now <= userScrollIntentUntil;
     if (now <= ignoreProgrammaticScrollUntil && !userInitiated) return;
@@ -1091,8 +1104,9 @@
     if (
       sectionBounds.bottom <= bounds.top ||
       sectionBounds.top >= bounds.bottom
-    )
-      followSlides = false;
+    ) {
+      stopFollowing();
+    }
     if (userInitiated) userScrollIntentUntil = 0;
   }
 
@@ -1290,6 +1304,22 @@
     }
   }
 
+  function closeOpenPlanMenuOnEscape(event: KeyboardEvent) {
+    if (event.key !== "Escape") return;
+    const menus = document.querySelectorAll<HTMLElement>(
+      ".plan-actions-popover:popover-open",
+    );
+    const menu = menus.item(menus.length - 1);
+    if (!menu) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    menu.hidePopover();
+    document
+      .querySelector<HTMLElement>(`[aria-controls="${menu.id}"]`)
+      ?.focus();
+  }
+
   async function editPlanKeyCapo(entry: SessionPlanEntry, index: number) {
     closePlanMenu(index);
     await loadSessionSong(entry);
@@ -1415,6 +1445,7 @@
     };
     void loadServerUrls();
     window.addEventListener("keydown", handleKeyboard);
+    window.addEventListener("keydown", closeOpenPlanMenuOnEscape, true);
     window.addEventListener("online", retryConnection);
     document.addEventListener("visibilitychange", retryWhenVisible);
 
@@ -1491,6 +1522,7 @@
       client?.close();
       for (const store of stores.values()) void store.close();
       window.removeEventListener("keydown", handleKeyboard);
+      window.removeEventListener("keydown", closeOpenPlanMenuOnEscape, true);
     };
   });
 
@@ -1503,7 +1535,7 @@
   });
 
   $effect(() => {
-    if (isProjector || !currentSong || (isViewingLive && !followSlides)) return;
+    if (isProjector || !currentSong || !following) return;
     if (!isViewingLive || visibleSection === undefined) return;
     const section = visibleSection;
     requestAnimationFrame(() => {
@@ -1629,6 +1661,7 @@
       makeCurrentDisabled={!connected}
       onAddToPlan={(song) => addSearchSongToPlan(song)}
       onAddAndMakeCurrent={(song) => addSearchSongToPlan(song, true)}
+      onOpenSong={() => stopFollowing()}
     />
 
     {#if settingsOpen}
@@ -1699,10 +1732,7 @@
         <SongText
           song={currentSong}
           activeSection={visibleSection}
-          onSelectSection={!sessionEnded &&
-          (isViewingLive ? canSetSlide : canSetSong && canSetSlide)
-            ? selectSection
-            : undefined}
+          onSelectSection={!sessionEnded ? selectSection : undefined}
           sourceKey={currentMetadata?.key}
           targetKey={activeEntry.key}
           {showChords}
@@ -1765,7 +1795,7 @@
         icon={syncIcon}
         label={syncLabel}
         class={syncClass}
-        pressed={followSong && followSlides}
+        pressed={following}
         disabled={sessionEnded}
         onclick={syncToLive}
       />
