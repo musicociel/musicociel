@@ -55,6 +55,8 @@
   const path = $derived(page.params.path ?? "");
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
+  let loadGeneration = 0;
+  let loadController: { abort(): void } | undefined;
   const currentKey = $derived(
     songMetadata.key
       ? transposeForKeyAndCapo(
@@ -82,39 +84,51 @@
     localStorage.setItem("musicociel.settingsOpen", String(settingsOpen));
   }
 
-  async function load() {
+  async function load(requestedLibrary: string, requestedPath: string) {
+    loadController?.abort();
+    const controller = new window.AbortController();
+    loadController = controller;
+    const generation = ++loadGeneration;
     loading = true;
     error = "";
-    const store = new IndexedDbPublicationStore(library);
+    source = undefined;
+    songMetadata = {};
+    canEdit = false;
+    baseCommit = "";
+    deleteConfirmOpen = false;
+    const store = new IndexedDbPublicationStore(requestedLibrary);
     try {
       const [response, config] = await Promise.all([
-        fetch(libraryFileUrl(library, path), { cache: "no-store" }).catch(
-          () => undefined,
-        ),
+        fetch(libraryFileUrl(requestedLibrary, requestedPath), {
+          cache: "no-store",
+          signal: controller.signal,
+        }).catch(() => undefined),
         loadApiConfig().catch(() => undefined),
       ]);
+      if (generation !== loadGeneration) return;
       if (response) connectivityState.server = "online";
       else connectivityState.server = "offline";
       baseCommit = response?.headers.get("etag")?.replace(/^"|"$/g, "") ?? "";
       const content = await resolveSongContent(
         response,
-        async () => (await store.get(path))?.bytes,
-        () => store.delete(path),
+        async () => (await store.get(requestedPath))?.bytes,
+        () => store.delete(requestedPath),
         (bytes, onlineResponse) =>
           cacheOnlineSongContent(
             store,
-            path,
+            requestedPath,
             bytes,
             onlineResponse.headers.get("etag"),
           ),
       );
+      if (generation !== loadGeneration) return;
       source = parse(content.text);
       songMetadata = metadata(source);
       capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
       canEdit = Boolean(
         config?.superuser ||
         config?.rights.server.includes("edit") ||
-        hasLibraryRight(config?.rights.libraries, library, "edit"),
+        hasLibraryRight(config?.rights.libraries, requestedLibrary, "edit"),
       );
       const savedMode = localStorage.getItem("musicociel.songMode");
       showChords = savedMode !== "lyrics";
@@ -125,11 +139,17 @@
         defaultSongFontSize(window.innerWidth),
       );
     } catch (cause) {
-      error =
-        cause instanceof SongNotFoundError ? m.songNoLongerExists() : m.error();
+      if (generation === loadGeneration)
+        error =
+          cause instanceof SongNotFoundError
+            ? m.songNoLongerExists()
+            : m.error();
     } finally {
       await store.close().catch(() => {});
-      loading = false;
+      if (generation === loadGeneration) {
+        loadController = undefined;
+        loading = false;
+      }
     }
   }
 
@@ -217,7 +237,14 @@
     chordNames = chordNameStyleFromStorage(
       localStorage.getItem("musicociel.chordNames"),
     );
-    void load();
+  });
+
+  $effect(() => {
+    const requestedLibrary = library;
+    const requestedPath = path;
+    if (!requestedLibrary || !requestedPath) return;
+    void load(requestedLibrary, requestedPath);
+    return () => loadController?.abort();
   });
 </script>
 

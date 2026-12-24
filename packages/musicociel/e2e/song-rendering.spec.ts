@@ -16,6 +16,31 @@ test("keeps a chord-split word on one line at 320px", async ({
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
 });
 
+test("global search loads the selected song when route parameters change", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await expect(
+    page.getByRole("heading", { name: "Amazing Grace", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.getByRole("searchbox", { name: /Search songs/u }).fill("vision");
+  const result = search.locator("li").filter({ hasText: "Be Thou My Vision" });
+  await expect(result).toBeVisible();
+  await result.getByRole("link").click();
+
+  await expect(page).toHaveURL(/\/be-thou-my-vision\.cho$/u);
+  await expect(
+    page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Amazing Grace", exact: true }),
+  ).toHaveCount(0);
+});
+
 test("grid chords transpose and disappear in lyrics-only mode", async ({
   page,
   server,
