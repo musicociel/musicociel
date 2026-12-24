@@ -1,7 +1,7 @@
 <script lang="ts">
   import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
-  import { X, Search } from "@lucide/svelte";
+  import { ListPlus, Play, Search, X } from "@lucide/svelte";
   import { getLibraries, browserFetch } from "#lib/api";
   import { readLibraryCache, syncLibraryPublication } from "#lib/library";
   import {
@@ -259,57 +259,49 @@
       <ul class="grid gap-2 py-3">
         {#each results as song (`${song.library}\0${song.path}`)}
           <li
-            class="grid min-w-0 gap-2 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"
+            class="flex min-w-0 items-center gap-2 rounded-xl border border-neutral-200 px-2.5 py-2 dark:border-neutral-800"
           >
             <a
-              class="min-w-0"
+              class="min-w-0 flex-1"
               href={songHref(song)}
               onclick={() => (open = false)}
             >
               <span class="block truncate font-semibold">{song.title}</span>
-              {#if song.artist || song.key}
-                <span
-                  class="block truncate text-xs text-neutral-500 dark:text-neutral-400"
-                >
-                  {song.artist ?? ""}{song.artist && song.key
-                    ? " · "
-                    : ""}{song.key ?? ""}
-                </span>
-              {/if}
+              <span
+                class="block truncate text-[11px] text-neutral-500 dark:text-neutral-400"
+              >
+                {[song.artist, song.key, `${song.library} · ${song.path}`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
               {#if song.firstLyricLine}
                 <span
-                  class="mt-1 block truncate text-sm text-neutral-700 dark:text-neutral-300"
+                  class="mt-0.5 block truncate text-xs text-neutral-700 dark:text-neutral-300"
                 >
                   {song.firstLyricLine}
                 </span>
               {/if}
-              <span
-                class="mt-1 block truncate text-xs text-neutral-500 dark:text-neutral-400"
-              >
-                {song.library} · {song.path}
-              </span>
             </a>
             {#if canAddToPlan && onAddToPlan}
-              <div class="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
+              <div class="flex shrink-0 items-center gap-1">
+                <IconButton
+                  icon={ListPlus}
+                  label={m.addToPlan()}
+                  class="h-8 min-h-8 w-8 min-w-8"
                   disabled={addingKey !== ""}
                   onclick={() => void addSong(song, false)}
-                >
-                  {m.addToPlan()}
-                </Button>
+                />
                 {#if canAddAndMakeCurrent && onAddAndMakeCurrent}
-                  <Button
-                    size="sm"
-                    disabled={addingKey !== "" || makeCurrentDisabled}
+                  <IconButton
+                    icon={Play}
+                    label={m.addAndMakeCurrent()}
                     title={makeCurrentDisabled
                       ? m.reconnectToMakeCurrent()
-                      : undefined}
+                      : m.addAndMakeCurrent()}
+                    class="h-8 min-h-8 w-8 min-w-8"
+                    disabled={addingKey !== "" || makeCurrentDisabled}
                     onclick={() => void addSong(song, true)}
-                  >
-                    {m.addAndMakeCurrent()}
-                  </Button>
+                  />
                 {/if}
               </div>
             {/if}

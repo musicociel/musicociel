@@ -4,6 +4,7 @@
   interface Props {
     icon: Component;
     label: string;
+    title?: string;
     disabled?: boolean;
     onclick?: (event: MouseEvent) => void;
     class?: string;
@@ -15,6 +16,7 @@
   let {
     icon,
     label,
+    title,
     disabled = false,
     onclick,
     class: className = "",
@@ -28,7 +30,7 @@
 <button
   type="button"
   aria-label={label}
-  title={label}
+  title={title ?? label}
   aria-pressed={pressed}
   aria-expanded={expanded}
   aria-controls={controls}
