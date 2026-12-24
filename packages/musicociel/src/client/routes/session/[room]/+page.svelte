@@ -104,6 +104,7 @@
   } from "#lib/session-state";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import AccessLinks from "#lib/ui/AccessLinks.svelte";
+  import { dismissDialogOnEscape } from "#lib/ui/dialog-escape.js";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
   import ProjectorExitControl from "#lib/ui/ProjectorExitControl.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -2237,6 +2238,7 @@
       role="dialog"
       aria-modal="true"
       aria-label={m.yourName()}
+      {@attach dismissDialogOnEscape(() => void finishJoinNamePrompt(false))}
     >
       <div>
         <h2 class="text-base font-semibold">{m.yourName()}</h2>

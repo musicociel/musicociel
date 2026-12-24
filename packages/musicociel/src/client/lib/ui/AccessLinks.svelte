@@ -7,6 +7,7 @@
   import { buildAccessLinkUrl } from "../session-links.js";
   import { getLocale } from "../paraglide/runtime.js";
   import Button from "./Button.svelte";
+  import { dismissDialogOnEscape } from "./dialog-escape.js";
   import IconButton from "./IconButton.svelte";
 
   interface AccessLink {
@@ -555,6 +556,7 @@
       role="dialog"
       aria-modal="true"
       aria-label={m.createAccessLink()}
+      {@attach dismissDialogOnEscape(() => (createOpen = false))}
     >
       <header class="flex items-center justify-between gap-3">
         <h2 class="text-base font-semibold">{m.createAccessLink()}</h2>
@@ -700,6 +702,7 @@
       role="dialog"
       aria-modal="true"
       aria-label={m.revokeAccessLink()}
+      {@attach dismissDialogOnEscape(() => (revokeTarget = undefined))}
     >
       <h2 class="text-base font-semibold">
         {m.confirmRevokeLink({ label: revokeTarget.label })}

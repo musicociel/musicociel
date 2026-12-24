@@ -12,6 +12,7 @@
   import { getLocale, setLocale } from "../paraglide/runtime.js";
   import { isLoopbackHostname } from "../session-links";
   import Button from "./Button.svelte";
+  import { dismissDialogOnEscape } from "./dialog-escape.js";
   import IconButton from "./IconButton.svelte";
 
   interface Props {
@@ -203,6 +204,7 @@
       role="dialog"
       aria-modal="true"
       aria-label={m.yourName()}
+      {@attach dismissDialogOnEscape(() => (nameDialogOpen = false))}
     >
       <h2 class="text-base font-semibold">{m.yourName()}</h2>
       <label class="grid gap-1 text-sm">

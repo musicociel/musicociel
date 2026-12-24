@@ -552,6 +552,33 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   ).toBeVisible();
 });
 
+test("Escape closes the access-link dialog without closing the session panel", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E nested dialog escape admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Nested dialog Escape");
+  await openSessionPanel(page);
+
+  const panel = page.getByRole("dialog", { name: "Session", exact: true });
+  await panel.getByRole("tab", { name: "Share", exact: true }).click();
+  await panel.getByRole("button", { name: "Create access link" }).click();
+  const createLinkDialog = page.getByRole("dialog", {
+    name: "Create access link",
+    exact: true,
+  });
+  await expect(createLinkDialog).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(createLinkDialog).toHaveCount(0);
+  await expect(panel).toBeVisible();
+});
+
 test("minor key options preserve an unset capo override", async ({
   page,
   server,
