@@ -545,6 +545,11 @@ test("session plan rows save key and capo", async ({ page, server }) => {
     page.getByRole("combobox", { name: "Key", exact: true }),
   ).toHaveValue("G");
   await expect(page.getByLabel("Capo", { exact: true })).toHaveValue("3");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Key & capo" })).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog", { name: "Session", exact: true }),
+  ).toBeVisible();
 });
 
 test("minor key options preserve an unset capo override", async ({

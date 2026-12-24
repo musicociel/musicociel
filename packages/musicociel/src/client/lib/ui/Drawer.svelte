@@ -27,6 +27,10 @@
 
     function handleKeydown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        const dialogs = document.querySelectorAll<HTMLElement>(
+          '[role="dialog"][aria-modal="true"]',
+        );
+        if (dialogs.item(dialogs.length - 1) !== panel) return;
         event.preventDefault();
         onClose();
         return;
