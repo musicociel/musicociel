@@ -132,14 +132,47 @@
   onMount(() => {
     let disposed = false;
     let starting = false;
+    let startupRetryDelay = 250;
+    let startupRetryTimer: ReturnType<typeof setTimeout> | undefined;
     let unsubscribeMessages = () => {};
     let unsubscribeConnection = () => {};
+    const clearStartupRetry = () => {
+      if (startupRetryTimer === undefined) return;
+      clearTimeout(startupRetryTimer);
+      startupRetryTimer = undefined;
+    };
+    const scheduleStartupRetry = () => {
+      if (
+        disposed ||
+        client ||
+        accessRevoked ||
+        sessionEnded ||
+        startupRetryTimer !== undefined
+      )
+        return;
+      const delay = startupRetryDelay;
+      startupRetryDelay = Math.min(startupRetryDelay * 2, 5_000);
+      startupRetryTimer = window.setTimeout(() => {
+        startupRetryTimer = undefined;
+        void startClient();
+      }, delay);
+    };
     const startClient = async () => {
-      if (!room || disposed || client || starting) return;
+      if (
+        !room ||
+        disposed ||
+        client ||
+        starting ||
+        accessRevoked ||
+        sessionEnded
+      )
+        return;
       starting = true;
       try {
         await ensureDevice();
         if (disposed || client) return;
+        clearStartupRetry();
+        startupRetryDelay = 250;
         const nextClient = new LiveClient({
           url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
           WebSocket: WebSocket as unknown as SocketConstructor,
@@ -155,14 +188,21 @@
           nextClient.send({ type: "join", room });
         });
       } catch (cause) {
-        if (!disposed) console.error("Could not connect projector", cause);
+        if (!disposed) {
+          console.error("Could not connect projector", cause);
+          scheduleStartupRetry();
+        }
       } finally {
         starting = false;
       }
     };
     const retryConnection = () => {
+      if (disposed || accessRevoked || sessionEnded) return;
       if (client) client.retryNow();
-      else void startClient();
+      else {
+        clearStartupRetry();
+        void startClient();
+      }
     };
     const retryWhenVisible = () => {
       if (document.visibilityState === "visible") retryConnection();
@@ -180,6 +220,7 @@
       disposed = true;
       window.removeEventListener("online", retryConnection);
       document.removeEventListener("visibilitychange", retryWhenVisible);
+      clearStartupRetry();
       unsubscribeMessages();
       unsubscribeConnection();
       client?.close();

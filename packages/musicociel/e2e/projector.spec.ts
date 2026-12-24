@@ -168,6 +168,69 @@ test("projector retries device startup after coming online", async ({
   }
 });
 
+test("projector retries startup after the server becomes available", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E projector startup retry",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(leader, server, "Projector startup retry");
+    const projector = await leaderContext.newPage();
+    let blockDeviceRequests = true;
+    let failedRequests = 0;
+    await projector.route("**/api/auth/device", async (route) => {
+      if (blockDeviceRequests) {
+        failedRequests += 1;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    const bootstrapRequest = projector.waitForRequest("**/api/auth/device");
+    const startupFailure = projector.waitForEvent("console", (message) =>
+      message.text().includes("Could not connect projector"),
+    );
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await Promise.all([bootstrapRequest, startupFailure]);
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "false",
+    );
+    await expect(
+      projector.locator(".projector-screen .song-line").first(),
+    ).toBeVisible();
+    await expect.poll(() => failedRequests).toBeGreaterThanOrEqual(2);
+
+    blockDeviceRequests = false;
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(
+      projector.locator(".projector-screen .song-line").first(),
+    ).toBeVisible();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test("projector displays cached session content before joining while offline", async ({
   browser,
   page,
