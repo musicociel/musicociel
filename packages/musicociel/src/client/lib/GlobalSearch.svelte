@@ -18,6 +18,7 @@
     open?: boolean;
     canAddToPlan?: boolean;
     canSetSong?: boolean;
+    makeCurrentDisabled?: boolean;
     onAddToPlan?: (song: GlobalSearchSong) => void | Promise<void>;
     onAddAndMakeCurrent?: (song: GlobalSearchSong) => void | Promise<void>;
   }
@@ -27,6 +28,7 @@
     open = $bindable(false),
     canAddToPlan = false,
     canSetSong = false,
+    makeCurrentDisabled = false,
     onAddToPlan,
     onAddAndMakeCurrent,
   }: Props = $props();
@@ -235,7 +237,10 @@
                 {#if canAddAndMakeCurrent && onAddAndMakeCurrent}
                   <Button
                     size="sm"
-                    disabled={addingKey !== ""}
+                    disabled={addingKey !== "" || makeCurrentDisabled}
+                    title={makeCurrentDisabled
+                      ? m.reconnectToMakeCurrent()
+                      : undefined}
                     onclick={() => void addSong(song, true)}
                   >
                     {m.addAndMakeCurrent()}

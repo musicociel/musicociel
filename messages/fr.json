@@ -105,6 +105,7 @@
   "viewed": "Affichée",
   "addToPlan": "Ajouter au programme",
   "addAndMakeCurrent": "Ajouter et afficher maintenant",
+  "reconnectToMakeCurrent": "Reconnectez-vous avant d’afficher ce chant",
   "searchCacheUnavailable": "Certains chants ne sont pas disponibles dans le cache local.",
   "disconnected": "Déconnecté",
   "connected": "Connecté",

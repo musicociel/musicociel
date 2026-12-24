@@ -1537,6 +1537,7 @@
       bind:open={globalSearchOpen}
       canAddToPlan={canEditPlan && !sessionEnded}
       {canSetSong}
+      makeCurrentDisabled={!connected}
       onAddToPlan={(song) => addSearchSongToPlan(song)}
       onAddAndMakeCurrent={(song) => addSearchSongToPlan(song, true)}
     />

@@ -629,6 +629,28 @@ test("global search finds lyric words and adds a song to the session plan", asyn
   await input.fill("wretch");
   const result = search.locator("li").filter({ hasText: "Amazing Grace" });
   await expect(result).toBeVisible();
+  await page.context().setOffline(true);
+  await expect(page.locator(".session-topbar")).toHaveAttribute(
+    "data-connected",
+    "false",
+  );
+  const makeCurrent = result.getByRole("button", {
+    name: "Add and make current",
+  });
+  await expect(makeCurrent).toBeDisabled();
+  await expect(makeCurrent).toHaveAttribute(
+    "title",
+    "Reconnect before making current",
+  );
+  await expect(
+    result.getByRole("button", { name: "Add to plan" }),
+  ).toBeEnabled();
+  await page.context().setOffline(false);
+  await expect(page.locator(".session-topbar")).toHaveAttribute(
+    "data-connected",
+    "true",
+    { timeout: 15_000 },
+  );
   const count = await page.locator(".plan-row").count();
   await result.getByRole("button", { name: "Add to plan" }).click();
   await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);

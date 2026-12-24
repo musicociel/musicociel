@@ -105,6 +105,7 @@
   "viewed": "Viewed",
   "addToPlan": "Add to plan",
   "addAndMakeCurrent": "Add and make current",
+  "reconnectToMakeCurrent": "Reconnect before making current",
   "searchCacheUnavailable": "Some song contents are not available in the local cache.",
   "disconnected": "Disconnected",
   "connected": "Connected",
