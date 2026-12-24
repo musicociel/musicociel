@@ -4,6 +4,7 @@ export function dismissDialogOnEscape(
   return (node) => {
     const handleKeydown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (document.querySelector("[popover]:popover-open")) return;
       const dialogs = document.querySelectorAll<HTMLElement>(
         '[role="dialog"][aria-modal="true"]',
       );
