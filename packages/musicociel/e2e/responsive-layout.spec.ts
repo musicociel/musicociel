@@ -164,6 +164,24 @@ test("small-phone routes fit at 320px and 360px", async ({
   await startSession(page, server, "Small phone review");
   await capture("session");
   await openSessionPanel(page);
+  await capture("session-panel");
+  const sessionPanelBounds = await page
+    .getByRole("dialog", { name: "Session", exact: true })
+    .evaluate((panel) => {
+      const bounds = panel.getBoundingClientRect();
+      return {
+        left: bounds.left,
+        top: bounds.top,
+        width: bounds.width,
+        height: bounds.height,
+      };
+    });
+  expect(sessionPanelBounds).toEqual({
+    left: 0,
+    top: 0,
+    width: 320,
+    height: 640,
+  });
   const firstPlanRow = page.locator(".plan-row").first();
   const planActions = firstPlanRow.getByRole("button", { name: "Actions" });
   const planMenu = page.locator("#plan-actions-0");

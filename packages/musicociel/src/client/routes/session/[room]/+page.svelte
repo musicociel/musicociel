@@ -1793,6 +1793,7 @@
     <Drawer
       open={sessionPanelOpen}
       title={m.sessionPanel()}
+      fullScreen
       onClose={() => (sessionPanelOpen = false)}
     >
       <div id="session-panel" class="grid gap-5">

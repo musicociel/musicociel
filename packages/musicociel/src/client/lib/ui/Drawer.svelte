@@ -8,10 +8,11 @@
     open: boolean;
     title: string;
     onClose: () => void;
+    fullScreen?: boolean;
     children: Snippet;
   }
 
-  let { open, title, onClose, children }: Props = $props();
+  let { open, title, onClose, fullScreen = false, children }: Props = $props();
   let panel: HTMLElement | undefined = $state();
 
   $effect(() => {
@@ -76,7 +77,11 @@
     ></button>
     <div
       bind:this={panel}
-      class="absolute inset-x-0 bottom-0 z-10 flex max-h-[88dvh] min-h-0 flex-col overflow-hidden rounded-t-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-700 dark:bg-neutral-900 md:inset-y-0 md:left-auto md:right-0 md:h-dvh md:max-h-none md:w-[min(28rem,92vw)] md:rounded-none md:rounded-l-2xl"
+      class={`absolute z-10 flex min-h-0 flex-col overflow-hidden border border-neutral-200 bg-white shadow-2xl dark:border-neutral-700 dark:bg-neutral-900 ${
+        fullScreen
+          ? "inset-0 h-dvh max-h-none rounded-none"
+          : "inset-x-0 bottom-0 max-h-[88dvh] rounded-t-2xl md:inset-y-0 md:left-auto md:right-0 md:h-dvh md:max-h-none md:w-[min(28rem,92vw)] md:rounded-none md:rounded-l-2xl"
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
