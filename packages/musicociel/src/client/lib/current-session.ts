@@ -74,6 +74,19 @@ function publish(value: CurrentSessionRecord | null): void {
   for (const subscriber of subscribers) subscriber(value);
 }
 
+export function syncCurrentSessionStorageChange(
+  key: string | null,
+  value: string | null,
+): void {
+  if (key === storageKey) publish(parseRecord(value));
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) =>
+    syncCurrentSessionStorageChange(event.key, event.newValue),
+  );
+}
+
 export const currentSessionStore = {
   subscribe(subscriber: (value: CurrentSessionRecord | null) => void) {
     subscribers.add(subscriber);

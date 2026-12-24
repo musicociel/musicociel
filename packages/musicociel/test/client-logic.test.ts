@@ -54,9 +54,11 @@ import {
 } from "../src/client/lib/global-search.js";
 import {
   clearCurrentSession,
+  currentSessionStore,
   persistCurrentSessionFollowing,
   readCurrentSession,
   setCurrentSession,
+  syncCurrentSessionStorageChange,
 } from "../src/client/lib/current-session.js";
 import {
   cachePinnedSongSource,
@@ -1217,6 +1219,29 @@ describe("client helpers", () => {
     expect(readCurrentSession(storage)).toEqual(record);
     clearCurrentSession(record.room, storage);
     expect(readCurrentSession(storage)).toBeNull();
+  });
+
+  it("republishes current-session storage changes from other tabs", () => {
+    const observed: (ReturnType<typeof readCurrentSession> | null)[] = [];
+    const unsubscribe = currentSessionStore.subscribe((record) =>
+      observed.push(record),
+    );
+    const key = "musicociel.currentSession";
+    const record = {
+      room: "other-tab",
+      name: "Other tab session",
+      rights: ["view"],
+    };
+
+    syncCurrentSessionStorageChange(key, JSON.stringify(record));
+    expect(observed.at(-1)).toEqual(record);
+    syncCurrentSessionStorageChange(key, null);
+    expect(observed.at(-1)).toBeNull();
+    syncCurrentSessionStorageChange(key, "{");
+    expect(observed.at(-1)).toBeNull();
+
+    unsubscribe();
+    syncCurrentSessionStorageChange(key, null);
   });
 
   it("persists following by clearing the saved local session view", () => {
