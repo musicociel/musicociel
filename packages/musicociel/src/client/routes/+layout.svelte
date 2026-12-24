@@ -14,6 +14,7 @@
   import BrandMark from "#lib/BrandMark.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
+  import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   let { children } = $props();
@@ -93,17 +94,26 @@
       {#if headerActions.length}
         <div class="flex shrink-0 items-center gap-1">
           {#each headerActions as action (action.label)}
-            <Button
-              variant={action.variant}
-              size="sm"
-              icon={action.icon}
-              disabled={action.disabled}
-              title={action.title ?? action.label}
-              onclick={action.onclick}
-              class="max-sm:px-2 sm:px-3"
-            >
-              <span class="sr-only sm:not-sr-only">{action.label}</span>
-            </Button>
+            {#if action.iconOnly}
+              <IconButton
+                icon={action.icon}
+                label={action.label}
+                disabled={action.disabled}
+                onclick={action.onclick}
+              />
+            {:else}
+              <Button
+                variant={action.variant}
+                size="sm"
+                icon={action.icon}
+                disabled={action.disabled}
+                title={action.title ?? action.label}
+                onclick={action.onclick}
+                class="max-sm:px-2 sm:px-3"
+              >
+                <span class="sr-only sm:not-sr-only">{action.label}</span>
+              </Button>
+            {/if}
           {/each}
         </div>
       {/if}

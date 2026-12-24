@@ -3,6 +3,7 @@ export const APP_HEADER_CONTEXT = Symbol("musicociel.app-header");
 export interface AppHeaderAction {
   icon: typeof import("@lucide/svelte").Play;
   label: string;
+  iconOnly?: boolean;
   variant?: "primary" | "secondary";
   disabled?: boolean;
   title?: string;

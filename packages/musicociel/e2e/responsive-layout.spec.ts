@@ -60,10 +60,22 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(
     page.getByText("No libraries yet.", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.locator("header").getByRole("button", { name: "Search", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator("main").getByRole("button", { name: "Search", exact: true }),
+  ).toHaveCount(0);
   await capture("home-empty");
 
   await page.goto(server.localUrl);
   await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
+  await expect(
+    page.locator("header").getByRole("button", { name: "Search", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator("main").getByRole("button", { name: "Search", exact: true }),
+  ).toHaveCount(0);
   await capture("home-libraries");
   await page.getByRole("button", { name: "Add a library" }).click();
   await capture("library-add");

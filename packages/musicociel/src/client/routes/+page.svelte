@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
-  import { onMount } from "svelte";
+  import { getContext, onMount } from "svelte";
   import {
     EllipsisVertical,
     Lock,
@@ -31,6 +31,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import { connectivityState } from "#lib/connectivity.svelte";
   import { isLoopbackHostname, usableServerUrls } from "#lib/session-links";
+  import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
@@ -38,6 +39,7 @@
   import LibraryAccess from "#lib/ui/LibraryAccess.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
 
+  const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
   let libraries = $state<LibraryHead[]>([]);
   const contents = new SvelteMap<string, CachedLibrary>();
   let query = $state("");
@@ -54,6 +56,7 @@
   let accessLibrary = $state<LibraryHead>();
   let libraryToRemove = $state<LibraryHead>();
   let serverBaseUrl = $state("");
+  let globalSearchOpen = $state(false);
   let activeSessions = $state<
     Array<{
       id: string;
@@ -374,11 +377,20 @@
   }
 
   onMount(() => {
+    appHeader.setActions([
+      {
+        icon: Search,
+        label: m.search(),
+        iconOnly: true,
+        onclick: () => (globalSearchOpen = true),
+      },
+    ]);
     if (window.matchMedia("(min-width: 768px)").matches)
       requestAnimationFrame(() => searchInput?.focus());
     void refresh();
     void findServerBaseUrl().then((url) => (serverBaseUrl = url));
     return () => {
+      appHeader.setActions();
       for (const store of stores.values()) void store.close();
     };
   });
@@ -408,7 +420,6 @@
     <div
       class="flex w-full min-w-0 flex-wrap items-center justify-start gap-1 sm:w-auto"
     >
-      <GlobalSearch />
       {#if canCreateSession}
         <a
           href="/session/new"
@@ -734,6 +745,8 @@
     {/if}
   </div>
 </div>
+
+<GlobalSearch showTrigger={false} bind:open={globalSearchOpen} />
 
 <Drawer
   open={addLibraryOpen}
