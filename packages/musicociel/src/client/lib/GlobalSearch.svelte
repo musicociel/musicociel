@@ -133,6 +133,37 @@
     return `/lib/${encodeURIComponent(song.library)}/song/${path}`;
   }
 
+  let dialogElement = $state<HTMLElement>();
+  let wasOpen = false;
+  let returnFocusTarget: HTMLElement | undefined;
+
+  function trapFocus(event: KeyboardEvent) {
+    if (event.key !== "Tab" || !dialogElement) return;
+    const focusable = Array.from(
+      dialogElement.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !last) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      (event.shiftKey &&
+        (document.activeElement === first ||
+          !dialogElement.contains(document.activeElement))) ||
+      (!event.shiftKey && !dialogElement.contains(document.activeElement))
+    ) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   onMount(() => {
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target;
@@ -157,9 +188,28 @@
   });
 
   $effect(() => {
-    if (open) requestAnimationFrame(() => searchInput?.focus());
+    if (open) {
+      if (!wasOpen) {
+        wasOpen = true;
+        const active = document.activeElement;
+        returnFocusTarget =
+          active instanceof HTMLElement && active !== document.body
+            ? active
+            : undefined;
+      }
+      requestAnimationFrame(() => searchInput?.focus());
+    } else if (wasOpen) {
+      wasOpen = false;
+      const target = returnFocusTarget;
+      returnFocusTarget = undefined;
+      requestAnimationFrame(() => {
+        if (target?.isConnected) target.focus();
+      });
+    }
   });
 </script>
+
+<svelte:window onkeydown={trapFocus} />
 
 {#if showTrigger}
   <IconButton icon={Search} label={m.search()} onclick={() => (open = true)} />
@@ -167,6 +217,7 @@
 
 {#if open}
   <div
+    bind:this={dialogElement}
     class="fixed inset-0 z-[100] flex min-h-0 flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
     role="dialog"
     aria-modal="true"
