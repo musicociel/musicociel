@@ -36,6 +36,7 @@
   });
   let client: LiveClient | undefined;
   let loadedSourceKey = "";
+  let loadingSourceKey = "";
   const stores = new SvelteMap<string, IndexedDbPublicationStore>();
   const songContents = new SvelteMap<
     string,
@@ -65,11 +66,12 @@
     const entry = liveEntry;
     if (!entry) {
       loadedSourceKey = "";
+      loadingSourceKey = "";
       return;
     }
     const sourceKey = `${entry.id}\0${entry.library}\0${entry.path}\0${entry.commit}`;
-    if (sourceKey === loadedSourceKey) return;
-    loadedSourceKey = sourceKey;
+    if (sourceKey === loadedSourceKey || sourceKey === loadingSourceKey) return;
+    loadingSourceKey = sourceKey;
     void loadPinnedSongSource(
       entry.library,
       entry.path,
@@ -77,10 +79,17 @@
       storeFor(entry.library),
     )
       .then((text) => {
-        if (loadedSourceKey !== sourceKey) return;
+        if (loadingSourceKey === sourceKey) loadingSourceKey = "";
+        const currentEntry = liveEntry;
+        const currentSourceKey = currentEntry
+          ? `${currentEntry.id}\0${currentEntry.library}\0${currentEntry.path}\0${currentEntry.commit}`
+          : "";
+        if (currentSourceKey !== sourceKey) return;
         songContents.set(entry.id, { sourceKey, song: parse(text) });
+        loadedSourceKey = sourceKey;
       })
       .catch((cause: unknown) => {
+        if (loadingSourceKey === sourceKey) loadingSourceKey = "";
         console.warn("Could not load projector song", cause);
       });
   }
@@ -88,6 +97,7 @@
   function clearProjectorSession() {
     snapshot = { plan: [], state: null };
     loadedSourceKey = "";
+    loadingSourceKey = "";
     songContents.clear();
     if (room) clearSessionSnapshot(room, localStorage);
     client?.close();

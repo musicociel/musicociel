@@ -338,3 +338,76 @@ test("projector clears cached session content when the session has ended", async
     ], roomId),
   ).toEqual([null, null, null, null]);
 });
+
+test("projector retries a pinned song after a transient download failure", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E projector retry admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  const roomId = await startSession(page, server, "Projector retry");
+  const entry = await page.evaluate((room) => {
+    const raw = localStorage.getItem(`musicociel.session.${room}`);
+    const snapshot = raw ? JSON.parse(raw) : undefined;
+    return snapshot?.plan?.find(
+      (item: { id: string }) => item.id === snapshot?.state?.entry,
+    );
+  }, roomId);
+  if (!entry) throw new Error("Session has no current plan entry");
+
+  await page.evaluate(
+    async ({ library, commit, path }) => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("musicociel-publications", 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const transaction = database.transaction("snapshots", "readwrite");
+      transaction.objectStore("snapshots").delete(`${library}\0${commit}\0${path}`);
+      await new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+      });
+      database.close();
+    },
+    entry,
+  );
+
+  let snapshotRequests = 0;
+  let allowSnapshotLoad = false;
+  await page.route("**/api/libraries/e2e/at/**", async (route) => {
+    snapshotRequests += 1;
+    if (!allowSnapshotLoad) {
+      await route.fulfill({ status: 503, body: "temporary failure" });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.goto(
+    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+  );
+  await expect.poll(() => snapshotRequests).toBeGreaterThan(0);
+  await expect(page.locator(".projector-screen .song-line")).toHaveCount(0);
+
+  await page.context().setOffline(true);
+  await expect(page.locator(".projector-screen")).toHaveAttribute(
+    "data-connected",
+    "false",
+  );
+  allowSnapshotLoad = true;
+  await page.context().setOffline(false);
+  await expect(page.locator(".projector-screen")).toHaveAttribute(
+    "data-connected",
+    "true",
+    { timeout: 15_000 },
+  );
+  await expect(page.locator(".projector-screen .song-line").first()).toBeVisible(
+    { timeout: 15_000 },
+  );
+  expect(snapshotRequests).toBeGreaterThan(1);
+});
