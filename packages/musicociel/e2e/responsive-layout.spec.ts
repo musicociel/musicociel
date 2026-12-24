@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures.js";
+import { join } from "node:path";
 import {
   desktopViewport,
   expectPageFits,
@@ -38,7 +39,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   server,
   emptyServer,
 }) => {
-  const screenshots = "/home/ubuntu/client-review/screenshots/v6";
+  const screenshots = process.env.MUSICOCIEL_SCREENSHOT_DIR;
   const sizes = [
     { width: 320, height: 640 },
     { width: 360, height: 740 },
@@ -50,9 +51,10 @@ test("small-phone routes fit at 320px and 360px", async ({
     for (const size of sizes) {
       await page.setViewportSize(size);
       await expectPageFits(page);
-      await page.screenshot({
-        path: `${screenshots}/${name}-${size.width}x${size.height}.png`,
-      });
+      if (screenshots)
+        await page.screenshot({
+          path: join(screenshots, `${name}-${size.width}x${size.height}.png`),
+        });
     }
   };
 
@@ -183,9 +185,13 @@ test("small-phone routes fit at 320px and 360px", async ({
       );
     });
     expect(aligned).toBe(true);
-    await page.screenshot({
-      path: `${screenshots}/session-songs-${size.width}x${size.height}.png`,
-    });
+    if (screenshots)
+      await page.screenshot({
+        path: join(
+          screenshots,
+          `session-songs-${size.width}x${size.height}.png`,
+        ),
+      });
     await planActions.click();
     await expect(planMenu).toBeHidden();
   }
