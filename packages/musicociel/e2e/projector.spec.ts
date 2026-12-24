@@ -330,12 +330,15 @@ test("projector clears cached session content when the session has ended", async
   ).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".projector-screen .song-line")).toHaveCount(0);
   expect(
-    await page.evaluate((room) => [
-      localStorage.getItem(`musicociel.session.${room}`),
-      localStorage.getItem(`musicociel.sessionVersion.${room}`),
-      localStorage.getItem(`musicociel.viewed.${room}`),
-      localStorage.getItem(`musicociel.pendingPlan.${room}`),
-    ], roomId),
+    await page.evaluate(
+      (room) => [
+        localStorage.getItem(`musicociel.session.${room}`),
+        localStorage.getItem(`musicociel.sessionVersion.${room}`),
+        localStorage.getItem(`musicociel.viewed.${room}`),
+        localStorage.getItem(`musicociel.pendingPlan.${room}`),
+      ],
+      roomId,
+    ),
   ).toEqual([null, null, null, null]);
 });
 
@@ -359,24 +362,23 @@ test("projector retries a pinned song after a transient download failure", async
   }, roomId);
   if (!entry) throw new Error("Session has no current plan entry");
 
-  await page.evaluate(
-    async ({ library, commit, path }) => {
-      const database = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("musicociel-publications", 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      const transaction = database.transaction("snapshots", "readwrite");
-      transaction.objectStore("snapshots").delete(`${library}\0${commit}\0${path}`);
-      await new Promise<void>((resolve, reject) => {
-        transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error);
-      });
-      database.close();
-    },
-    entry,
-  );
+  await page.evaluate(async ({ library, commit, path }) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("musicociel-publications", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = database.transaction("snapshots", "readwrite");
+    transaction
+      .objectStore("snapshots")
+      .delete(`${library}\0${commit}\0${path}`);
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    database.close();
+  }, entry);
 
   let snapshotRequests = 0;
   let allowSnapshotLoad = false;
@@ -406,8 +408,8 @@ test("projector retries a pinned song after a transient download failure", async
     "true",
     { timeout: 15_000 },
   );
-  await expect(page.locator(".projector-screen .song-line").first()).toBeVisible(
-    { timeout: 15_000 },
-  );
+  await expect(
+    page.locator(".projector-screen .song-line").first(),
+  ).toBeVisible({ timeout: 15_000 });
   expect(snapshotRequests).toBeGreaterThan(1);
 });

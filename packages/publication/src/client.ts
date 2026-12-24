@@ -5,7 +5,9 @@ export { sha256 };
 export interface PublicationStore {
   get(
     path: string,
-  ): Promise<{ bytes: Uint8Array; sha256: string; version?: string } | undefined>;
+  ): Promise<
+    { bytes: Uint8Array; sha256: string; version?: string } | undefined
+  >;
   put(
     path: string,
     bytes: Uint8Array,

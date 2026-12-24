@@ -50,7 +50,8 @@ export function continuedSectionDetails(
   const part =
     allSections
       .slice(parentIndex + 1, position + 1)
-      .filter((candidate) => candidate.type === section.type && candidate.continued)
-      .length + 1;
+      .filter(
+        (candidate) => candidate.type === section.type && candidate.continued,
+      ).length + 1;
   return { title, part };
 }
