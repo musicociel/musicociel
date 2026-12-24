@@ -61,6 +61,7 @@
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     chordNameStyleFromStorage,
+    compatibleKeyOptions,
     defaultSongFontSize,
     displayedSongKey as displayedKeyForChords,
     notationForChordNameStyle,
@@ -152,7 +153,7 @@
   let sessionPanelTab = $state<"songs" | "people" | "share">("songs");
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
   let keyDraft = $state("");
-  let capoDraft = $state(0);
+  let capoDraft = $state<number | undefined>();
   let transpose = $state(0);
   let capo = $state(0);
   let showChords = $state(true);
@@ -170,20 +171,6 @@
   let pendingPlanEditSent = false;
   let sentPendingPlanEntries: SessionPlanEntry[] | undefined;
   const stores = new SvelteMap<string, IndexedDbPublicationStore>();
-  const planKeyOptions = [
-    "C",
-    "C#",
-    "D",
-    "Eb",
-    "E",
-    "F",
-    "F#",
-    "G",
-    "Ab",
-    "A",
-    "Bb",
-    "B",
-  ];
   const songContents = new SvelteMap<
     string,
     {
@@ -192,6 +179,12 @@
       song: ReturnType<typeof parseChordPro>;
     }
   >();
+  const planKeyOptions = $derived.by(() => {
+    const song = keyCapoEntry
+      ? songContents.get(keyCapoEntry.id)?.song
+      : undefined;
+    return compatibleKeyOptions(song ? metadata(song).key : undefined);
+  });
   const loadingSessionSongs = new SvelteMap<
     string,
     { sourceKey: string; promise: Promise<void> }
@@ -1208,20 +1201,28 @@
     }
   }
 
-  function editPlanKeyCapo(entry: SessionPlanEntry, index: number) {
+  async function editPlanKeyCapo(entry: SessionPlanEntry, index: number) {
     closePlanMenu(index);
-    keyCapoEntry = entry;
-    keyDraft = entry.key ?? "";
-    capoDraft = entry.capo ?? 0;
+    await loadSessionSong(entry);
+    const currentEntry = snapshot.plan.find((item) => item.id === entry.id);
+    if (!currentEntry) return;
+    keyCapoEntry = currentEntry;
+    keyDraft = currentEntry.key ?? "";
+    capoDraft = currentEntry.capo;
   }
 
   function savePlanKeyCapo() {
     if (!keyCapoEntry || !canEditPlan) return;
     const entryId = keyCapoEntry.id;
-    const capo = Math.max(-11, Math.min(11, Math.trunc(capoDraft)));
+    const capo =
+      capoDraft === undefined
+        ? undefined
+        : Math.max(-11, Math.min(11, Math.trunc(capoDraft)));
     const plan = snapshot.plan.map((entry) => {
       if (entry.id !== entryId) return entry;
-      const updated = { ...entry, capo };
+      const updated = { ...entry };
+      if (capo === undefined) delete updated.capo;
+      else updated.capo = capo;
       if (keyDraft) updated.key = keyDraft;
       else delete updated.key;
       return updated;
@@ -1950,6 +1951,12 @@
                           {/if}
                           {#if canEditPlan}
                             <IconButton
+                              icon={Settings2}
+                              label={m.keyAndCapo()}
+                              disabled={sessionEnded}
+                              onclick={() => void editPlanKeyCapo(entry, index)}
+                            />
+                            <IconButton
                               icon={MoveUp}
                               label={m.moveUp()}
                               disabled={sessionEnded || index === 0}
@@ -2001,7 +2008,8 @@
                                 type="button"
                                 class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded}
-                                onclick={() => editPlanKeyCapo(entry, index)}
+                                onclick={() =>
+                                  void editPlanKeyCapo(entry, index)}
                               >
                                 <Settings2 size={18} aria-hidden="true" />
                                 <span>{m.keyAndCapo()}</span>

@@ -545,6 +545,65 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   ).toHaveValue("3");
 });
 
+test("minor key options preserve an unset capo override", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E minor key capo admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  const roomId = await startSession(page, server, "Minor key and capo");
+  await openSessionPanel(page);
+  await page.getByRole("button", { name: "Add song" }).click();
+
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Minor Key Capo");
+  const result = search.locator("li").filter({ hasText: "Minor Key Capo" });
+  await expect(result).toBeVisible();
+  await result.getByRole("button", { name: "Add and make current" }).click();
+
+  const row = page.locator(".plan-row").filter({ hasText: "Minor Key Capo" });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Key & capo…" }).click();
+  const editor = page.getByRole("dialog", { name: "Key & capo" });
+  const key = editor.getByRole("combobox", { name: "Key", exact: true });
+  const capo = editor.getByRole("spinbutton", { name: "Capo", exact: true });
+  await expect(capo).toHaveValue("");
+  await expect(key.locator("option")).toHaveText([
+    "Original",
+    "Am",
+    "Bbm",
+    "Bm",
+    "Cm",
+    "C#m",
+    "Dm",
+    "Ebm",
+    "Em",
+    "Fm",
+    "F#m",
+    "Gm",
+    "Abm",
+  ]);
+  await key.selectOption("Bbm");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Capo 2", { exact: true })).toBeVisible();
+
+  const savedEntry = await page.evaluate((room) => {
+    const stored = localStorage.getItem(`musicociel.session.${room}`);
+    const snapshot = stored ? JSON.parse(stored) : undefined;
+    return snapshot?.plan?.find(
+      (entry: { path?: string }) => entry.path === "minor-key-capo.cho",
+    );
+  }, roomId);
+  expect(savedEntry).toMatchObject({ key: "Bbm" });
+  expect(savedEntry).not.toHaveProperty("capo");
+});
+
 test("global search finds lyric words and adds a song to the session plan", async ({
   page,
   server,

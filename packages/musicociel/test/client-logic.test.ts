@@ -95,6 +95,7 @@ import {
 } from "../src/client/lib/session-state.js";
 import {
   chordNameStyleFromStorage,
+  compatibleKeyOptions,
   defaultSongFontSize,
   displayedSongKey,
   keyTransposition,
@@ -830,6 +831,38 @@ describe("client helpers", () => {
       expect(keyTransposition(minor, "Em")).toBe(2);
     }
     expect(keyTransposition("Dm", "E")).toBe(0);
+  });
+
+  it("offers compatible key options for the source song mode", () => {
+    expect(compatibleKeyOptions("Am")).toEqual([
+      "Am",
+      "Bbm",
+      "Bm",
+      "Cm",
+      "C#m",
+      "Dm",
+      "Ebm",
+      "Em",
+      "Fm",
+      "F#m",
+      "Gm",
+      "Abm",
+    ]);
+    expect(keyTransposition("Am", "Bbm")).toBe(1);
+    expect(compatibleKeyOptions("G")).toEqual([
+      "C",
+      "C#",
+      "D",
+      "Eb",
+      "E",
+      "F",
+      "F#",
+      "G",
+      "Ab",
+      "A",
+      "Bb",
+      "B",
+    ]);
   });
 
   it("normalizes accents and case while searching titles and artists", () => {

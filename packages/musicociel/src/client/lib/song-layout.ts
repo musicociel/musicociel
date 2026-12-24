@@ -143,6 +143,26 @@ function isMinorKey(quality: string): boolean {
   return quality.startsWith("m") && !quality.startsWith("maj");
 }
 
+export function compatibleKeyOptions(sourceKey?: string): string[] {
+  const parsed = sourceKey ? parsedKey(sourceKey) : null;
+  if (parsed && isMinorKey(parsed.quality))
+    return [
+      "Am",
+      "Bbm",
+      "Bm",
+      "Cm",
+      "C#m",
+      "Dm",
+      "Ebm",
+      "Em",
+      "Fm",
+      "F#m",
+      "Gm",
+      "Abm",
+    ];
+  return ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+}
+
 function compatibleKeys(fromKey?: string, toKey?: string) {
   if (!fromKey || !toKey) return undefined;
   const from = parsedKey(fromKey);
