@@ -593,8 +593,18 @@ test("minor key options preserve an unset capo override", async ({
     "Gm",
     "Abm",
   ]);
+  const save = editor.getByRole("button", { name: "Save", exact: true });
+  await capo.fill("1.5");
+  await expect(
+    editor.getByText("Capo must be an integer from -11 to 11"),
+  ).toBeVisible();
+  await expect(save).toBeDisabled();
+  await capo.fill("12");
+  await expect(save).toBeDisabled();
+  await capo.fill("");
+  await expect(save).toBeEnabled();
   await key.selectOption("Bbm");
-  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await save.click();
   await expect(page.getByText("Capo 2", { exact: true })).toBeVisible();
 
   const savedEntry = await page.evaluate((room) => {

@@ -161,6 +161,10 @@
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
   let keyDraft = $state("");
   let capoDraft = $state<number | undefined>();
+  const invalidCapoDraft = $derived(
+    capoDraft !== undefined &&
+      (!Number.isInteger(capoDraft) || capoDraft < -11 || capoDraft > 11),
+  );
   let transpose = $state(0);
   let capo = $state(0);
   let showChords = $state(true);
@@ -1265,12 +1269,9 @@
   }
 
   function savePlanKeyCapo() {
-    if (!keyCapoEntry || !canEditPlan) return;
+    if (!keyCapoEntry || !canEditPlan || invalidCapoDraft) return;
     const entryId = keyCapoEntry.id;
-    const capo =
-      capoDraft === undefined
-        ? undefined
-        : Math.max(-11, Math.min(11, Math.trunc(capoDraft)));
+    const capo = capoDraft;
     const plan = snapshot.plan.map((entry) => {
       if (entry.id !== entryId) return entry;
       const updated = { ...entry };
@@ -2194,8 +2195,14 @@
             max="11"
             step="1"
             bind:value={capoDraft}
+            aria-invalid={invalidCapoDraft ? "true" : undefined}
             class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
           />
+          {#if invalidCapoDraft}
+            <span class="text-xs text-red-700 dark:text-red-300" role="alert">
+              {m.invalidCapo()}
+            </span>
+          {/if}
         </label>
         <div class="flex justify-end gap-2">
           <Button
@@ -2204,7 +2211,9 @@
           >
             {m.cancel()}
           </Button>
-          <Button onclick={savePlanKeyCapo}>{m.save()}</Button>
+          <Button disabled={invalidCapoDraft} onclick={savePlanKeyCapo}>
+            {m.save()}
+          </Button>
         </div>
       </div>
     </Drawer>
