@@ -25,3 +25,32 @@ export function sectionLabel(
   if (type === "bridge") return m.sectionBridge();
   return type.replaceAll("-", " ");
 }
+
+export function continuedSectionDetails(
+  section: SongSection,
+  allSections: SongSection[],
+): { title: string; part: number } | undefined {
+  if (!section.continued) return undefined;
+  const position = allSections.findIndex(
+    (candidate) => candidate.index === section.index,
+  );
+  if (position < 0) return undefined;
+  let parentIndex = -1;
+  for (let index = position - 1; index >= 0; index -= 1) {
+    const candidate = allSections[index]!;
+    if (candidate.type === section.type && !candidate.continued) {
+      parentIndex = index;
+      break;
+    }
+  }
+  if (parentIndex < 0) return undefined;
+  const parent = allSections[parentIndex]!;
+  const title = sectionLabel(parent, allSections);
+  if (!title) return undefined;
+  const part =
+    allSections
+      .slice(parentIndex + 1, position + 1)
+      .filter((candidate) => candidate.type === section.type && candidate.continued)
+      .length + 1;
+  return { title, part };
+}

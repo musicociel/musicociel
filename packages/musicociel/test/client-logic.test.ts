@@ -52,7 +52,10 @@ import {
   cachePinnedSongSource,
   loadPinnedSongSource,
 } from "../src/client/lib/session-loading.js";
-import { sectionLabel } from "../src/client/lib/section-label.js";
+import {
+  continuedSectionDetails,
+  sectionLabel,
+} from "../src/client/lib/section-label.js";
 import { capoFromInput } from "../src/client/lib/capo.js";
 import {
   appendSong,
@@ -1034,6 +1037,31 @@ describe("client helpers", () => {
     } finally {
       overwriteGetLocale(() => storedLocale);
     }
+  });
+
+  it("identifies continued sections for accessible names", () => {
+    const song = parse(
+      [
+        '{start_of_verse label="Opening"}',
+        "[C]First part",
+        "",
+        "[G]Second part",
+        "",
+        "[D]Third part",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const songSections = sections(song);
+
+    expect(continuedSectionDetails(songSections[1]!, songSections)).toEqual({
+      title: "Opening",
+      part: 2,
+    });
+    expect(continuedSectionDetails(songSections[2]!, songSections)).toEqual({
+      title: "Opening",
+      part: 3,
+    });
+    expect(sectionLabel(songSections[1]!, songSections)).toBe("");
   });
 
   it("preserves the last saved plan and state when disconnected", () => {

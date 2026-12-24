@@ -100,6 +100,7 @@
   "nextSlide": "Section suivante",
   "currentSection": "Section en cours",
   "selectSection": "Sélectionner la section {title}",
+  "sectionContinued": "{title}, partie {part}",
   "nowSong": "En cours : {title} →",
   "makeCurrent": "Afficher maintenant",
   "live": "En direct",

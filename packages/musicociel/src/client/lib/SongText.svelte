@@ -12,7 +12,10 @@
     transposeForKeyAndCapo,
     type Notation,
   } from "./song-layout.js";
-  import { sectionLabel } from "./section-label.js";
+  import {
+    continuedSectionDetails,
+    sectionLabel,
+  } from "./section-label.js";
   import * as m from "./paraglide/messages.js";
 
   interface Props {
@@ -188,6 +191,8 @@
 
 <article bind:this={root} class="reader" style={`--song-size: ${fontSize}px`}>
   {#each visibleSections as section (section.index)}
+    {@const title = sectionLabel(section, songSections)}
+    {@const continuation = continuedSectionDetails(section, songSections)}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <section
       class={{
@@ -200,7 +205,16 @@
       tabindex={onSelectSection ? 0 : undefined}
       aria-current={activeSection === section.index ? "true" : undefined}
       aria-label={onSelectSection
-        ? m.selectSection({ title: sectionLabel(section, songSections) })
+        ? m.selectSection({
+            title:
+              title ||
+              (continuation
+                ? m.sectionContinued({
+                    title: continuation.title,
+                    part: continuation.part,
+                  })
+                : title),
+          })
         : undefined}
       onclick={(event) => handleSectionClick(event, section.index)}
       onkeydown={(event) => handleSectionKeydown(event, section.index)}
