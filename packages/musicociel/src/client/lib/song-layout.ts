@@ -18,6 +18,15 @@ export type ChordLineItem =
 
 export type ChordNameStyle = "source" | Notation;
 
+const commentDirectives = new Set([
+  "comment",
+  "c",
+  "ci",
+  "cb",
+  "comment_italic",
+  "comment_box",
+]);
+
 export function chordNameStyleFromStorage(
   value: string | null,
 ): ChordNameStyle {
@@ -49,8 +58,17 @@ export function projectorCommentText(
   song: ChordProSong,
   section: SongSection,
 ): string | undefined {
-  if (section.type !== "comment") return undefined;
-  if (sectionLines(song, section).some((line) => line.type === "lyrics"))
+  const lines = sectionLines(song, section);
+  if (lines.some((line) => line.type === "lyrics")) return undefined;
+  if (
+    !lines.some(
+      (line) =>
+        line.type === "comment" ||
+        (line.type === "directive" &&
+          line.name &&
+          commentDirectives.has(line.name.toLowerCase())),
+    )
+  )
     return undefined;
   return section.label?.trim() || undefined;
 }

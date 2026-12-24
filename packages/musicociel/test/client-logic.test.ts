@@ -219,6 +219,23 @@ describe("client helpers", () => {
     expect(section).toBeDefined();
     expect(projectorCommentText(song, section!)).toBe("Hold for the response");
 
+    const verse = parse(
+      [
+        "{start_of_verse}",
+        "[C]A verse line",
+        "",
+        "{comment: Hold for the response}",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const commentOnlyVerse = sections(verse).find(
+      (item) => item.type === "verse" && item.label === "Hold for the response",
+    );
+    expect(commentOnlyVerse).toBeDefined();
+    expect(projectorCommentText(verse, commentOnlyVerse!)).toBe(
+      "Hold for the response",
+    );
+
     const emptySong = parse("");
     expect(
       sections(emptySong).map((emptySection) =>
