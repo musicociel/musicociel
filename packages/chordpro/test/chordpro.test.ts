@@ -3,6 +3,7 @@ import { transposeChord } from "@musicociel/chords";
 import { describe, expect, it } from "vitest";
 import {
   format,
+  headerComments,
   metadata,
   parse,
   sectionLines,
@@ -16,6 +17,7 @@ const fixtures = [
   "mixed.cho",
   "paragraphs.cho",
   "standalone-comments.cho",
+  "lumiere-du-matin.chordpro",
 ];
 
 function fixture(name: string): string {
@@ -64,13 +66,16 @@ describe("ChordPro", () => {
       const song = parse(source);
       expect(format(song)).toBe(source);
       expect(
-        sections(song).map(({ index, type, label, startLine, endLine }) => ({
-          index,
-          type,
-          ...(label ? { label } : {}),
-          startLine,
-          endLine,
-        })),
+        sections(song).map(
+          ({ index, type, label, continued, startLine, endLine }) => ({
+            index,
+            type,
+            ...(label ? { label } : {}),
+            ...(continued ? { continued } : {}),
+            startLine,
+            endLine,
+          }),
+        ),
       ).toMatchSnapshot();
     });
   }
@@ -100,19 +105,20 @@ describe("ChordPro", () => {
     ]);
   });
 
-  it("keeps comments without lyrics as standalone comment sections", () => {
-    expect(sections(parse(fixture("standalone-comments.cho")))).toMatchObject([
-      { type: "comment", label: "Intro spoken" },
+  it("extracts leading header comments without creating comment sections", () => {
+    const song = parse(fixture("standalone-comments.cho"));
+    expect(headerComments(song)).toEqual(["Intro spoken"]);
+    expect(sections(song)).toMatchObject([
       { type: "paragraph" },
       { type: "comment", label: "Production note" },
       { type: "paragraph", label: "Verse" },
     ]);
     expect(
+      headerComments(parse("{comment: Spoken intro}\n\n[C]First verse\n")),
+    ).toEqual(["Spoken intro"]);
+    expect(
       sections(parse("{comment: Spoken intro}\n\n[C]First verse\n")),
-    ).toMatchObject([
-      { type: "comment", label: "Spoken intro" },
-      { type: "paragraph" },
-    ]);
+    ).toMatchObject([{ type: "paragraph" }]);
   });
 
   it("recognizes all comment aliases and CRLF paragraph boundaries", () => {
@@ -135,6 +141,70 @@ describe("ChordPro", () => {
       { type: "paragraph", label: "Verse 1" },
       { type: "paragraph", label: "Chorus" },
       { type: "paragraph", label: "Bridge" },
+    ]);
+  });
+
+  it("uses adjacent comments as section labels and returns other leading comments", () => {
+    const song = parse(
+      [
+        "{c: © Copyright}",
+        "{c: musicociel.invalid}",
+        "{key: A}",
+        "",
+        "{c: Strophe 1a}",
+        "",
+        "{start_of_verse}",
+        "[A]Bien a[F#m]vant",
+        "{end_of_verse}",
+        "{c: Ignored label}",
+        "",
+        "{start_of_chorus label=Refrain}",
+        "Lumière douce",
+        "{end_of_chorus}",
+      ].join("\n"),
+    );
+
+    expect(headerComments(song)).toEqual(["© Copyright", "musicociel.invalid"]);
+    expect(sections(song)).toMatchObject([
+      { index: 0, type: "verse", label: "Strophe 1a" },
+      { index: 1, type: "chorus", label: "Refrain" },
+    ]);
+  });
+
+  it("splits empty-line-delimited environments except grids and tabs", () => {
+    const song = parse(
+      [
+        '{start_of_verse label="Verse 1"}',
+        "[C]First part",
+        "",
+        "",
+        "[D]Second part",
+        "",
+        "{end_of_verse}",
+        "{start_of_grid}",
+        "| C |",
+        "",
+        "| G |",
+        "{end_of_grid}",
+        "{start_of_tab}",
+        "TAB",
+        "",
+        "TAB",
+        "{end_of_tab}",
+      ].join("\n"),
+    );
+
+    expect(sections(song)).toMatchObject([
+      { index: 0, type: "verse", label: "Verse 1" },
+      { index: 1, type: "verse", continued: true },
+      { index: 2, type: "grid" },
+      { index: 3, type: "tab" },
+    ]);
+    expect(sections(song).map(({ type }) => type)).toEqual([
+      "verse",
+      "verse",
+      "grid",
+      "tab",
     ]);
   });
 

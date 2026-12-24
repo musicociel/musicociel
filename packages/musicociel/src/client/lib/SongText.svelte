@@ -7,7 +7,7 @@
   } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
   import {
-    layoutChordLine,
+    layoutChordWords,
     projectorCommentText,
     transposeForKeyAndCapo,
     type Notation,
@@ -217,7 +217,9 @@
           {projectorCommentText(song, section)}
         </p>
       {:else}
-        <h2>{sectionLabel(section, songSections)}</h2>
+        {#if !section.continued}
+          <h2>{sectionLabel(section, songSections)}</h2>
+        {/if}
       {/if}
       {#each sectionLines(song, section) as line, lineIndex (`${section.index}-${lineIndex}`)}
         {#if line.type === "lyrics"}
@@ -229,27 +231,35 @@
             {/if}
           {:else}
             <div class="song-line">
-              {#each layoutChordLine(line) as segment, segmentIndex (`${lineIndex}-${segmentIndex}`)}
-                {#if showChords}
-                  <span class="chord-segment">
-                    <span class="chord-symbol">
-                      {segment.chord
-                        ? transposeForKeyAndCapo(
-                            segment.chord,
-                            sourceKey,
-                            targetKey,
-                            semitones,
-                            capo,
-                            displayNotation,
-                          )
-                        : "\u00a0"}
-                    </span>
-                    <span class="lyric-segment">
-                      {segment.lyrics || "\u00a0"}
-                    </span>
-                  </span>
+              {#each layoutChordWords(line) as item, itemIndex (`${lineIndex}-${itemIndex}`)}
+                {#if item.type === "space"}
+                  <span class="song-space">{item.text}</span>
                 {:else}
-                  <span class="lyric-segment">{segment.lyrics}</span>
+                  <span class="song-word" data-lyrics={item.lyrics}>
+                    {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
+                      {#if showChords}
+                        <span class="chord-segment">
+                          <span class="chord-symbol">
+                            {segment.chord
+                              ? transposeForKeyAndCapo(
+                                  segment.chord,
+                                  sourceKey,
+                                  targetKey,
+                                  semitones,
+                                  capo,
+                                  displayNotation,
+                                )
+                              : "\u00a0"}
+                          </span>
+                          <span class="lyric-segment">
+                            {segment.lyrics || "\u00a0"}
+                          </span>
+                        </span>
+                      {:else}
+                        <span class="lyric-segment">{segment.lyrics}</span>
+                      {/if}
+                    {/each}
+                  </span>
                 {/if}
               {/each}
             </div>

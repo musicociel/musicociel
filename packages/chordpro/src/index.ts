@@ -34,6 +34,7 @@ export interface SongSection {
   index: number;
   type: string;
   label?: string;
+  continued?: boolean;
   startLine: number;
   endLine: number;
 }
@@ -65,6 +66,48 @@ const commentDirectives = new Set([
   "comment_italic",
   "comment_box",
 ]);
+const startPattern = /^(?:start_of_|begin_)([a-z][a-z0-9_]*)(?:\s|$)/i;
+const endPattern = /^(?:end_of_|end_)([a-z][a-z0-9_]*)(?:\s|$)/i;
+
+function sectionDirectiveName(line: ChordProLine): string | undefined {
+  return line.type === "directive" && line.name
+    ? (sectionShortcuts[line.name] ?? line.name)
+    : undefined;
+}
+
+function isSectionStart(line: ChordProLine | undefined): boolean {
+  const name = line && sectionDirectiveName(line);
+  return Boolean(name && startPattern.test(name));
+}
+
+function leadingHeaderCommentLines(song: ChordProSong): Set<number> {
+  const headerLines = new Set<number>();
+  for (let i = 0; i < song.lines.length; i++) {
+    const line = song.lines[i]!;
+    if (line.type === "lyrics" || isSectionStart(line)) break;
+    if (
+      line.type !== "directive" ||
+      !line.name ||
+      !commentDirectives.has(line.name)
+    )
+      continue;
+
+    let next = i + 1;
+    while (song.lines[next]?.type === "empty") next += 1;
+    if (
+      !isSectionStart(song.lines[next]) &&
+      !(next === i + 1 && song.lines[next]?.type === "lyrics")
+    )
+      headerLines.add(i);
+  }
+  return headerLines;
+}
+
+export function headerComments(song: ChordProSong): string[] {
+  return [...leadingHeaderCommentLines(song)]
+    .map((index) => song.lines[index]?.args?.trim() ?? "")
+    .filter(Boolean);
+}
 
 function parseLine(raw: string, ending: string): ChordProLine {
   const trimmed = raw.trim();
@@ -167,23 +210,34 @@ export function metadata(song: ChordProSong): SongMetadata {
 
 export function sections(song: ChordProSong): SongSection[] {
   const output: SongSection[] = [];
-  let open: { type: string; label?: string; startLine: number } | undefined;
+  const headerCommentLines = leadingHeaderCommentLines(song);
+  let open:
+    | {
+        type: string;
+        label?: string;
+        startLine: number;
+        continued: boolean;
+        hadSplit: boolean;
+        hasContent: boolean;
+      }
+    | undefined;
   let paragraphStart: number | undefined;
   let paragraphEnd: number | undefined;
   let paragraphLabel: string | undefined;
-  let pendingComment: { line: number; label?: string } | undefined;
-  const startPattern = /^(?:start_of_|begin_)([a-z][a-z0-9_]*)(?:\s|$)/i;
-  const endPattern = /^(?:end_of_|end_)([a-z][a-z0-9_]*)(?:\s|$)/i;
+  let pendingComment:
+    { line: number; label?: string; separatedByEmpty: boolean } | undefined;
   const append = (
     type: string,
     startLine: number,
     endLine: number,
     label?: string,
+    continued = false,
   ) => {
     output.push({
       index: output.length,
       type,
       ...(label ? { label } : {}),
+      ...(continued ? { continued: true } : {}),
       startLine,
       endLine,
     });
@@ -205,54 +259,78 @@ export function sections(song: ChordProSong): SongSection[] {
     );
     pendingComment = undefined;
   };
+  const finishOpen = (endLine: number) => {
+    if (!open) return;
+    if (open.hasContent || !open.hadSplit)
+      append(open.type, open.startLine, endLine, open.label, open.continued);
+    open = undefined;
+  };
 
   for (let i = 0; i < song.lines.length; i++) {
     const line = song.lines[i]!;
-    const name =
-      line.type === "directive" && line.name
-        ? (sectionShortcuts[line.name] ?? line.name)
-        : undefined;
+    const name = sectionDirectiveName(line);
     const args = line.args?.trim() ?? "";
     const start = name ? startPattern.exec(name) : null;
     const end = name ? endPattern.exec(name) : null;
 
     if (start) {
-      if (!open) {
-        flushParagraph();
-        flushPendingComment();
-      } else {
-        append(open.type, open.startLine, i - 1, open.label);
-      }
+      finishOpen(i - 1);
+      flushParagraph();
       const labelMatch =
         /(?:^|\s)label\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(args);
-      const label =
+      const directiveLabel =
         labelMatch?.[1] ??
         labelMatch?.[2] ??
         labelMatch?.[3] ??
         args.replace(/^\s*label\s*=\s*/, "");
+      const label = directiveLabel || pendingComment?.label;
+      pendingComment = undefined;
       open = {
         type: start[1]!.replaceAll("_", "-"),
         ...(label ? { label } : {}),
         startLine: i,
+        continued: false,
+        hadSplit: false,
+        hasContent: false,
       };
       continue;
     }
-    if (
-      end &&
-      open &&
-      end[1]!.toLowerCase() === open.type.replaceAll("-", "_")
-    ) {
-      append(open.type, open.startLine, i, open.label);
-      open = undefined;
+    if (open) {
+      if (end && end[1]!.toLowerCase() === open.type.replaceAll("-", "_")) {
+        finishOpen(i);
+        continue;
+      }
+      if (
+        line.type === "empty" &&
+        open.type !== "grid" &&
+        open.type !== "tab"
+      ) {
+        if (open.hasContent) {
+          append(open.type, open.startLine, i - 1, open.label, open.continued);
+          const continuation = {
+            ...open,
+            startLine: i + 1,
+            continued: true,
+            hadSplit: true,
+            hasContent: false,
+          };
+          delete continuation.label;
+          open = continuation;
+        } else if (open.hadSplit) {
+          open.startLine = i + 1;
+        }
+        continue;
+      }
+      open.hasContent = true;
       continue;
     }
-    if (open) continue;
 
     if (line.type === "empty") {
       flushParagraph();
-      flushPendingComment();
+      if (pendingComment) pendingComment.separatedByEmpty = true;
       continue;
     }
+    if (headerCommentLines.has(i)) continue;
     if (
       line.type === "directive" &&
       line.name &&
@@ -260,10 +338,15 @@ export function sections(song: ChordProSong): SongSection[] {
     ) {
       flushParagraph();
       flushPendingComment();
-      pendingComment = { line: i, ...(args ? { label: args } : {}) };
+      pendingComment = {
+        line: i,
+        ...(args ? { label: args } : {}),
+        separatedByEmpty: false,
+      };
       continue;
     }
     if (line.type === "lyrics") {
+      if (pendingComment?.separatedByEmpty) flushPendingComment();
       if (paragraphStart === undefined) {
         paragraphStart = pendingComment?.line ?? i;
         paragraphLabel = pendingComment?.label;
@@ -274,8 +357,7 @@ export function sections(song: ChordProSong): SongSection[] {
     }
     flushPendingComment();
   }
-  if (open)
-    append(open.type, open.startLine, song.lines.length - 1, open.label);
+  if (open) finishOpen(song.lines.length - 1);
   flushParagraph();
   flushPendingComment();
   return output;

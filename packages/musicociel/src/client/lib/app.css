@@ -201,11 +201,25 @@ a {
   white-space: pre-wrap;
 }
 
+.song-word {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.song-space {
+  white-space: pre-wrap;
+}
+
 .chord-segment {
   display: inline-grid;
   grid-template-rows: minmax(0, 0.82em) auto;
   vertical-align: top;
   white-space: pre-wrap;
+}
+
+.song-word .chord-segment,
+.song-word .lyric-segment {
+  white-space: nowrap;
 }
 
 .chord-symbol {

@@ -12,6 +12,10 @@ export interface LayoutSegment {
   lyrics: string;
 }
 
+export type ChordLineItem =
+  | { type: "word"; lyrics: string; segments: LayoutSegment[] }
+  | { type: "space"; text: string };
+
 export type ChordNameStyle = "source" | Notation;
 
 export function chordNameStyleFromStorage(
@@ -58,6 +62,43 @@ export function layoutChordLine(line: ChordProLine): LayoutSegment[] {
       lyrics,
     })) ?? [{ lyrics: line.raw }]
   );
+}
+
+export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
+  const items: ChordLineItem[] = [];
+  let word: { lyrics: string; segments: LayoutSegment[] } | undefined;
+  const flushWord = () => {
+    if (!word) return;
+    items.push({ type: "word", ...word });
+    word = undefined;
+  };
+
+  for (const segment of layoutChordLine(line)) {
+    const tokens = segment.lyrics.match(/\s+|[^\s]+/gu) ?? [];
+    let chord = segment.chord;
+    let chordUsed = false;
+    for (const token of tokens) {
+      if (/^\s+$/u.test(token)) {
+        flushWord();
+        items.push({ type: "space", text: token });
+        continue;
+      }
+      word ??= { lyrics: "", segments: [] };
+      word.lyrics += token;
+      word.segments.push({
+        ...(chord ? { chord } : {}),
+        lyrics: token,
+      });
+      chord = undefined;
+      chordUsed = true;
+    }
+    if (segment.chord && !chordUsed) {
+      word ??= { lyrics: "", segments: [] };
+      word.segments.push({ chord: segment.chord, lyrics: "" });
+    }
+  }
+  flushWord();
+  return items;
 }
 
 export function transposeForCapo(

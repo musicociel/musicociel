@@ -46,7 +46,7 @@ export class LiveClient {
   private pendingCreate = false;
   private pendingMutations: PendingMutation[] = [];
   private planVersions = new Map<string, number>();
-  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   private pongTimer: ReturnType<typeof setTimeout> | undefined;
   private lastPingAt: number | undefined;
@@ -124,6 +124,15 @@ export class LiveClient {
     this.stopHeartbeat();
     this.socket?.close();
     this.connected.set(false);
+  }
+
+  retryNow(): void {
+    if (this.closed || this.connected.get()) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.retry = 250;
+    if (this.socket && this.socket.readyState !== 3) return;
+    this.connect();
   }
 
   private queueMutation(message: Record<string, unknown>): boolean {
@@ -353,8 +362,11 @@ export class LiveClient {
       this.joined = false;
       this.connected.set(false);
       if (this.closed) return;
-      this.retryTimer = setTimeout(() => this.connect(), this.retry);
-      this.retry = Math.min(this.retry * 2, this.options.maxRetryMs ?? 15_000);
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        this.connect();
+      }, this.retry);
+      this.retry = Math.min(this.retry * 2, this.options.maxRetryMs ?? 5_000);
     });
     socket.addEventListener("error", () => socket.close());
   }

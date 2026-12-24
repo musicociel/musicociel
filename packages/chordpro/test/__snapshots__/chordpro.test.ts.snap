@@ -18,6 +18,74 @@ exports[`ChordPro > round-trips and snapshots sections for environment.cho 1`] =
 ]
 `;
 
+exports[`ChordPro > round-trips and snapshots sections for lumiere-du-matin.chordpro 1`] = `
+[
+  {
+    "endLine": 12,
+    "index": 0,
+    "label": "Strophe 1a",
+    "startLine": 7,
+    "type": "verse",
+  },
+  {
+    "endLine": 23,
+    "index": 1,
+    "label": "Strophe 1b",
+    "startLine": 15,
+    "type": "verse",
+  },
+  {
+    "endLine": 32,
+    "index": 2,
+    "label": "Refrain",
+    "startLine": 26,
+    "type": "chorus",
+  },
+  {
+    "endLine": 40,
+    "index": 3,
+    "label": "Strophe 2a",
+    "startLine": 35,
+    "type": "verse",
+  },
+  {
+    "endLine": 49,
+    "index": 4,
+    "label": "Strophe 2b",
+    "startLine": 43,
+    "type": "verse",
+  },
+  {
+    "endLine": 57,
+    "index": 5,
+    "label": "Refrain",
+    "startLine": 52,
+    "type": "chorus",
+  },
+  {
+    "endLine": 66,
+    "index": 6,
+    "label": "Pont",
+    "startLine": 60,
+    "type": "verse",
+  },
+  {
+    "endLine": 75,
+    "index": 7,
+    "label": "Pont",
+    "startLine": 69,
+    "type": "verse",
+  },
+  {
+    "endLine": 83,
+    "index": 8,
+    "label": "Fin",
+    "startLine": 78,
+    "type": "chorus",
+  },
+]
+`;
+
 exports[`ChordPro > round-trips and snapshots sections for mixed.cho 1`] = `
 [
   {
@@ -80,28 +148,21 @@ exports[`ChordPro > round-trips and snapshots sections for paragraphs.cho 1`] = 
 exports[`ChordPro > round-trips and snapshots sections for standalone-comments.cho 1`] = `
 [
   {
-    "endLine": 1,
-    "index": 0,
-    "label": "Intro spoken",
-    "startLine": 1,
-    "type": "comment",
-  },
-  {
     "endLine": 4,
-    "index": 1,
+    "index": 0,
     "startLine": 4,
     "type": "paragraph",
   },
   {
     "endLine": 6,
-    "index": 2,
+    "index": 1,
     "label": "Production note",
     "startLine": 6,
     "type": "comment",
   },
   {
     "endLine": 8,
-    "index": 3,
+    "index": 2,
     "label": "Verse",
     "startLine": 7,
     "type": "paragraph",

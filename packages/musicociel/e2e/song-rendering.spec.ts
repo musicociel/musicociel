@@ -1,5 +1,21 @@
 import { expect, test } from "./fixtures.js";
 
+test("keeps a chord-split word on one line at 320px", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(`${server.localUrl}/lib/e2e/song/chord-word-wrap.cho`);
+  const word = page.locator('.song-word[data-lyrics="avant"]');
+  await expect(word).toBeVisible();
+  const lyricParts = word.locator(".lyric-segment");
+  await expect(lyricParts).toHaveCount(2);
+  const tops = await lyricParts.evaluateAll((parts) =>
+    parts.map((part) => part.getBoundingClientRect().top),
+  );
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+});
+
 test("grid chords transpose and disappear in lyrics-only mode", async ({
   page,
   server,
@@ -7,7 +23,7 @@ test("grid chords transpose and disappear in lyrics-only mode", async ({
   await page.addInitScript(() =>
     localStorage.setItem("musicociel.transpose", "2"),
   );
-  await page.goto(`${server.url}/lib/e2e/song/grid-chords.cho`);
+  await page.goto(`${server.localUrl}/lib/e2e/song/grid-chords.cho`);
   const gridRows = page.locator(".song-grid");
   await expect(gridRows).toHaveCount(2);
   await expect(gridRows.nth(0)).toContainText("D");
@@ -38,7 +54,8 @@ test("chord names can be reformatted and persist across reloads", async ({
   await page.goto(`${server.localUrl}/lib/e2e/song/chord-style.cho`);
   await page.getByRole("button", { name: "Settings" }).click();
   const chordNames = page.getByLabel("Chord names");
-  const chords = page.locator(".chord-symbol");
+  const chord = (name: string) =>
+    page.locator(".chord-symbol").filter({ hasText: new RegExp(`^${name}$`) });
 
   await expect(chordNames).toHaveValue("source");
   await expect(chordNames.locator("option")).toHaveText([
@@ -47,30 +64,30 @@ test("chord names can be reformatted and persist across reloads", async ({
     "German (C D E … H)",
     "Latin (Do Ré Mi …)",
   ]);
-  await expect(chords.nth(0)).toHaveText("B");
-  await expect(chords.nth(1)).toHaveText("Bb");
+  await expect(chord("B")).toHaveCount(1);
+  await expect(chord("Bb")).toHaveCount(1);
 
   await chordNames.selectOption("german");
-  await expect(chords.nth(0)).toHaveText("H");
-  await expect(chords.nth(1)).toHaveText("B");
+  await expect(chord("H")).toHaveCount(1);
+  await expect(chord("B")).toHaveCount(1);
 
   await page.reload();
   await expect(page.getByLabel("Chord names")).toHaveValue("german");
-  await expect(chords.nth(0)).toHaveText("H");
-  await expect(chords.nth(1)).toHaveText("B");
+  await expect(chord("H")).toHaveCount(1);
+  await expect(chord("B")).toHaveCount(1);
 
   await page.getByLabel("Chord names").selectOption("latin");
-  await expect(chords.nth(0)).toHaveText("Si");
-  await expect(chords.nth(1)).toHaveText("Sib");
+  await expect(chord("Si")).toHaveCount(1);
+  await expect(chord("Sib")).toHaveCount(1);
 
   await page.getByLabel("Chord names").selectOption("source");
-  await expect(chords.nth(0)).toHaveText("B");
-  await expect(chords.nth(1)).toHaveText("Bb");
+  await expect(chord("B")).toHaveCount(1);
+  await expect(chord("Bb")).toHaveCount(1);
 
   const screenshotDir = process.env.MUSICOCIEL_CHORD_STYLE_SCREENSHOT_DIR;
   if (screenshotDir) {
     await page.getByLabel("Chord names").selectOption("german");
-    await expect(chords.nth(0)).toHaveText("H");
+    await expect(chord("H")).toHaveCount(1);
     await page.emulateMedia({ colorScheme: "light" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({

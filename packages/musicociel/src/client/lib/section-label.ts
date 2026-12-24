@@ -5,6 +5,7 @@ export function sectionLabel(
   section: SongSection,
   allSections: SongSection[] = [section],
 ): string {
+  if (section.continued) return "";
   if (section.label) return section.label;
 
   const type = section.type.toLowerCase().replaceAll("_", "-");
@@ -13,6 +14,7 @@ export function sectionLabel(
     const previousVerses = allSections.filter(
       (candidate) =>
         /^verse(?:-?\d+)?$/.test(candidate.type.toLowerCase()) &&
+        !candidate.continued &&
         candidate.index <= section.index,
     ).length;
     return m.sectionVerse({

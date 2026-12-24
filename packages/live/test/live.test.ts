@@ -173,6 +173,59 @@ afterEach(async () => {
 });
 
 describe("live rooms", () => {
+  it("uses a five-second reconnect cap and supports immediate retries", async () => {
+    vi.useFakeTimers();
+    class RetrySocket {
+      readyState = 0;
+      private listeners = new Map<string, (event: any) => void>();
+
+      constructor(_url: string, _protocols?: string | string[]) {
+        instances.push(this);
+      }
+
+      send() {}
+
+      close() {
+        this.readyState = 3;
+        this.listeners.get("close")?.({});
+      }
+
+      addEventListener(type: string, listener: (event: any) => void) {
+        this.listeners.set(type, listener);
+      }
+    }
+    const instances: RetrySocket[] = [];
+    const client = new LiveClient({
+      url: "ws://example.test/ws",
+      WebSocket: RetrySocket as unknown as SocketConstructor,
+    });
+    clients.push(client);
+
+    try {
+      for (const delay of [250, 500, 1_000, 2_000, 4_000, 5_000, 5_000]) {
+        const previousCount = instances.length;
+        instances.at(-1)!.close();
+        await vi.advanceTimersByTimeAsync(delay);
+        expect(instances).toHaveLength(previousCount + 1);
+      }
+
+      const previousCount = instances.length;
+      instances.at(-1)!.close();
+      client.retryNow();
+      expect(instances).toHaveLength(previousCount + 1);
+
+      const retriedCount = instances.length;
+      instances.at(-1)!.close();
+      await vi.advanceTimersByTimeAsync(249);
+      expect(instances).toHaveLength(retriedCount);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(instances).toHaveLength(retriedCount + 1);
+    } finally {
+      client.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("skips unreadable room files without deleting them", async () => {
     const dataDir = await mkdtemp(
       join(tmpdir(), "musicociel-live-unreadable-"),
