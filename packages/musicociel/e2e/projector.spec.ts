@@ -188,7 +188,11 @@ test("projector retries startup after the server becomes available", async ({
   try {
     const leader = await leaderContext.newPage();
     await redeemServerLink(leader, server, adminLink.secret);
-    const roomId = await startSession(leader, server, "Projector startup retry");
+    const roomId = await startSession(
+      leader,
+      server,
+      "Projector startup retry",
+    );
     const projector = await leaderContext.newPage();
     let blockDeviceRequests = true;
     let failedRequests = 0;

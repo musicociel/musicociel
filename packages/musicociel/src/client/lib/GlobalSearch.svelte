@@ -49,9 +49,7 @@
   let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
   let indexGeneration = 0;
   const results = $derived(searchGlobalSongs(songs, debouncedQuery));
-  const visibleResults = $derived(
-    globalSearchResultPage(results, resultLimit),
-  );
+  const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
   const canAddAndMakeCurrent = $derived(canAddToPlan && canSetSong);
 
   $effect(() => {
@@ -246,7 +244,7 @@
       <IconButton icon={X} label={m.close()} onclick={() => (open = false)} />
       <input
         bind:this={searchInput}
-      bind:value={$globalSearchQuery}
+        bind:value={$globalSearchQuery}
         class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 dark:border-neutral-700 dark:bg-neutral-900"
         type="search"
         placeholder={m.searchPlaceholder()}

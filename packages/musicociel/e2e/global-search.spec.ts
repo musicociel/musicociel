@@ -51,11 +51,20 @@ test("global search preserves its query across navigation and reload until clear
   const search = page.getByRole("dialog", { name: "Search" });
   const input = search.getByRole("searchbox", { name: /Search songs/u });
   await input.fill("Amazing Grace");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        sessionStorage.getItem("musicociel.globalSearch.query"),
+      ),
+    )
+    .toBe("Amazing Grace");
   const result = search.locator("li").filter({ hasText: "Amazing Grace" });
   await expect(result).toBeVisible();
   await result.locator("a").click();
   await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
-  await expect(page.getByRole("heading", { name: "Amazing Grace" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Amazing Grace" }),
+  ).toBeVisible();
 
   await page.keyboard.press("Control+k");
   const reopened = page.getByRole("dialog", { name: "Search" });
@@ -69,7 +78,7 @@ test("global search preserves its query across navigation and reload until clear
 
   await page.keyboard.press("Escape");
   await page.reload();
-  await page.keyboard.press("Control+k");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   const reloadedSearch = page.getByRole("dialog", { name: "Search" });
   const reloadedInput = reloadedSearch.getByRole("searchbox", {
     name: /Search songs/u,

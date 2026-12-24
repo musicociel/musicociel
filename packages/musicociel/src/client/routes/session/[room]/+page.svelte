@@ -292,9 +292,7 @@
     Boolean(activeEntry && liveEntry && activeEntry.id === liveEntry.id),
   );
   const showSectionLabel = $derived(followSlides && isViewingLive);
-  const syncIcon = $derived(
-    !followSong ? Unlink : followSlides ? Link : Link2,
-  );
+  const syncIcon = $derived(!followSong ? Unlink : followSlides ? Link : Link2);
   const syncLabel = $derived(
     !followSong
       ? m.notFollowingTapToFollow()

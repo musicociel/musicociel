@@ -95,9 +95,7 @@ test("live song and slide controls preserve local browsing", async ({
         .getByRole("button", { name: "Following", exact: true })
         .evaluate((button) => getComputedStyle(button).cursor),
     ).toBe("pointer");
-    expect(
-      ["default", "not-allowed"],
-    ).toContain(
+    expect(["default", "not-allowed"]).toContain(
       await leaderNav
         .getByRole("button", { name: "Previous song", exact: true })
         .evaluate((button) => getComputedStyle(button).cursor),
@@ -547,10 +545,7 @@ test("plan row popovers remain hittable on live and last rows", async ({
   const liveRow = panel.locator('.plan-row[data-live="true"]');
   const lastRow = panel.locator(".plan-row").last();
 
-  for (const [row, opensUp] of [
-    [liveRow, false],
-    [lastRow, true],
-  ] as const) {
+  for (const row of [liveRow, lastRow]) {
     const trigger = row.getByRole("button", { name: "Actions" });
     await trigger.click();
     const menu = page.locator("[popover]:popover-open");
@@ -559,10 +554,23 @@ test("plan row popovers remain hittable on live and last rows", async ({
     const menuBounds = await menu.boundingBox();
     expect(triggerBounds).not.toBeNull();
     expect(menuBounds).not.toBeNull();
-    if (opensUp && triggerBounds && menuBounds)
-      expect(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(
-        triggerBounds.y + 1,
+    const viewport = page.viewportSize();
+    expect(viewport).not.toBeNull();
+    if (triggerBounds && menuBounds && viewport) {
+      expect(menuBounds.x).toBeGreaterThanOrEqual(0);
+      expect(menuBounds.y).toBeGreaterThanOrEqual(0);
+      expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(
+        viewport.width,
       );
+      expect(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(
+        viewport.height,
+      );
+      const opensAbove =
+        menuBounds.y + menuBounds.height <= triggerBounds.y + 1;
+      const opensBelow =
+        menuBounds.y >= triggerBounds.y + triggerBounds.height - 1;
+      expect(opensAbove || opensBelow).toBe(true);
+    }
 
     const items = menu.getByRole("button");
     const count = await items.count();

@@ -133,12 +133,12 @@
     let disposed = false;
     let starting = false;
     let startupRetryDelay = 250;
-    let startupRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let startupRetryTimer: number | undefined;
     let unsubscribeMessages = () => {};
     let unsubscribeConnection = () => {};
     const clearStartupRetry = () => {
       if (startupRetryTimer === undefined) return;
-      clearTimeout(startupRetryTimer);
+      window.clearTimeout(startupRetryTimer);
       startupRetryTimer = undefined;
     };
     const scheduleStartupRetry = () => {
