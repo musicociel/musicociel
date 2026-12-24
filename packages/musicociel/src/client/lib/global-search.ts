@@ -5,6 +5,7 @@ export interface GlobalSearchSong {
   library: string;
   path: string;
   commit: string;
+  bytes: Uint8Array;
   source: string;
   title: string;
   artist?: string;
@@ -18,6 +19,7 @@ export function extractGlobalSearchSong(
   path: string,
   commit: string,
   text: string,
+  bytes = new TextEncoder().encode(text),
 ): GlobalSearchSong {
   const song = parse(text);
   const details = metadata(song);
@@ -35,6 +37,7 @@ export function extractGlobalSearchSong(
     library,
     path,
     commit,
+    bytes: new Uint8Array(bytes),
     source: text,
     title: details.title?.trim() || filename,
     ...(details.artist?.trim() ? { artist: details.artist.trim() } : {}),

@@ -79,6 +79,7 @@
                       item.path,
                       file.version,
                       new TextDecoder().decode(file.bytes),
+                      file.bytes,
                     ),
                   );
                 } catch {

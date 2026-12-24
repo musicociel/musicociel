@@ -48,7 +48,10 @@ import {
   extractGlobalSearchSong,
   searchGlobalSongs,
 } from "../src/client/lib/global-search.js";
-import { loadPinnedSongSource } from "../src/client/lib/session-loading.js";
+import {
+  cachePinnedSongSource,
+  loadPinnedSongSource,
+} from "../src/client/lib/session-loading.js";
 import { sectionLabel } from "../src/client/lib/section-label.js";
 import { capoFromInput } from "../src/client/lib/capo.js";
 import {
@@ -137,6 +140,35 @@ describe("client helpers", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("opens a searched session song from its cached pinned snapshot offline", async () => {
+    const commit = "b".repeat(40);
+    const path = "song.cho";
+    const text = "{title: Cached song}\n[C]Offline lyrics";
+    const bytes = new TextEncoder().encode(text);
+    const snapshots = new Map<string, Uint8Array>();
+    const store = {
+      getSnapshot: vi.fn(async (revision: string, filePath: string) =>
+        snapshots.get(`${revision}\0${filePath}`),
+      ),
+      putSnapshot: vi.fn(
+        async (revision: string, filePath: string, value: Uint8Array) => {
+          snapshots.set(`${revision}\0${filePath}`, new Uint8Array(value));
+        },
+      ),
+    } as unknown as IndexedDbPublicationStore;
+
+    await cachePinnedSongSource(path, commit, bytes, store);
+    const fetcher = vi.fn(async () => {
+      throw new Error("offline");
+    });
+
+    await expect(
+      loadPinnedSongSource("choir", path, commit, store, fetcher),
+    ).resolves.toBe(text);
+    expect(store.putSnapshot).toHaveBeenCalledWith(commit, path, bytes);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("looks up cached libraries and rights without inherited keys", () => {

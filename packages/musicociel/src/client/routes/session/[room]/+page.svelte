@@ -49,7 +49,10 @@
     type ApiConfig,
     type LibraryHead,
   } from "#lib/api";
-  import { loadPinnedSongSource as loadPinnedSessionSong } from "#lib/session-loading";
+  import {
+    cachePinnedSongSource,
+    loadPinnedSongSource as loadPinnedSessionSong,
+  } from "#lib/session-loading";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import { sectionLabel } from "#lib/section-label";
@@ -1139,8 +1142,21 @@
     if (!pendingPlanEditSent) sendPendingPlanEdit(pending);
   }
 
-  function addSearchSongToPlan(song: GlobalSearchSong, makeCurrentNow = false) {
+  async function addSearchSongToPlan(
+    song: GlobalSearchSong,
+    makeCurrentNow = false,
+  ) {
     if (sessionEnded || accessRevoked || !canEditPlan) return;
+    try {
+      await cachePinnedSongSource(
+        song.path,
+        song.commit,
+        song.bytes,
+        storeFor(song.library),
+      );
+    } catch (cause) {
+      console.warn("Could not cache added session song", cause);
+    }
     const entry = sessionPlanEntryFromSource(
       {
         id:
