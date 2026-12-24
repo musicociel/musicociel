@@ -621,28 +621,48 @@ test("projector retries a pinned song after a transient download failure", async
   }, entry);
 
   let snapshotRequests = 0;
+  let failedSnapshotRequests = 0;
   let allowSnapshotLoad = false;
   await page.route("**/api/libraries/e2e/at/**", async (route) => {
     snapshotRequests += 1;
     if (!allowSnapshotLoad) {
       await route.fulfill({ status: 503, body: "temporary failure" });
+      failedSnapshotRequests += 1;
     } else {
       await route.continue();
+    }
+  });
+  await page.goto("about:blank");
+  let allowReconnect = false;
+  let projectorConnections = 0;
+  let closeProjectorSocket: (() => Promise<void>) | undefined;
+  await page.routeWebSocket("**/ws", async (socket) => {
+    projectorConnections += 1;
+    if (projectorConnections === 1 || allowReconnect) {
+      socket.connectToServer();
+      if (projectorConnections === 1)
+        closeProjectorSocket = () => socket.close();
+    } else {
+      await socket.close();
     }
   });
   await page.goto(
     `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
   );
   await expect.poll(() => snapshotRequests).toBeGreaterThan(0);
+  await expect.poll(() => failedSnapshotRequests).toBeGreaterThan(0);
   await expect(page.locator(".projector-screen .song-line")).toHaveCount(0);
 
-  await page.context().setOffline(true);
+  if (!closeProjectorSocket)
+    throw new Error("Projector WebSocket was not initialized");
+  await closeProjectorSocket();
   await expect(page.locator(".projector-screen")).toHaveAttribute(
     "data-connected",
     "false",
   );
   allowSnapshotLoad = true;
-  await page.context().setOffline(false);
+  allowReconnect = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.locator(".projector-screen")).toHaveAttribute(
     "data-connected",
     "true",
