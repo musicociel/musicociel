@@ -79,6 +79,7 @@ import {
   loadPendingPlanEdit,
   clearSessionSnapshot,
   clampSlideSection,
+  confirmedPlanEntryId,
   completedSessionPlanPreloadKey,
   isEndedJoinError,
   isRevokedJoinError,
@@ -1253,6 +1254,25 @@ describe("client helpers", () => {
         pending,
       ),
     ).toBeUndefined();
+  });
+
+  it("waits for an in-flight plan edit before selecting its queued entry", () => {
+    const existing = [
+      { id: "existing", library: "demo", path: "existing.cho" },
+    ];
+    const withAdded = [
+      ...existing,
+      { id: "added", library: "demo", path: "added.cho" },
+    ];
+    const nextPending = pendingPlanEntriesAfterAcknowledgement(
+      existing,
+      existing,
+      withAdded,
+    );
+
+    expect(nextPending).toEqual(withAdded);
+    expect(confirmedPlanEntryId("added", existing)).toBeUndefined();
+    expect(confirmedPlanEntryId("added", withAdded)).toBe("added");
   });
 
   it("clears a revoked session's cached snapshot, version, and view", () => {

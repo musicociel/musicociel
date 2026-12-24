@@ -336,6 +336,15 @@ export function pendingPlanEntriesAfterAcknowledgement(
   return pendingEntries;
 }
 
+export function confirmedPlanEntryId(
+  entryId: string | undefined,
+  acknowledgedPlan: SessionPlanEntry[],
+): string | undefined {
+  return entryId && acknowledgedPlan.some((entry) => entry.id === entryId)
+    ? entryId
+    : undefined;
+}
+
 export function saveSessionSnapshot(room: string, snapshot: SessionSnapshot) {
   if (typeof localStorage === "undefined") return;
   localStorage.setItem(`musicociel.session.${room}`, JSON.stringify(snapshot));

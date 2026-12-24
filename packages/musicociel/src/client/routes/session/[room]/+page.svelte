@@ -78,6 +78,7 @@
     clearPendingPlanEdit,
     clearSessionSnapshot,
     clampSlideSection,
+    confirmedPlanEntryId,
     completedSessionPlanPreloadKey,
     loadPendingPlanEdit,
     loadSessionSnapshot,
@@ -186,6 +187,7 @@
   let client: LiveClient | undefined;
   let pendingPlanEditSent = false;
   let sentPendingPlanEntries: SessionPlanEntry[] | undefined;
+  let makeCurrentAfterPlanEditEntryId: string | undefined;
   const stores = new SvelteMap<string, IndexedDbPublicationStore>();
   const songContents = new SvelteMap<
     string,
@@ -467,6 +469,7 @@
     joiningSession = false;
     pendingPlanEditSent = false;
     sentPendingPlanEntries = undefined;
+    makeCurrentAfterPlanEditEntryId = undefined;
     sessionRights = [];
     participants = [];
     snapshot = { plan: [], state: null };
@@ -488,6 +491,16 @@
     if (activeRoom) clearPendingPlanEdit(activeRoom);
     pendingPlanEditSent = false;
     sentPendingPlanEntries = undefined;
+    makeCurrentAfterPlanEditEntryId = undefined;
+  }
+
+  function finishPendingPlanEdit(serverPlan: SessionPlanEntry[]) {
+    const entryId = confirmedPlanEntryId(
+      makeCurrentAfterPlanEditEntryId,
+      serverPlan,
+    );
+    clearPendingPlan();
+    if (entryId) makeCurrent(entryId);
   }
 
   function sendPendingPlanEdit(edit: PendingSessionPlanEdit) {
@@ -528,7 +541,7 @@
           samePlan(serverPlan, sentPendingPlanEntries)))
     ) {
       if (samePlan(serverPlan, pending.entries)) {
-        clearPendingPlan();
+        finishPendingPlanEdit(serverPlan);
         return;
       }
       const next = { baseVersion: serverVersion, entries: pending.entries };
@@ -555,7 +568,7 @@
     )
       return;
     if (samePlan(pending.entries, sentPendingPlanEntries)) {
-      clearPendingPlan();
+      finishPendingPlanEdit(serverPlan);
       return;
     }
     const pendingEntries = pendingPlanEntriesAfterAcknowledgement(
@@ -1194,8 +1207,8 @@
       },
       song.source,
     );
+    if (makeCurrentNow) makeCurrentAfterPlanEditEntryId = entry.id;
     setPlan([...snapshot.plan, entry]);
-    if (makeCurrentNow) makeCurrent(entry.id);
   }
 
   function removePlanEntry(id: string) {
