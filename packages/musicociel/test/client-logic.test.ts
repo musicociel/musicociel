@@ -1130,6 +1130,27 @@ describe("client helpers", () => {
     });
   });
 
+  it("counts generated verse numbers by blocks after a leading cue", () => {
+    const song = parse(
+      [
+        "{start_of_verse}",
+        "{c: Cue}",
+        "",
+        "[C]Lyrics",
+        "{end_of_verse}",
+        "{start_of_verse}",
+        "[G]Next verse",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const songSections = sections(song);
+
+    expect(sectionLabel(songSections[0]!, songSections)).toBe("Cue");
+    expect(sectionLabel(songSections[1]!, songSections)).toBe(
+      m.sectionVerse({ number: 2 }),
+    );
+  });
+
   it("formats French label punctuation and generated section labels", () => {
     const song = parse(
       [

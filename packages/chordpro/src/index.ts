@@ -355,6 +355,15 @@ export function sections(song: ChordProSong): SongSection[] {
       ) {
         if (open.hasDisplayableContent) {
           const commentOnly = commentOnlyLabel(open.startLine, i - 1);
+          if (
+            commentOnly?.label &&
+            !open.label &&
+            !open.continued &&
+            !open.hadSplit
+          ) {
+            open.label = commentOnly.label;
+            continue;
+          }
           if (commentOnly) {
             const continuation = {
               ...open,

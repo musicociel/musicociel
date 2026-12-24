@@ -240,6 +240,28 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it("uses a leading comment-only segment as the unlabeled block label", () => {
+    const song = parse(
+      [
+        "{start_of_verse}",
+        "{c: Cue}",
+        "",
+        "[C]Lyrics",
+        "{end_of_verse}",
+        "{start_of_verse}",
+        "[G]Next verse",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const songSections = sections(song);
+
+    expect(songSections).toMatchObject([
+      { index: 0, type: "verse", label: "Cue" },
+      { index: 1, type: "verse" },
+    ]);
+    expect(songSections[0]?.continued).toBeUndefined();
+  });
+
   it("joins non-displayable directives to the following section", () => {
     const song = parse(
       [
