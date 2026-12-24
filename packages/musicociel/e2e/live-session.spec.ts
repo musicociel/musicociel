@@ -534,7 +534,7 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   await page
     .getByRole("combobox", { name: "Key", exact: true })
     .selectOption("G");
-  await page.getByRole("spinbutton", { name: "Capo", exact: true }).fill("3");
+  await page.getByLabel("Capo", { exact: true }).fill("3");
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog", { name: "Key & capo…" })).toHaveCount(
     0,
@@ -544,9 +544,7 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   await expect(
     page.getByRole("combobox", { name: "Key", exact: true }),
   ).toHaveValue("G");
-  await expect(
-    page.getByRole("spinbutton", { name: "Capo", exact: true }),
-  ).toHaveValue("3");
+  await expect(page.getByLabel("Capo", { exact: true })).toHaveValue("3");
 });
 
 test("minor key options preserve an unset capo override", async ({
@@ -576,7 +574,7 @@ test("minor key options preserve an unset capo override", async ({
   await row.getByRole("button", { name: "Key & capo…" }).click();
   const editor = page.getByRole("dialog", { name: "Key & capo" });
   const key = editor.getByRole("combobox", { name: "Key", exact: true });
-  const capo = editor.getByRole("spinbutton", { name: "Capo", exact: true });
+  const capo = editor.getByLabel("Capo", { exact: true });
   await expect(capo).toHaveValue("");
   await expect(key.locator("option")).toHaveText([
     "Original",
@@ -602,6 +600,8 @@ test("minor key options preserve an unset capo override", async ({
   await capo.fill("12");
   await expect(save).toBeDisabled();
   await capo.fill("");
+  await expect(capo).toHaveValue("");
+  await expect(capo).not.toHaveAttribute("aria-invalid", "true");
   await expect(save).toBeEnabled();
   await key.selectOption("Bbm");
   await save.click();

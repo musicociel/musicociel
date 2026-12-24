@@ -160,10 +160,12 @@
   let sessionPanelTab = $state<"songs" | "people" | "share">("songs");
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
   let keyDraft = $state("");
-  let capoDraft = $state<number | undefined>();
+  let capoDraft = $state("");
   const invalidCapoDraft = $derived(
-    capoDraft !== undefined &&
-      (!Number.isInteger(capoDraft) || capoDraft < -11 || capoDraft > 11),
+    capoDraft !== "" &&
+      (!/^-?\d+$/.test(capoDraft) ||
+        Number(capoDraft) < -11 ||
+        Number(capoDraft) > 11),
   );
   let transpose = $state(0);
   let capo = $state(0);
@@ -1265,13 +1267,14 @@
     if (!currentEntry) return;
     keyCapoEntry = currentEntry;
     keyDraft = currentEntry.key ?? "";
-    capoDraft = currentEntry.capo;
+    capoDraft =
+      currentEntry.capo === undefined ? "" : String(currentEntry.capo);
   }
 
   function savePlanKeyCapo() {
     if (!keyCapoEntry || !canEditPlan || invalidCapoDraft) return;
     const entryId = keyCapoEntry.id;
-    const capo = capoDraft;
+    const capo = capoDraft === "" ? undefined : Number(capoDraft);
     const plan = snapshot.plan.map((entry) => {
       if (entry.id !== entryId) return entry;
       const updated = { ...entry };
@@ -2183,27 +2186,32 @@
             </span>
           {/if}
         </label>
-        <label class="grid gap-1 text-sm">
-          <span
-            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-          >
-            {m.capo()}
-          </span>
-          <input
-            type="number"
-            min="-11"
-            max="11"
-            step="1"
-            bind:value={capoDraft}
-            aria-invalid={invalidCapoDraft ? "true" : undefined}
-            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-          />
+        <div class="grid gap-1">
+          <label class="grid gap-1 text-sm">
+            <span
+              class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+            >
+              {m.capo()}
+            </span>
+            <input
+              type="text"
+              inputmode="decimal"
+              bind:value={capoDraft}
+              aria-invalid={invalidCapoDraft ? "true" : undefined}
+              aria-describedby={invalidCapoDraft ? "key-capo-error" : undefined}
+              class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+            />
+          </label>
           {#if invalidCapoDraft}
-            <span class="text-xs text-red-700 dark:text-red-300" role="alert">
+            <span
+              id="key-capo-error"
+              class="text-xs text-red-700 dark:text-red-300"
+              role="alert"
+            >
               {m.invalidCapo()}
             </span>
           {/if}
-        </label>
+        </div>
         <div class="flex justify-end gap-2">
           <Button
             variant="secondary"
