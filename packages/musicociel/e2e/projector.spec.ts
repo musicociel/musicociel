@@ -342,6 +342,92 @@ test("projector clears cached session content when the session has ended", async
   ).toEqual([null, null, null, null]);
 });
 
+test("projector handles the host ending a connected session", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E live-ending projector admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(leader, server, "Live-ending projector");
+    const projectorContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(projectorContext);
+    await projectorContext.addInitScript((room) => {
+      localStorage.setItem(
+        `musicociel.session.${room}`,
+        JSON.stringify({
+          plan: [{ id: "cached" }],
+          state: { entry: "cached" },
+        }),
+      );
+      localStorage.setItem(`musicociel.sessionVersion.${room}`, "1");
+      localStorage.setItem(`musicociel.viewed.${room}`, "cached");
+      localStorage.setItem(`musicociel.pendingPlan.${room}`, "{}");
+    }, roomId);
+    const projector = await projectorContext.newPage();
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(
+      projector.locator(".projector-screen .song-line").first(),
+    ).toBeVisible();
+    expect(
+      await projector.evaluate(
+        (room) => localStorage.getItem(`musicociel.session.${room}`),
+        roomId,
+      ),
+    ).not.toBeNull();
+
+    await openSessionPanel(leader);
+    leader.once("dialog", (dialog) => void dialog.accept());
+    await leader.getByRole("button", { name: "End session" }).click();
+    await expect(
+      projector.getByRole("heading", { name: "Session ended", exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(projector.locator(".projector-screen .song-line")).toHaveCount(
+      0,
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "false",
+    );
+    expect(
+      await projector.evaluate(
+        (room) => [
+          localStorage.getItem(`musicociel.session.${room}`),
+          localStorage.getItem(`musicociel.sessionVersion.${room}`),
+          localStorage.getItem(`musicociel.viewed.${room}`),
+          localStorage.getItem(`musicociel.pendingPlan.${room}`),
+        ],
+        roomId,
+      ),
+    ).toEqual([null, null, null, null]);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test("projector retries a pinned song after a transient download failure", async ({
   page,
   server,

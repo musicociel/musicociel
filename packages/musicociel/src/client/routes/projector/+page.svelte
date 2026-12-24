@@ -110,7 +110,7 @@
       clearProjectorSession();
       return;
     }
-    if (isEndedJoinError(message, true)) {
+    if (message.type === "ended" || isEndedJoinError(message, true)) {
       sessionEnded = true;
       clearProjectorSession();
       return;
