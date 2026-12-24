@@ -316,3 +316,31 @@ a {
     padding: 0.5rem;
   }
 }
+
+.more-menu-display-settings {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .song-topbar-brand,
+  .session-topbar-brand {
+    display: none;
+  }
+}
+
+@media (max-width: 399px) {
+  .song-topbar,
+  .session-topbar {
+    gap: 0;
+    padding-inline: 0.25rem;
+  }
+
+  .song-topbar-settings,
+  .session-topbar-settings {
+    display: none;
+  }
+
+  .more-menu-display-settings {
+    display: flex;
+  }
+}

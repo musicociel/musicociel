@@ -1591,10 +1591,10 @@
   >
     <a class="skip-link" href="#session-song">{m.skipToContent()}</a>
     <header
-      class="session-topbar z-10 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+      class="song-topbar session-topbar z-10 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
       data-connected={connected}
     >
-      <BrandMark />
+      <div class="session-topbar-brand"><BrandMark /></div>
       <IconButton
         icon={Search}
         label={m.search()}
@@ -1646,11 +1646,12 @@
       <IconButton
         icon={Settings2}
         label={m.settings()}
+        class="session-topbar-settings"
         expanded={settingsOpen}
         controls="session-settings"
         onclick={toggleSettings}
       />
-      <MoreMenu />
+      <MoreMenu onDisplaySettings={toggleSettings} />
     </header>
 
     <GlobalSearch

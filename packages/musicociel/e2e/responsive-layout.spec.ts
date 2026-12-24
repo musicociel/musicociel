@@ -108,10 +108,15 @@ test("small-phone routes fit at 320px and 360px", async ({
     page.getByRole("heading", { name: "Amazing Grace" }),
   ).toBeVisible();
   await capture("song");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .locator("#header-more-menu")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
   await capture("song-controls");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.setViewportSize({ width: 400, height: sizes[0]!.height });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.setViewportSize(sizes[0]!);
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -190,8 +195,55 @@ test("small-phone routes fit at 320px and 360px", async ({
     page.getByRole("button", { name: "Make current", exact: true }),
   ).toBeVisible({ timeout: 15_000 });
   await capture("song-page-session-actions");
+  await page.setViewportSize(sizes[0]!);
+  const songTitle = page.locator("header h1");
+  expect(
+    await songTitle.evaluate(
+      (element) => element.getBoundingClientRect().width,
+    ),
+  ).toBeGreaterThanOrEqual(100);
+  await expect(
+    page
+      .locator("header")
+      .getByRole("button", { name: "Settings", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const songMenuSettings = page
+    .locator("#header-more-menu")
+    .getByRole("button", { name: "Settings", exact: true });
+  await expect(songMenuSettings).toBeVisible();
+  await songMenuSettings.click();
+  await expect(page.locator("#song-settings")).toBeVisible();
+  await page.evaluate(() =>
+    localStorage.setItem("musicociel.settingsOpen", "false"),
+  );
   await page.goto(`${server.localUrl}/session/${activeRoom}`);
   await expect(page.locator(".session-topbar")).toBeVisible();
+  await page.setViewportSize(sizes[0]!);
+  const sessionTitle = page.locator(".session-topbar h1");
+  expect(
+    await sessionTitle.evaluate(
+      (element) => element.getBoundingClientRect().width,
+    ),
+  ).toBeGreaterThanOrEqual(100);
+  await expect(
+    page
+      .locator(".session-topbar")
+      .getByRole("button", { name: "Settings", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const sessionMenuSettings = page
+    .locator("#header-more-menu")
+    .getByRole("button", { name: "Settings", exact: true });
+  await expect(sessionMenuSettings).toBeVisible();
+  await sessionMenuSettings.click();
+  await expect(page.locator("#session-settings")).toBeVisible();
+  await page.setViewportSize({ width: 400, height: sizes[0]!.height });
+  await page
+    .locator(".session-topbar")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  await page.setViewportSize(sizes[0]!);
   await openSessionPanel(page);
   await capture("session-panel");
   await page.setViewportSize(sizes[0]!);

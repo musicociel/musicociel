@@ -321,9 +321,9 @@
 >
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
   <header
-    class="z-10 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
+    class="song-topbar z-10 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
   >
-    <BrandMark />
+    <div class="song-topbar-brand"><BrandMark /></div>
     <IconButton
       icon={Search}
       label={m.search()}
@@ -401,7 +401,7 @@
     <IconButton
       icon={Settings2}
       label={m.settings()}
-      class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
+      class="song-topbar-settings h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
       expanded={settingsOpen}
       controls="song-settings"
       onclick={toggleSettings}
@@ -409,6 +409,7 @@
     <MoreMenu
       fileActionLabel={canEdit ? m.delete() : undefined}
       onFileAction={canEdit ? requestDeleteSong : undefined}
+      onDisplaySettings={toggleSettings}
     />
   </header>
 

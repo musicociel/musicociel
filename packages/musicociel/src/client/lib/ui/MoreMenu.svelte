@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EllipsisVertical, Trash2 } from "@lucide/svelte";
+  import { EllipsisVertical, Settings2, Trash2 } from "@lucide/svelte";
   import {
     deviceIdentity,
     ensureDevice,
@@ -18,9 +18,10 @@
   interface Props {
     fileActionLabel?: string;
     onFileAction?: () => void;
+    onDisplaySettings?: () => void;
   }
 
-  let { fileActionLabel, onFileAction }: Props = $props();
+  let { fileActionLabel, onFileAction, onDisplaySettings }: Props = $props();
   let open = $state(false);
   let localServer = $state(false);
   let accessAdmin = $state(false);
@@ -137,6 +138,19 @@
         >
           <Trash2 size={16} aria-hidden="true" />
           {fileActionLabel}
+        </button>
+      {/if}
+      {#if onDisplaySettings}
+        <button
+          type="button"
+          onclick={() => {
+            open = false;
+            onDisplaySettings?.();
+          }}
+          class="more-menu-display-settings min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+        >
+          <Settings2 size={16} aria-hidden="true" />
+          {m.settings()}
         </button>
       {/if}
       <button
