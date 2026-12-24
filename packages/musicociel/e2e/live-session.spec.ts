@@ -76,6 +76,32 @@ test("live song and slide controls preserve local browsing", async ({
     const leader = await leaderContext.newPage();
     await redeemServerLink(leader, server, adminLink.secret);
     await startSession(leader, server, "Live leader");
+    const leaderNav = leader.getByRole("navigation", { name: "Session" });
+    const initialLeaderControls = await leaderNav
+      .locator("button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("aria-label")),
+      );
+    expect(initialLeaderControls.slice(0, 5)).toEqual([
+      "Previous song",
+      "Next song",
+      "Previous slide",
+      "Next slide",
+      "Following",
+    ]);
+    expect(initialLeaderControls.at(-1)).toBe("Make current");
+    expect(
+      await leaderNav
+        .getByRole("button", { name: "Following", exact: true })
+        .evaluate((button) => getComputedStyle(button).cursor),
+    ).toBe("pointer");
+    expect(
+      ["default", "not-allowed"],
+    ).toContain(
+      await leaderNav
+        .getByRole("button", { name: "Previous song", exact: true })
+        .evaluate((button) => getComputedStyle(button).cursor),
+    );
     await leader.getByRole("button", { name: "Settings" }).click();
     const capoDecrease = leader.getByRole("button", { name: "Capo −1" });
     await capoDecrease.click();
@@ -119,6 +145,23 @@ test("live song and slide controls preserve local browsing", async ({
       "Live slide controller",
       { baseUrl: guestBaseUrl },
     );
+    const followerNav = follower.getByRole("navigation", { name: "Session" });
+    const followerControls = await followerNav
+      .locator("button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("aria-label")),
+      );
+    expect(followerControls.slice(0, 3)).toEqual([
+      "Previous song",
+      "Next song",
+      "Following",
+    ]);
+    await expect(
+      followerNav.getByRole("button", { name: "Previous slide" }),
+    ).toHaveCount(0);
+    await expect(
+      followerNav.getByRole("button", { name: "Make current" }),
+    ).toHaveCount(0);
     await expect(
       follower.getByRole("button", { name: "Next slide" }),
     ).toHaveCount(0);
@@ -128,6 +171,12 @@ test("live song and slide controls preserve local browsing", async ({
     await expect(
       leader.locator(".session-song .song-section[role='button']").first(),
     ).toBeVisible();
+    expect(
+      await leader
+        .locator(".session-song .song-section[role='button']")
+        .first()
+        .evaluate((section) => getComputedStyle(section).cursor),
+    ).toBe("pointer");
     await expect(
       slideController
         .locator(".session-song .song-section[role='button']")
@@ -137,8 +186,8 @@ test("live song and slide controls preserve local browsing", async ({
       follower.locator(".session-song .song-section[aria-current='true']"),
     ).toHaveCount(1);
     await expect(
-      follower.getByRole("button", { name: "Current section" }),
-    ).toBeDisabled();
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
     await slideController
       .locator(".session-song .song-section[role='button']")
       .nth(1)
@@ -177,14 +226,18 @@ test("live song and slide controls preserve local browsing", async ({
     await slideController.locator(".session-song").hover();
     await slideController.mouse.wheel(0, 2000);
     await expect(
-      slideController.getByRole("button", { name: "Current section" }),
+      slideController.getByRole("button", {
+        name: "Following song only",
+        exact: true,
+      }),
     ).toBeVisible();
     await slideController.getByRole("button", { name: "Next slide" }).click();
-    const currentSection = slideController.getByRole("button", {
-      name: "Current section",
+    const following = slideController.getByRole("button", {
+      name: "Following",
+      exact: true,
     });
-    await expect(currentSection).toBeVisible();
-    await expect(currentSection).toBeDisabled();
+    await expect(following).toBeVisible();
+    await expect(following).toBeEnabled();
     await slideController.setViewportSize(desktopViewport);
 
     await leader.getByRole("tab", { name: "Songs", exact: true }).click();
@@ -200,7 +253,10 @@ test("live song and slide controls preserve local browsing", async ({
     );
     await leader.keyboard.press("ArrowRight");
     await expect(
-      leader.getByRole("button", { name: "Current song", exact: true }),
+      leader.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       leader.getByRole("button", { name: "Make current", exact: true }),
@@ -209,7 +265,7 @@ test("live song and slide controls preserve local browsing", async ({
       leader.getByRole("button", { name: "Make current", exact: true }),
     ).toHaveAttribute("title", "Make current");
     await expect(leader.getByRole("button", { name: /Now:/ })).toHaveCount(0);
-    await leader.setViewportSize(phoneViewport);
+    await leader.setViewportSize({ width: 320, height: 640 });
     await expectPageFits(leader);
     const liveControls = leader.locator("nav").filter({
       has: leader.getByRole("button", {
@@ -224,8 +280,14 @@ test("live song and slide controls preserve local browsing", async ({
       .toBe(true);
     await leader.setViewportSize(desktopViewport);
     await leader
-      .getByRole("button", { name: "Current song", exact: true })
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
       .click();
+    await expect(
+      leader.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
 
     const liveEntryBeforeBrowse = await follower
       .locator(".session-song")
@@ -244,7 +306,10 @@ test("live song and slide controls preserve local browsing", async ({
       liveEntryBeforeBrowse ?? "",
     );
     await expect(
-      follower.getByRole("button", { name: "Current song", exact: true }),
+      follower.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
     ).toBeVisible();
 
     await openSessionPanel(leader);
@@ -270,7 +335,10 @@ test("live song and slide controls preserve local browsing", async ({
       viewedEntryAfterBrowse ?? "",
     );
     await follower
-      .getByRole("button", { name: "Current song", exact: true })
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
       .click();
     await expect(follower.locator(".session-song")).toHaveAttribute(
       "data-viewed-entry",
@@ -309,7 +377,10 @@ test("live song and slide controls preserve local browsing", async ({
     ).toHaveCount(0);
 
     await follower
-      .getByRole("button", { name: "Current song", exact: true })
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
       .click();
 
     const liveEntryBeforeControllerBrowse = await slideController
@@ -352,7 +423,10 @@ test("live song and slide controls preserve local browsing", async ({
       liveEntryBeforeControllerBrowse ?? "",
     );
     await slideController
-      .getByRole("button", { name: "Current song", exact: true })
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
       .click();
 
     await leader.evaluate(() =>
@@ -379,7 +453,10 @@ test("live song and slide controls preserve local browsing", async ({
     await follower.locator(".session-song").hover();
     await follower.mouse.wheel(0, 2000);
     await expect(
-      follower.getByRole("button", { name: "Current section" }),
+      follower.getByRole("button", {
+        name: "Following song only",
+        exact: true,
+      }),
     ).toBeEnabled();
     const followerSlideBefore = await follower
       .locator(".session-song .song-section.active")
@@ -398,12 +475,17 @@ test("live song and slide controls preserve local browsing", async ({
       follower.locator(".session-song .song-section[aria-current='true']"),
     ).toHaveCount(1);
     await expect(
-      follower.getByRole("button", { name: "Current section" }),
+      follower.getByRole("button", {
+        name: "Following song only",
+        exact: true,
+      }),
     ).toBeEnabled();
-    await follower.getByRole("button", { name: "Current section" }).click();
+    await follower
+      .getByRole("button", { name: "Following song only", exact: true })
+      .click();
     await expect(
-      follower.getByRole("button", { name: "Current section" }),
-    ).toBeDisabled();
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeEnabled();
     await expect(
       follower.locator(".session-song .song-section[aria-current='true']"),
     ).toBeInViewport();
@@ -418,12 +500,12 @@ test("live song and slide controls preserve local browsing", async ({
     await leader
       .getByRole("button", { name: "Make current", exact: true })
       .click();
-    const currentSong = leader.getByRole("button", {
-      name: "Current song",
+    const sync = leader.getByRole("button", {
+      name: "Following",
       exact: true,
     });
-    await expect(currentSong).toBeVisible();
-    await expect(currentSong).toBeDisabled();
+    await expect(sync).toBeVisible();
+    await expect(sync).toBeEnabled();
     await waitForCurrentSong(leader, /All creatures/i);
 
     await leader.setViewportSize({ width: 390, height: 844 });

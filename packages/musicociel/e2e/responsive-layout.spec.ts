@@ -165,6 +165,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("session");
   await openSessionPanel(page);
   await capture("session-panel");
+  await page.setViewportSize(sizes[0]!);
   const sessionPanelBounds = await page
     .getByRole("dialog", { name: "Session", exact: true })
     .evaluate((panel) => {

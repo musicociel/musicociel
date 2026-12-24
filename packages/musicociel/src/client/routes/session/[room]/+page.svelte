@@ -8,20 +8,21 @@
     ChevronDown,
     ChevronUp,
     CirclePlay,
-    LocateFixed,
+    Link,
+    Link2,
     ListMusic,
     Monitor,
     MoreHorizontal,
     MoveDown,
     MoveUp,
     Play,
-    Radio,
     RefreshCw,
     Search,
     Settings2,
     SkipBack,
     SkipForward,
     Trash2,
+    Unlink,
   } from "@lucide/svelte";
   import {
     headerComments,
@@ -289,6 +290,25 @@
     Boolean(activeEntry && liveEntry && activeEntry.id === liveEntry.id),
   );
   const showSectionLabel = $derived(followSlides && isViewingLive);
+  const syncIcon = $derived(
+    !followSong ? Unlink : followSlides ? Link : Link2,
+  );
+  const syncLabel = $derived(
+    !followSong
+      ? m.notFollowingTapToFollow()
+      : followSlides
+        ? m.following()
+        : m.followingSongOnly(),
+  );
+  const syncClass = $derived(
+    `${
+      !followSong
+        ? ""
+        : followSlides
+          ? "text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100"
+          : "text-brand-500 hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-950 dark:hover:text-brand-300"
+    } max-sm:min-h-9 max-sm:min-w-9`,
+  );
   const sectionTitle = $derived(
     visibleSection !== undefined && sectionList[visibleSection]
       ? sectionLabel(sectionList[visibleSection]!, sectionList)
@@ -997,11 +1017,13 @@
     return true;
   }
 
-  function returnToLive() {
+  function syncToLive() {
+    if (sessionEnded || !liveEntry) return;
     followSong = true;
-    viewedEntryId = liveEntry?.id ?? snapshot.plan[0]?.id ?? "";
+    followSlides = true;
+    viewedEntryId = liveEntry.id;
     persistViewedEntry();
-    if (activeEntry) void loadSessionSong(activeEntry);
+    void loadSessionSong(liveEntry);
   }
 
   function setSlide(section: number) {
@@ -1032,10 +1054,6 @@
         slide: { entry: activeEntry.id, section: next },
       });
     }
-  }
-
-  function currentSection() {
-    if (!sessionEnded) followSlides = true;
   }
 
   function scrollToSection(section: number) {
@@ -1714,26 +1732,33 @@
           nextSessionEntryId(snapshot.plan, activeEntry.id, 1) === undefined}
         onclick={() => browseSong(1)}
       />
-      <IconButton
-        icon={Radio}
-        label={m.currentSong()}
-        class="max-sm:min-h-9 max-sm:min-w-9"
-        disabled={sessionEnded ||
-          !liveEntry ||
-          (activeEntry?.id === liveEntry.id && followSong)}
-        onclick={returnToLive}
-      />
-      {#if canSetSong}
+      {#if canSetSlide}
         <IconButton
-          icon={CirclePlay}
-          label={m.makeCurrent()}
-          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
-          onclick={() => makeCurrent()}
+          icon={ChevronUp}
+          label={m.previousSlide()}
+          class="max-sm:min-h-9 max-sm:min-w-9"
           disabled={sessionEnded ||
-            !activeEntry ||
-            activeEntry.id === liveEntry?.id}
+            !isViewingLive ||
+            visibleSection === undefined ||
+            visibleSection <= 0}
+          onclick={() => changeSlide(-1)}
+        />
+        <IconButton
+          icon={ChevronDown}
+          label={m.nextSlide()}
+          class="max-sm:min-h-9 max-sm:min-w-9"
+          disabled={sessionEnded || !isViewingLive || !nextSection}
+          onclick={() => changeSlide(1)}
         />
       {/if}
+      <IconButton
+        icon={syncIcon}
+        label={syncLabel}
+        class={syncClass}
+        pressed={followSong && followSlides}
+        disabled={sessionEnded}
+        onclick={syncToLive}
+      />
       <button
         class="flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 text-sm font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:bg-neutral-800 sm:gap-2 sm:px-2"
         aria-expanded={sessionPanelOpen}
@@ -1762,30 +1787,15 @@
         </span>
         <Badge variant="brand">{songPosition}/{snapshot.plan.length}</Badge>
       </button>
-      <IconButton
-        icon={LocateFixed}
-        label={m.currentSection()}
-        class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
-        onclick={currentSection}
-        disabled={sessionEnded || !isViewingLive || followSlides}
-      />
-      {#if canSetSlide}
+      {#if canSetSong}
         <IconButton
-          icon={ChevronUp}
-          label={m.previousSlide()}
-          class="max-sm:min-h-9 max-sm:min-w-9"
+          icon={CirclePlay}
+          label={m.makeCurrent()}
+          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
+          onclick={() => makeCurrent()}
           disabled={sessionEnded ||
-            !isViewingLive ||
-            visibleSection === undefined ||
-            visibleSection <= 0}
-          onclick={() => changeSlide(-1)}
-        />
-        <IconButton
-          icon={ChevronDown}
-          label={m.nextSlide()}
-          class="max-sm:min-h-9 max-sm:min-w-9"
-          disabled={sessionEnded || !isViewingLive || !nextSection}
-          onclick={() => changeSlide(1)}
+            !activeEntry ||
+            activeEntry.id === liveEntry?.id}
         />
       {/if}
     </nav>
