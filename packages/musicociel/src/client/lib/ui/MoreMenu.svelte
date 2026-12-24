@@ -117,7 +117,7 @@
   {#if open}
     <button
       type="button"
-      class="fixed inset-0 z-20 cursor-default"
+      class="fixed inset-0 z-20"
       aria-label={m.close()}
       onclick={() => (open = false)}
     ></button>

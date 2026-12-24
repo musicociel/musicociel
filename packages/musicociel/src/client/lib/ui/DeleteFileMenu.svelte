@@ -73,7 +73,7 @@
 
 <details class="relative" {open}>
   <summary
-    class="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+    class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
     aria-label={m.actions()}
     title={m.actions()}
     onclick={(event) => {

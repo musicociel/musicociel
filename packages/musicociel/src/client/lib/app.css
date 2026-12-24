@@ -93,6 +93,13 @@ textarea,
   outline-offset: 2px;
 }
 
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+summary,
+label[for] {
+  cursor: pointer;
+}
+
 button:disabled {
   cursor: not-allowed;
 }
@@ -151,7 +158,6 @@ a {
 }
 
 .song-section.selectable {
-  cursor: pointer;
   border-radius: 0.625rem;
   transition: background-color 120ms ease;
 }

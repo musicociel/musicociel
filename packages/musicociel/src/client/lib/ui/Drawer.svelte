@@ -71,7 +71,7 @@
     <button
       type="button"
       aria-label={`${m.close()} ${title}`}
-      class="absolute inset-0 h-full w-full cursor-default bg-neutral-950/35 backdrop-blur-[1px]"
+      class="absolute inset-0 h-full w-full bg-neutral-950/35 backdrop-blur-[1px]"
       onclick={onClose}
     ></button>
     <div

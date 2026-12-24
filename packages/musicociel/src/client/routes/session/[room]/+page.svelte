@@ -2054,7 +2054,7 @@
                             {#if canSetSong && liveEntry?.id !== entry.id}
                               <button
                                 type="button"
-                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded}
                                 onclick={() => {
                                   closePlanMenu(index);
@@ -2068,7 +2068,7 @@
                             {#if canEditPlan}
                               <button
                                 type="button"
-                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded}
                                 onclick={() =>
                                   void editPlanKeyCapo(entry, index)}
@@ -2078,7 +2078,7 @@
                               </button>
                               <button
                                 type="button"
-                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded || index === 0}
                                 onclick={() => {
                                   closePlanMenu(index);
@@ -2090,7 +2090,7 @@
                               </button>
                               <button
                                 type="button"
-                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded ||
                                   index === snapshot.plan.length - 1}
                                 onclick={() => {
@@ -2103,7 +2103,7 @@
                               </button>
                               <button
                                 type="button"
-                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded}
                                 onclick={() => {
                                   closePlanMenu(index);

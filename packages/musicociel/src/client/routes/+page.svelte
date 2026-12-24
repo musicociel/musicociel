@@ -560,7 +560,7 @@
               {#if library.canEdit}
                 <details class="relative shrink-0">
                   <summary
-                    class="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
                   >
                     <Plus size={20} aria-hidden="true" />
                     <span class="sr-only">{m.newSong()}, {m.newSetlist()}</span>
@@ -586,7 +586,7 @@
               {#if library.canManage}
                 <details class="relative shrink-0">
                   <summary
-                    class="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
                   >
                     <EllipsisVertical size={19} aria-hidden="true" />
                     <span class="sr-only">

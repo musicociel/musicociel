@@ -50,7 +50,7 @@
   {onclick}
   aria-label={ariaLabel}
   {title}
-  class={`inline-flex min-w-10 items-center justify-center gap-2 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${sizes[size]} ${className}`}
+  class={`inline-flex min-w-10 items-center justify-center gap-2 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 ${variants[variant]} ${sizes[size]} ${className}`}
 >
   {#if Icon}
     <Icon size={18} strokeWidth={2} aria-hidden="true" />
