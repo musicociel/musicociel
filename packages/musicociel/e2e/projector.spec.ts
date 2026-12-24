@@ -306,3 +306,35 @@ test("projector clears cached song content when access is revoked", async ({
     await Promise.all(contexts.map((context) => context.close()));
   }
 });
+
+test("projector clears cached session content when the session has ended", async ({
+  page,
+  server,
+}) => {
+  const roomId = `missing-projector-${Date.now()}`;
+  await page.addInitScript((room) => {
+    localStorage.setItem(
+      `musicociel.session.${room}`,
+      JSON.stringify({ plan: [{ id: "cached" }], state: { entry: "cached" } }),
+    );
+    localStorage.setItem(`musicociel.sessionVersion.${room}`, "1");
+    localStorage.setItem(`musicociel.viewed.${room}`, "cached");
+    localStorage.setItem(`musicociel.pendingPlan.${room}`, "{}");
+  }, roomId);
+
+  await page.goto(
+    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Session ended", exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".projector-screen .song-line")).toHaveCount(0);
+  expect(
+    await page.evaluate((room) => [
+      localStorage.getItem(`musicociel.session.${room}`),
+      localStorage.getItem(`musicociel.sessionVersion.${room}`),
+      localStorage.getItem(`musicociel.viewed.${room}`),
+      localStorage.getItem(`musicociel.pendingPlan.${room}`),
+    ], roomId),
+  ).toEqual([null, null, null, null]);
+});

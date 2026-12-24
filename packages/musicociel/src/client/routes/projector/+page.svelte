@@ -16,6 +16,7 @@
   import {
     applySessionMessage,
     clearSessionSnapshot,
+    isEndedJoinError,
     isRevokedJoinError,
     sessionSlideSection,
   } from "#lib/session-state";
@@ -28,6 +29,7 @@
   const room = $derived(page.url.searchParams.get("room") ?? "");
   let connected = $state(false);
   let accessRevoked = $state(false);
+  let sessionEnded = $state(false);
   let snapshot = $state({
     plan: [] as SessionPlanEntry[],
     state: null as SessionState | null,
@@ -83,15 +85,24 @@
       });
   }
 
+  function clearProjectorSession() {
+    snapshot = { plan: [], state: null };
+    loadedSourceKey = "";
+    songContents.clear();
+    if (room) clearSessionSnapshot(room, localStorage);
+    client?.close();
+  }
+
   function applyMessage(message: SocketMessage) {
-    if (accessRevoked) return;
+    if (accessRevoked || sessionEnded) return;
     if (isRevokedJoinError(message, true)) {
       accessRevoked = true;
-      snapshot = { plan: [], state: null };
-      loadedSourceKey = "";
-      songContents.clear();
-      if (room) clearSessionSnapshot(room, localStorage);
-      client?.close();
+      clearProjectorSession();
+      return;
+    }
+    if (isEndedJoinError(message, true)) {
+      sessionEnded = true;
+      clearProjectorSession();
       return;
     }
     if (
@@ -173,6 +184,16 @@
     >
       <div class="grid gap-3">
         <h1 class="text-xl font-semibold">{m.sessionAccessDenied()}</h1>
+        <a class="font-semibold underline" href="/">{m.goHome()}</a>
+      </div>
+    </div>
+  {:else if sessionEnded}
+    <div
+      class="grid h-full place-items-center px-6 text-center text-white"
+      role="status"
+    >
+      <div class="grid gap-3">
+        <h1 class="text-xl font-semibold">{m.sessionEnded()}</h1>
         <a class="font-semibold underline" href="/">{m.goHome()}</a>
       </div>
     </div>
