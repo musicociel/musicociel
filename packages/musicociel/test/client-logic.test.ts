@@ -46,6 +46,7 @@ import {
 import { searchSongs, searchSongsLimited } from "../src/client/lib/search.js";
 import {
   extractGlobalSearchSong,
+  globalSearchQueryMatchesLyrics,
   globalSearchResultPage,
   GLOBAL_SEARCH_PAGE_SIZE,
   nextGlobalSearchResultLimit,
@@ -1030,6 +1031,8 @@ describe("client helpers", () => {
       key: "G",
       firstLyricLine: "Amazing grace",
     });
+    expect(globalSearchQueryMatchesLyrics(titleMatch, "eglise")).toBe(false);
+    expect(globalSearchQueryMatchesLyrics(lyricMatch, "eglise")).toBe(true);
     expect(
       searchGlobalSongs(
         [lyricMatch, filenameMatch, artistMatch, titleMatch],

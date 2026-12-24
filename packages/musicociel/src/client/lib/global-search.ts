@@ -65,6 +65,17 @@ export function extractGlobalSearchSong(
   };
 }
 
+export function globalSearchQueryMatchesLyrics(
+  song: GlobalSearchSong,
+  query: string,
+): boolean {
+  const lyrics = normalizeSearch(song.lyrics);
+  return normalizeSearch(query)
+    .split(/\s+/u)
+    .filter(Boolean)
+    .some((term) => lyrics.includes(term));
+}
+
 export function searchGlobalSongs(
   songs: GlobalSearchSong[],
   query: string,

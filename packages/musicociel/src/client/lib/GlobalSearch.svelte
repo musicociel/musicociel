@@ -6,6 +6,7 @@
   import { readLibraryCache, syncLibraryPublication } from "#lib/library";
   import {
     extractGlobalSearchSong,
+    globalSearchQueryMatchesLyrics,
     globalSearchResultPage,
     GLOBAL_SEARCH_PAGE_SIZE,
     nextGlobalSearchResultLimit,
@@ -271,31 +272,31 @@
           {m.noSongsFound()}
         </p>
       {/if}
-      <ul class="grid gap-2 py-3">
+      <ul class="divide-y divide-neutral-200 py-1 dark:divide-neutral-800">
         {#each visibleResults as song (`${song.library}\0${song.path}`)}
-          <li
-            class="flex min-w-0 items-center gap-2 rounded-xl border border-neutral-200 px-2.5 py-2 dark:border-neutral-800"
-          >
+          <li class="flex min-w-0 items-center gap-2 py-1.5">
             <a
               class="min-w-0 flex-1"
               href={songHref(song)}
               onclick={() => (open = false)}
             >
-              <span class="block truncate font-semibold">{song.title}</span>
+              <span class="block truncate text-base font-semibold leading-5">
+                {song.title}
+              </span>
               <span
-                class="block truncate text-[11px] text-neutral-500 dark:text-neutral-400"
+                class="block truncate text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
               >
-                {[song.artist, song.key, `${song.library} · ${song.path}`]
+                {[
+                  song.artist,
+                  song.key,
+                  `${song.library} · ${song.path}`,
+                  globalSearchQueryMatchesLyrics(song, debouncedQuery)
+                    ? song.firstLyricLine
+                    : "",
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
-              {#if song.firstLyricLine}
-                <span
-                  class="mt-0.5 block truncate text-xs text-neutral-700 dark:text-neutral-300"
-                >
-                  {song.firstLyricLine}
-                </span>
-              {/if}
             </a>
             {#if canAddToPlan && onAddToPlan}
               <div class="flex shrink-0 items-center gap-1">
