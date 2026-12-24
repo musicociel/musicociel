@@ -362,8 +362,8 @@ test("projector persists the current slide for an offline reload", async ({
     ).toHaveText("Hold for the response");
     await expect
       .poll(() =>
-        projector.evaluate((room) =>
-          localStorage.getItem(`musicociel.session.${room}`),
+        projector.evaluate(
+          (room) => localStorage.getItem(`musicociel.session.${room}`),
           roomId,
         ),
       )
