@@ -11,6 +11,7 @@
     nextGlobalSearchResultLimit,
     searchGlobalSongs,
   } from "#lib/global-search";
+  import { globalSearchQuery } from "#lib/global-search-state";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
@@ -39,7 +40,6 @@
   afterNavigate(() => {
     open = false;
   });
-  let query = $state("");
   let loading = $state(false);
   let error = $state("");
   let searchInput = $state<HTMLInputElement>();
@@ -55,7 +55,7 @@
   const canAddAndMakeCurrent = $derived(canAddToPlan && canSetSong);
 
   $effect(() => {
-    const currentQuery = query;
+    const currentQuery = $globalSearchQuery;
     resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
     const timeout = setTimeout(() => {
       debouncedQuery = currentQuery;
@@ -246,7 +246,7 @@
       <IconButton icon={X} label={m.close()} onclick={() => (open = false)} />
       <input
         bind:this={searchInput}
-        bind:value={query}
+      bind:value={$globalSearchQuery}
         class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 dark:border-neutral-700 dark:bg-neutral-900"
         type="search"
         placeholder={m.searchPlaceholder()}
@@ -268,7 +268,7 @@
       class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
       onscroll={() => searchInput?.blur()}
     >
-      {#if !loading && query.trim() && results.length === 0}
+      {#if !loading && $globalSearchQuery.trim() && results.length === 0}
         <p class="px-2 py-6 text-center text-sm text-neutral-500">
           {m.noSongsFound()}
         </p>

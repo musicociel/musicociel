@@ -41,3 +41,57 @@ test("global search refreshes its cached song index when reopened", async ({
     refreshedSearch.locator("li").filter({ hasText: "Amazing Grace" }),
   ).toHaveCount(0);
 });
+
+test("global search preserves its query across navigation and reload until cleared", async ({
+  page,
+  server,
+}) => {
+  await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  const input = search.getByRole("searchbox", { name: /Search songs/u });
+  await input.fill("Amazing Grace");
+  const result = search.locator("li").filter({ hasText: "Amazing Grace" });
+  await expect(result).toBeVisible();
+  await result.locator("a").click();
+  await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
+  await expect(page.getByRole("heading", { name: "Amazing Grace" })).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const reopened = page.getByRole("dialog", { name: "Search" });
+  const reopenedInput = reopened.getByRole("searchbox", {
+    name: /Search songs/u,
+  });
+  await expect(reopenedInput).toHaveValue("Amazing Grace");
+  await expect(
+    reopened.locator("li").filter({ hasText: "Amazing Grace" }),
+  ).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.keyboard.press("Control+k");
+  const reloadedSearch = page.getByRole("dialog", { name: "Search" });
+  const reloadedInput = reloadedSearch.getByRole("searchbox", {
+    name: /Search songs/u,
+  });
+  await expect(reloadedInput).toHaveValue("Amazing Grace");
+  await expect(
+    reloadedSearch.locator("li").filter({ hasText: "Amazing Grace" }),
+  ).toBeVisible();
+
+  await reloadedInput.fill("");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        sessionStorage.getItem("musicociel.globalSearch.query"),
+      ),
+    )
+    .toBeNull();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await expect(
+    page.getByRole("dialog", { name: "Search" }).getByRole("searchbox", {
+      name: /Search songs/u,
+    }),
+  ).toHaveValue("");
+});
