@@ -70,6 +70,7 @@ import {
   loadPendingPlanEdit,
   clearSessionSnapshot,
   clampSlideSection,
+  completedSessionPlanPreloadKey,
   isEndedJoinError,
   isRevokedJoinError,
   isEditableKeyboardTarget,
@@ -1393,6 +1394,10 @@ describe("client helpers", () => {
   });
 
   it("preloads pinned songs once and retains state when disconnected", async () => {
+    expect(completedSessionPlanPreloadKey("plan", [])).toBe("plan");
+    expect(
+      completedSessionPlanPreloadKey("plan", ["library/missing.cho"]),
+    ).toBeUndefined();
     const store = new IndexedDbPublicationStore(
       "session",
       `musicociel-session-${Date.now()}`,
@@ -1441,6 +1446,29 @@ describe("client helpers", () => {
       total: 2,
       missing: ["session/missing.cho"],
     });
+    expect(completedSessionPlanPreloadKey("retry", offline.missing)).toBe(
+      undefined,
+    );
+    const retried = await preloadSessionPlan(
+      [
+        ...plan,
+        {
+          ...plan[0]!,
+          id: "missing",
+          path: "missing.cho",
+        },
+      ],
+      () => store,
+      async () => new Response("retried lyrics"),
+    );
+    expect(retried).toMatchObject({
+      completed: 2,
+      total: 2,
+      missing: [],
+    });
+    expect(completedSessionPlanPreloadKey("retry", retried.missing)).toBe(
+      "retry",
+    );
 
     const rejectingStore = {
       getSnapshot: async () => undefined,

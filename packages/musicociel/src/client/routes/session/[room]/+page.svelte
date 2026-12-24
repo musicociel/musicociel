@@ -74,6 +74,7 @@
     clearPendingPlanEdit,
     clearSessionSnapshot,
     clampSlideSection,
+    completedSessionPlanPreloadKey,
     loadPendingPlanEdit,
     loadSessionSnapshot,
     nextSessionEntryId,
@@ -146,6 +147,9 @@
   let preloadTotal = $state(0);
   let preloadFailed = $state(false);
   let preloadedPlanKey: string | undefined;
+  let preloadAttemptedPlanKey: string | undefined;
+  let preloadingPlanKey: string | undefined;
+  let retryPreloadKey: string | undefined;
   let preloadGeneration = 0;
   let settingsOpen = $state(false);
   let sessionPanelOpen = $state(false);
@@ -733,50 +737,83 @@
     );
   }
 
-  function preloadPlanIfNeeded() {
+  function preloadPlanIfNeeded(retryFailed = false) {
     const plan = snapshot.plan;
     const key = sessionPlanContentKey(plan);
     if (key === preloadedPlanKey) return;
-    preloadedPlanKey = key;
+    if (key === preloadingPlanKey) {
+      if (retryFailed) retryPreloadKey = key;
+      return;
+    }
+    if (!retryFailed && key === preloadAttemptedPlanKey) return;
+    preloadAttemptedPlanKey = key;
+    preloadingPlanKey = key;
     const generation = ++preloadGeneration;
-    void preloadPlan(plan, generation);
+    void preloadPlan(plan, generation, key);
   }
 
-  async function preloadPlan(plan: SessionPlanEntry[], generation: number) {
+  async function preloadPlan(
+    plan: SessionPlanEntry[],
+    generation: number,
+    key: string,
+  ) {
     preloadTotal = 0;
     preloadCompleted = 0;
     preloadFailed = false;
-    if (!plan.length) {
-      return;
-    }
-    const needsDownload: SessionPlanEntry[] = [];
-    for (const entry of plan) {
-      try {
-        if (
-          !(await storeFor(entry.library).getSnapshot(entry.commit, entry.path))
-        )
+    try {
+      if (!plan.length) {
+        preloadedPlanKey = completedSessionPlanPreloadKey(key, []);
+        return;
+      }
+      const needsDownload: SessionPlanEntry[] = [];
+      for (const entry of plan) {
+        try {
+          if (
+            !(await storeFor(entry.library).getSnapshot(
+              entry.commit,
+              entry.path,
+            ))
+          )
+            needsDownload.push(entry);
+        } catch {
           needsDownload.push(entry);
-      } catch {
-        needsDownload.push(entry);
+        }
+      }
+      if (generation !== preloadGeneration) return;
+      preloadTotal = needsDownload.length;
+      if (!needsDownload.length) {
+        preloadedPlanKey = completedSessionPlanPreloadKey(key, []);
+        return;
+      }
+      const result = await preloadSessionPlan(
+        needsDownload,
+        storeFor,
+        browserFetch,
+        (completed) => {
+          preloadCompleted = completed;
+        },
+      );
+      if (generation !== preloadGeneration) return;
+      preloadCompleted = result.completed;
+      preloadFailed = result.missing.length > 0;
+      preloadedPlanKey = completedSessionPlanPreloadKey(key, result.missing);
+      if (result.missing.length) message = m.offlineSaved();
+    } catch {
+      if (generation === preloadGeneration) {
+        preloadFailed = true;
+        message = m.offlineSaved();
+      }
+    } finally {
+      if (preloadingPlanKey === key) preloadingPlanKey = undefined;
+      if (retryPreloadKey === key) {
+        retryPreloadKey = undefined;
+        if (
+          key !== preloadedPlanKey &&
+          key === sessionPlanContentKey(snapshot.plan)
+        )
+          void Promise.resolve().then(() => preloadPlanIfNeeded(true));
       }
     }
-    if (generation !== preloadGeneration) return;
-    preloadTotal = needsDownload.length;
-    if (!needsDownload.length) {
-      return;
-    }
-    const result = await preloadSessionPlan(
-      needsDownload,
-      storeFor,
-      browserFetch,
-      (completed) => {
-        preloadCompleted = completed;
-      },
-    );
-    if (generation !== preloadGeneration) return;
-    preloadCompleted = result.completed;
-    preloadFailed = result.missing.length > 0;
-    if (result.missing.length) message = m.offlineSaved();
   }
 
   async function planFromSetlist(
@@ -1369,8 +1406,10 @@
       unsubscribe = client.subscribe(applyMessage);
       unsubscribeConnection = client.connected.subscribe((value) => {
         connected = value;
-        if (value) connectivityState.server = "online";
-        else {
+        if (value) {
+          connectivityState.server = "online";
+          preloadPlanIfNeeded(true);
+        } else {
           pendingPlanEditSent = false;
           persistSnapshot();
           void checkServerReachability();

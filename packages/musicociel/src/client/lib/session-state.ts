@@ -93,6 +93,13 @@ export function sessionPlanContentKey(
   );
 }
 
+export function completedSessionPlanPreloadKey(
+  key: string,
+  missing: readonly string[],
+): string | undefined {
+  return missing.length ? undefined : key;
+}
+
 export function sessionSlideSection(
   state: SessionState | null,
   viewedEntryId: string,
