@@ -138,7 +138,7 @@ test("live song and slide controls preserve local browsing", async ({
     ).toHaveCount(1);
     await expect(
       follower.getByRole("button", { name: "Current section" }),
-    ).toHaveCount(0);
+    ).toBeDisabled();
     await slideController
       .locator(".session-song .song-section[role='button']")
       .nth(1)
@@ -380,7 +380,7 @@ test("live song and slide controls preserve local browsing", async ({
     await follower.mouse.wheel(0, 2000);
     await expect(
       follower.getByRole("button", { name: "Current section" }),
-    ).toHaveCount(0);
+    ).toBeEnabled();
     const followerSlideBefore = await follower
       .locator(".session-song .song-section.active")
       .first()
@@ -399,7 +399,11 @@ test("live song and slide controls preserve local browsing", async ({
     ).toHaveCount(1);
     await expect(
       follower.getByRole("button", { name: "Current section" }),
-    ).toHaveCount(0);
+    ).toBeEnabled();
+    await follower.getByRole("button", { name: "Current section" }).click();
+    await expect(
+      follower.getByRole("button", { name: "Current section" }),
+    ).toBeDisabled();
     await expect(
       follower.locator(".session-song .song-section[aria-current='true']"),
     ).toBeInViewport();

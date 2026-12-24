@@ -1700,14 +1700,14 @@
         </span>
         <Badge variant="brand">{songPosition}/{snapshot.plan.length}</Badge>
       </button>
+      <IconButton
+        icon={LocateFixed}
+        label={m.currentSection()}
+        class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
+        onclick={currentSection}
+        disabled={sessionEnded || !isViewingLive || followSlides}
+      />
       {#if canSetSlide}
-        <IconButton
-          icon={LocateFixed}
-          label={m.currentSection()}
-          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
-          onclick={currentSection}
-          disabled={sessionEnded || !isViewingLive || followSlides}
-        />
         <IconButton
           icon={ChevronUp}
           label={m.previousSlide()}
