@@ -240,6 +240,73 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it("drops hash-comment-only continuation segments", () => {
+    const song = parse(
+      [
+        '{start_of_verse label="Verse"}',
+        "[C]First part",
+        "",
+        "# hidden middle note",
+        "",
+        "[G]Second part",
+        "",
+        "# hidden final note",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+
+    const songSections = sections(song);
+    expect(songSections).toHaveLength(2);
+    expect(songSections).toMatchObject([
+      { index: 0, type: "verse", label: "Verse" },
+      { index: 1, type: "verse", continued: true },
+    ]);
+    expect(songSections.map(({ label }) => label)).toEqual([
+      "Verse",
+      undefined,
+    ]);
+  });
+
+  it("drops a hash-comment-only first segment inside a block", () => {
+    const song = parse(
+      [
+        "{start_of_verse}",
+        "# hidden note",
+        "",
+        "[C]Visible part",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+
+    const songSections = sections(song);
+    expect(songSections).toHaveLength(1);
+    expect(songSections).toMatchObject([
+      { index: 0, type: "verse", continued: true },
+    ]);
+    expect(songSections[0]?.label).toBeUndefined();
+  });
+
+  it("uses only comment directive text when hash comments share a segment", () => {
+    const song = parse(
+      [
+        '{start_of_verse label="Verse"}',
+        "[C]First part",
+        "",
+        "# hidden before",
+        "{comment: Visible note}",
+        "# hidden after",
+        "",
+        "[G]Second part",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+
+    expect(sections(song).map(({ label }) => label)).toEqual([
+      "Verse",
+      "Visible note",
+    ]);
+  });
+
   it("reads meta directives and transposes key but not capo", () => {
     const song = parse(
       "{key: C}\n{capo: 2}\n{meta: tempo 96}\n{meta: title New Song}\n[C]Song\n",

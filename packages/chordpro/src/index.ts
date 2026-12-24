@@ -249,18 +249,21 @@ export function sections(song: ChordProSong): SongSection[] {
       return !(name && (startPattern.test(name) || endPattern.test(name)));
     });
     if (!segment.length) return undefined;
-    const comments = segment.map((line) => {
-      if (line.type === "comment") return line.raw.replace(/^#\s?/u, "").trim();
+    const labels: string[] = [];
+    for (const line of segment) {
+      if (line.type === "comment") continue;
       if (
         line.type === "directive" &&
         line.name &&
         commentDirectives.has(line.name.toLowerCase())
-      )
-        return line.args?.trim() ?? "";
+      ) {
+        const label = line.args?.trim();
+        if (label) labels.push(label);
+        continue;
+      }
       return undefined;
-    });
-    if (comments.some((comment) => comment === undefined)) return undefined;
-    return comments.filter(Boolean).join(" · ") || undefined;
+    }
+    return { label: labels.join(" · ") || undefined };
   };
   const flushParagraph = () => {
     if (paragraphStart === undefined || paragraphEnd === undefined) return;
@@ -281,9 +284,19 @@ export function sections(song: ChordProSong): SongSection[] {
   };
   const finishOpen = (endLine: number) => {
     if (!open) return;
-    const label = commentOnlyLabel(open.startLine, endLine) ?? open.label;
-    if (open.hasContent || !open.hadSplit || label)
-      append(open.type, open.startLine, endLine, label, open.continued);
+    const commentOnly = commentOnlyLabel(open.startLine, endLine);
+    if (commentOnly) {
+      if (commentOnly.label)
+        append(
+          open.type,
+          open.startLine,
+          endLine,
+          commentOnly.label,
+          open.continued,
+        );
+    } else if (open.hasContent || !open.hadSplit) {
+      append(open.type, open.startLine, endLine, open.label, open.continued);
+    }
     open = undefined;
   };
 
@@ -327,18 +340,18 @@ export function sections(song: ChordProSong): SongSection[] {
         open.type !== "tab"
       ) {
         if (open.hasContent) {
-          const commentLabel = open.continued
-            ? commentOnlyLabel(open.startLine, i - 1)
-            : undefined;
-          if (commentLabel) {
-            open = {
+          const commentOnly = commentOnlyLabel(open.startLine, i - 1);
+          if (commentOnly) {
+            const continuation = {
               ...open,
               startLine: i + 1,
               continued: true,
               hadSplit: true,
               hasContent: false,
-              label: commentLabel,
             };
+            if (commentOnly.label) continuation.label = commentOnly.label;
+            else delete continuation.label;
+            open = continuation;
             continue;
           }
           append(open.type, open.startLine, i - 1, open.label, open.continued);
