@@ -970,6 +970,32 @@ describe("client helpers", () => {
     ).toEqual([titleMatch, artistMatch, filenameMatch, lyricMatch]);
   });
 
+  it("excludes grid and tab content from global lyric search", () => {
+    const song = extractGlobalSearchSong(
+      "choir",
+      "sections.cho",
+      "e".repeat(40),
+      [
+        "{title: Section scan}",
+        "{start_of_grid}",
+        "gridonlytoken",
+        "{end_of_grid}",
+        "{start_of_tab}",
+        "tabonlytoken",
+        "{end_of_tab}",
+        "{start_of_verse}",
+        "First sung line",
+        "Second sung line",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+
+    expect(song.firstLyricLine).toBe("First sung line");
+    expect(song.lyrics).toBe("First sung line Second sung line");
+    expect(searchGlobalSongs([song], "gridonlytoken")).toEqual([]);
+    expect(searchGlobalSongs([song], "tabonlytoken")).toEqual([]);
+  });
+
   it("limits song-picker results for large libraries", () => {
     const songs = Array.from({ length: 5_000 }, (_, index) => ({
       title: `Song ${index}`,

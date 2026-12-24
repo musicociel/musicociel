@@ -1,4 +1,4 @@
-import { metadata, parse } from "@musicociel/chordpro";
+import { metadata, parse, sectionLines, sections } from "@musicociel/chordpro";
 import { normalizeSearch } from "./search.js";
 
 export interface GlobalSearchSong {
@@ -23,8 +23,13 @@ export function extractGlobalSearchSong(
 ): GlobalSearchSong {
   const song = parse(text);
   const details = metadata(song);
+  const nonLyricLines = new Set(
+    sections(song)
+      .filter((section) => section.type === "grid" || section.type === "tab")
+      .flatMap((section) => sectionLines(song, section)),
+  );
   const lyricLines = song.lines
-    .filter((line) => line.type === "lyrics")
+    .filter((line) => line.type === "lyrics" && !nonLyricLines.has(line))
     .map((line) =>
       (line.segments ?? [])
         .map((segment) => segment.lyrics)
