@@ -622,7 +622,7 @@ describe("client helpers", () => {
     const databaseName = `musicociel-test-${Date.now()}`;
     const store = new IndexedDbPublicationStore("choir", databaseName);
     const bytes = new TextEncoder().encode("song");
-    await store.put("song.cho", bytes, "abc");
+    await store.put("song.cho", bytes, "abc", "a".repeat(40));
     await store.putSnapshot("a".repeat(40), "song.cho", bytes);
 
     await store.close();
@@ -630,6 +630,7 @@ describe("client helpers", () => {
     expect(await reopened.get("song.cho")).toEqual({
       bytes,
       sha256: "abc",
+      version: "a".repeat(40),
     });
     expect(await reopened.list()).toEqual(["song.cho"]);
     expect(await reopened.getSnapshot("a".repeat(40), "song.cho")).toEqual(

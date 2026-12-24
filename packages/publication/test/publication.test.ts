@@ -80,6 +80,44 @@ describe("publication sync", () => {
     );
   });
 
+  it("records each cached file's publication revision", async () => {
+    const firstVersion = "a".repeat(40);
+    const secondVersion = "b".repeat(40);
+    let manifest = buildPublication(
+      [{ path: "a.cho", content: "song" }],
+      firstVersion,
+    );
+    const store = new MemoryPublicationStore();
+    let fileDownloads = 0;
+    const fetcher = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("publication.json"))
+        return new Response(JSON.stringify(manifest));
+      fileDownloads += 1;
+      return new Response("song");
+    }) as typeof fetch;
+
+    await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+    expect((await store.get("a.cho"))?.version).toBe(firstVersion);
+
+    manifest = buildPublication(
+      [{ path: "a.cho", content: "song" }],
+      secondVersion,
+    );
+    await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+
+    expect((await store.get("a.cho"))?.version).toBe(secondVersion);
+    expect(fileDownloads).toBe(1);
+  });
+
   it("leaves the store unchanged when a later file download fails", async () => {
     const manifest = buildPublication(
       [

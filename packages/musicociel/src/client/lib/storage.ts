@@ -6,6 +6,7 @@ interface StoredFile {
   path: string;
   bytes: ArrayBuffer;
   sha256: string;
+  version?: string;
 }
 
 interface StoredMeta {
@@ -93,11 +94,20 @@ export class IndexedDbPublicationStore implements PublicationStore {
     );
     const file = record as StoredFile | undefined;
     return file
-      ? { bytes: new Uint8Array(file.bytes), sha256: file.sha256 }
+      ? {
+          bytes: new Uint8Array(file.bytes),
+          sha256: file.sha256,
+          ...(file.version ? { version: file.version } : {}),
+        }
       : undefined;
   }
 
-  async put(path: string, bytes: Uint8Array, sha256: string): Promise<void> {
+  async put(
+    path: string,
+    bytes: Uint8Array,
+    sha256: string,
+    version?: string,
+  ): Promise<void> {
     const database = await this.databasePromise;
     const transaction = database.transaction("files", "readwrite");
     await transactionResult(
@@ -108,6 +118,7 @@ export class IndexedDbPublicationStore implements PublicationStore {
         path,
         bytes: copyBuffer(bytes),
         sha256,
+        ...(version ? { version } : {}),
       } satisfies StoredFile),
     );
   }

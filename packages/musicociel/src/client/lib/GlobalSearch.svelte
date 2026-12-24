@@ -64,15 +64,11 @@
               location.origin,
               browserFetch,
             ).catch(() => undefined);
-            const commit =
-              (await store.getMeta("head").catch(() => undefined)) ??
-              library.head ??
-              "";
             const cached = await readLibraryCache(store);
             await Promise.all(
               cached.songs.map(async (item) => {
                 const file = await store.get(item.path);
-                if (!file) {
+                if (!file?.version) {
                   cacheUnavailable = true;
                   return;
                 }
@@ -81,7 +77,7 @@
                     extractGlobalSearchSong(
                       library.name,
                       item.path,
-                      commit,
+                      file.version,
                       new TextDecoder().decode(file.bytes),
                     ),
                   );

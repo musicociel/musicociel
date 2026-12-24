@@ -3,8 +3,15 @@ import { sha256 } from "./sha256.js";
 export { sha256 };
 
 export interface PublicationStore {
-  get(path: string): Promise<{ bytes: Uint8Array; sha256: string } | undefined>;
-  put(path: string, bytes: Uint8Array, sha256: string): Promise<void>;
+  get(
+    path: string,
+  ): Promise<{ bytes: Uint8Array; sha256: string; version?: string } | undefined>;
+  put(
+    path: string,
+    bytes: Uint8Array,
+    sha256: string,
+    version?: string,
+  ): Promise<void>;
   delete(path: string): Promise<void>;
   list(): Promise<string[]>;
   getMeta(key: string): Promise<string | undefined>;
@@ -12,14 +19,28 @@ export interface PublicationStore {
 }
 
 export class MemoryPublicationStore implements PublicationStore {
-  private files = new Map<string, { bytes: Uint8Array; sha256: string }>();
+  private files = new Map<
+    string,
+    { bytes: Uint8Array; sha256: string; version?: string }
+  >();
   private meta = new Map<string, string>();
 
   async get(path: string) {
-    return this.files.get(path);
+    const file = this.files.get(path);
+    return file
+      ? {
+          bytes: new Uint8Array(file.bytes),
+          sha256: file.sha256,
+          ...(file.version ? { version: file.version } : {}),
+        }
+      : undefined;
   }
-  async put(path: string, bytes: Uint8Array, sha256: string) {
-    this.files.set(path, { bytes: new Uint8Array(bytes), sha256 });
+  async put(path: string, bytes: Uint8Array, sha256: string, version?: string) {
+    this.files.set(path, {
+      bytes: new Uint8Array(bytes),
+      sha256,
+      ...(version ? { version } : {}),
+    });
   }
   async delete(path: string) {
     this.files.delete(path);
@@ -119,9 +140,19 @@ export async function syncPublication(options: {
   const downloaded: string[] = [];
   const deleted: string[] = [];
   const staged: Array<{ path: string; bytes: Uint8Array; sha256: string }> = [];
+  const unchanged: Array<{ path: string; bytes: Uint8Array; sha256: string }> =
+    [];
   for (const file of publication.files) {
     const existing = await options.store.get(file.path);
-    if (existing?.sha256 === file.sha256) continue;
+    if (existing?.sha256 === file.sha256) {
+      if (existing.version !== publication.version)
+        unchanged.push({
+          path: file.path,
+          bytes: existing.bytes,
+          sha256: existing.sha256,
+        });
+      continue;
+    }
     const encodedPath = file.path.split("/").map(encodeURIComponent).join("/");
     const fileUrl = new URL(
       `${publicationBase}${encodedPath}`,
@@ -143,8 +174,13 @@ export async function syncPublication(options: {
     staged.push({ path: file.path, bytes, sha256: file.sha256 });
     downloaded.push(file.path);
   }
-  for (const file of staged)
-    await options.store.put(file.path, file.bytes, file.sha256);
+  for (const file of [...unchanged, ...staged])
+    await options.store.put(
+      file.path,
+      file.bytes,
+      file.sha256,
+      publication.version,
+    );
   for (const path of await options.store.list()) {
     if (!available.has(path)) {
       await options.store.delete(path);
