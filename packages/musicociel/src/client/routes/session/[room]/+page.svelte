@@ -15,7 +15,6 @@
     MoreHorizontal,
     MoveDown,
     MoveUp,
-    Play,
     RefreshCw,
     Search,
     Settings2,
@@ -2149,7 +2148,10 @@
               {/if}
               {#if canEditPlan && !sessionEnded}
                 <div class="grid gap-2 pt-1">
-                  <Button icon={Play} onclick={() => (globalSearchOpen = true)}>
+                  <Button
+                    icon={Search}
+                    onclick={() => (globalSearchOpen = true)}
+                  >
                     {m.addSong()}
                   </Button>
                 </div>
