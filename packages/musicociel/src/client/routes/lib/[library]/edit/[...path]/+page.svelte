@@ -5,6 +5,7 @@
   import { ArrowLeft, RefreshCw, Save } from "@lucide/svelte";
   import { metadata, parse } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
+  import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
   import {
     authHeaders,
     commitFromWriteResponse,
@@ -240,6 +241,7 @@
         ></span>
       </span>
     {/if}
+    <CurrentSessionButton />
     <div class="ml-auto flex shrink-0 items-center gap-0.5">
       {#if message === m.conflict()}
         <IconButton

@@ -1,0 +1,374 @@
+import { LiveClient } from "@musicociel/live/client";
+import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
+import type { SessionPlanEntry } from "../../protocol/index.js";
+import * as m from "./paraglide/messages.js";
+import { authHeaders } from "./api.js";
+
+const storageKey = "musicociel.currentSession";
+const actionTimeoutMs = 10_000;
+
+export interface CurrentSessionRecord {
+  room: string;
+  name: string;
+  rights: string[];
+}
+
+interface ToastDetail {
+  message: string;
+  href?: string;
+  linkLabel?: string;
+}
+
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function storageTarget(storage?: StorageLike): StorageLike | undefined {
+  return (
+    storage ?? (typeof localStorage === "undefined" ? undefined : localStorage)
+  );
+}
+
+function parseRecord(value: string | null): CurrentSessionRecord | null {
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof (parsed as CurrentSessionRecord).room !== "string" ||
+      typeof (parsed as CurrentSessionRecord).name !== "string" ||
+      !Array.isArray((parsed as CurrentSessionRecord).rights) ||
+      !(parsed as CurrentSessionRecord).rights.every(
+        (right) => typeof right === "string",
+      )
+    )
+      return null;
+    return parsed as CurrentSessionRecord;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredSession(storage?: StorageLike): CurrentSessionRecord | null {
+  try {
+    return parseRecord(storageTarget(storage)?.getItem(storageKey) ?? null);
+  } catch {
+    return null;
+  }
+}
+
+let currentValue = readStoredSession();
+const subscribers = new Set<(value: CurrentSessionRecord | null) => void>();
+
+function publish(value: CurrentSessionRecord | null): void {
+  currentValue = value;
+  for (const subscriber of subscribers) subscriber(value);
+}
+
+export const currentSessionStore = {
+  subscribe(subscriber: (value: CurrentSessionRecord | null) => void) {
+    subscribers.add(subscriber);
+    subscriber(currentValue);
+    return () => {
+      subscribers.delete(subscriber);
+    };
+  },
+};
+
+export function getCurrentSession(): CurrentSessionRecord | null {
+  return currentValue;
+}
+
+export function readCurrentSession(
+  storage?: StorageLike,
+): CurrentSessionRecord | null {
+  return readStoredSession(storage);
+}
+
+export function setCurrentSession(
+  record: CurrentSessionRecord,
+  storage?: StorageLike,
+): void {
+  const target = storageTarget(storage);
+  try {
+    target?.setItem(storageKey, JSON.stringify(record));
+  } catch (error) {
+    void error;
+  }
+  if (
+    !storage ||
+    (typeof localStorage !== "undefined" && target === localStorage)
+  )
+    publish(record);
+}
+
+export function clearCurrentSession(
+  room?: string,
+  storage?: StorageLike,
+): void {
+  const target = storageTarget(storage);
+  const existing = readStoredSession(target);
+  if (room && existing?.room && existing.room !== room) return;
+  try {
+    target?.removeItem(storageKey);
+  } catch (error) {
+    void error;
+  }
+  if (
+    !storage ||
+    (typeof localStorage !== "undefined" && target === localStorage)
+  )
+    publish(null);
+}
+
+export function showCurrentSessionToast(detail: ToastDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<ToastDetail>("musicociel:current-session-toast", {
+      detail,
+    }),
+  );
+}
+
+export async function validateCurrentSession(): Promise<void> {
+  const current = getCurrentSession();
+  if (!current || (typeof navigator !== "undefined" && !navigator.onLine))
+    return;
+  try {
+    const response = await fetch("/api/sessions", {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    if (response.status === 401 || response.status === 403) {
+      clearCurrentSession(current.room);
+      return;
+    }
+    if (!response.ok) return;
+    const sessions = (await response.json()) as Array<{
+      id?: unknown;
+      title?: unknown;
+      rights?: unknown;
+    }>;
+    const active = sessions.find(({ id }) => id === current.room);
+    if (!active) {
+      clearCurrentSession(current.room);
+      return;
+    }
+    setCurrentSession({
+      room: current.room,
+      name:
+        typeof active.title === "string" && active.title
+          ? active.title
+          : current.name,
+      rights: Array.isArray(active.rights)
+        ? active.rights.filter(
+            (right): right is string => typeof right === "string",
+          )
+        : current.rights,
+    });
+  } catch (error) {
+    void error;
+  }
+}
+
+function isTerminalError(message: SocketMessage): boolean {
+  const code =
+    typeof message.error === "string"
+      ? message.error
+      : typeof message.code === "string"
+        ? message.code
+        : "";
+  return ["ended", "not_found", "revoked", "access_revoked"].includes(code);
+}
+
+function withJoinedSession<T>(
+  room: string,
+  onJoined: (
+    message: SocketMessage,
+    client: LiveClient,
+    listen: (handler: (message: SocketMessage) => void) => void,
+    finish: (error?: Error, value?: T) => void,
+  ) => void,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const client = new LiveClient({
+      url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
+      WebSocket: WebSocket as unknown as SocketConstructor,
+      token: () => localStorage.getItem("musicociel.deviceToken") ?? undefined,
+    });
+    let settled = false;
+    let messageHandler: ((message: SocketMessage) => void) | undefined;
+    let unsubscribe = () => {};
+    const finish = (error?: Error, value?: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+      client.close();
+      if (error) reject(error);
+      else resolve(value as T);
+    };
+    const timer = setTimeout(
+      () => finish(new Error(m.currentSessionTimeout())),
+      actionTimeoutMs,
+    );
+    unsubscribe = client.subscribe((message) => {
+      if (message.type === "ended" || isTerminalError(message)) {
+        clearCurrentSession(room);
+        finish(new Error(m.sessionEnded()));
+        return;
+      }
+      if (message.type === "error") {
+        const text =
+          typeof message.message === "string"
+            ? message.message
+            : typeof message.error === "string"
+              ? message.error
+              : m.error();
+        finish(new Error(text));
+        return;
+      }
+      if (message.type === "joined" && message.room === room) {
+        try {
+          onJoined(
+            message,
+            client,
+            (handler) => {
+              messageHandler = handler;
+            },
+            finish,
+          );
+        } catch (cause) {
+          finish(cause instanceof Error ? cause : new Error(String(cause)));
+        }
+        return;
+      }
+      messageHandler?.(message);
+    });
+    try {
+      client.send({ type: "join", room });
+    } catch (cause) {
+      finish(cause instanceof Error ? cause : new Error(String(cause)));
+    }
+  });
+}
+
+export function loadCurrentSessionEntry(
+  library: string,
+  path: string,
+): Promise<SessionPlanEntry | undefined> {
+  const current = getCurrentSession();
+  if (!current) return Promise.resolve(undefined);
+  return withJoinedSession(
+    current.room,
+    (message, _client, _listen, finish) => {
+      const plan = Array.isArray(message.plan)
+        ? (message.plan as SessionPlanEntry[])
+        : [];
+      finish(
+        undefined,
+        plan.find((entry) => entry.library === library && entry.path === path),
+      );
+    },
+  );
+}
+
+export async function addToCurrentSession(
+  song: { library: string; path: string; commit: string },
+  makeCurrent: boolean,
+): Promise<void> {
+  const current = getCurrentSession();
+  if (!current) throw new Error(m.sessionEnded());
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    const error = new Error(m.currentSessionOffline());
+    showCurrentSessionToast({ message: error.message });
+    throw error;
+  }
+  try {
+    await withJoinedSession<void>(
+      current.room,
+      (message, client, listen, finish) => {
+        const plan = Array.isArray(message.plan)
+          ? (message.plan as SessionPlanEntry[])
+          : [];
+        const entry = plan.find(
+          (item) => item.library === song.library && item.path === song.path,
+        );
+        const selectEntry = (entryId: string) => {
+          if (!current.rights.includes("setSong")) {
+            finish(new Error(m.reconnectToMakeCurrent()));
+            return;
+          }
+          listen((update) => {
+            if (
+              update.type === "state" &&
+              update.state &&
+              typeof update.state === "object" &&
+              (update.state as { entry?: unknown }).entry === entryId
+            )
+              finish();
+          });
+          client.send({
+            type: "patchState",
+            room: current.room,
+            patch: { entry: entryId },
+          });
+        };
+        if (entry && makeCurrent) {
+          selectEntry(entry.id);
+          return;
+        }
+        if (!current.rights.includes("editPlan")) {
+          finish(new Error(m.currentSessionPermission()));
+          return;
+        }
+        const newEntry: SessionPlanEntry = {
+          id:
+            globalThis.crypto?.randomUUID?.() ??
+            `${Date.now()}-${Math.random()}`,
+          ...song,
+        };
+        const baseline =
+          typeof message.planVersion === "number" ? message.planVersion : 0;
+        const updatedPlan = [...plan, newEntry];
+        listen((update) => {
+          if (update.type === "plan_conflict") {
+            finish(new Error(m.planConflictNotice()));
+            return;
+          }
+          if (
+            update.type !== "plan" ||
+            typeof update.planVersion !== "number" ||
+            update.planVersion <= baseline ||
+            !Array.isArray(update.plan) ||
+            !update.plan.some(
+              (item) =>
+                item &&
+                typeof item === "object" &&
+                (item as SessionPlanEntry).id === newEntry.id,
+            )
+          )
+            return;
+          if (makeCurrent) selectEntry(newEntry.id);
+          else finish();
+        });
+        client.send({
+          type: "setPlan",
+          room: current.room,
+          baseVersion: baseline,
+          entries: updatedPlan,
+        });
+      },
+    );
+    showCurrentSessionToast({
+      message: m.addedToCurrentSession({ name: current.name }),
+      href: `/session/${encodeURIComponent(current.room)}`,
+      linkLabel: m.open(),
+    });
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error(String(cause));
+    showCurrentSessionToast({
+      message: m.errorDetails({ message: error.message }),
+    });
+    throw error;
+  }
+}

@@ -161,8 +161,37 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("access-devices");
 
   await page.setViewportSize(desktopViewport);
-  await startSession(page, server, "Small phone review");
+  const activeRoom = await startSession(page, server, "Small phone review");
   await capture("session");
+  await page.goto(server.localUrl);
+  await expect(
+    page.getByRole("button", { name: /^Back to session:/u }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const homeSearch = page.getByRole("dialog", { name: "Search" });
+  await expect(homeSearch.locator("li").first()).toBeVisible();
+  await expect(
+    homeSearch.locator("li").first().getByRole("button", {
+      name: "Add to plan",
+    }),
+  ).toBeVisible();
+  await expect(
+    homeSearch.locator("li").first().getByRole("button", {
+      name: "Add and make current",
+    }),
+  ).toBeVisible();
+  await capture("home-current-session-search");
+  await page.keyboard.press("Escape");
+  await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+  await expect(
+    page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Make current", exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await capture("song-page-session-actions");
+  await page.goto(`${server.localUrl}/session/${activeRoom}`);
+  await expect(page.locator(".session-topbar")).toBeVisible();
   await openSessionPanel(page);
   await capture("session-panel");
   await page.setViewportSize(sizes[0]!);

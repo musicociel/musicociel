@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures.js";
+import { openSessionPanel, startSession } from "./helpers.js";
 
 test("global search refreshes its cached song index when reopened", async ({
   page,
@@ -103,4 +104,35 @@ test("global search preserves its query across navigation and reload until clear
       name: /Search songs/u,
     }),
   ).toHaveValue("");
+});
+
+test("adds a home search result to the current live session", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Home search add");
+  await page.goto(server.localUrl);
+  const returnButton = page.getByRole("button", {
+    name: /^Back to session:/u,
+  });
+  await expect(returnButton).toBeVisible();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Chord Style");
+  const result = search.locator("li").filter({ hasText: "Chord Style" });
+  await expect(result).toBeVisible();
+  await result.getByRole("button", { name: "Add to plan" }).click();
+  await expect(search).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Added to" }),
+  ).toBeVisible();
+
+  await returnButton.click();
+  await expect(page).toHaveURL(/\/session\/[^/]+$/u);
+  await openSessionPanel(page);
+  await expect(
+    page.locator(".plan-row").filter({ hasText: /Chord Style|chord-style/u }),
+  ).toBeVisible();
 });

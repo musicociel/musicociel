@@ -3,6 +3,12 @@
   import { onMount } from "svelte";
   import { ListPlus, Play, Search, X } from "@lucide/svelte";
   import { getLibraries, browserFetch } from "#lib/api";
+  import { connectivityState } from "#lib/connectivity.svelte";
+  import {
+    addToCurrentSession,
+    currentSessionStore,
+    type CurrentSessionRecord,
+  } from "#lib/current-session";
   import { readLibraryCache, syncLibraryPublication } from "#lib/library";
   import {
     extractGlobalSearchSong,
@@ -27,6 +33,7 @@
     makeCurrentDisabled?: boolean;
     onAddToPlan?: (song: GlobalSearchSong) => void | Promise<void>;
     onAddAndMakeCurrent?: (song: GlobalSearchSong) => void | Promise<void>;
+    onOpenSong?: (song: GlobalSearchSong) => void;
   }
 
   let {
@@ -37,6 +44,7 @@
     makeCurrentDisabled = false,
     onAddToPlan,
     onAddAndMakeCurrent,
+    onOpenSong,
   }: Props = $props();
   afterNavigate(() => {
     open = false;
@@ -45,13 +53,29 @@
   let error = $state("");
   let searchInput = $state<HTMLInputElement>();
   let addingKey = $state("");
+  let currentSession = $state<CurrentSessionRecord | null>(null);
   let songs = $state<GlobalSearchSong[]>([]);
   let debouncedQuery = $state("");
   let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
   let indexGeneration = 0;
   const results = $derived(searchGlobalSongs(songs, debouncedQuery));
   const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
-  const canAddAndMakeCurrent = $derived(canAddToPlan && canSetSong);
+  const actionCanAddToPlan = $derived(
+    onAddToPlan
+      ? canAddToPlan
+      : currentSession?.rights.includes("editPlan") === true,
+  );
+  const actionCanSetSong = $derived(
+    onAddToPlan
+      ? canSetSong
+      : currentSession?.rights.includes("setSong") === true,
+  );
+  const canAddAndMakeCurrent = $derived(actionCanAddToPlan && actionCanSetSong);
+  const externalOffline = $derived(
+    !onAddToPlan &&
+      (connectivityState.server === "offline" ||
+        (typeof navigator !== "undefined" && !navigator.onLine)),
+  );
 
   $effect(() => {
     const currentQuery = $globalSearchQuery;
@@ -131,11 +155,18 @@
     makeCurrent: boolean,
   ): Promise<void> {
     const action = makeCurrent ? onAddAndMakeCurrent : onAddToPlan;
-    if (!action) return;
+    if (!action && !currentSession) return;
     addingKey = `${song.library}\0${song.path}`;
     try {
-      await action(song);
+      if (action) await action(song);
+      else
+        await addToCurrentSession(
+          { library: song.library, path: song.path, commit: song.commit },
+          makeCurrent,
+        );
       open = false;
+    } catch (cause) {
+      if (action) throw cause;
     } finally {
       addingKey = "";
     }
@@ -178,6 +209,9 @@
   }
 
   onMount(() => {
+    const unsubscribeCurrentSession = currentSessionStore.subscribe((value) => {
+      currentSession = value;
+    });
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target;
       const editing =
@@ -199,8 +233,10 @@
       }
     }
     window.addEventListener("keydown", handleShortcut, { capture: true });
-    return () =>
+    return () => {
+      unsubscribeCurrentSession();
       window.removeEventListener("keydown", handleShortcut, { capture: true });
+    };
   });
 
   $effect(() => {
@@ -278,7 +314,10 @@
             <a
               class="min-w-0 flex-1"
               href={songHref(song)}
-              onclick={() => (open = false)}
+              onclick={() => {
+                open = false;
+                onOpenSong?.(song);
+              }}
             >
               <span class="block truncate text-base font-semibold leading-5">
                 {song.title}
@@ -298,24 +337,31 @@
                   .join(" · ")}
               </span>
             </a>
-            {#if canAddToPlan && onAddToPlan}
+            {#if actionCanAddToPlan && (onAddToPlan !== undefined || currentSession !== null)}
               <div class="flex shrink-0 items-center gap-1">
                 <IconButton
                   icon={ListPlus}
                   label={m.addToPlan()}
+                  title={externalOffline
+                    ? m.currentSessionOffline()
+                    : m.addToPlan()}
                   class="h-8 min-h-8 w-8 min-w-8"
-                  disabled={addingKey !== ""}
+                  disabled={addingKey !== "" || externalOffline}
                   onclick={() => void addSong(song, false)}
                 />
-                {#if canAddAndMakeCurrent && onAddAndMakeCurrent}
+                {#if canAddAndMakeCurrent && (onAddAndMakeCurrent !== undefined || currentSession !== null)}
                   <IconButton
                     icon={Play}
                     label={m.addAndMakeCurrent()}
-                    title={makeCurrentDisabled
-                      ? m.reconnectToMakeCurrent()
-                      : m.addAndMakeCurrent()}
+                    title={externalOffline
+                      ? m.currentSessionOffline()
+                      : makeCurrentDisabled
+                        ? m.reconnectToMakeCurrent()
+                        : m.addAndMakeCurrent()}
                     class="h-8 min-h-8 w-8 min-w-8"
-                    disabled={addingKey !== "" || makeCurrentDisabled}
+                    disabled={addingKey !== "" ||
+                      makeCurrentDisabled ||
+                      externalOffline}
                     onclick={() => void addSong(song, true)}
                   />
                 {/if}

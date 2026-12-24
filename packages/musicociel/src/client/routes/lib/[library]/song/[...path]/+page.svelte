@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { ArrowLeft, Search, Settings2 } from "@lucide/svelte";
+  import { ArrowLeft, ListPlus, Play, Search, Settings2 } from "@lucide/svelte";
   import { headerComments, metadata, parse } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
   import {
@@ -25,6 +25,13 @@
     SongNotFoundError,
   } from "#lib/song-loading";
   import { labelValue } from "#lib/label-value";
+  import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
+  import {
+    addToCurrentSession,
+    currentSessionStore,
+    loadCurrentSessionEntry,
+    type CurrentSessionRecord,
+  } from "#lib/current-session";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
@@ -55,6 +62,13 @@
   const path = $derived(page.params.path ?? "");
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
+  let currentSession = $state<CurrentSessionRecord | null>(null);
+  let currentSessionEntry = $state<
+    | { id: string; library: string; path: string; commit: string }
+    | null
+    | undefined
+  >(undefined);
+  let sessionPlanLookup = 0;
   let loadGeneration = 0;
   let loadController: { abort(): void } | undefined;
   const currentKey = $derived(
@@ -78,10 +92,56 @@
       .filter(Boolean)
       .join(" · "),
   );
+  const currentSessionOffline = $derived(
+    connectivityState.server === "offline" ||
+      (typeof navigator !== "undefined" && !navigator.onLine),
+  );
+
+  $effect(() => {
+    const session = currentSession;
+    const requestedLibrary = library;
+    const requestedPath = path;
+    if (
+      !session ||
+      currentSessionOffline ||
+      !requestedLibrary ||
+      !requestedPath
+    ) {
+      currentSessionEntry = null;
+      return;
+    }
+    const lookup = ++sessionPlanLookup;
+    currentSessionEntry = undefined;
+    void loadCurrentSessionEntry(requestedLibrary, requestedPath)
+      .then((entry) => {
+        if (lookup === sessionPlanLookup)
+          currentSessionEntry = entry
+            ? {
+                id: entry.id,
+                library: entry.library,
+                path: entry.path,
+                commit: entry.commit,
+              }
+            : null;
+      })
+      .catch(() => {});
+    return () => {
+      if (lookup === sessionPlanLookup) sessionPlanLookup += 1;
+    };
+  });
 
   function toggleSettings() {
     settingsOpen = !settingsOpen;
     localStorage.setItem("musicociel.settingsOpen", String(settingsOpen));
+  }
+
+  function updateCurrentSession(makeCurrent: boolean) {
+    if (!currentSession || !baseCommit) return;
+    void addToCurrentSession({ library, path, commit: baseCommit }, makeCurrent)
+      .then(() => {
+        currentSessionEntry = { id: "", library, path, commit: baseCommit };
+      })
+      .catch(() => {});
   }
 
   async function load(requestedLibrary: string, requestedPath: string) {
@@ -237,6 +297,10 @@
     chordNames = chordNameStyleFromStorage(
       localStorage.getItem("musicociel.chordNames"),
     );
+    return currentSessionStore.subscribe((value) => {
+      currentSession = value;
+      currentSessionEntry = undefined;
+    });
   });
 
   $effect(() => {
@@ -257,19 +321,20 @@
 >
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
   <header
-    class="z-10 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+    class="z-10 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
   >
     <BrandMark />
     <IconButton
       icon={Search}
       label={m.search()}
+      class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
       onclick={() => (globalSearchOpen = true)}
     />
     <a
       href="/"
       aria-label={m.back()}
       title={m.back()}
-      class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+      class="inline-flex h-9 min-h-9 w-9 min-w-9 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
     >
       <ArrowLeft size={20} aria-hidden="true" />
     </a>
@@ -293,9 +358,50 @@
         {m.offline()}
       </Badge>
     {/if}
+    <CurrentSessionButton />
+    {#if currentSession && currentSessionEntry !== undefined}
+      {#if currentSessionEntry}
+        {#if currentSession.rights.includes("setSong")}
+          <IconButton
+            icon={Play}
+            label={m.makeCurrent()}
+            title={currentSessionOffline
+              ? m.currentSessionOffline()
+              : m.makeCurrent()}
+            class="h-8 min-h-8 w-8 min-w-8"
+            disabled={currentSessionOffline || !baseCommit}
+            onclick={() => updateCurrentSession(true)}
+          />
+        {/if}
+      {:else if currentSession.rights.includes("editPlan")}
+        <IconButton
+          icon={ListPlus}
+          label={m.addToPlan()}
+          title={currentSessionOffline
+            ? m.currentSessionOffline()
+            : m.addToPlan()}
+          class="h-8 min-h-8 w-8 min-w-8"
+          disabled={currentSessionOffline || !baseCommit}
+          onclick={() => updateCurrentSession(false)}
+        />
+        {#if currentSession.rights.includes("setSong")}
+          <IconButton
+            icon={Play}
+            label={m.addAndMakeCurrent()}
+            title={currentSessionOffline
+              ? m.currentSessionOffline()
+              : m.addAndMakeCurrent()}
+            class="h-8 min-h-8 w-8 min-w-8"
+            disabled={currentSessionOffline || !baseCommit}
+            onclick={() => updateCurrentSession(true)}
+          />
+        {/if}
+      {/if}
+    {/if}
     <IconButton
       icon={Settings2}
       label={m.settings()}
+      class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
       expanded={settingsOpen}
       controls="song-settings"
       onclick={toggleSettings}

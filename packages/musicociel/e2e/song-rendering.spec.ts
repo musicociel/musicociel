@@ -1,4 +1,13 @@
+import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
+import {
+  createAccessLink,
+  desktopViewport,
+  joinSession,
+  openSessionPanel,
+  startSession,
+  waitForCurrentSong,
+} from "./helpers.js";
 
 test("keeps a chord-split word on one line at 320px", async ({
   page,
@@ -160,4 +169,48 @@ test("negative setlist capos round-trip and song font size reaches 10px", async 
   for (let step = 0; step < 7; step += 1) await fontSizeDecrease.click();
   await expect(fontSizeDecrease).toBeDisabled();
   await expect(page.locator(".reader").first()).toHaveCSS("font-size", "10px");
+});
+
+test("making a planned song current from its page updates a follower", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  try {
+    await startSession(page, server, "Song page current");
+    await openSessionPanel(page);
+    await page.getByRole("tab", { name: "Share", exact: true }).click();
+    const followLink = await createAccessLink(page, {
+      label: "E2E song page follower",
+      preset: "follow",
+    });
+    const followerContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(followerContext);
+    const follower = await joinSession(
+      followerContext,
+      server,
+      followLink.secret,
+      "Song page follower",
+      { baseUrl: `http://musicociel-test.localhost:${server.port}` },
+    );
+    await waitForCurrentSong(follower, "Amazing Grace");
+
+    await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+    await expect(
+      page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
+    ).toBeVisible();
+    const makeCurrent = page.getByRole("button", {
+      name: "Make current",
+      exact: true,
+    });
+    await expect(makeCurrent).toBeVisible();
+    await makeCurrent.click();
+    await waitForCurrentSong(follower, "Be Thou My Vision");
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
 });

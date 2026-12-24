@@ -110,6 +110,7 @@
   <IconButton
     icon={EllipsisVertical}
     label={m.more()}
+    class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
     expanded={open}
     controls="header-more-menu"
     onclick={() => (open = !open)}

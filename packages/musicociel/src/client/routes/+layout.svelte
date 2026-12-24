@@ -12,6 +12,8 @@
   import * as m from "#lib/paraglide/messages.js";
   import { connectivityState } from "#lib/connectivity.svelte";
   import BrandMark from "#lib/BrandMark.svelte";
+  import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
+  import CurrentSessionToast from "#lib/CurrentSessionToast.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
@@ -60,6 +62,8 @@
 <svelte:head>
   <meta name="theme-color" content="#7e22ce" />
 </svelte:head>
+
+<CurrentSessionToast />
 
 {#if projector}
   {@render children()}
@@ -117,6 +121,7 @@
           {/each}
         </div>
       {/if}
+      <CurrentSessionButton />
       {#if connectivityState.server === "offline"}
         <span
           class="h-2 w-2 shrink-0 rounded-full bg-red-500 sm:hidden"

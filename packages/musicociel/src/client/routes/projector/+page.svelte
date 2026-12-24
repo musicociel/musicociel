@@ -22,6 +22,7 @@
     saveSessionSnapshot,
     sessionSlideSection,
   } from "#lib/session-state";
+  import { clearCurrentSession } from "#lib/current-session";
   import { loadPinnedSongSource } from "#lib/session-loading";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
@@ -101,7 +102,10 @@
     loadedSourceKey = "";
     loadingSourceKey = "";
     songContents.clear();
-    if (room) clearSessionSnapshot(room, localStorage);
+    if (room) {
+      clearSessionSnapshot(room, localStorage);
+      clearCurrentSession(room);
+    }
     client?.close();
   }
 
