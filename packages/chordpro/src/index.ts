@@ -219,6 +219,12 @@ export function sections(song: ChordProSong): SongSection[] {
         continued: boolean;
         hadSplit: boolean;
         hasContent: boolean;
+        trailingComment?: {
+          startLine: number;
+          endLine: number;
+          label: string;
+          continued: boolean;
+        };
       }
     | undefined;
   let paragraphStart: number | undefined;
@@ -285,7 +291,16 @@ export function sections(song: ChordProSong): SongSection[] {
   const finishOpen = (endLine: number) => {
     if (!open) return;
     const commentOnly = commentOnlyLabel(open.startLine, endLine);
-    if (commentOnly) {
+    if (open.trailingComment && !open.hasContent) {
+      const trailingComment = open.trailingComment;
+      append(
+        open.type,
+        trailingComment.startLine,
+        trailingComment.endLine,
+        trailingComment.label,
+        trailingComment.continued,
+      );
+    } else if (commentOnly) {
       if (commentOnly.label)
         append(
           open.type,
@@ -349,8 +364,18 @@ export function sections(song: ChordProSong): SongSection[] {
               hadSplit: true,
               hasContent: false,
             };
-            if (commentOnly.label) continuation.label = commentOnly.label;
-            else delete continuation.label;
+            if (commentOnly.label) {
+              continuation.label = commentOnly.label;
+              continuation.trailingComment = {
+                startLine: open.startLine,
+                endLine: i - 1,
+                label: commentOnly.label,
+                continued: open.continued,
+              };
+            } else {
+              delete continuation.label;
+              delete continuation.trailingComment;
+            }
             open = continuation;
             continue;
           }
@@ -369,6 +394,7 @@ export function sections(song: ChordProSong): SongSection[] {
         }
         continue;
       }
+      delete open.trailingComment;
       open.hasContent = true;
       continue;
     }

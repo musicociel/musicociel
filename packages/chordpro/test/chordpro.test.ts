@@ -240,6 +240,38 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it.each([false, true])(
+    "keeps a trailing comment-only continuation with trailing blank line %s",
+    (trailingBlankLine) => {
+      const source = [
+        '{start_of_verse label="Verse"}',
+        "[C]First part",
+        "",
+        "{comment: Final note}",
+        ...(trailingBlankLine ? [""] : []),
+        "{end_of_verse}",
+      ].join("\n");
+      const song = parse(source);
+      const songSections = sections(song);
+
+      expect(songSections).toMatchObject([
+        { index: 0, type: "verse", label: "Verse" },
+        {
+          index: 1,
+          type: "verse",
+          label: "Final note",
+          continued: true,
+        },
+      ]);
+      const finalSection = songSections[1]!;
+      expect(
+        song.lines
+          .slice(finalSection.startLine, finalSection.endLine + 1)
+          .map((line) => line.raw),
+      ).toContain("{comment: Final note}");
+    },
+  );
+
   it("drops hash-comment-only continuation segments", () => {
     const song = parse(
       [
