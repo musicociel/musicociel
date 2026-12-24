@@ -90,6 +90,7 @@
     sessionEntryViewSettings,
     sessionEntryViewSettingsKey,
     sessionPlanEntryFromSource,
+    mergePlanKeyCapoDraft,
     isEndedJoinError,
     sessionEntryTitle,
     isRevokedJoinError,
@@ -1273,17 +1274,17 @@
   }
 
   function savePlanKeyCapo() {
-    if (!keyCapoEntry || !canEditPlan || invalidCapoDraft) return;
-    const entryId = keyCapoEntry.id;
+    const openedEntry = keyCapoEntry;
+    if (!openedEntry || !canEditPlan || invalidCapoDraft) return;
+    const entryId = openedEntry.id;
     const capo = capoDraft === "" ? undefined : Number(capoDraft);
     const plan = snapshot.plan.map((entry) => {
       if (entry.id !== entryId) return entry;
-      const updated = { ...entry };
-      if (capo === undefined) delete updated.capo;
-      else updated.capo = capo;
-      if (keyDraft) updated.key = keyDraft;
-      else delete updated.key;
-      return updated;
+      return mergePlanKeyCapoDraft(
+        entry,
+        { key: openedEntry.key ?? "", capo: openedEntry.capo },
+        { key: keyDraft, capo },
+      );
     });
     setPlan(plan);
     keyCapoEntry = undefined;

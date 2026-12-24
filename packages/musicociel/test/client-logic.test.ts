@@ -82,6 +82,7 @@ import {
   isEditableKeyboardTarget,
   isInteractiveKeyboardTarget,
   loadSessionSnapshot,
+  mergePlanKeyCapoDraft,
   nextSessionEntryId,
   pendingPlanEntriesAfterAcknowledgement,
   preloadSessionPlan,
@@ -609,6 +610,25 @@ describe("client helpers", () => {
     expect(
       sessionPlanContentKey([{ ...plan[0]!, commit: "changed" }, plan[1]!]),
     ).not.toBe(sessionPlanContentKey(plan));
+  });
+
+  it("merges only changed key and capo drafts onto the latest plan entry", () => {
+    const opened = { key: "G", capo: 2 };
+    const latest = {
+      id: "one",
+      library: "demo",
+      path: "song.cho",
+      commit: "a".repeat(40),
+      key: "A",
+      capo: 4,
+    };
+
+    expect(
+      mergePlanKeyCapoDraft(latest, opened, { key: "G", capo: 3 }),
+    ).toEqual({ ...latest, capo: 3 });
+    expect(
+      mergePlanKeyCapoDraft(latest, opened, { key: "D", capo: 2 }),
+    ).toEqual({ ...latest, key: "D" });
   });
 
   it("clamps slides and only uses the slide attached to the live entry", () => {

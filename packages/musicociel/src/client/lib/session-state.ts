@@ -245,6 +245,23 @@ export function sessionSongKey(
   return entry?.key ?? currentSongKey;
 }
 
+export function mergePlanKeyCapoDraft(
+  current: SessionPlanEntry,
+  opened: { key: string; capo: number | undefined },
+  draft: { key: string; capo: number | undefined },
+): SessionPlanEntry {
+  const merged = { ...current };
+  if (draft.key !== opened.key) {
+    if (draft.key) merged.key = draft.key;
+    else delete merged.key;
+  }
+  if (draft.capo !== opened.capo) {
+    if (draft.capo === undefined) delete merged.capo;
+    else merged.capo = draft.capo;
+  }
+  return merged;
+}
+
 export function isEndedJoinError(
   message: { type?: unknown; code?: unknown },
   joining: boolean,
