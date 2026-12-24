@@ -333,6 +333,33 @@ describe("ChordPro", () => {
     },
   );
 
+  it.each(["# hidden after the note", "{key: C}"])(
+    "keeps a trailing comment-only continuation before non-displayable content %s",
+    (hiddenLine) => {
+      const source = [
+        '{start_of_verse label="Verse"}',
+        "[C]First part",
+        "",
+        "{comment: Final note}",
+        "",
+        hiddenLine,
+        "{end_of_verse}",
+      ].join("\n");
+      const song = parse(source);
+      const songSections = sections(song);
+
+      expect(songSections).toMatchObject([
+        { index: 0, type: "verse", label: "Verse" },
+        {
+          index: 1,
+          type: "verse",
+          label: "Final note",
+          continued: true,
+        },
+      ]);
+    },
+  );
+
   it("drops hash-comment-only continuation segments", () => {
     const song = parse(
       [

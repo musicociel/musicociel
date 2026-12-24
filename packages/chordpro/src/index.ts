@@ -398,8 +398,10 @@ export function sections(song: ChordProSong): SongSection[] {
         }
         continue;
       }
-      delete open.trailingComment;
-      open.hasDisplayableContent ||= isDisplayable(line);
+      if (isDisplayable(line)) {
+        delete open.trailingComment;
+        open.hasDisplayableContent = true;
+      }
       continue;
     }
 
