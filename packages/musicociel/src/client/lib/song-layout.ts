@@ -145,6 +145,7 @@ function isMinorKey(quality: string): boolean {
 
 export function compatibleKeyOptions(sourceKey?: string): string[] {
   const parsed = sourceKey ? parsedKey(sourceKey) : null;
+  if (!parsed) return [];
   if (parsed && isMinorKey(parsed.quality))
     return [
       "Am",

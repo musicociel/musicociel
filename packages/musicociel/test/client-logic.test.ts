@@ -834,6 +834,8 @@ describe("client helpers", () => {
   });
 
   it("offers compatible key options for the source song mode", () => {
+    expect(compatibleKeyOptions()).toEqual([]);
+    expect(compatibleKeyOptions("not-a-key")).toEqual([]);
     expect(compatibleKeyOptions("Am")).toEqual([
       "Am",
       "Bbm",

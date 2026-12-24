@@ -71,6 +71,7 @@
   "key": "Tonalité",
   "keyAndCapo": "Tonalité et capo…",
   "keyAndCapoDialog": "Tonalité et capo",
+  "keySourceUnavailable": "Aucune tonalité source n’est disponible pour ce chant.",
   "original": "D’origine",
   "create": "Créer",
   "editSetlist": "Modifier la liste",

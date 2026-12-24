@@ -71,6 +71,7 @@
   "key": "Key",
   "keyAndCapo": "Key & capo…",
   "keyAndCapoDialog": "Key & capo",
+  "keySourceUnavailable": "No source key is available for this song.",
   "original": "Original",
   "create": "Create",
   "editSetlist": "Edit setlist",

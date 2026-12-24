@@ -2114,12 +2114,18 @@
           <select
             bind:value={keyDraft}
             class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+            disabled={planKeyOptions.length === 0}
           >
             <option value="">{m.original()}</option>
             {#each planKeyOptions as key (key)}
               <option value={key}>{key}</option>
             {/each}
           </select>
+          {#if planKeyOptions.length === 0}
+            <span class="text-xs text-neutral-500 dark:text-neutral-400">
+              {m.keySourceUnavailable()}
+            </span>
+          {/if}
         </label>
         <label class="grid gap-1 text-sm">
           <span
