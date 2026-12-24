@@ -177,11 +177,14 @@
         event.preventDefault();
         open = true;
       } else if (event.key === "Escape" && open) {
+        event.preventDefault();
+        event.stopPropagation();
         open = false;
       }
     }
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
+    window.addEventListener("keydown", handleShortcut, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", handleShortcut, { capture: true });
   });
 
   $effect(() => {

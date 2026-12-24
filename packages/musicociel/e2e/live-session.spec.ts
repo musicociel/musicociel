@@ -655,4 +655,14 @@ test("global search finds lyric words and adds a song to the session plan", asyn
   await result.getByRole("button", { name: "Add to plan" }).click();
   await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
   await expect(page.locator(".plan-row")).toHaveCount(count + 1);
+
+  await page.getByRole("button", { name: "Add song" }).click();
+  const reopenedSearch = page.getByRole("dialog", { name: "Search" });
+  await expect(
+    reopenedSearch.getByRole("searchbox", { name: /Search songs/u }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(reopenedSearch).toHaveCount(0);
+  await expect(page.locator("#session-panel")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add song" })).toBeFocused();
 });
