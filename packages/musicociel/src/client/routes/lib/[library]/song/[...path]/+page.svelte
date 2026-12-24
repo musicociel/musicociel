@@ -1,7 +1,14 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { ArrowLeft, ListPlus, Play, Search, Settings2 } from "@lucide/svelte";
+  import {
+    ArrowLeft,
+    CirclePlay,
+    CirclePlus,
+    ListPlus,
+    Search,
+    Settings2,
+  } from "@lucide/svelte";
   import { headerComments, metadata, parse } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
   import {
@@ -29,9 +36,11 @@
   import {
     addToCurrentSession,
     currentSessionStore,
-    loadCurrentSessionEntry,
+    loadCurrentSessionPlan,
+    makeCurrentInSession,
     type CurrentSessionRecord,
   } from "#lib/current-session";
+  import { sessionSongActions } from "#lib/session-state";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
@@ -63,10 +72,8 @@
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
   let currentSession = $state<CurrentSessionRecord | null>(null);
-  let currentSessionEntry = $state<
-    | { id: string; library: string; path: string; commit: string }
-    | null
-    | undefined
+  let currentSessionPlan = $state<
+    Awaited<ReturnType<typeof loadCurrentSessionPlan>> | undefined
   >(undefined);
   let sessionPlanLookup = 0;
   let loadGeneration = 0;
@@ -96,33 +103,30 @@
     connectivityState.server === "offline" ||
       (typeof navigator !== "undefined" && !navigator.onLine),
   );
+  const currentSessionActions = $derived(
+    currentSession && currentSessionPlan
+      ? sessionSongActions(
+          currentSessionPlan.plan,
+          currentSessionPlan.liveEntryId,
+          { library, path },
+          currentSession.rights,
+        )
+      : undefined,
+  );
 
   $effect(() => {
     const session = currentSession;
     const requestedLibrary = library;
     const requestedPath = path;
-    if (
-      !session ||
-      currentSessionOffline ||
-      !requestedLibrary ||
-      !requestedPath
-    ) {
-      currentSessionEntry = null;
+    if (!session || !requestedLibrary || !requestedPath) {
+      currentSessionPlan = undefined;
       return;
     }
     const lookup = ++sessionPlanLookup;
-    currentSessionEntry = undefined;
-    void loadCurrentSessionEntry(requestedLibrary, requestedPath)
-      .then((entry) => {
-        if (lookup === sessionPlanLookup)
-          currentSessionEntry = entry
-            ? {
-                id: entry.id,
-                library: entry.library,
-                path: entry.path,
-                commit: entry.commit,
-              }
-            : null;
+    currentSessionPlan = undefined;
+    void loadCurrentSessionPlan()
+      .then((plan) => {
+        if (lookup === sessionPlanLookup) currentSessionPlan = plan;
       })
       .catch(() => {});
     return () => {
@@ -138,8 +142,18 @@
   function updateCurrentSession(makeCurrent: boolean) {
     if (!currentSession || !baseCommit) return;
     void addToCurrentSession({ library, path, commit: baseCommit }, makeCurrent)
-      .then(() => {
-        currentSessionEntry = { id: "", library, path, commit: baseCommit };
+      .then(() => loadCurrentSessionPlan())
+      .then((plan) => {
+        currentSessionPlan = plan;
+      })
+      .catch(() => {});
+  }
+
+  function makeCurrentInCurrentSession(entryId: string) {
+    void makeCurrentInSession(entryId)
+      .then(() => loadCurrentSessionPlan())
+      .then((plan) => {
+        currentSessionPlan = plan;
       })
       .catch(() => {});
   }
@@ -299,7 +313,7 @@
     );
     return currentSessionStore.subscribe((value) => {
       currentSession = value;
-      currentSessionEntry = undefined;
+      currentSessionPlan = undefined;
     });
   });
 
@@ -359,21 +373,24 @@
       </Badge>
     {/if}
     <CurrentSessionButton />
-    {#if currentSession && currentSessionEntry !== undefined}
-      {#if currentSessionEntry}
-        {#if currentSession.rights.includes("setSong")}
+    {#if currentSession && currentSessionPlan && currentSessionActions}
+      {#if currentSessionActions.inPlan}
+        {#if currentSessionActions.makeCurrent && currentSessionActions.makeCurrentEntryId}
           <IconButton
-            icon={Play}
+            icon={CirclePlay}
             label={m.makeCurrent()}
             title={currentSessionOffline
               ? m.currentSessionOffline()
               : m.makeCurrent()}
             class="h-8 min-h-8 w-8 min-w-8"
             disabled={currentSessionOffline || !baseCommit}
-            onclick={() => updateCurrentSession(true)}
+            onclick={() =>
+              makeCurrentInCurrentSession(
+                currentSessionActions.makeCurrentEntryId!,
+              )}
           />
         {/if}
-      {:else if currentSession.rights.includes("editPlan")}
+      {:else if currentSessionActions.addToPlan}
         <IconButton
           icon={ListPlus}
           label={m.addToPlan()}
@@ -384,9 +401,9 @@
           disabled={currentSessionOffline || !baseCommit}
           onclick={() => updateCurrentSession(false)}
         />
-        {#if currentSession.rights.includes("setSong")}
+        {#if currentSessionActions.addAndMakeCurrent}
           <IconButton
-            icon={Play}
+            icon={CirclePlus}
             label={m.addAndMakeCurrent()}
             title={currentSessionOffline
               ? m.currentSessionOffline()

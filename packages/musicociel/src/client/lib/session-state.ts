@@ -11,6 +11,14 @@ export interface SessionSnapshot {
   state: SessionState | null;
 }
 
+export interface SessionSongActions {
+  inPlan: boolean;
+  addToPlan: boolean;
+  addAndMakeCurrent: boolean;
+  makeCurrent: boolean;
+  makeCurrentEntryId?: string;
+}
+
 export interface PendingSessionPlanEdit {
   baseVersion: number;
   entries: SessionPlanEntry[];
@@ -77,6 +85,33 @@ export function viewedEntryAfterLiveChange(
     : (plan[0]?.id ?? "");
   if (!hasEntry(viewedEntryId) || following) return fallback;
   return viewedEntryId;
+}
+
+export function sessionSongActions(
+  plan: Pick<SessionPlanEntry, "id" | "library" | "path">[],
+  liveEntryId: string | undefined,
+  song: Pick<SessionPlanEntry, "library" | "path">,
+  rights: readonly string[],
+): SessionSongActions {
+  const matching = plan
+    .map((entry, index) => ({ entry, index }))
+    .filter(
+      ({ entry }) => entry.library === song.library && entry.path === song.path,
+    );
+  const liveIndex = plan.findIndex((entry) => entry.id === liveEntryId);
+  const target = matching.find(({ index }) => index > liveIndex) ?? matching[0];
+  const inPlan = matching.length > 0;
+  const addToPlan = rights.includes("editPlan");
+  const addAndMakeCurrent = !inPlan && addToPlan && rights.includes("setSong");
+  const makeCurrent = inPlan && rights.includes("setSong");
+
+  return {
+    inPlan,
+    addToPlan,
+    addAndMakeCurrent,
+    makeCurrent,
+    ...(makeCurrent && target ? { makeCurrentEntryId: target.entry.id } : {}),
+  };
 }
 
 export function sessionPlanContentKey(

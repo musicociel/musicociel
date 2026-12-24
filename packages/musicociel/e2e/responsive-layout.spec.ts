@@ -174,14 +174,20 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const homeSearch = page.getByRole("dialog", { name: "Search" });
-  await expect(homeSearch.locator("li").first()).toBeVisible();
+  await homeSearch
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Chord Style");
+  const unplannedResult = homeSearch
+    .locator("li")
+    .filter({ hasText: "Chord Style" });
+  await expect(unplannedResult).toBeVisible();
   await expect(
-    homeSearch.locator("li").first().getByRole("button", {
+    unplannedResult.getByRole("button", {
       name: "Add to plan",
     }),
   ).toBeVisible();
   await expect(
-    homeSearch.locator("li").first().getByRole("button", {
+    unplannedResult.getByRole("button", {
       name: "Add and make current",
     }),
   ).toBeVisible();

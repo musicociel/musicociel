@@ -54,6 +54,7 @@ import {
 } from "../src/client/lib/global-search.js";
 import {
   clearCurrentSession,
+  persistCurrentSessionFollowing,
   readCurrentSession,
   setCurrentSession,
 } from "../src/client/lib/current-session.js";
@@ -108,6 +109,7 @@ import {
   sessionSlideSection,
   sessionEntryTitle,
   sessionSongContent,
+  sessionSongActions,
   sessionSongKey,
   viewedEntryAfterLiveChange,
 } from "../src/client/lib/session-state.js";
@@ -613,6 +615,96 @@ describe("client helpers", () => {
     );
   });
 
+  it("chooses session song actions from the plan and available rights", () => {
+    const plan = [
+      {
+        id: "live",
+        library: "demo",
+        path: "song.cho",
+        commit: "a".repeat(40),
+      },
+      {
+        id: "middle",
+        library: "demo",
+        path: "other.cho",
+        commit: "b".repeat(40),
+      },
+      {
+        id: "duplicate",
+        library: "demo",
+        path: "song.cho",
+        commit: "c".repeat(40),
+      },
+    ];
+    const song = { library: "demo", path: "song.cho" };
+
+    expect(
+      sessionSongActions(plan, "live", song, ["editPlan", "setSong"]),
+    ).toEqual({
+      inPlan: true,
+      addToPlan: true,
+      addAndMakeCurrent: false,
+      makeCurrent: true,
+      makeCurrentEntryId: "duplicate",
+    });
+    expect(
+      sessionSongActions(plan, "duplicate", song, ["editPlan", "setSong"]),
+    ).toMatchObject({ makeCurrentEntryId: "live" });
+    expect(
+      sessionSongActions(plan, undefined, song, ["editPlan", "setSong"]),
+    ).toMatchObject({ makeCurrentEntryId: "live" });
+  });
+
+  it("permits Add and make current only for unplanned songs with both rights", () => {
+    const plan = [
+      {
+        id: "one",
+        library: "demo",
+        path: "one.cho",
+        commit: "a".repeat(40),
+      },
+    ];
+
+    expect(
+      sessionSongActions(plan, "one", { library: "demo", path: "new.cho" }, [
+        "editPlan",
+        "setSong",
+      ]),
+    ).toEqual({
+      inPlan: false,
+      addToPlan: true,
+      addAndMakeCurrent: true,
+      makeCurrent: false,
+    });
+    expect(
+      sessionSongActions(plan, "one", { library: "demo", path: "new.cho" }, [
+        "editPlan",
+      ]),
+    ).toMatchObject({
+      addToPlan: true,
+      addAndMakeCurrent: false,
+      makeCurrent: false,
+    });
+    expect(
+      sessionSongActions(plan, "one", { library: "demo", path: "new.cho" }, [
+        "setSong",
+      ]),
+    ).toMatchObject({
+      addToPlan: false,
+      addAndMakeCurrent: false,
+      makeCurrent: false,
+    });
+    expect(
+      sessionSongActions(plan, "one", { library: "demo", path: "one.cho" }, [
+        "editPlan",
+      ]),
+    ).toMatchObject({
+      addToPlan: true,
+      addAndMakeCurrent: false,
+      makeCurrent: false,
+    });
+  });
+
   it("keys preload content by unique library, path, and commit", () => {
     const plan = [
       { id: "one", library: "demo", path: "one.cho", commit: "a" },
@@ -1112,6 +1204,23 @@ describe("client helpers", () => {
     expect(readCurrentSession(storage)).toEqual(record);
     clearCurrentSession(record.room, storage);
     expect(readCurrentSession(storage)).toBeNull();
+  });
+
+  it("persists following by clearing the saved local session view", () => {
+    const values = new Map<string, string>([
+      ["musicociel.viewed.active-room", '{"entry":"old","following":false}'],
+      ["musicociel.viewed.other-room", '{"entry":"other","following":false}'],
+    ]);
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+
+    persistCurrentSessionFollowing("active-room", storage);
+
+    expect(values.has("musicociel.viewed.active-room")).toBe(false);
+    expect(values.has("musicociel.viewed.other-room")).toBe(true);
   });
 
   it("limits song-picker results for large libraries", () => {

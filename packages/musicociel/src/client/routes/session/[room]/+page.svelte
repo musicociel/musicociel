@@ -91,6 +91,7 @@
     sessionEntryViewSettings,
     sessionEntryViewSettingsKey,
     sessionPlanEntryFromSource,
+    sessionSongActions,
     mergePlanKeyCapoDraft,
     isEndedJoinError,
     sessionEntryTitle,
@@ -1197,6 +1198,14 @@
     makeCurrentNow = false,
   ) {
     if (sessionEnded || accessRevoked || !canEditPlan) return;
+    const actions = sessionSongActions(
+      snapshot.plan,
+      liveEntry?.id,
+      song,
+      sessionRights,
+    );
+    if (!actions.addToPlan || (makeCurrentNow && !actions.addAndMakeCurrent))
+      return;
     try {
       await cachePinnedSongSource(
         song.path,
@@ -1220,6 +1229,15 @@
     );
     if (makeCurrentNow) makeCurrentAfterPlanEditEntryId = entry.id;
     setPlan([...snapshot.plan, entry]);
+  }
+
+  function planRowActions(entry: SessionPlanEntry) {
+    return sessionSongActions(
+      snapshot.plan,
+      liveEntry?.id,
+      entry,
+      sessionRights,
+    );
   }
 
   function removePlanEntry(id: string) {
@@ -1659,9 +1677,13 @@
       bind:open={globalSearchOpen}
       canAddToPlan={canEditPlan && !sessionEnded}
       {canSetSong}
+      plan={snapshot.plan}
+      liveEntryId={liveEntry?.id}
+      rights={sessionRights}
       makeCurrentDisabled={!connected}
       onAddToPlan={(song) => addSearchSongToPlan(song)}
       onAddAndMakeCurrent={(song) => addSearchSongToPlan(song, true)}
+      onMakeCurrent={(_song, entryId) => makeCurrent(entryId)}
       onOpenSong={() => stopFollowing()}
     />
 
@@ -2055,7 +2077,7 @@
                       {/if}
                       {#if canSetSong || canEditPlan}
                         <div class="hidden shrink-0 items-center gap-1 md:flex">
-                          {#if canSetSong && liveEntry?.id !== entry.id}
+                          {#if planRowActions(entry).makeCurrent && planRowActions(entry).makeCurrentEntryId === entry.id}
                             <IconButton
                               icon={CirclePlay}
                               label={m.makeCurrent()}
@@ -2103,7 +2125,7 @@
                             popover="manual"
                             class="plan-actions-popover fixed z-50 m-0 grid w-56 max-h-[calc(100dvh-1rem)] gap-1 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
                           >
-                            {#if canSetSong && liveEntry?.id !== entry.id}
+                            {#if planRowActions(entry).makeCurrent && planRowActions(entry).makeCurrentEntryId === entry.id}
                               <button
                                 type="button"
                                 class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"

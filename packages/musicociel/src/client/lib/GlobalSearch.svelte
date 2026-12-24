@@ -1,12 +1,14 @@
 <script lang="ts">
   import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
-  import { ListPlus, Play, Search, X } from "@lucide/svelte";
+  import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
   import { getLibraries, browserFetch } from "#lib/api";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     addToCurrentSession,
     currentSessionStore,
+    loadCurrentSessionPlan,
+    makeCurrentInSession,
     type CurrentSessionRecord,
   } from "#lib/current-session";
   import { readLibraryCache, syncLibraryPublication } from "#lib/library";
@@ -18,6 +20,8 @@
     nextGlobalSearchResultLimit,
     searchGlobalSongs,
   } from "#lib/global-search";
+  import { sessionSongActions } from "#lib/session-state";
+  import type { SessionPlanEntry } from "../../protocol/index.js";
   import { globalSearchQuery } from "#lib/global-search-state";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
@@ -31,8 +35,15 @@
     canAddToPlan?: boolean;
     canSetSong?: boolean;
     makeCurrentDisabled?: boolean;
+    plan?: SessionPlanEntry[];
+    liveEntryId?: string;
+    rights?: readonly string[];
     onAddToPlan?: (song: GlobalSearchSong) => void | Promise<void>;
     onAddAndMakeCurrent?: (song: GlobalSearchSong) => void | Promise<void>;
+    onMakeCurrent?: (
+      song: GlobalSearchSong,
+      entryId: string,
+    ) => void | Promise<void>;
     onOpenSong?: (song: GlobalSearchSong) => void;
   }
 
@@ -42,8 +53,12 @@
     canAddToPlan = false,
     canSetSong = false,
     makeCurrentDisabled = false,
+    plan,
+    liveEntryId,
+    rights,
     onAddToPlan,
     onAddAndMakeCurrent,
+    onMakeCurrent,
     onOpenSong,
   }: Props = $props();
   afterNavigate(() => {
@@ -54,28 +69,45 @@
   let searchInput = $state<HTMLInputElement>();
   let addingKey = $state("");
   let currentSession = $state<CurrentSessionRecord | null>(null);
+  let currentSessionPlan = $state<SessionPlanEntry[]>([]);
+  let currentSessionLiveEntryId = $state<string | undefined>();
+  let currentSessionPlanLoaded = $state(false);
   let songs = $state<GlobalSearchSong[]>([]);
   let debouncedQuery = $state("");
   let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
   let indexGeneration = 0;
+  let sessionPlanGeneration = 0;
   const results = $derived(searchGlobalSongs(songs, debouncedQuery));
   const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
-  const actionCanAddToPlan = $derived(
-    onAddToPlan
-      ? canAddToPlan
-      : currentSession?.rights.includes("editPlan") === true,
+  const actionPlan = $derived(onAddToPlan ? (plan ?? []) : currentSessionPlan);
+  const actionLiveEntryId = $derived(
+    onAddToPlan ? liveEntryId : currentSessionLiveEntryId,
   );
-  const actionCanSetSong = $derived(
+  const actionRights = $derived(
     onAddToPlan
-      ? canSetSong
-      : currentSession?.rights.includes("setSong") === true,
+      ? (rights ?? [
+          ...(canAddToPlan ? ["editPlan"] : []),
+          ...(canSetSong ? ["setSong"] : []),
+        ])
+      : (currentSession?.rights ?? []),
   );
-  const canAddAndMakeCurrent = $derived(actionCanAddToPlan && actionCanSetSong);
+  const actionPlanLoaded = $derived(
+    onAddToPlan !== undefined || currentSessionPlanLoaded,
+  );
   const externalOffline = $derived(
     !onAddToPlan &&
       (connectivityState.server === "offline" ||
         (typeof navigator !== "undefined" && !navigator.onLine)),
   );
+
+  function songActionsFor(song: GlobalSearchSong) {
+    return sessionSongActions(
+      actionPlan,
+      actionLiveEntryId,
+      song,
+      actionRights,
+    );
+  }
 
   $effect(() => {
     const currentQuery = $globalSearchQuery;
@@ -150,26 +182,70 @@
     if (open) void loadIndex();
   });
 
+  $effect(() => {
+    const session = currentSession;
+    if (!open || onAddToPlan !== undefined || !session) {
+      currentSessionPlan = [];
+      currentSessionLiveEntryId = undefined;
+      currentSessionPlanLoaded = false;
+      return;
+    }
+    const generation = ++sessionPlanGeneration;
+    currentSessionPlanLoaded = false;
+    void loadCurrentSessionPlan().then((loadedSession) => {
+      if (generation !== sessionPlanGeneration) return;
+      currentSessionPlan = loadedSession?.plan ?? [];
+      currentSessionLiveEntryId = loadedSession?.liveEntryId;
+      currentSessionPlanLoaded = true;
+    });
+    return () => {
+      if (generation === sessionPlanGeneration) sessionPlanGeneration += 1;
+    };
+  });
+
   async function addSong(
     song: GlobalSearchSong,
-    makeCurrent: boolean,
+    action: "add" | "addAndMakeCurrent" | "makeCurrent",
+    entryId?: string,
   ): Promise<void> {
-    const action = makeCurrent ? onAddAndMakeCurrent : onAddToPlan;
-    if (!action && !currentSession) return;
+    const handler =
+      action === "add"
+        ? onAddToPlan
+        : action === "addAndMakeCurrent"
+          ? onAddAndMakeCurrent
+          : onMakeCurrent;
+    if (!handler && !currentSession) return;
     addingKey = `${song.library}\0${song.path}`;
     try {
-      if (action) await action(song);
-      else
+      if (action === "makeCurrent") {
+        if (onMakeCurrent) await onMakeCurrent(song, entryId ?? "");
+        else if (entryId) await makeCurrentInSession(entryId);
+      } else if (action === "add") {
+        if (onAddToPlan) await onAddToPlan(song);
+        else
+          await addToCurrentSession(
+            { library: song.library, path: song.path, commit: song.commit },
+            false,
+          );
+      } else if (onAddAndMakeCurrent) {
+        await onAddAndMakeCurrent(song);
+      } else {
         await addToCurrentSession(
           { library: song.library, path: song.path, commit: song.commit },
-          makeCurrent,
+          true,
         );
+      }
       open = false;
     } catch (cause) {
-      if (action) throw cause;
+      if (handler) throw cause;
     } finally {
       addingKey = "";
     }
+  }
+
+  function makeSongCurrent(song: GlobalSearchSong) {
+    const entryId = songActionsFor(song).makeCurrentEntryId;
+    if (entryId) void addSong(song, "makeCurrent", entryId);
   }
 
   function songHref(song: GlobalSearchSong): string {
@@ -337,21 +413,23 @@
                   .join(" · ")}
               </span>
             </a>
-            {#if actionCanAddToPlan && (onAddToPlan !== undefined || currentSession !== null)}
+            {#if actionPlanLoaded && (onAddToPlan !== undefined || currentSession !== null)}
               <div class="flex shrink-0 items-center gap-1">
-                <IconButton
-                  icon={ListPlus}
-                  label={m.addToPlan()}
-                  title={externalOffline
-                    ? m.currentSessionOffline()
-                    : m.addToPlan()}
-                  class="h-8 min-h-8 w-8 min-w-8"
-                  disabled={addingKey !== "" || externalOffline}
-                  onclick={() => void addSong(song, false)}
-                />
-                {#if canAddAndMakeCurrent && (onAddAndMakeCurrent !== undefined || currentSession !== null)}
+                {#if songActionsFor(song).addToPlan}
                   <IconButton
-                    icon={Play}
+                    icon={ListPlus}
+                    label={m.addToPlan()}
+                    title={externalOffline
+                      ? m.currentSessionOffline()
+                      : m.addToPlan()}
+                    class="h-8 min-h-8 w-8 min-w-8"
+                    disabled={addingKey !== "" || externalOffline}
+                    onclick={() => void addSong(song, "add")}
+                  />
+                {/if}
+                {#if songActionsFor(song).addAndMakeCurrent && (onAddAndMakeCurrent !== undefined || currentSession !== null)}
+                  <IconButton
+                    icon={CirclePlus}
                     label={m.addAndMakeCurrent()}
                     title={externalOffline
                       ? m.currentSessionOffline()
@@ -362,7 +440,23 @@
                     disabled={addingKey !== "" ||
                       makeCurrentDisabled ||
                       externalOffline}
-                    onclick={() => void addSong(song, true)}
+                    onclick={() => void addSong(song, "addAndMakeCurrent")}
+                  />
+                {/if}
+                {#if songActionsFor(song).makeCurrent && songActionsFor(song).makeCurrentEntryId && (onMakeCurrent !== undefined || currentSession !== null)}
+                  <IconButton
+                    icon={CirclePlay}
+                    label={m.makeCurrent()}
+                    title={externalOffline
+                      ? m.currentSessionOffline()
+                      : makeCurrentDisabled
+                        ? m.reconnectToMakeCurrent()
+                        : m.makeCurrent()}
+                    class="h-8 min-h-8 w-8 min-w-8"
+                    disabled={addingKey !== "" ||
+                      makeCurrentDisabled ||
+                      externalOffline}
+                    onclick={() => makeSongCurrent(song)}
                   />
                 {/if}
               </div>

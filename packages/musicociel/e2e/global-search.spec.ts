@@ -1,5 +1,10 @@
 import { expect, test } from "./fixtures.js";
-import { openSessionPanel, startSession } from "./helpers.js";
+import {
+  openSessionPanel,
+  startSession,
+  waitForConnection,
+  waitForCurrentSong,
+} from "./helpers.js";
 
 test("global search refreshes its cached song index when reopened", async ({
   page,
@@ -123,16 +128,93 @@ test("adds a home search result to the current live session", async ({
     .fill("Chord Style");
   const result = search.locator("li").filter({ hasText: "Chord Style" });
   await expect(result).toBeVisible();
+  await expect(
+    result.getByRole("button", { name: "Add and make current" }),
+  ).toBeVisible();
+  await expect(
+    result.getByRole("button", { name: "Make current", exact: true }),
+  ).toHaveCount(0);
   await result.getByRole("button", { name: "Add to plan" }).click();
   await expect(search).toHaveCount(0);
   await expect(
     page.getByRole("status").filter({ hasText: "Added to" }),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const plannedSearch = page.getByRole("dialog", { name: "Search" });
+  const plannedResult = plannedSearch
+    .locator("li")
+    .filter({ hasText: "Chord Style" });
+  await expect(
+    plannedResult.getByRole("button", { name: "Add to plan" }),
+  ).toBeVisible();
+  await expect(
+    plannedResult.getByRole("button", { name: "Make current", exact: true }),
+  ).toBeVisible();
+  await expect(
+    plannedResult.getByRole("button", { name: "Add and make current" }),
+  ).toHaveCount(0);
+  await plannedResult
+    .getByRole("button", { name: "Make current", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Added to" }),
+  ).toBeVisible();
+
   await returnButton.click();
   await expect(page).toHaveURL(/\/session\/[^/]+$/u);
+  await waitForCurrentSong(page, /Chord Style/u);
   await openSessionPanel(page);
   await expect(
     page.locator(".plan-row").filter({ hasText: /Chord Style|chord-style/u }),
   ).toBeVisible();
+});
+
+test("making a planned song current from its page updates a follower", async ({
+  page,
+  server,
+}) => {
+  const room = await startSession(page, server, "Song page make current");
+  const follower = await page.context().newPage();
+  try {
+    await follower.goto(`${server.localUrl}/session/${room}`);
+    await waitForConnection(follower, true);
+    await waitForCurrentSong(follower, "Amazing Grace");
+    const followerSong = follower.locator(".session-song");
+    const liveEntryBefore = await followerSong.getAttribute("data-live-entry");
+    expect(liveEntryBefore).toBeTruthy();
+    await expect(
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
+    await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+    const makeCurrent = page.getByRole("button", {
+      name: "Make current",
+      exact: true,
+    });
+    await expect(makeCurrent).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("button", { name: "Add to plan", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Add and make current" }),
+    ).toHaveCount(0);
+    await makeCurrent.click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Added to" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Open", exact: true }),
+    ).toHaveAttribute("href", `/session/${room}`);
+    await expect(page).toHaveURL(/\/lib\/e2e\/song\/be-thou-my-vision\.cho$/u);
+    await expect
+      .poll(() => followerSong.getAttribute("data-live-entry"))
+      .not.toBe(liveEntryBefore);
+    const liveEntryAfter = await followerSong.getAttribute("data-live-entry");
+    await expect
+      .poll(() => followerSong.getAttribute("data-viewed-entry"))
+      .toBe(liveEntryAfter);
+    await waitForCurrentSong(follower, "Be Thou My Vision");
+  } finally {
+    await follower.close();
+  }
 });

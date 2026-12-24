@@ -838,9 +838,13 @@ test("global search finds lyric words and adds a song to the session plan", asyn
     "false",
   );
   const makeCurrent = result.getByRole("button", {
-    name: "Add and make current",
+    name: "Make current",
+    exact: true,
   });
   await expect(makeCurrent).toBeDisabled();
+  await expect(
+    result.getByRole("button", { name: "Add and make current" }),
+  ).toHaveCount(0);
   await expect(makeCurrent).toHaveAttribute(
     "title",
     "Reconnect before making current",
