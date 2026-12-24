@@ -75,6 +75,15 @@ function sectionDirectiveName(line: ChordProLine): string | undefined {
     : undefined;
 }
 
+function isDisplayable(line: ChordProLine): boolean {
+  return (
+    line.type === "lyrics" ||
+    (line.type === "directive" &&
+      line.name !== undefined &&
+      commentDirectives.has(line.name))
+  );
+}
+
 function isSectionStart(line: ChordProLine | undefined): boolean {
   const name = line && sectionDirectiveName(line);
   return Boolean(name && startPattern.test(name));
@@ -218,7 +227,7 @@ export function sections(song: ChordProSong): SongSection[] {
         startLine: number;
         continued: boolean;
         hadSplit: boolean;
-        hasContent: boolean;
+        hasDisplayableContent: boolean;
         trailingComment?: {
           startLine: number;
           endLine: number;
@@ -249,25 +258,15 @@ export function sections(song: ChordProSong): SongSection[] {
     });
   };
   const commentOnlyLabel = (startLine: number, endLine: number) => {
-    const segment = song.lines.slice(startLine, endLine + 1).filter((line) => {
-      if (line.type === "empty") return false;
-      const name = sectionDirectiveName(line);
-      return !(name && (startPattern.test(name) || endPattern.test(name)));
-    });
+    const segment = song.lines
+      .slice(startLine, endLine + 1)
+      .filter(isDisplayable);
     if (!segment.length) return undefined;
     const labels: string[] = [];
     for (const line of segment) {
-      if (line.type === "comment") continue;
-      if (
-        line.type === "directive" &&
-        line.name &&
-        commentDirectives.has(line.name.toLowerCase())
-      ) {
-        const label = line.args?.trim();
-        if (label) labels.push(label);
-        continue;
-      }
-      return undefined;
+      if (line.type !== "directive" || !line.name) return undefined;
+      const label = line.args?.trim();
+      if (label) labels.push(label);
     }
     return { label: labels.join(" · ") || undefined };
   };
@@ -291,7 +290,7 @@ export function sections(song: ChordProSong): SongSection[] {
   const finishOpen = (endLine: number) => {
     if (!open) return;
     const commentOnly = commentOnlyLabel(open.startLine, endLine);
-    if (open.trailingComment && !open.hasContent) {
+    if (open.trailingComment && !open.hasDisplayableContent) {
       const trailingComment = open.trailingComment;
       append(
         open.type,
@@ -309,7 +308,7 @@ export function sections(song: ChordProSong): SongSection[] {
           commentOnly.label,
           open.continued,
         );
-    } else if (open.hasContent || !open.hadSplit) {
+    } else if (open.hasDisplayableContent || !open.hadSplit) {
       append(open.type, open.startLine, endLine, open.label, open.continued);
     }
     open = undefined;
@@ -340,7 +339,7 @@ export function sections(song: ChordProSong): SongSection[] {
         startLine: i,
         continued: false,
         hadSplit: false,
-        hasContent: false,
+        hasDisplayableContent: false,
       };
       continue;
     }
@@ -354,7 +353,7 @@ export function sections(song: ChordProSong): SongSection[] {
         open.type !== "grid" &&
         open.type !== "tab"
       ) {
-        if (open.hasContent) {
+        if (open.hasDisplayableContent) {
           const commentOnly = commentOnlyLabel(open.startLine, i - 1);
           if (commentOnly) {
             const continuation = {
@@ -362,7 +361,7 @@ export function sections(song: ChordProSong): SongSection[] {
               startLine: i + 1,
               continued: true,
               hadSplit: true,
-              hasContent: false,
+              hasDisplayableContent: false,
             };
             if (commentOnly.label) {
               continuation.label = commentOnly.label;
@@ -385,17 +384,22 @@ export function sections(song: ChordProSong): SongSection[] {
             startLine: i + 1,
             continued: true,
             hadSplit: true,
-            hasContent: false,
+            hasDisplayableContent: false,
           };
           delete continuation.label;
           open = continuation;
-        } else if (open.hadSplit) {
+        } else if (
+          open.hadSplit &&
+          song.lines
+            .slice(open.startLine, i)
+            .every((segmentLine) => segmentLine.type === "empty")
+        ) {
           open.startLine = i + 1;
         }
         continue;
       }
       delete open.trailingComment;
-      open.hasContent = true;
+      open.hasDisplayableContent ||= isDisplayable(line);
       continue;
     }
 

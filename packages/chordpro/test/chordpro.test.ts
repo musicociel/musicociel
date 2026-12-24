@@ -240,6 +240,67 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it("joins non-displayable directives to the following section", () => {
+    const song = parse(
+      [
+        "{start_of_verse}",
+        "{key: C}",
+        "{capo: 2}",
+        "",
+        "[C]Lyrics",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const songSections = sections(song);
+
+    expect(songSections).toMatchObject([{ index: 0, type: "verse" }]);
+    expect(songSections).toHaveLength(1);
+    expect(sectionLines(song, songSections[0]!).map(({ raw }) => raw)).toEqual([
+      "{start_of_verse}",
+      "{key: C}",
+      "{capo: 2}",
+      "",
+      "[C]Lyrics",
+      "{end_of_verse}",
+    ]);
+  });
+
+  it("joins non-displayable continuation directives to the following section", () => {
+    const song = parse(
+      [
+        "{start_of_verse}",
+        "[C]First part",
+        "",
+        "{key: D}",
+        "",
+        "[G]Second part",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const songSections = sections(song);
+
+    expect(songSections).toMatchObject([
+      { index: 0, type: "verse" },
+      { index: 1, type: "verse", continued: true },
+    ]);
+    expect(songSections).toHaveLength(2);
+    expect(sectionLines(song, songSections[1]!).map(({ raw }) => raw)).toEqual([
+      "{key: D}",
+      "",
+      "[G]Second part",
+      "{end_of_verse}",
+    ]);
+  });
+
+  it("keeps a metadata-only block as an empty section", () => {
+    const song = parse(
+      ["{start_of_verse}", "{key: C}", "{end_of_verse}"].join("\n"),
+    );
+
+    expect(sections(song)).toMatchObject([{ index: 0, type: "verse" }]);
+    expect(sections(song)).toHaveLength(1);
+  });
+
   it.each([false, true])(
     "keeps a trailing comment-only continuation with trailing blank line %s",
     (trailingBlankLine) => {
@@ -312,9 +373,8 @@ describe("ChordPro", () => {
 
     const songSections = sections(song);
     expect(songSections).toHaveLength(1);
-    expect(songSections).toMatchObject([
-      { index: 0, type: "verse", continued: true },
-    ]);
+    expect(songSections).toMatchObject([{ index: 0, type: "verse" }]);
+    expect(songSections[0]?.continued).toBeUndefined();
     expect(songSections[0]?.label).toBeUndefined();
   });
 
