@@ -14,10 +14,14 @@ export async function cacheOnlineSongContent(
   bytes: Uint8Array,
   etag: string | null,
 ): Promise<void> {
-  await store.put(path, bytes, sha256(bytes));
   const commit = etag?.replace(/^"|"$/gu, "");
-  if (!commit || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(commit)) return;
-  await store.putSnapshot(commit, path, bytes);
+  const version =
+    commit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(commit)
+      ? commit
+      : undefined;
+  await store.put(path, bytes, sha256(bytes), version);
+  if (!version) return;
+  await store.putSnapshot(version, path, bytes);
 }
 
 export async function resolveSongContent(

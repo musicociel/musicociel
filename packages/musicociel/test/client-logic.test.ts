@@ -550,6 +550,7 @@ describe("client helpers", () => {
     const cached = await store.get("song.cho");
     expect(cached?.bytes).toEqual(nextBytes);
     expect(cached?.sha256).toBe(sha256(nextBytes));
+    expect(cached?.version).toBe(commit);
     expect(await store.getSnapshot(commit, "song.cho")).toEqual(nextBytes);
     await store.close();
   });
