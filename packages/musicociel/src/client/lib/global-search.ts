@@ -1,0 +1,73 @@
+import { metadata, parse } from "@musicociel/chordpro";
+import { normalizeSearch } from "./search.js";
+
+export interface GlobalSearchSong {
+  library: string;
+  path: string;
+  commit: string;
+  source: string;
+  title: string;
+  artist?: string;
+  key?: string;
+  firstLyricLine: string;
+  lyrics: string;
+}
+
+export function extractGlobalSearchSong(
+  library: string,
+  path: string,
+  commit: string,
+  text: string,
+): GlobalSearchSong {
+  const song = parse(text);
+  const details = metadata(song);
+  const lyricLines = song.lines
+    .filter((line) => line.type === "lyrics")
+    .map((line) =>
+      (line.segments ?? [])
+        .map((segment) => segment.lyrics)
+        .join("")
+        .trim(),
+    )
+    .filter(Boolean);
+  const filename = path.split("/").at(-1) ?? path;
+  return {
+    library,
+    path,
+    commit,
+    source: text,
+    title: details.title?.trim() || filename,
+    ...(details.artist?.trim() ? { artist: details.artist.trim() } : {}),
+    ...(details.key?.trim() ? { key: details.key.trim() } : {}),
+    firstLyricLine: lyricLines[0] ?? "",
+    lyrics: lyricLines.join(" "),
+  };
+}
+
+export function searchGlobalSongs(
+  songs: GlobalSearchSong[],
+  query: string,
+): GlobalSearchSong[] {
+  const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
+  if (!terms.length) return songs;
+  const ranked = songs.flatMap((song, index) => {
+    const fields = [
+      normalizeSearch(song.title),
+      normalizeSearch(song.artist ?? ""),
+      normalizeSearch(`${song.path} ${song.path.split("/").at(-1) ?? ""}`),
+      normalizeSearch(song.lyrics),
+    ];
+    if (!terms.every((term) => fields.some((field) => field.includes(term))))
+      return [];
+    const score = Math.max(
+      ...terms.map((term) => {
+        const rank = fields.findIndex((field) => field.includes(term));
+        return rank < 0 ? fields.length : rank;
+      }),
+    );
+    return [{ song, index, score }];
+  });
+  return ranked
+    .sort((left, right) => left.score - right.score || left.index - right.index)
+    .map(({ song }) => song);
+}

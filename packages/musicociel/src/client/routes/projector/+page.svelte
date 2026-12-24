@@ -1,88 +1,156 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { onMount } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { parse } from "@musicociel/chordpro";
-  import type { ChordProSong } from "@musicociel/chordpro";
+  import { LiveClient } from "@musicociel/live/client";
+  import type {
+    SocketConstructor,
+    SocketMessage,
+  } from "@musicociel/live/client";
+  import type {
+    SessionPlanEntry,
+    SessionState,
+  } from "../../../protocol/index.js";
+  import { deviceToken, ensureDevice } from "#lib/api";
+  import { applySessionMessage, sessionSlideSection } from "#lib/session-state";
+  import { loadPinnedSongSource } from "#lib/session-loading";
+  import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
   import SongText from "#lib/SongText.svelte";
   import ProjectorExitControl from "#lib/ui/ProjectorExitControl.svelte";
 
-  let song = $state<ChordProSong>();
-  let section = $state(0);
-  let connected = $state(false);
-  let sourceKey = $state<string | undefined>();
-  let targetKey = $state<string | undefined>();
-  let capo = $state(0);
-  let transpose = $state(0);
-  let channel: BroadcastChannel | undefined;
   const room = $derived(page.url.searchParams.get("room") ?? "");
+  let connected = $state(false);
+  let snapshot = $state({
+    plan: [] as SessionPlanEntry[],
+    state: null as SessionState | null,
+  });
+  let client: LiveClient | undefined;
+  let loadedSourceKey = "";
+  const stores = new SvelteMap<string, IndexedDbPublicationStore>();
+  const songContents = new SvelteMap<
+    string,
+    { sourceKey: string; song: ReturnType<typeof parse> }
+  >();
+  const liveEntry = $derived(
+    snapshot.plan.find((entry) => entry.id === snapshot.state?.entry),
+  );
+  const currentContent = $derived(
+    liveEntry ? songContents.get(liveEntry.id) : undefined,
+  );
+  const currentSong = $derived(currentContent?.song);
+  const visibleSection = $derived(
+    sessionSlideSection(snapshot.state, liveEntry?.id ?? ""),
+  );
+
+  function storeFor(library: string) {
+    let store = stores.get(library);
+    if (!store) {
+      store = new IndexedDbPublicationStore(library);
+      stores.set(library, store);
+    }
+    return store;
+  }
+
+  function loadCurrentSong() {
+    const entry = liveEntry;
+    if (!entry) {
+      loadedSourceKey = "";
+      return;
+    }
+    const sourceKey = `${entry.id}\0${entry.library}\0${entry.path}\0${entry.commit}`;
+    if (sourceKey === loadedSourceKey) return;
+    loadedSourceKey = sourceKey;
+    void loadPinnedSongSource(
+      entry.library,
+      entry.path,
+      entry.commit,
+      storeFor(entry.library),
+    )
+      .then((text) => {
+        if (loadedSourceKey !== sourceKey) return;
+        songContents.set(entry.id, { sourceKey, song: parse(text) });
+      })
+      .catch((cause: unknown) => {
+        console.warn("Could not load projector song", cause);
+      });
+  }
+
+  function applyMessage(message: SocketMessage) {
+    if (
+      message.type !== "joined" &&
+      message.type !== "plan" &&
+      message.type !== "state" &&
+      message.type !== "ended"
+    )
+      return;
+    snapshot = applySessionMessage(snapshot, message);
+    loadCurrentSong();
+  }
 
   onMount(() => {
-    if (typeof BroadcastChannel === "undefined" || !room) return;
-    channel = new BroadcastChannel(`musicociel-projector-${room}`);
-    channel.onmessage = (event) => {
-      const value = event.data as {
-        type?: string;
-        text?: string;
-        section?: number;
-        sourceKey?: string;
-        targetKey?: string;
-        capo?: number;
-        transpose?: number;
-      };
-      if (value.type === "closed") {
-        connected = false;
-        song = undefined;
-        section = 0;
-        sourceKey = undefined;
-        targetKey = undefined;
-        return;
-      }
-      connected = true;
-      section = Number.isInteger(value.section) ? Number(value.section) : 0;
-      sourceKey = value.sourceKey;
-      targetKey = value.targetKey;
-      capo = value.capo ?? 0;
-      transpose = value.transpose ?? 0;
-      song = value.text ? parse(value.text) : undefined;
+    let disposed = false;
+    let unsubscribeMessages = () => {};
+    let unsubscribeConnection = () => {};
+    const retryConnection = () => client?.retryNow();
+    const retryWhenVisible = () => {
+      if (document.visibilityState === "visible") client?.retryNow();
     };
-    channel.postMessage({ type: "ready" });
-    return () => channel?.close();
+    window.addEventListener("online", retryConnection);
+    document.addEventListener("visibilitychange", retryWhenVisible);
+
+    void (async () => {
+      if (!room) return;
+      await ensureDevice();
+      if (disposed) return;
+      client = new LiveClient({
+        url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
+        WebSocket: WebSocket as unknown as SocketConstructor,
+        token: deviceToken,
+      });
+      unsubscribeMessages = client.subscribe(applyMessage);
+      let joined = false;
+      unsubscribeConnection = client.connected.subscribe((value) => {
+        connected = value;
+        if (!value || joined) return;
+        joined = true;
+        client?.send({ type: "join", room });
+      });
+    })().catch((cause: unknown) => {
+      if (!disposed) console.error("Could not connect projector", cause);
+    });
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("online", retryConnection);
+      document.removeEventListener("visibilitychange", retryWhenVisible);
+      unsubscribeMessages();
+      unsubscribeConnection();
+      client?.close();
+      for (const store of stores.values()) void store.close().catch(() => {});
+    };
   });
 </script>
 
 <svelte:head>
-  <title>
-    {m.projector()} ·
-    {m.appName()}
-  </title>
+  <title>{m.projector()} · {m.appName()}</title>
 </svelte:head>
 
-<div class="projector-screen">
+<div class="projector-screen" data-connected={connected}>
   <ProjectorExitControl />
-  <span
-    class={`fixed right-3 top-3 z-10 h-2 w-2 rounded-full ${
-      connected ? "bg-emerald-500" : "bg-red-500"
-    }`}
-    role="status"
-    aria-label={connected ? m.connected() : m.disconnected()}
-  ></span>
   {#if !connected}
-    <p
-      class="grid h-full w-full place-items-center px-6 text-center text-xl text-neutral-400"
+    <span
+      class="fixed right-3 top-3 z-10 h-2 w-2 rounded-full bg-red-500"
       role="status"
-    >
-      {m.projectorDisconnected()}
-    </p>
-  {:else if song}
+      aria-label={m.disconnected()}
+    ></span>
+  {/if}
+  {#if liveEntry && currentSong}
     <SongText
-      {song}
-      onlySection={section}
+      song={currentSong}
+      onlySection={visibleSection}
       showChords={false}
-      {sourceKey}
-      {targetKey}
-      {capo}
-      semitones={transpose}
       fontSize={72}
       autoFit
       showCommentSections

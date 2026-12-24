@@ -44,6 +44,11 @@ import {
   type CachedLibrary,
 } from "../src/client/lib/library.js";
 import { searchSongs, searchSongsLimited } from "../src/client/lib/search.js";
+import {
+  extractGlobalSearchSong,
+  searchGlobalSongs,
+} from "../src/client/lib/global-search.js";
+import { loadPinnedSongSource } from "../src/client/lib/session-loading.js";
 import { sectionLabel } from "../src/client/lib/section-label.js";
 import { capoFromInput } from "../src/client/lib/capo.js";
 import {
@@ -78,6 +83,7 @@ import {
   saveSessionSnapshot,
   sessionEntryViewSettings,
   sessionEntryViewSettingsKey,
+  sessionPlanContentKey,
   sessionPlanEntryFromCurrentHead,
   sessionPlanEntryFromSource,
   shouldIgnoreSessionShortcut,
@@ -93,6 +99,7 @@ import {
   displayedSongKey,
   keyTransposition,
   layoutChordLine,
+  layoutChordWords,
   notationForChordNameStyle,
   projectorCommentText,
   songFontSizeFromStorage,
@@ -107,6 +114,29 @@ import {
 import { cacheOnlineSetlistContent } from "../src/client/lib/setlist-loading.js";
 
 describe("client helpers", () => {
+  it("keeps downloaded lyrics when caching the pinned snapshot fails", async () => {
+    const store = {
+      getSnapshot: vi.fn().mockResolvedValue(undefined),
+      putSnapshot: vi.fn().mockRejectedValue(new Error("quota exceeded")),
+    } as unknown as IndexedDbPublicationStore;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        loadPinnedSongSource(
+          "choir",
+          "song.cho",
+          "a".repeat(40),
+          store,
+          async () => new Response("Downloaded lyrics"),
+        ),
+      ).resolves.toBe("Downloaded lyrics");
+      expect(store.putSnapshot).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("looks up cached libraries and rights without inherited keys", () => {
     const constructorLibrary: CachedLibrary = {
       songs: [],
@@ -150,9 +180,10 @@ describe("client helpers", () => {
   });
 
   it("exposes comment-only sections to projector captions", () => {
-    const song = parse("{comment: Hold for the response}\n");
-    const section = sections(song)[0]!;
-    expect(projectorCommentText(song, section)).toBe("Hold for the response");
+    const song = parse("[C]A lyric line\n\n{comment: Hold for the response}\n");
+    const section = sections(song).find((item) => item.type === "comment");
+    expect(section).toBeDefined();
+    expect(projectorCommentText(song, section!)).toBe("Hold for the response");
 
     const emptySong = parse("");
     expect(
@@ -432,7 +463,7 @@ describe("client helpers", () => {
       "This song no longer exists",
     );
     expect(m.songNoLongerExists({}, { locale: "fr" })).toBe(
-      "Cette chanson n’existe plus",
+      "Ce chant n’existe plus",
     );
 
     await expect(
@@ -503,13 +534,27 @@ describe("client helpers", () => {
 
   it("keeps local song browsing separate from the live entry", () => {
     const plan = [{ id: "one" }, { id: "two" }, { id: "three" }];
-    expect(viewedEntryAfterLiveChange("one", "one", "two", plan)).toBe("two");
-    expect(viewedEntryAfterLiveChange("three", "one", "two", plan)).toBe(
+    expect(viewedEntryAfterLiveChange("one", true, "two", plan)).toBe("two");
+    expect(viewedEntryAfterLiveChange("one", false, "one", plan)).toBe("one");
+    expect(viewedEntryAfterLiveChange("three", false, "two", plan)).toBe(
       "three",
     );
-    expect(viewedEntryAfterLiveChange("missing", "one", "two", plan)).toBe(
+    expect(viewedEntryAfterLiveChange("missing", false, "two", plan)).toBe(
       "two",
     );
+  });
+
+  it("keys preload content by unique library, path, and commit", () => {
+    const plan = [
+      { id: "one", library: "demo", path: "one.cho", commit: "a" },
+      { id: "two", library: "demo", path: "two.cho", commit: "b" },
+    ];
+    expect(sessionPlanContentKey(plan)).toBe(
+      sessionPlanContentKey([...plan].reverse()),
+    );
+    expect(
+      sessionPlanContentKey([{ ...plan[0]!, commit: "changed" }, plan[1]!]),
+    ).not.toBe(sessionPlanContentKey(plan));
   });
 
   it("clamps slides and only uses the slide attached to the live entry", () => {
@@ -681,6 +726,24 @@ describe("client helpers", () => {
       { chord: "G", lyrics: "Amazing " },
       { chord: "C", lyrics: "grace" },
     ]);
+    expect(layoutChordWords(parse("[G]a[F#m]vant [C]other").lines[0]!)).toEqual(
+      [
+        {
+          type: "word",
+          lyrics: "avant",
+          segments: [
+            { chord: "G", lyrics: "a" },
+            { chord: "F#m", lyrics: "vant" },
+          ],
+        },
+        { type: "space", text: " " },
+        {
+          type: "word",
+          lyrics: "other",
+          segments: [{ chord: "C", lyrics: "other" }],
+        },
+      ],
+    );
     expect(transposeForCapo("C", 2, 0)).toBe("D");
     expect(transposeForCapo("C", 2, 2)).toBe("C");
     expect(keyTransposition("C", "D")).toBe(2);
@@ -778,6 +841,46 @@ describe("client helpers", () => {
     expect(searchSongs(songs, "NEWTON")).toEqual([songs[1]]);
   });
 
+  it("extracts and ranks global song search matches", () => {
+    const titleMatch = extractGlobalSearchSong(
+      "choir",
+      "title.cho",
+      "a".repeat(40),
+      "{title: Église du matin}\n{artist: Choir}\n{key: G}\nAmazing grace",
+    );
+    const artistMatch = extractGlobalSearchSong(
+      "choir",
+      "artist.cho",
+      "b".repeat(40),
+      "{title: Morning song}\n{artist: Église}\nMorning song lyrics",
+    );
+    const filenameMatch = extractGlobalSearchSong(
+      "choir",
+      "Eglise-song.cho",
+      "c".repeat(40),
+      "{title: Other hymn}\nOther hymn lyrics",
+    );
+    const lyricMatch = extractGlobalSearchSong(
+      "choir",
+      "lyrics.cho",
+      "d".repeat(40),
+      "{title: Other song}\nÉglise in the lyrics",
+    );
+
+    expect(titleMatch).toMatchObject({
+      title: "Église du matin",
+      artist: "Choir",
+      key: "G",
+      firstLyricLine: "Amazing grace",
+    });
+    expect(
+      searchGlobalSongs(
+        [lyricMatch, filenameMatch, artistMatch, titleMatch],
+        "eglise",
+      ),
+    ).toEqual([titleMatch, artistMatch, filenameMatch, lyricMatch]);
+  });
+
   it("limits song-picker results for large libraries", () => {
     const songs = Array.from({ length: 5_000 }, (_, index) => ({
       title: `Song ${index}`,
@@ -799,6 +902,8 @@ describe("client helpers", () => {
       [
         "{start_of_verse}",
         "First verse",
+        "",
+        "Verse continuation",
         "{end_of_verse}",
         "{start_of_verse}",
         "Second verse",
@@ -822,7 +927,7 @@ describe("client helpers", () => {
       expect(labelValue(m.key(), "G")).toBe("Tonalité : G");
       expect(
         songSections.map((section) => sectionLabel(section, songSections)),
-      ).toEqual(["Couplet 1", "Couplet 2", "Refrain", "Pont", "Verse 1"]);
+      ).toEqual(["Couplet 1", "", "Couplet 2", "Refrain", "Pont", "Verse 1"]);
 
       overwriteGetLocale(() => "en");
       expect(m.key()).toBe("Key");

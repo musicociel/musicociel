@@ -104,17 +104,20 @@ test("live song and slide controls preserve local browsing", async ({
       viewport: desktopViewport,
     });
     contexts.push(followerContext, slidesContext);
+    const guestBaseUrl = `http://musicociel-test.localhost:${server.port}`;
     const follower = await joinSession(
       followerContext,
       server,
       followLink.secret,
       "Live follower",
+      { baseUrl: guestBaseUrl },
     );
     const slideController = await joinSession(
       slidesContext,
       server,
       slidesLink.secret,
       "Live slide controller",
+      { baseUrl: guestBaseUrl },
     );
     await expect(
       follower.getByRole("button", { name: "Next slide" }),
@@ -177,9 +180,11 @@ test("live song and slide controls preserve local browsing", async ({
       slideController.getByRole("button", { name: "Current section" }),
     ).toBeVisible();
     await slideController.getByRole("button", { name: "Next slide" }).click();
-    await expect(
-      slideController.getByRole("button", { name: "Current section" }),
-    ).toHaveCount(0);
+    const currentSection = slideController.getByRole("button", {
+      name: "Current section",
+    });
+    await expect(currentSection).toBeVisible();
+    await expect(currentSection).toBeDisabled();
     await slideController.setViewportSize(desktopViewport);
 
     await leader.getByRole("tab", { name: "Songs", exact: true }).click();
@@ -375,7 +380,7 @@ test("live song and slide controls preserve local browsing", async ({
     await follower.mouse.wheel(0, 2000);
     await expect(
       follower.getByRole("button", { name: "Current section" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     const followerSlideBefore = await follower
       .locator(".session-song .song-section.active")
       .first()
@@ -392,7 +397,6 @@ test("live song and slide controls preserve local browsing", async ({
     await expect(
       follower.locator(".session-song .song-section[aria-current='true']"),
     ).toHaveCount(1);
-    await follower.getByRole("button", { name: "Current section" }).click();
     await expect(
       follower.getByRole("button", { name: "Current section" }),
     ).toHaveCount(0);
@@ -410,18 +414,20 @@ test("live song and slide controls preserve local browsing", async ({
     await leader
       .getByRole("button", { name: "Make current", exact: true })
       .click();
-    await expect(
-      leader.getByRole("button", { name: "Current song", exact: true }),
-    ).toHaveCount(0);
+    const currentSong = leader.getByRole("button", {
+      name: "Current song",
+      exact: true,
+    });
+    await expect(currentSong).toBeVisible();
+    await expect(currentSong).toBeDisabled();
     await waitForCurrentSong(leader, /All creatures/i);
 
     await leader.setViewportSize({ width: 390, height: 844 });
     await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Songs", exact: true }).click();
     const planRow = leader
       .locator(".plan-row")
       .filter({ hasText: "Amazing Grace" });
-    const rowActions = planRow.locator('summary[aria-label="Actions"]');
+    const rowActions = planRow.getByRole("button", { name: "Actions" });
     await expect(rowActions).toBeVisible();
     await rowActions.click();
     const drawerMakeCurrent = planRow.getByRole("button", {
@@ -429,11 +435,139 @@ test("live song and slide controls preserve local browsing", async ({
       exact: true,
     });
     await expect(drawerMakeCurrent).toBeVisible();
-    await expect(drawerMakeCurrent).toHaveAttribute("title", "Make current");
+    await expect(drawerMakeCurrent).toHaveText("Make current");
     await drawerMakeCurrent.click();
     await expect(planRow).toHaveAttribute("data-live", "true");
     await closeSessionPanel(leader);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
+});
+
+test("plan row popovers remain hittable on live and last rows", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(phoneViewport);
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E plan popover admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Plan popover");
+  await openSessionPanel(page);
+  const panel = page.getByRole("dialog", { name: "Session" });
+  const liveRow = panel.locator('.plan-row[data-live="true"]');
+  const lastRow = panel.locator(".plan-row").last();
+
+  for (const [row, opensUp] of [
+    [liveRow, false],
+    [lastRow, true],
+  ] as const) {
+    const trigger = row.getByRole("button", { name: "Actions" });
+    await trigger.click();
+    const menu = page.locator("[popover]:popover-open");
+    await expect(menu).toBeVisible();
+    const triggerBounds = await trigger.boundingBox();
+    const menuBounds = await menu.boundingBox();
+    expect(triggerBounds).not.toBeNull();
+    expect(menuBounds).not.toBeNull();
+    if (opensUp && triggerBounds && menuBounds)
+      expect(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(
+        triggerBounds.y + 1,
+      );
+
+    const items = menu.getByRole("button");
+    const count = await items.count();
+    expect(count).toBeGreaterThan(0);
+    for (let index = 0; index < count; index += 1) {
+      const item = items.nth(index);
+      await expect(item).toBeVisible();
+      const bounds = await item.boundingBox();
+      expect(bounds).not.toBeNull();
+      if (!bounds) continue;
+      const label = await item.getAttribute("aria-label");
+      const hit = await page.evaluate(
+        ({ x, y }) =>
+          document
+            .elementFromPoint(x, y)
+            ?.closest("button")
+            ?.getAttribute("aria-label"),
+        { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+      );
+      expect(hit).toBe(label);
+    }
+    await trigger.click();
+  }
+});
+
+test("session plan rows save key and capo", async ({ page, server }) => {
+  await page.setViewportSize(phoneViewport);
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E key capo admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Key and capo");
+  await openSessionPanel(page);
+
+  const row = page
+    .getByRole("dialog", { name: "Session" })
+    .locator(".plan-row")
+    .first();
+  const openEditor = async () => {
+    await row.getByRole("button", { name: "Actions" }).click();
+    await page
+      .locator("#plan-actions-0")
+      .getByRole("button", { name: "Key & capo…" })
+      .click();
+    return page.getByRole("dialog", { name: "Key & capo" });
+  };
+
+  const editor = await openEditor();
+  await page
+    .getByRole("combobox", { name: "Key", exact: true })
+    .selectOption("G");
+  await page.getByRole("spinbutton", { name: "Capo", exact: true }).fill("3");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog", { name: "Key & capo…" })).toHaveCount(
+    0,
+  );
+
+  await openEditor();
+  await expect(
+    page.getByRole("combobox", { name: "Key", exact: true }),
+  ).toHaveValue("G");
+  await expect(
+    page.getByRole("spinbutton", { name: "Capo", exact: true }),
+  ).toHaveValue("3");
+});
+
+test("global search finds lyric words and adds a song to the session plan", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E global search admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Global search");
+  await openSessionPanel(page);
+  await page.getByRole("button", { name: "Add song" }).click();
+
+  const search = page.getByRole("dialog", { name: "Search" });
+  const input = search.getByRole("searchbox", {
+    name: /Search songs/u,
+  });
+  await input.fill("wretch");
+  const result = search.locator("li").filter({ hasText: "Amazing Grace" });
+  await expect(result).toBeVisible();
+  const count = await page.locator(".plan-row").count();
+  await result.getByRole("button", { name: "Add to plan" }).click();
+  await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
+  await expect(page.locator(".plan-row")).toHaveCount(count + 1);
 });

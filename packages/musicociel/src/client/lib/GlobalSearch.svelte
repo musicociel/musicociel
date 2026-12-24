@@ -1,0 +1,251 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { X, Search } from "@lucide/svelte";
+  import { getLibraries, browserFetch } from "#lib/api";
+  import { readLibraryCache, syncLibraryPublication } from "#lib/library";
+  import {
+    extractGlobalSearchSong,
+    searchGlobalSongs,
+  } from "#lib/global-search";
+  import { IndexedDbPublicationStore } from "#lib/storage";
+  import * as m from "#lib/paraglide/messages.js";
+  import Button from "#lib/ui/Button.svelte";
+  import IconButton from "#lib/ui/IconButton.svelte";
+  import type { GlobalSearchSong } from "#lib/global-search";
+
+  interface Props {
+    showTrigger?: boolean;
+    open?: boolean;
+    canAddToPlan?: boolean;
+    canSetSong?: boolean;
+    onAddToPlan?: (song: GlobalSearchSong) => void | Promise<void>;
+    onAddAndMakeCurrent?: (song: GlobalSearchSong) => void | Promise<void>;
+  }
+
+  let {
+    showTrigger = true,
+    open = $bindable(false),
+    canAddToPlan = false,
+    canSetSong = false,
+    onAddToPlan,
+    onAddAndMakeCurrent,
+  }: Props = $props();
+  let query = $state("");
+  let loading = $state(false);
+  let error = $state("");
+  let searchInput = $state<HTMLInputElement>();
+  let indexed = $state(false);
+  let addingKey = $state("");
+  let songs = $state<GlobalSearchSong[]>([]);
+  const results = $derived(searchGlobalSongs(songs, query));
+  const canAddAndMakeCurrent = $derived(canAddToPlan && canSetSong);
+
+  async function loadIndex() {
+    loading = true;
+    error = "";
+    const loaded: GlobalSearchSong[] = [];
+    let cacheUnavailable = false;
+    try {
+      const libraries = await getLibraries();
+      await Promise.all(
+        libraries.map(async (library) => {
+          const store = new IndexedDbPublicationStore(library.name);
+          try {
+            await syncLibraryPublication(
+              library,
+              store,
+              location.origin,
+              browserFetch,
+            ).catch(() => undefined);
+            const commit =
+              (await store.getMeta("head").catch(() => undefined)) ??
+              library.head ??
+              "";
+            const cached = await readLibraryCache(store);
+            await Promise.all(
+              cached.songs.map(async (item) => {
+                const file = await store.get(item.path);
+                if (!file) {
+                  cacheUnavailable = true;
+                  return;
+                }
+                try {
+                  loaded.push(
+                    extractGlobalSearchSong(
+                      library.name,
+                      item.path,
+                      commit,
+                      new TextDecoder().decode(file.bytes),
+                    ),
+                  );
+                } catch {
+                  return;
+                }
+              }),
+            );
+          } catch {
+            cacheUnavailable = true;
+          } finally {
+            await store.close().catch(() => {});
+          }
+        }),
+      );
+      songs = loaded;
+      indexed = true;
+      if (cacheUnavailable) error = m.searchCacheUnavailable();
+    } catch {
+      error = m.searchCacheUnavailable();
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function addSong(
+    song: GlobalSearchSong,
+    makeCurrent: boolean,
+  ): Promise<void> {
+    const action = makeCurrent ? onAddAndMakeCurrent : onAddToPlan;
+    if (!action) return;
+    addingKey = `${song.library}\0${song.path}`;
+    try {
+      await action(song);
+      open = false;
+    } finally {
+      addingKey = "";
+    }
+  }
+
+  function songHref(song: GlobalSearchSong): string {
+    const path = song.path.split("/").map(encodeURIComponent).join("/");
+    return `/lib/${encodeURIComponent(song.library)}/song/${path}`;
+  }
+
+  onMount(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      const target = event.target;
+      const editing =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.matches("input, textarea, select, [role='textbox']"));
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        open = true;
+        return;
+      }
+      if (event.key === "/" && !editing) {
+        event.preventDefault();
+        open = true;
+      } else if (event.key === "Escape" && open) {
+        open = false;
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  });
+
+  $effect(() => {
+    if (open && !indexed) void loadIndex();
+    if (open) requestAnimationFrame(() => searchInput?.focus());
+  });
+</script>
+
+{#if showTrigger}
+  <IconButton icon={Search} label={m.search()} onclick={() => (open = true)} />
+{/if}
+
+{#if open}
+  <div
+    class="fixed inset-0 z-[100] flex min-h-0 flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+    role="dialog"
+    aria-modal="true"
+    aria-label={m.search()}
+  >
+    <header
+      class="flex shrink-0 items-center gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800"
+    >
+      <IconButton icon={X} label={m.close()} onclick={() => (open = false)} />
+      <input
+        bind:this={searchInput}
+        bind:value={query}
+        class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 dark:border-neutral-700 dark:bg-neutral-900"
+        type="search"
+        placeholder={m.searchPlaceholder()}
+        aria-label={m.searchPlaceholder()}
+        autocomplete="off"
+      />
+    </header>
+    {#if error}
+      <p class="shrink-0 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+        {error}
+      </p>
+    {/if}
+    {#if loading}
+      <p class="shrink-0 px-4 py-3 text-sm text-neutral-500" role="status">
+        {m.loading()}
+      </p>
+    {/if}
+    <div
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
+      onscroll={() => searchInput?.blur()}
+    >
+      {#if !loading && query.trim() && results.length === 0}
+        <p class="px-2 py-6 text-center text-sm text-neutral-500">
+          {m.noSongsFound()}
+        </p>
+      {/if}
+      <ul class="grid gap-2 py-3">
+        {#each results as song (`${song.library}\0${song.path}`)}
+          <li
+            class="grid min-w-0 gap-2 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"
+          >
+            <a class="min-w-0" href={songHref(song)}>
+              <span class="block truncate font-semibold">{song.title}</span>
+              {#if song.artist || song.key}
+                <span
+                  class="block truncate text-xs text-neutral-500 dark:text-neutral-400"
+                >
+                  {song.artist ?? ""}{song.artist && song.key
+                    ? " · "
+                    : ""}{song.key ?? ""}
+                </span>
+              {/if}
+              {#if song.firstLyricLine}
+                <span
+                  class="mt-1 block truncate text-sm text-neutral-700 dark:text-neutral-300"
+                >
+                  {song.firstLyricLine}
+                </span>
+              {/if}
+              <span
+                class="mt-1 block truncate text-xs text-neutral-500 dark:text-neutral-400"
+              >
+                {song.library} · {song.path}
+              </span>
+            </a>
+            {#if canAddToPlan && onAddToPlan}
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={addingKey !== ""}
+                  onclick={() => void addSong(song, false)}
+                >
+                  {m.addToPlan()}
+                </Button>
+                {#if canAddAndMakeCurrent && onAddAndMakeCurrent}
+                  <Button
+                    size="sm"
+                    disabled={addingKey !== ""}
+                    onclick={() => void addSong(song, true)}
+                  >
+                    {m.addAndMakeCurrent()}
+                  </Button>
+                {/if}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
+  </div>
+{/if}

@@ -14,15 +14,17 @@
     MoreHorizontal,
     MoveDown,
     MoveUp,
-    PanelRight,
     Play,
     Radio,
+    RefreshCw,
+    Search,
     Settings2,
     SkipBack,
     SkipForward,
     Trash2,
   } from "@lucide/svelte";
   import {
+    headerComments,
     metadata,
     parse as parseChordPro,
     sections,
@@ -40,16 +42,14 @@
     browserFetch,
     deviceIdentity,
     ensureDevice,
-    getCurrentLibraryHead,
     getLibraries,
     hasLibraryRight,
-    librarySnapshotUrl,
     loadApiConfig,
     renameDevice,
     type ApiConfig,
     type LibraryHead,
   } from "#lib/api";
-  import { readLibraryCache } from "#lib/library";
+  import { loadPinnedSongSource as loadPinnedSessionSong } from "#lib/session-loading";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import { sectionLabel } from "#lib/section-label";
@@ -78,12 +78,12 @@
     nextSessionEntryId,
     pendingPlanEntriesAfterAcknowledgement,
     preloadSessionPlan,
+    sessionPlanContentKey,
     rememberSessionEntryViewSettings,
     savePendingPlanEdit,
     saveSessionSnapshot,
     sessionEntryViewSettings,
     sessionEntryViewSettingsKey,
-    sessionPlanEntryFromCurrentHead,
     sessionPlanEntryFromSource,
     isEndedJoinError,
     sessionEntryTitle,
@@ -92,6 +92,7 @@
     shouldIgnoreSessionShortcut,
     viewedEntryAfterLiveChange,
   } from "#lib/session-state";
+  import type { GlobalSearchSong } from "#lib/global-search";
   import type {
     PendingSessionPlanEdit,
     SessionEntryViewSettings,
@@ -103,13 +104,12 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
-  import SongPicker from "#lib/ui/SongPicker.svelte";
+  import GlobalSearch from "#lib/GlobalSearch.svelte";
   import BrandMark from "#lib/BrandMark.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
-  import { syncPublication } from "@musicociel/publication/client";
 
   const routeRoom = $derived(page.params.room ?? "");
   const isProjector = $derived(
@@ -137,26 +137,22 @@
   let message = $state("");
   let viewedEntryId = $state("");
   let libraries = $state<LibraryHead[]>([]);
-  let cachedSongs = $state<
-    Array<{
-      library: string;
-      head: string;
-      path: string;
-      title: string;
-      key?: string;
-      artist?: string;
-    }>
-  >([]);
-  let selectedSong = $state("");
   let followSlides = $state(true);
+  let followSong = $state(true);
   let serverUrls = $state<string[]>([]);
   let selectedServerUrl = $state("");
   let preloadCompleted = $state(0);
   let preloadTotal = $state(0);
   let preloadFailed = $state(false);
+  let preloadedPlanKey: string | undefined;
+  let preloadGeneration = 0;
   let settingsOpen = $state(false);
   let sessionPanelOpen = $state(false);
+  let globalSearchOpen = $state(false);
   let sessionPanelTab = $state<"songs" | "people" | "share">("songs");
+  let keyCapoEntry: SessionPlanEntry | undefined = $state();
+  let keyDraft = $state("");
+  let capoDraft = $state(0);
   let transpose = $state(0);
   let capo = $state(0);
   let showChords = $state(true);
@@ -170,12 +166,24 @@
     Partial<SessionEntryViewSettings>
   >();
   let viewSettingsKey = "";
-  let projectorChannel: BroadcastChannel | undefined;
-  let projectorChannelRoom = "";
   let client: LiveClient | undefined;
   let pendingPlanEditSent = false;
   let sentPendingPlanEntries: SessionPlanEntry[] | undefined;
   const stores = new SvelteMap<string, IndexedDbPublicationStore>();
+  const planKeyOptions = [
+    "C",
+    "C#",
+    "D",
+    "Eb",
+    "E",
+    "F",
+    "F#",
+    "G",
+    "Ab",
+    "A",
+    "Bb",
+    "B",
+  ];
   const songContents = new SvelteMap<
     string,
     {
@@ -197,15 +205,6 @@
     "manageRights",
     "share",
   ];
-  const songPickerOptions = $derived(
-    cachedSongs.map((song) => ({
-      value: `${song.library}\0${song.path}`,
-      title: song.title,
-      ...(song.artist ? { artist: song.artist } : {}),
-      ...(song.key ? { key: song.key } : {}),
-      detail: song.library,
-    })),
-  );
 
   const activeEntry = $derived(
     snapshot.plan.find(
@@ -219,9 +218,6 @@
   const viewedContent = $derived(
     activeEntry ? songContents.get(activeEntry.id) : undefined,
   );
-  const liveContent = $derived(
-    liveEntry ? songContents.get(liveEntry.id) : undefined,
-  );
   const currentSong = $derived(viewedContent?.song);
   const sectionList = $derived(currentSong ? sections(currentSong) : []);
   const currentMetadata = $derived(
@@ -234,12 +230,8 @@
           sessionEntryTitle(activeEntry))
       : m.session(),
   );
-  const liveSongTitle = $derived(
-    liveEntry
-      ? (liveEntry.title ??
-          (liveContent ? metadata(liveContent.song).title : undefined) ??
-          sessionEntryTitle(liveEntry))
-      : "",
+  const currentHeaderComments = $derived(
+    currentSong ? headerComments(currentSong).join(" · ") : "",
   );
   const displayedSongKey = $derived(
     displayedKeyForChords(
@@ -327,17 +319,6 @@
     return store;
   }
 
-  function ensureProjectorChannel(room: string) {
-    if (typeof BroadcastChannel === "undefined" || !room) return;
-    if (projectorChannel && projectorChannelRoom === room) return;
-    projectorChannel?.close();
-    projectorChannelRoom = room;
-    projectorChannel = new BroadcastChannel(`musicociel-projector-${room}`);
-    projectorChannel.onmessage = (event) => {
-      if (event.data?.type === "ready") publishProjector();
-    };
-  }
-
   function persistSnapshot() {
     if (!activeRoom || accessRevoked) return;
     saveSessionSnapshot(activeRoom, snapshot);
@@ -349,22 +330,46 @@
 
   function persistViewedEntry() {
     if (!activeRoom) return;
-    if (viewedEntryId)
-      localStorage.setItem(`musicociel.viewed.${activeRoom}`, viewedEntryId);
+    if (viewedEntryId || !followSong)
+      localStorage.setItem(
+        `musicociel.viewed.${activeRoom}`,
+        JSON.stringify({ entry: viewedEntryId, followSong }),
+      );
     else localStorage.removeItem(`musicociel.viewed.${activeRoom}`);
   }
 
-  function reconcileViewedEntry(previousLiveEntryId?: string) {
-    const previousViewedEntryId = viewedEntryId;
-    const next = viewedEntryAfterLiveChange(
+  function restoreViewedEntry(room: string) {
+    const saved = localStorage.getItem(`musicociel.viewed.${room}`);
+    if (!saved) {
+      viewedEntryId = "";
+      followSong = true;
+      return;
+    }
+    try {
+      const value: unknown = JSON.parse(saved);
+      if (value && typeof value === "object") {
+        const state = value as { entry?: unknown; followSong?: unknown };
+        viewedEntryId = typeof state.entry === "string" ? state.entry : "";
+        followSong =
+          typeof state.followSong === "boolean" ? state.followSong : true;
+        return;
+      }
+    } catch {
+      viewedEntryId = saved;
+      followSong = true;
+      return;
+    }
+    viewedEntryId = "";
+    followSong = true;
+  }
+
+  function reconcileViewedEntry() {
+    viewedEntryId = viewedEntryAfterLiveChange(
       viewedEntryId,
-      previousLiveEntryId,
+      followSong,
       snapshot.state?.entry,
       snapshot.plan,
     );
-    if (next !== previousViewedEntryId && next === snapshot.state?.entry)
-      followSlides = true;
-    viewedEntryId = next;
     persistViewedEntry();
   }
 
@@ -531,12 +536,11 @@
       pending.entries,
     );
     if (!pendingEntries) return;
-    const previousLiveEntryId = snapshot.state?.entry;
     snapshot = applySessionMessage(snapshot, {
       type: "plan",
       plan: pendingEntries,
     });
-    reconcileViewedEntry(previousLiveEntryId);
+    reconcileViewedEntry();
     ensureCurrentEntry();
     const next = { baseVersion: serverVersion, entries: pendingEntries };
     savePendingPlanEdit(activeRoom, next);
@@ -551,7 +555,6 @@
     if (payload.type === "created") {
       activeRoom = String(payload.room ?? "");
       sessionRights = [...sessionRightNames];
-      ensureProjectorChannel(activeRoom);
       if (activeRoom)
         void goto(`/session/${activeRoom}`, { replaceState: true });
     } else if (payload.type === "joined") {
@@ -562,13 +565,11 @@
         });
       if (typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
-      ensureProjectorChannel(activeRoom);
-      const previousLiveEntryId = snapshot.state?.entry;
       snapshot = applySessionMessage(snapshot, payload);
       participants = Array.isArray(payload.participants)
         ? (payload.participants as LiveParticipant[])
         : [];
-      reconcileViewedEntry(previousLiveEntryId);
+      reconcileViewedEntry();
       if (!snapshot.plan.length) {
         clearSessionContent();
       } else {
@@ -581,7 +582,7 @@
           ? payload.planVersion
           : planVersion,
       );
-      void preloadPlan();
+      preloadPlanIfNeeded();
     } else if (payload.type === "participants") {
       participants = Array.isArray(payload.participants)
         ? (payload.participants as LiveParticipant[])
@@ -595,9 +596,8 @@
     } else if (payload.type === "plan" || payload.type === "state") {
       if (payload.type === "plan" && typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
-      const previousLiveEntryId = snapshot.state?.entry;
       snapshot = applySessionMessage(snapshot, payload);
-      reconcileViewedEntry(previousLiveEntryId);
+      reconcileViewedEntry();
       if (!snapshot.plan.length) {
         clearSessionContent();
       } else if (payload.type === "plan") {
@@ -613,22 +613,19 @@
           payload.planVersion,
         );
       persistSnapshot();
-      void preloadPlan();
-      publishProjector();
+      preloadPlanIfNeeded();
     } else if (payload.type === "plan_conflict") {
       clearPendingPlan();
       if (typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
-      const previousLiveEntryId = snapshot.state?.entry;
       snapshot = applySessionMessage(snapshot, {
         type: "plan",
         plan: Array.isArray(payload.plan) ? payload.plan : [],
       });
-      reconcileViewedEntry(previousLiveEntryId);
+      reconcileViewedEntry();
       if (!snapshot.plan.length) clearSessionContent();
       persistSnapshot();
-      void preloadPlan();
-      publishProjector();
+      preloadPlanIfNeeded();
       message = m.planConflictNotice();
     } else if (payload.type === "linksChanged") {
       linksRevision += 1;
@@ -712,7 +709,6 @@
             sessionSongSourceKey(currentActiveEntry) === sourceKey
           )
             restoreViewSettings(entry, song);
-          publishProjector();
         } catch (cause) {
           console.error("Could not load session song", cause);
           const currentEntry = snapshot.plan.find(
@@ -735,118 +731,60 @@
     path: string,
     commit: string,
   ): Promise<string> {
-    const store = storeFor(library);
-    let bytes = await store.getSnapshot(commit, path);
-    if (!bytes) {
-      const response = await fetch(librarySnapshotUrl(library, commit, path));
-      if (!response.ok) throw new Error(m.error());
-      bytes = new Uint8Array(await response.arrayBuffer());
-      try {
-        await store.putSnapshot(commit, path, bytes);
-      } catch (cause) {
-        console.warn("Could not cache pinned session song", cause);
-      }
-    }
-    return new TextDecoder().decode(bytes);
+    return loadPinnedSessionSong(
+      library,
+      path,
+      commit,
+      storeFor(library),
+      browserFetch,
+    );
   }
 
-  async function preloadPlan() {
+  function preloadPlanIfNeeded() {
     const plan = snapshot.plan;
-    preloadTotal = plan.length;
+    const key = sessionPlanContentKey(plan);
+    if (key === preloadedPlanKey) return;
+    preloadedPlanKey = key;
+    const generation = ++preloadGeneration;
+    void preloadPlan(plan, generation);
+  }
+
+  async function preloadPlan(plan: SessionPlanEntry[], generation: number) {
+    preloadTotal = 0;
     preloadCompleted = 0;
     preloadFailed = false;
     if (!plan.length) {
-      publishProjector();
+      return;
+    }
+    const needsDownload: SessionPlanEntry[] = [];
+    for (const entry of plan) {
+      try {
+        if (
+          !(await storeFor(entry.library).getSnapshot(entry.commit, entry.path))
+        )
+          needsDownload.push(entry);
+      } catch {
+        needsDownload.push(entry);
+      }
+    }
+    if (generation !== preloadGeneration) return;
+    preloadTotal = needsDownload.length;
+    if (!needsDownload.length) {
       return;
     }
     const result = await preloadSessionPlan(
-      plan,
+      needsDownload,
       storeFor,
       browserFetch,
       (completed) => {
         preloadCompleted = completed;
       },
     );
+    if (generation !== preloadGeneration) return;
     preloadCompleted = result.completed;
     preloadFailed = result.missing.length > 0;
     if (result.missing.length) message = m.offlineSaved();
-    publishProjector();
   }
-
-  function publishProjector() {
-    if (!projectorChannel) return;
-    const live = snapshot.plan.find(
-      (entry) => entry.id === snapshot.state?.entry,
-    );
-    const liveSongContent = live ? songContents.get(live.id) : undefined;
-    const liveSongMetadata = liveSongContent
-      ? metadata(liveSongContent.song)
-      : undefined;
-    projectorChannel.postMessage({
-      room: activeRoom,
-      plan: $state.snapshot(snapshot.plan),
-      state: $state.snapshot(snapshot.state),
-      title:
-        live?.title ??
-        liveSongMetadata?.title ??
-        (live ? sessionEntryTitle(live) : ""),
-      text: liveSongContent?.text ?? "",
-      section: sessionSlideSection(snapshot.state, live?.id ?? ""),
-      sourceKey: liveSongMetadata?.key,
-      targetKey: live?.key,
-      capo,
-      transpose,
-    });
-  }
-
-  async function loadLibrarySongs() {
-    if (librarySongsLoading) return;
-    librarySongsLoading = true;
-    try {
-      libraries = await getLibraries();
-      const results = await Promise.all(
-        libraries.map(async (library) => {
-          const store = storeFor(library.name);
-          try {
-            await syncPublication({
-              fetch: browserFetch,
-              baseUrl: new URL(
-                `/api/libraries/${encodeURIComponent(library.name)}/`,
-                location.origin,
-              ).toString(),
-              store,
-            });
-          } catch (cause) {
-            console.error(`Could not sync library "${library.name}"`, cause);
-            message = m.syncFailed({
-              message: cause instanceof Error ? cause.message : String(cause),
-            });
-            // The cached publication is still usable offline.
-          }
-          const content = await readLibraryCache(store);
-          return content.songs.map((song) => ({
-            ...song,
-            library: library.name,
-            head: library.head,
-          }));
-        }),
-      );
-      cachedSongs = results.flat();
-    } catch (cause) {
-      console.error("Could not load library songs for the session", cause);
-      message = m.errorDetails({
-        message: cause instanceof Error ? cause.message : String(cause),
-      });
-    } finally {
-      librarySongsLoading = false;
-    }
-  }
-
-  let librarySongsLoading = false;
-
-  $effect(() => {
-    if (canEditPlan && activeRoom && !libraries.length) void loadLibrarySongs();
-  });
 
   async function planFromSetlist(
     library: string,
@@ -932,7 +870,6 @@
         });
         return;
       }
-      await loadLibrarySongs();
       const query = page.url.searchParams;
       const libraryName = query.get("library") ?? libraries[0]?.name;
       const setlistPath = query.get("setlist");
@@ -945,15 +882,13 @@
       return;
     }
     snapshot = loadSessionSnapshot(room);
-    viewedEntryId =
-      localStorage.getItem(`musicociel.viewed.${room}`) ?? viewedEntryId;
-    reconcileViewedEntry(snapshot.state?.entry);
+    restoreViewedEntry(room);
+    reconcileViewedEntry();
     await loadSessionSong();
     if ((await loadSessionRights(room)) === false) {
       clearRevokedSession();
       return;
     }
-    if (canEditPlan) void loadLibrarySongs();
     joiningSession = true;
     try {
       client?.send({ type: "join", room });
@@ -971,15 +906,13 @@
       ("slide" in patch && !canSetSlide)
     )
       return;
-    const previousLiveEntryId = snapshot.state?.entry;
     const currentState =
       snapshot.state ?? (liveEntry ? { entry: liveEntry.id } : undefined);
     if (!currentState && !("entry" in patch)) return;
     const state = { ...(currentState ?? {}), ...patch } as SessionState;
     snapshot = { ...snapshot, state };
-    reconcileViewedEntry(previousLiveEntryId);
+    reconcileViewedEntry();
     persistSnapshot();
-    publishProjector();
     try {
       client?.send({ type: "patchState", room: activeRoom, patch });
     } catch {
@@ -998,13 +931,18 @@
     const entry = snapshot.plan.find((item) => item.id === entryId);
     if (!entry) return;
     if (activeEntry?.id !== entryId) viewEntry(entryId);
+    followSong = true;
     followSlides = true;
+    persistViewedEntry();
     patchState({ entry: entryId });
   }
 
   function viewEntry(entryId: string) {
     viewedEntryId = entryId;
-    if (entryId === liveEntry?.id) followSlides = true;
+    if (entryId !== liveEntry?.id) {
+      followSong = false;
+      followSlides = false;
+    }
     persistViewedEntry();
     const entry = snapshot.plan.find((item) => item.id === entryId);
     if (entry) void loadSessionSong(entry);
@@ -1019,7 +957,7 @@
   }
 
   function returnToLive() {
-    followSlides = true;
+    followSong = true;
     viewedEntryId = liveEntry?.id ?? snapshot.plan[0]?.id ?? "";
     persistViewedEntry();
     if (activeEntry) void loadSessionSong(activeEntry);
@@ -1045,7 +983,9 @@
       return;
     }
     if (canSetSong && canSetSlide && activeEntry) {
+      followSong = true;
       followSlides = true;
+      persistViewedEntry();
       patchState({
         entry: activeEntry.id,
         slide: { entry: activeEntry.id, section: next },
@@ -1157,46 +1097,33 @@
     const baseVersion = previousPending?.baseVersion ?? planVersion;
     const pending = { baseVersion, entries: plan };
     planVersion = baseVersion + 1;
-    const previousLiveEntryId = snapshot.state?.entry;
     snapshot = plan.length
       ? applySessionMessage(snapshot, { type: "plan", plan })
       : { plan: [], state: null };
-    reconcileViewedEntry(previousLiveEntryId);
+    reconcileViewedEntry();
     if (!plan.length) songContents.clear();
     if (activeRoom) {
       savePendingPlanEdit(activeRoom, pending);
       persistSnapshot();
     }
     if (!pendingPlanEditSent) sendPendingPlanEdit(pending);
-    publishProjector();
   }
 
-  async function addSongToPlan() {
+  function addSearchSongToPlan(song: GlobalSearchSong, makeCurrentNow = false) {
     if (sessionEnded || accessRevoked || !canEditPlan) return;
-    const song = cachedSongs.find(
-      (item) => `${item.library}\0${item.path}` === selectedSong,
+    const entry = sessionPlanEntryFromSource(
+      {
+        id:
+          globalThis.crypto?.randomUUID?.() ??
+          `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+        library: song.library,
+        path: song.path,
+        commit: song.commit,
+      },
+      song.source,
     );
-    if (!song) return;
-    selectedSong = "";
-    try {
-      const entry = await sessionPlanEntryFromCurrentHead(
-        {
-          id:
-            globalThis.crypto?.randomUUID?.() ??
-            `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-          library: song.library,
-          path: song.path,
-        },
-        getCurrentLibraryHead,
-        loadPinnedSongSource,
-      );
-      setPlan([...snapshot.plan, entry]);
-    } catch (cause) {
-      console.error("Could not add song to session plan", cause);
-      message = m.errorDetails({
-        message: cause instanceof Error ? cause.message : String(cause),
-      });
-    }
+    setPlan([...snapshot.plan, entry]);
+    if (makeCurrentNow) makeCurrent(entry.id);
   }
 
   function removePlanEntry(id: string) {
@@ -1215,9 +1142,96 @@
     setPlan(plan);
   }
 
+  function planMenuId(index: number) {
+    return `plan-actions-${index}`;
+  }
+
+  function togglePlanMenu(event: MouseEvent, index: number) {
+    const menuId = planMenuId(index);
+    const menu = document.getElementById(menuId);
+    if (!(menu instanceof HTMLElement)) return;
+    if (menu.matches(":popover-open")) {
+      menu.hidePopover();
+      return;
+    }
+    for (const openMenu of document.querySelectorAll<HTMLElement>(
+      "[popover]:popover-open",
+    )) {
+      openMenu.hidePopover();
+    }
+    const trigger = event.currentTarget;
+    if (!(trigger instanceof HTMLElement)) return;
+    const bounds = trigger.getBoundingClientRect();
+    menu.showPopover();
+    menu.style.position = "fixed";
+    menu.style.margin = "0";
+    menu.style.inset = "auto";
+    menu.style.right = "auto";
+    menu.style.bottom = "auto";
+    const menuBounds = menu.getBoundingClientRect();
+    const left = Math.max(
+      8,
+      Math.min(
+        bounds.right - menuBounds.width,
+        window.innerWidth - menuBounds.width - 8,
+      ),
+    );
+    let top = bounds.bottom + 4;
+    if (
+      window.innerHeight - bounds.bottom < menuBounds.height + 8 &&
+      bounds.top > menuBounds.height + 8
+    ) {
+      top = bounds.top - menuBounds.height - 4;
+    } else {
+      top = Math.min(top, window.innerHeight - menuBounds.height - 8);
+    }
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+  }
+
+  function closePlanMenu(index: number) {
+    const menu = document.getElementById(planMenuId(index));
+    if (menu instanceof HTMLElement && menu.matches(":popover-open"))
+      menu.hidePopover();
+  }
+
+  function closeOpenPlanMenuOnOutside(event: Event) {
+    const path = event.composedPath();
+    for (const menu of document.querySelectorAll<HTMLElement>(
+      "[popover]:popover-open",
+    )) {
+      const trigger = menu.parentElement?.querySelector(
+        `[aria-controls="${menu.id}"]`,
+      );
+      if (path.includes(menu) || (trigger && path.includes(trigger))) continue;
+      menu.hidePopover();
+    }
+  }
+
+  function editPlanKeyCapo(entry: SessionPlanEntry, index: number) {
+    closePlanMenu(index);
+    keyCapoEntry = entry;
+    keyDraft = entry.key ?? "";
+    capoDraft = entry.capo ?? 0;
+  }
+
+  function savePlanKeyCapo() {
+    if (!keyCapoEntry || !canEditPlan) return;
+    const entryId = keyCapoEntry.id;
+    const capo = Math.max(-11, Math.min(11, Math.trunc(capoDraft)));
+    const plan = snapshot.plan.map((entry) => {
+      if (entry.id !== entryId) return entry;
+      const updated = { ...entry, capo };
+      if (keyDraft) updated.key = keyDraft;
+      else delete updated.key;
+      return updated;
+    });
+    setPlan(plan);
+    keyCapoEntry = undefined;
+  }
+
   function clearSessionContent() {
     songContents.clear();
-    publishProjector();
   }
 
   function endSession() {
@@ -1232,8 +1246,6 @@
 
   function openProjector() {
     if (sessionEnded) return;
-    ensureProjectorChannel(activeRoom);
-    publishProjector();
     window.open(
       `/projector?room=${encodeURIComponent(activeRoom)}`,
       "_blank",
@@ -1309,12 +1321,14 @@
     let unsubscribe = () => {};
     let unsubscribeConnection = () => {};
     let started = false;
-    const notifyProjectorClosed = () =>
-      projectorChannel?.postMessage({ type: "closed" });
+    const retryConnection = () => client?.retryNow();
+    const retryWhenVisible = () => {
+      if (document.visibilityState === "visible") client?.retryNow();
+    };
     void loadServerUrls();
     window.addEventListener("keydown", handleKeyboard);
-    window.addEventListener("beforeunload", notifyProjectorClosed);
-    window.addEventListener("pagehide", notifyProjectorClosed);
+    window.addEventListener("online", retryConnection);
+    document.addEventListener("visibilitychange", retryWhenVisible);
 
     void (async () => {
       if (routeRoom !== "new") {
@@ -1327,9 +1341,8 @@
           Number.isSafeInteger(savedVersion) && savedVersion >= 0
             ? savedVersion
             : 0;
-        viewedEntryId =
-          localStorage.getItem(`musicociel.viewed.${routeRoom}`) ?? "";
-        reconcileViewedEntry(snapshot.state?.entry);
+        restoreViewedEntry(routeRoom);
+        reconcileViewedEntry();
         await loadSessionSong();
       }
       let device: Awaited<ReturnType<typeof ensureDevice>> | undefined;
@@ -1353,7 +1366,6 @@
           localStorage.getItem("musicociel.deviceToken") ?? undefined,
       });
       unsubscribe = client.subscribe(applyMessage);
-      ensureProjectorChannel(routeRoom);
       unsubscribeConnection = client.connected.subscribe((value) => {
         connected = value;
         if (value) connectivityState.server = "online";
@@ -1382,13 +1394,11 @@
 
     return () => {
       disposed = true;
-      window.removeEventListener("beforeunload", notifyProjectorClosed);
-      window.removeEventListener("pagehide", notifyProjectorClosed);
-      notifyProjectorClosed();
+      window.removeEventListener("online", retryConnection);
+      document.removeEventListener("visibilitychange", retryWhenVisible);
       unsubscribe();
       unsubscribeConnection();
       client?.close();
-      projectorChannel?.close();
       for (const store of stores.values()) void store.close();
       window.removeEventListener("keydown", handleKeyboard);
     };
@@ -1400,7 +1410,6 @@
 
   $effect(() => {
     if (liveEntry) void loadSessionSong(liveEntry);
-    else publishProjector();
   });
 
   $effect(() => {
@@ -1412,6 +1421,8 @@
     });
   });
 </script>
+
+<svelte:window onclick={closeOpenPlanMenuOnOutside} />
 
 <svelte:head>
   <title>{m.session()} · {m.appName()}</title>
@@ -1462,6 +1473,11 @@
       data-connected={connected}
     >
       <BrandMark />
+      <IconButton
+        icon={Search}
+        label={m.search()}
+        onclick={() => (globalSearchOpen = true)}
+      />
       <a
         class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
         href="/"
@@ -1475,8 +1491,11 @@
           {currentSongTitle}
         </h1>
         <div
-          class="hidden min-w-0 items-center gap-2 truncate text-xs text-neutral-500 dark:text-neutral-400 sm:flex"
+          class="flex min-w-0 items-center gap-1 truncate text-[10px] text-neutral-500 dark:text-neutral-400"
         >
+          {#if currentHeaderComments}<span class="truncate">
+              {currentHeaderComments}
+            </span>{/if}
           {#if currentMetadata?.artist}<span class="truncate">
               {currentMetadata.artist}
             </span>{/if}
@@ -1487,14 +1506,20 @@
         </div>
       </div>
       {#if !connected}
-        <span
-          class="h-2 w-2 shrink-0 rounded-full bg-red-500 sm:hidden"
+        <div
+          class="flex shrink-0 items-center gap-1"
           role="status"
-          aria-label={m.disconnected()}
-        ></span>
-        <Badge variant="danger" class="hidden sm:inline-flex">
-          {m.disconnected()}
-        </Badge>
+          aria-label={m.reconnecting()}
+        >
+          <span class="hidden text-xs text-neutral-500 sm:inline">
+            {m.reconnecting()}
+          </span>
+          <IconButton
+            icon={RefreshCw}
+            label={m.retryNow()}
+            onclick={() => client?.retryNow()}
+          />
+        </div>
       {/if}
       <IconButton
         icon={Settings2}
@@ -1503,15 +1528,17 @@
         controls="session-settings"
         onclick={toggleSettings}
       />
-      <IconButton
-        icon={PanelRight}
-        label={m.sessionPanel()}
-        expanded={sessionPanelOpen}
-        controls="session-panel"
-        onclick={toggleSessionPanel}
-      />
       <MoreMenu />
     </header>
+
+    <GlobalSearch
+      showTrigger={false}
+      bind:open={globalSearchOpen}
+      canAddToPlan={canEditPlan && !sessionEnded}
+      {canSetSong}
+      onAddToPlan={(song) => addSearchSongToPlan(song)}
+      onAddAndMakeCurrent={(song) => addSearchSongToPlan(song, true)}
+    />
 
     {#if settingsOpen}
       <section
@@ -1603,30 +1630,51 @@
     </main>
 
     <nav
-      class="flex h-14 shrink-0 items-center justify-center gap-1 border-t border-neutral-200 bg-white px-1 pb-[env(safe-area-inset-bottom)] dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-2"
+      class="flex h-14 shrink-0 items-center gap-0 border-t border-neutral-200 bg-white px-1 pb-[env(safe-area-inset-bottom)] dark:border-neutral-800 dark:bg-neutral-900 sm:justify-center sm:gap-2 sm:px-2"
       aria-label={m.session()}
     >
       <IconButton
         icon={SkipBack}
         label={m.previousSong()}
+        class="max-sm:min-h-9 max-sm:min-w-9"
         disabled={sessionEnded ||
           !activeEntry ||
           nextSessionEntryId(snapshot.plan, activeEntry.id, -1) === undefined}
         onclick={() => browseSong(-1)}
       />
-      {#if canSetSlide && isViewingLive}
+      <IconButton
+        icon={SkipForward}
+        label={m.nextSong()}
+        class="max-sm:min-h-9 max-sm:min-w-9"
+        disabled={sessionEnded ||
+          !activeEntry ||
+          nextSessionEntryId(snapshot.plan, activeEntry.id, 1) === undefined}
+        onclick={() => browseSong(1)}
+      />
+      <IconButton
+        icon={Radio}
+        label={m.currentSong()}
+        class="max-sm:min-h-9 max-sm:min-w-9"
+        disabled={sessionEnded ||
+          !liveEntry ||
+          (activeEntry?.id === liveEntry.id && followSong)}
+        onclick={returnToLive}
+      />
+      {#if canSetSong}
         <IconButton
-          icon={ChevronUp}
-          label={m.previousSlide()}
+          icon={CirclePlay}
+          label={m.makeCurrent()}
+          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
+          onclick={() => makeCurrent()}
           disabled={sessionEnded ||
             !activeEntry ||
-            visibleSection === undefined ||
-            visibleSection <= 0}
-          onclick={() => changeSlide(-1)}
+            activeEntry.id === liveEntry?.id}
         />
       {/if}
       <button
-        class="flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:bg-neutral-800"
+        class="flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 text-sm font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:bg-neutral-800 sm:gap-2 sm:px-2"
+        aria-expanded={sessionPanelOpen}
+        aria-controls="session-panel"
         aria-label={showSectionLabel
           ? `${currentSongTitle} · ${sectionTitle} · ${songPosition}/${snapshot.plan.length}`
           : `${currentSongTitle} · ${songPosition}/${snapshot.plan.length}`}
@@ -1635,7 +1683,7 @@
         onclick={toggleSessionPanel}
       >
         <ListMusic
-          size={18}
+          size={16}
           class="shrink-0 text-brand-700 dark:text-brand-300"
           aria-hidden="true"
         />
@@ -1651,50 +1699,30 @@
         </span>
         <Badge variant="brand">{songPosition}/{snapshot.plan.length}</Badge>
       </button>
-      {#if canSetSlide && isViewingLive}
-        <IconButton
-          icon={ChevronDown}
-          label={m.nextSlide()}
-          disabled={sessionEnded || !activeEntry || !nextSection}
-          onclick={() => changeSlide(1)}
-        />
-      {/if}
-      <IconButton
-        icon={SkipForward}
-        label={m.nextSong()}
-        disabled={sessionEnded ||
-          !activeEntry ||
-          nextSessionEntryId(snapshot.plan, activeEntry.id, 1) === undefined}
-        onclick={() => browseSong(1)}
-      />
-      {#if activeEntry && liveEntry && activeEntry.id !== liveEntry.id}
-        <Button
-          variant="secondary"
-          size="sm"
-          class="shrink-0 whitespace-nowrap max-sm:px-2"
-          icon={Radio}
-          onclick={returnToLive}
-          disabled={sessionEnded}
-          title={m.nowSong({ title: liveSongTitle })}
-        >
-          {m.currentSong()}
-        </Button>
-        {#if canSetSong}
-          <IconButton
-            icon={CirclePlay}
-            label={m.makeCurrent()}
-            class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100"
-            onclick={() => makeCurrent()}
-            disabled={sessionEnded}
-          />
-        {/if}
-      {:else if isViewingLive && !followSlides}
+      {#if canSetSlide}
         <IconButton
           icon={LocateFixed}
           label={m.currentSection()}
-          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100"
+          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
           onclick={currentSection}
-          disabled={sessionEnded}
+          disabled={sessionEnded || !isViewingLive || followSlides}
+        />
+        <IconButton
+          icon={ChevronUp}
+          label={m.previousSlide()}
+          class="max-sm:min-h-9 max-sm:min-w-9"
+          disabled={sessionEnded ||
+            !isViewingLive ||
+            visibleSection === undefined ||
+            visibleSection <= 0}
+          onclick={() => changeSlide(-1)}
+        />
+        <IconButton
+          icon={ChevronDown}
+          label={m.nextSlide()}
+          class="max-sm:min-h-9 max-sm:min-w-9"
+          disabled={sessionEnded || !isViewingLive || !nextSection}
+          onclick={() => changeSlide(1)}
         />
       {/if}
     </nav>
@@ -1942,48 +1970,82 @@
                             />
                           {/if}
                         </div>
-                        <details class="relative shrink-0 md:hidden">
-                          <summary
-                            class="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                            aria-label={m.actions()}
-                            title={m.actions()}
-                          >
-                            <MoreHorizontal size={18} aria-hidden="true" />
-                          </summary>
+                        <div class="shrink-0 md:hidden">
+                          <IconButton
+                            icon={MoreHorizontal}
+                            label={m.actions()}
+                            controls={planMenuId(index)}
+                            onclick={(event) => togglePlanMenu(event, index)}
+                          />
                           <div
-                            class="absolute right-0 top-full z-30 mt-1 grid min-w-44 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+                            id={planMenuId(index)}
+                            popover="manual"
+                            class="plan-actions-popover fixed z-50 m-0 grid w-56 max-h-[calc(100dvh-1rem)] gap-1 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
                           >
                             {#if canSetSong && liveEntry?.id !== entry.id}
-                              <IconButton
-                                icon={CirclePlay}
-                                label={m.makeCurrent()}
+                              <button
+                                type="button"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded}
-                                onclick={() => makeCurrent(entry.id)}
-                              />
+                                onclick={() => {
+                                  closePlanMenu(index);
+                                  makeCurrent(entry.id);
+                                }}
+                              >
+                                <CirclePlay size={18} aria-hidden="true" />
+                                <span>{m.makeCurrent()}</span>
+                              </button>
                             {/if}
                             {#if canEditPlan}
-                              <IconButton
-                                icon={MoveUp}
-                                label={m.moveUp()}
+                              <button
+                                type="button"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                                disabled={sessionEnded}
+                                onclick={() => editPlanKeyCapo(entry, index)}
+                              >
+                                <Settings2 size={18} aria-hidden="true" />
+                                <span>{m.keyAndCapo()}</span>
+                              </button>
+                              <button
+                                type="button"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded || index === 0}
-                                onclick={() => movePlanEntry(entry.id, -1)}
-                              />
-                              <IconButton
-                                icon={MoveDown}
-                                label={m.moveDown()}
+                                onclick={() => {
+                                  closePlanMenu(index);
+                                  movePlanEntry(entry.id, -1);
+                                }}
+                              >
+                                <MoveUp size={18} aria-hidden="true" />
+                                <span>{m.moveUp()}</span>
+                              </button>
+                              <button
+                                type="button"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded ||
                                   index === snapshot.plan.length - 1}
-                                onclick={() => movePlanEntry(entry.id, 1)}
-                              />
-                              <IconButton
-                                icon={Trash2}
-                                label={m.remove()}
+                                onclick={() => {
+                                  closePlanMenu(index);
+                                  movePlanEntry(entry.id, 1);
+                                }}
+                              >
+                                <MoveDown size={18} aria-hidden="true" />
+                                <span>{m.moveDown()}</span>
+                              </button>
+                              <button
+                                type="button"
+                                class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
                                 disabled={sessionEnded}
-                                onclick={() => removePlanEntry(entry.id)}
-                              />
+                                onclick={() => {
+                                  closePlanMenu(index);
+                                  removePlanEntry(entry.id);
+                                }}
+                              >
+                                <Trash2 size={18} aria-hidden="true" />
+                                <span>{m.remove()}</span>
+                              </button>
                             {/if}
                           </div>
-                        </details>
+                        </div>
                       {/if}
                     </article>
                   {/each}
@@ -1995,18 +2057,8 @@
               {/if}
               {#if canEditPlan && !sessionEnded}
                 <div class="grid gap-2 pt-1">
-                  <SongPicker
-                    songs={songPickerOptions}
-                    bind:value={selectedSong}
-                    label={m.chooseSong()}
-                    placeholder={m.searchPlaceholder()}
-                  />
-                  <Button
-                    icon={Play}
-                    disabled={!selectedSong}
-                    onclick={addSongToPlan}
-                  >
-                    {m.addToPlan()}
+                  <Button icon={Play} onclick={() => (globalSearchOpen = true)}>
+                    {m.addSong()}
                   </Button>
                 </div>
               {/if}
@@ -2036,6 +2088,54 @@
             </section>
           </div>
         {/if}
+      </div>
+    </Drawer>
+    <Drawer
+      open={Boolean(keyCapoEntry)}
+      title={m.keyAndCapoDialog()}
+      onClose={() => (keyCapoEntry = undefined)}
+    >
+      <div class="grid gap-4">
+        <label class="grid gap-1 text-sm">
+          <span
+            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+          >
+            {m.key()}
+          </span>
+          <select
+            bind:value={keyDraft}
+            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+          >
+            <option value="">{m.original()}</option>
+            {#each planKeyOptions as key (key)}
+              <option value={key}>{key}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="grid gap-1 text-sm">
+          <span
+            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+          >
+            {m.capo()}
+          </span>
+          <input
+            type="number"
+            min="-11"
+            max="11"
+            step="1"
+            bind:value={capoDraft}
+            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+          />
+        </label>
+        <div class="flex justify-end gap-2">
+          <Button
+            variant="secondary"
+            onclick={() => (keyCapoEntry = undefined)}
+          >
+            {m.cancel()}
+          </Button>
+          <Button onclick={savePlanKeyCapo}>{m.save()}</Button>
+        </div>
       </div>
     </Drawer>
   </div>
@@ -2084,3 +2184,9 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .plan-actions-popover[popover]:not(:popover-open) {
+    display: none;
+  }
+</style>

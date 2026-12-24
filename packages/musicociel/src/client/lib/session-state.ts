@@ -66,7 +66,7 @@ export function shouldIgnoreSessionShortcut(
 
 export function viewedEntryAfterLiveChange(
   viewedEntryId: string,
-  previousLiveEntryId: string | undefined,
+  followSong: boolean,
   nextLiveEntryId: string | undefined,
   plan: Pick<SessionPlanEntry, "id">[],
 ): string {
@@ -75,13 +75,22 @@ export function viewedEntryAfterLiveChange(
   const fallback = hasEntry(nextLiveEntryId)
     ? nextLiveEntryId!
     : (plan[0]?.id ?? "");
-  if (
-    !hasEntry(viewedEntryId) ||
-    viewedEntryId === previousLiveEntryId ||
-    viewedEntryId === nextLiveEntryId
-  )
-    return fallback;
+  if (!hasEntry(viewedEntryId) || followSong) return fallback;
   return viewedEntryId;
+}
+
+export function sessionPlanContentKey(
+  plan: Pick<SessionPlanEntry, "library" | "path" | "commit">[],
+): string {
+  return JSON.stringify(
+    [
+      ...new Set(
+        plan.map(({ library, path, commit }) =>
+          JSON.stringify([library, path, commit]),
+        ),
+      ),
+    ].sort(),
+  );
 }
 
 export function sessionSlideSection(

@@ -34,16 +34,23 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
     await startSession(leader, server, "Projector leader");
     const roomId = new URL(leader.url()).pathname.split("/").at(-1);
     if (!roomId) throw new Error("Session route has no room id");
+    await openSessionPanel(leader);
+    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    const slidesLink = await createAccessLink(leader, {
+      label: "E2E projector slide control",
+      preset: "slides",
+    });
+    await closeSessionPanel(leader);
     const projector = await leaderContext.newPage();
     await projector.goto(
-      `${server.url}/projector?room=${encodeURIComponent(roomId)}`,
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
     );
     await expect(projector.locator(".projector-screen")).toBeVisible();
-    await expect(
-      projector.locator(
-        '.projector-screen [role="status"][aria-label="Connected"]',
-      ),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
 
     await expect(
       projector.locator(".projector-screen .song-line").first(),
@@ -62,18 +69,25 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
       )
       .toBe(true);
 
-    const commentSection = leader.locator(".session-song .song-section").last();
+    await leader.close({ runBeforeUnload: true });
+    const slideContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(slideContext);
+    const slideController = await joinSession(
+      slideContext,
+      server,
+      slidesLink.secret,
+      "Projector slide controller",
+    );
+    const commentSection = slideController
+      .locator(".session-song .song-section[role='button']")
+      .last();
     await commentSection.click();
     await expect(
       projector.locator(".projector-screen .projector-comment"),
     ).toHaveText("Hold for the response");
-    await leader.close({ runBeforeUnload: true });
-    await expect(
-      projector.getByText(
-        "Projector disconnected — reopen it from the session",
-        { exact: true },
-      ),
-    ).toBeVisible();
 
     const exit = projector.getByRole("button", { name: "Exit projector" });
     await expect(exit).toHaveCount(0);
@@ -114,30 +128,19 @@ test("projector scrolls oversized sections to their last line", async ({
       leader,
       server,
       "Long projector leader",
-      server.url,
+      server.localUrl,
       "long-projector.setlist.musicociel",
-      "Long projector line 01",
+      /Long Projector/i,
     );
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
-    const projectorLink = await createAccessLink(leader, {
-      label: "E2E long projector follow",
-      preset: "follow",
-    });
-    const projectorContext = await browser.newContext({
-      serviceWorkers: "allow",
-      viewport: { width: 1280, height: 720 },
-    });
-    contexts.push(projectorContext);
-    const projector = await joinSession(
-      projectorContext,
-      server,
-      projectorLink.secret,
-      "E2E long projector",
-      { display: true },
+    const projector = await leaderContext.newPage();
+    await projector.setViewportSize({ width: 1280, height: 720 });
+    const roomId = new URL(leader.url()).pathname.split("/").at(-1);
+    if (!roomId) throw new Error("Session route has no room id");
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
     );
-
-    await closeSessionPanel(leader);
     const reader = projector.locator(".projector-screen .reader");
     const lastLine = projector.locator(".projector-screen .song-line").last();
     await expect(lastLine).toHaveText("Long projector final line");
