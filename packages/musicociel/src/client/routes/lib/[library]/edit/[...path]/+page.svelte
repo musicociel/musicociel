@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { goto } from "$app/navigation";
+  import { beforeNavigate, goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { ArrowLeft, RefreshCw, Save } from "@lucide/svelte";
   import { metadata, parse } from "@musicociel/chordpro";
@@ -41,6 +41,7 @@
   let loaded = $state(false);
   let canEdit = $state(false);
   let dirty = $state(false);
+  let saveNavigation = false;
   let message = $state("");
   let editorView = $state("source");
   let chordNames = $state<ChordNameStyle>("source");
@@ -50,6 +51,21 @@
     { value: "source", label: m.source() },
     { value: "preview", label: m.preview() },
   ];
+
+  beforeNavigate((navigation) => {
+    if (!dirty || navigation.willUnload || saveNavigation) return;
+    if (!window.confirm(m.confirmLeaveEditor())) navigation.cancel();
+  });
+
+  $effect(() => {
+    if (!dirty) return;
+    const beforeUnload = (event: Event) => {
+      event.preventDefault();
+      Reflect.set(event, "returnValue", "");
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  });
 
   async function load() {
     loading = true;
@@ -169,10 +185,15 @@
     if (wasCreating) path = sentPath;
     if (wasCreating && source !== sentSource) {
       dirty = true;
-      await goto(
-        `/lib/${encodeURIComponent(library)}/edit/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
-        { replaceState: true },
-      );
+      saveNavigation = true;
+      try {
+        await goto(
+          `/lib/${encodeURIComponent(library)}/edit/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
+          { replaceState: true },
+        );
+      } finally {
+        saveNavigation = false;
+      }
       return;
     }
     if (source !== sentSource || path !== sentPath) {

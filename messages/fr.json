@@ -92,6 +92,7 @@
   "exitProjector": "Quitter le mode projecteur",
   "endSession": "Terminer la session",
   "confirmEndSession": "Terminer cette session en direct ?",
+  "confirmLeaveEditor": "Vous avez des modifications non enregistrées. Quitter cette page ?",
   "nextSection": "Section suivante",
   "previousSection": "Section précédente",
   "nextSong": "Chant suivant",

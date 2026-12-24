@@ -1,6 +1,10 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { selectSong, waitForServiceWorkerControl } from "./helpers.js";
+import {
+  selectSong,
+  startSession,
+  waitForServiceWorkerControl,
+} from "./helpers.js";
 
 async function currentHead(page: Page): Promise<string> {
   return page.evaluate(async () => {
@@ -12,6 +16,34 @@ async function currentHead(page: Page): Promise<string> {
     return libraries.find((library) => library.name === "e2e")?.head ?? "";
   });
 }
+
+test("dirty song drafts stay open when navigation is cancelled", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Dirty editor draft");
+  await page.goto(`${server.localUrl}/lib/e2e/edit/minor-key-capo.cho`);
+  const source = page.getByRole("textbox", { name: "Source" });
+  await expect(source).toBeVisible();
+  await expect(source).toHaveValue(/Minor Key Capo/u);
+  const draft = "{title: Draft}\nDraft lyrics\n";
+  await source.fill(draft);
+  await expect(source).toHaveValue(draft);
+  const sessionButton = page.getByRole("button", {
+    name: /^Back to session:/u,
+  });
+  await expect(sessionButton).toBeVisible();
+
+  const dialogPromise = page.waitForEvent("dialog");
+  const click = sessionButton.click();
+  const dialog = await dialogPromise;
+  expect(dialog.type()).toBe("confirm");
+  await dialog.dismiss();
+  await click;
+
+  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/minor-key-capo\.cho$/u);
+  await expect(source).toHaveValue(draft);
+});
 
 test("song creation keeps edits typed during the first save", async ({
   page,

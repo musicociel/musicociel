@@ -92,6 +92,7 @@
   "exitProjector": "Exit projector",
   "endSession": "End session",
   "confirmEndSession": "End this live session?",
+  "confirmLeaveEditor": "You have unsaved changes. Leave this page?",
   "nextSection": "Next section",
   "previousSection": "Previous section",
   "nextSong": "Next song",
