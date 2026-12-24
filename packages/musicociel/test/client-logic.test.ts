@@ -963,6 +963,19 @@ describe("client helpers", () => {
       expect(
         songSections.map((section) => sectionLabel(section, songSections)),
       ).toEqual(["Couplet 1", "", "Couplet 2", "Refrain", "Pont", "Verse 1"]);
+      expect(
+        sectionLabel(
+          {
+            index: 1,
+            type: "verse",
+            label: "Middle note",
+            continued: true,
+            startLine: 3,
+            endLine: 3,
+          },
+          songSections,
+        ),
+      ).toBe("Middle note");
 
       overwriteGetLocale(() => "en");
       expect(m.key()).toBe("Key");

@@ -217,7 +217,7 @@
           {projectorCommentText(song, section)}
         </p>
       {:else}
-        {#if !section.continued}
+        {#if section.label || !section.continued}
           <h2>{sectionLabel(section, songSections)}</h2>
         {/if}
       {/if}

@@ -242,6 +242,26 @@ export function sections(song: ChordProSong): SongSection[] {
       endLine,
     });
   };
+  const commentOnlyLabel = (startLine: number, endLine: number) => {
+    const segment = song.lines.slice(startLine, endLine + 1).filter((line) => {
+      if (line.type === "empty") return false;
+      const name = sectionDirectiveName(line);
+      return !(name && (startPattern.test(name) || endPattern.test(name)));
+    });
+    if (!segment.length) return undefined;
+    const comments = segment.map((line) => {
+      if (line.type === "comment") return line.raw.replace(/^#\s?/u, "").trim();
+      if (
+        line.type === "directive" &&
+        line.name &&
+        commentDirectives.has(line.name.toLowerCase())
+      )
+        return line.args?.trim() ?? "";
+      return undefined;
+    });
+    if (comments.some((comment) => comment === undefined)) return undefined;
+    return comments.filter(Boolean).join(" · ") || undefined;
+  };
   const flushParagraph = () => {
     if (paragraphStart === undefined || paragraphEnd === undefined) return;
     append("paragraph", paragraphStart, paragraphEnd, paragraphLabel);
@@ -261,8 +281,9 @@ export function sections(song: ChordProSong): SongSection[] {
   };
   const finishOpen = (endLine: number) => {
     if (!open) return;
-    if (open.hasContent || !open.hadSplit)
-      append(open.type, open.startLine, endLine, open.label, open.continued);
+    const label = commentOnlyLabel(open.startLine, endLine) ?? open.label;
+    if (open.hasContent || !open.hadSplit || label)
+      append(open.type, open.startLine, endLine, label, open.continued);
     open = undefined;
   };
 
@@ -306,6 +327,20 @@ export function sections(song: ChordProSong): SongSection[] {
         open.type !== "tab"
       ) {
         if (open.hasContent) {
+          const commentLabel = open.continued
+            ? commentOnlyLabel(open.startLine, i - 1)
+            : undefined;
+          if (commentLabel) {
+            open = {
+              ...open,
+              startLine: i + 1,
+              continued: true,
+              hadSplit: true,
+              hasContent: false,
+              label: commentLabel,
+            };
+            continue;
+          }
           append(open.type, open.startLine, i - 1, open.label, open.continued);
           const continuation = {
             ...open,

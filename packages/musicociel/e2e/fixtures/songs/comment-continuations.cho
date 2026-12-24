@@ -1,0 +1,10 @@
+{title: Comment continuations}
+{start_of_verse label=Verse}
+[C]First part
+
+{comment: Middle note}
+
+[G]Second part
+
+{comment: Final note}
+{end_of_verse}

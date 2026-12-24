@@ -208,6 +208,38 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it("uses comment-only continuations as labels instead of empty sections", () => {
+    const song = parse(
+      [
+        '{start_of_verse label="Verse"}',
+        "[C]First part",
+        "",
+        "{comment: Middle note}",
+        "",
+        "[G]Second part",
+        "",
+        "{c: Final note}",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+
+    expect(sections(song)).toMatchObject([
+      { index: 0, type: "verse", label: "Verse" },
+      {
+        index: 1,
+        type: "verse",
+        label: "Middle note",
+        continued: true,
+      },
+      {
+        index: 2,
+        type: "verse",
+        label: "Final note",
+        continued: true,
+      },
+    ]);
+  });
+
   it("reads meta directives and transposes key but not capo", () => {
     const song = parse(
       "{key: C}\n{capo: 2}\n{meta: tempo 96}\n{meta: title New Song}\n[C]Song\n",
