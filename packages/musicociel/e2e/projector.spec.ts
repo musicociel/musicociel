@@ -105,6 +105,69 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
   }
 });
 
+test("projector retries device startup after coming online", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E offline projector admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(leader, server, "Offline projector");
+    const projector = await leaderContext.newPage();
+    let failBootstrap = true;
+    await projector.route("**/api/auth/device", async (route) => {
+      if (failBootstrap) {
+        failBootstrap = false;
+        await projector.context().setOffline(true);
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    const bootstrapRequest = projector.waitForRequest("**/api/auth/device");
+    const startupFailure = projector.waitForEvent("console", (message) =>
+      message.text().includes("Could not connect projector"),
+    );
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await Promise.all([bootstrapRequest, startupFailure]);
+    await projector.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "false",
+    );
+
+    await projector.context().setOffline(false);
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(
+      projector.locator(".projector-screen .song-line").first(),
+    ).toBeVisible();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test("projector scrolls oversized sections to their last line", async ({
   browser,
   page,

@@ -107,35 +107,46 @@
 
   onMount(() => {
     let disposed = false;
+    let starting = false;
     let unsubscribeMessages = () => {};
     let unsubscribeConnection = () => {};
-    const retryConnection = () => client?.retryNow();
+    const startClient = async () => {
+      if (!room || disposed || client || starting) return;
+      starting = true;
+      try {
+        await ensureDevice();
+        if (disposed || client) return;
+        const nextClient = new LiveClient({
+          url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
+          WebSocket: WebSocket as unknown as SocketConstructor,
+          token: deviceToken,
+        });
+        client = nextClient;
+        unsubscribeMessages = nextClient.subscribe(applyMessage);
+        let joined = false;
+        unsubscribeConnection = nextClient.connected.subscribe((value) => {
+          connected = value;
+          if (!value || joined) return;
+          joined = true;
+          nextClient.send({ type: "join", room });
+        });
+      } catch (cause) {
+        if (!disposed) console.error("Could not connect projector", cause);
+      } finally {
+        starting = false;
+      }
+    };
+    const retryConnection = () => {
+      if (client) client.retryNow();
+      else void startClient();
+    };
     const retryWhenVisible = () => {
-      if (document.visibilityState === "visible") client?.retryNow();
+      if (document.visibilityState === "visible") retryConnection();
     };
     window.addEventListener("online", retryConnection);
     document.addEventListener("visibilitychange", retryWhenVisible);
 
-    void (async () => {
-      if (!room) return;
-      await ensureDevice();
-      if (disposed) return;
-      client = new LiveClient({
-        url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
-        WebSocket: WebSocket as unknown as SocketConstructor,
-        token: deviceToken,
-      });
-      unsubscribeMessages = client.subscribe(applyMessage);
-      let joined = false;
-      unsubscribeConnection = client.connected.subscribe((value) => {
-        connected = value;
-        if (!value || joined) return;
-        joined = true;
-        client?.send({ type: "join", room });
-      });
-    })().catch((cause: unknown) => {
-      if (!disposed) console.error("Could not connect projector", cause);
-    });
+    void startClient();
 
     return () => {
       disposed = true;
@@ -144,6 +155,7 @@
       unsubscribeMessages();
       unsubscribeConnection();
       client?.close();
+      client = undefined;
       for (const store of stores.values()) void store.close().catch(() => {});
     };
   });
