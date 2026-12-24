@@ -19,6 +19,7 @@
     isEndedJoinError,
     isRevokedJoinError,
     loadSessionSnapshot,
+    saveSessionSnapshot,
     sessionSlideSection,
   } from "#lib/session-state";
   import { loadPinnedSongSource } from "#lib/session-loading";
@@ -124,6 +125,7 @@
     )
       return;
     snapshot = applySessionMessage(snapshot, message);
+    if (room) saveSessionSnapshot(room, snapshot);
     loadCurrentSong();
   }
 

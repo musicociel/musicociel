@@ -283,6 +283,107 @@ test("projector scrolls oversized sections to their last line", async ({
   }
 });
 
+test("projector persists the current slide for an offline reload", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E projector snapshot admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(leader, server, "Projector snapshot");
+    const initialSnapshot = await leader.evaluate(
+      (room) => localStorage.getItem(`musicociel.session.${room}`),
+      roomId,
+    );
+    if (!initialSnapshot) throw new Error("Session snapshot is unavailable");
+
+    const projectorContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(projectorContext);
+    await projectorContext.addInitScript(
+      ({ room, snapshot }: { room: string; snapshot: string }) => {
+        const key = `musicociel.session.${room}`;
+        if (!localStorage.getItem(key)) localStorage.setItem(key, snapshot);
+      },
+      { room: roomId, snapshot: initialSnapshot },
+    );
+    const projector = await projectorContext.newPage();
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(
+      projector.locator(".projector-screen .song-line").first(),
+    ).toBeVisible();
+
+    await openSessionPanel(leader);
+    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    const slidesLink = await createAccessLink(leader, {
+      label: "E2E projector snapshot slide control",
+      preset: "slides",
+    });
+    await closeSessionPanel(leader);
+    const slideContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(slideContext);
+    const slideController = await joinSession(
+      slideContext,
+      server,
+      slidesLink.secret,
+      "Projector snapshot slide controller",
+    );
+    await slideController
+      .locator(".session-song .song-section[role='button']")
+      .last()
+      .click();
+    await expect(
+      projector.locator(".projector-screen .projector-comment"),
+    ).toHaveText("Hold for the response");
+    await expect
+      .poll(() =>
+        projector.evaluate((room) =>
+          localStorage.getItem(`musicociel.session.${room}`),
+          roomId,
+        ),
+      )
+      .not.toBe(initialSnapshot);
+
+    await Promise.all([leader.close(), slideController.close()]);
+    await projectorContext.setOffline(true);
+    await projector.reload();
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "false",
+    );
+    await expect(
+      projector.locator(".projector-screen .projector-comment"),
+    ).toHaveText("Hold for the response");
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test("projector clears cached song content when access is revoked", async ({
   browser,
   page,
