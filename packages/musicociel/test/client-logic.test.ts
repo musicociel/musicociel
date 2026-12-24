@@ -809,6 +809,49 @@ describe("client helpers", () => {
     expect(transposeForKeyAndCapo("C", "C", undefined, 0, -2)).toBe("D");
   });
 
+  it("keeps chords before whitespace in their written position", () => {
+    expect(layoutChordWords(parse("word [G] next").lines[0]!)).toEqual([
+      {
+        type: "word",
+        lyrics: "word",
+        segments: [{ lyrics: "word" }],
+      },
+      {
+        type: "space",
+        text: " ",
+      },
+      {
+        type: "word",
+        lyrics: " ",
+        segments: [{ chord: "G", lyrics: " " }],
+      },
+      {
+        type: "word",
+        lyrics: "next",
+        segments: [{ lyrics: "next" }],
+      },
+    ]);
+  });
+
+  it("keeps a terminal chord without lyrics in its own box", () => {
+    expect(layoutChordWords(parse("word [G]").lines[0]!)).toEqual([
+      {
+        type: "word",
+        lyrics: "word",
+        segments: [{ lyrics: "word" }],
+      },
+      {
+        type: "space",
+        text: " ",
+      },
+      {
+        type: "word",
+        lyrics: "",
+        segments: [{ chord: "G", lyrics: "" }],
+      },
+    ]);
+  });
+
   it("transposes solfege chords with Latin notation and respects capo", () => {
     const examples: Array<[string, number, string]> = [
       ["Do", 2, "Ré"],

@@ -92,8 +92,20 @@ export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
   };
 
   for (const segment of layoutChordLine(line)) {
-    const tokens = segment.lyrics.match(/\s+|[^\s]+/gu) ?? [];
+    let lyrics = segment.lyrics;
     let chord = segment.chord;
+    if (chord && (!lyrics || /^\s/u.test(lyrics))) {
+      flushWord();
+      const whitespace = lyrics.match(/^\s+/u)?.[0] ?? "";
+      items.push({
+        type: "word",
+        lyrics: whitespace,
+        segments: [{ chord, lyrics: whitespace }],
+      });
+      lyrics = lyrics.slice(whitespace.length);
+      chord = undefined;
+    }
+    const tokens = lyrics.match(/\s+|[^\s]+/gu) ?? [];
     let chordUsed = false;
     for (const token of tokens) {
       if (/^\s+$/u.test(token)) {
@@ -110,9 +122,9 @@ export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
       chord = undefined;
       chordUsed = true;
     }
-    if (segment.chord && !chordUsed) {
+    if (chord && !chordUsed) {
       word ??= { lyrics: "", segments: [] };
-      word.segments.push({ chord: segment.chord, lyrics: "" });
+      word.segments.push({ chord, lyrics: "" });
     }
   }
   flushWord();
