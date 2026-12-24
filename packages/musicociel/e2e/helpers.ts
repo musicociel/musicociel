@@ -20,7 +20,7 @@ export function accessLinkUrl(
   server: E2EServer,
   secret: string,
   display = false,
-  baseUrl = server.url,
+  baseUrl = server.localUrl,
 ): string {
   const url = new URL("/join", baseUrl);
   if (display) url.searchParams.set("display", "projector");
@@ -32,11 +32,12 @@ export async function redeemServerLink(
   page: Page,
   server: E2EServer,
   secret: string,
+  baseUrl = server.localUrl,
 ): Promise<void> {
   const homeNavigation = page.waitForURL((url) => url.pathname === "/", {
     timeout: 15_000,
   });
-  await page.goto(accessLinkUrl(server, secret));
+  await page.goto(accessLinkUrl(server, secret, false, baseUrl));
   await expect(
     page.getByRole("heading", { name: "Access granted.", exact: true }),
   ).toBeVisible({ timeout: 15_000 });
@@ -56,11 +57,23 @@ export async function waitForConnection(
 
 export async function waitForCurrentSong(
   page: Page,
-  text: RegExp | string = /Amazing/i,
+  text?: RegExp | string,
 ): Promise<void> {
-  await expect(
-    page.locator(".session-song .song-line").filter({ hasText: text }).first(),
-  ).toBeVisible({ timeout: 30_000 });
+  const lines = page.locator(".session-song .song-line");
+  if (text === undefined) {
+    await expect(lines.first()).toBeVisible({ timeout: 30_000 });
+    return;
+  }
+  const matches = (value: string) =>
+    typeof text === "string" ? value.includes(text) : text.test(value);
+  await expect
+    .poll(
+      async () =>
+        (await lines.allTextContents()).some(matches) ||
+        matches((await page.locator(".session-topbar h1").textContent()) ?? ""),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
 }
 
 export async function selectSong(
@@ -78,18 +91,14 @@ export async function selectSong(
 }
 
 export async function openSessionPanel(page: Page): Promise<void> {
-  const toggle = page
-    .locator(".session-topbar")
-    .getByRole("button", { name: "Session", exact: true });
+  const toggle = page.locator('nav button[aria-controls="session-panel"]');
   if ((await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
 export async function closeSessionPanel(page: Page): Promise<void> {
-  const toggle = page
-    .locator(".session-topbar")
-    .getByRole("button", { name: "Session", exact: true });
+  const toggle = page.locator('nav button[aria-controls="session-panel"]');
   if ((await toggle.getAttribute("aria-expanded")) === "true") {
     const dialog = page.getByRole("dialog", { name: "Session", exact: true });
     await dialog.locator("header").getByRole("button").click();
@@ -121,9 +130,9 @@ export async function startSession(
   page: Page,
   server: E2EServer,
   name: string,
-  baseUrl = server.url,
+  baseUrl = server.localUrl,
   setlist = "e2e.setlist.musicociel",
-  currentSongText = "Amazing",
+  currentSongText?: RegExp | string,
 ): Promise<string> {
   await page.goto(
     `${baseUrl}/session/new?library=e2e&setlist=${encodeURIComponent(setlist)}`,
@@ -293,8 +302,15 @@ export async function addSongToSessionPlan(
 ): Promise<void> {
   await openSessionPanel(page);
   await page.getByRole("tab", { name: "Songs", exact: true }).click();
-  await selectSong(page, searchText);
-  await page.getByRole("button", { name: "Add to plan", exact: true }).click();
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill(searchText);
+  const result = search.locator("li").filter({ hasText: searchText }).first();
+  await expect(result).toBeVisible();
+  await result.getByRole("button", { name: "Add to plan" }).click();
+  await expect(search).toHaveCount(0);
 }
 
 export async function expectPageFits(page: Page): Promise<void> {
@@ -302,7 +318,14 @@ export async function expectPageFits(page: Page): Promise<void> {
     .poll(() =>
       page.evaluate(() => {
         const root = document.documentElement;
-        return root.scrollWidth <= window.innerWidth;
+        const buttonsFit = Array.from(
+          document.querySelectorAll<HTMLButtonElement>("button"),
+        ).every((button) => {
+          if (!button.getClientRects().length) return true;
+          const bounds = button.getBoundingClientRect();
+          return bounds.left >= -1 && bounds.right <= window.innerWidth + 1;
+        });
+        return root.scrollWidth <= window.innerWidth && buttonsFit;
       }),
     )
     .toBe(true);

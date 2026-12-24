@@ -36,6 +36,7 @@
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import LibraryAccess from "#lib/ui/LibraryAccess.svelte";
+  import GlobalSearch from "#lib/GlobalSearch.svelte";
 
   let libraries = $state<LibraryHead[]>([]);
   const contents = new SvelteMap<string, CachedLibrary>();
@@ -404,7 +405,10 @@
         class="min-h-11 w-full rounded-lg border border-neutral-200 bg-white pl-10 pr-3 text-sm shadow-sm placeholder:text-neutral-500 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-400"
       />
     </label>
-    <div class="flex shrink-0 items-center justify-end gap-1 sm:justify-start">
+    <div
+      class="flex w-full min-w-0 flex-wrap items-center justify-start gap-1 sm:w-auto"
+    >
+      <GlobalSearch />
       {#if canCreateSession}
         <a
           href="/session/new"
@@ -745,7 +749,7 @@
         bind:value={newLibraryName}
         name="name"
         required
-        pattern={"[A-Za-z0-9][A-Za-z0-9_-]{0,62}"}
+        pattern={"[A-Za-z0-9][A-Za-z0-9_\\-]{0,62}"}
         title={m.invalidLibraryName()}
         autocomplete="off"
         class="min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-950"

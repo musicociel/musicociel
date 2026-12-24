@@ -1,8 +1,8 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { ArrowLeft, Settings2 } from "@lucide/svelte";
-  import { metadata, parse } from "@musicociel/chordpro";
+  import { ArrowLeft, Search, Settings2 } from "@lucide/svelte";
+  import { headerComments, metadata, parse } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
   import {
     authHeaders,
@@ -36,6 +36,7 @@
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import GlobalSearch from "#lib/GlobalSearch.svelte";
 
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
@@ -53,6 +54,7 @@
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
   let settingsOpen = $state(false);
+  let globalSearchOpen = $state(false);
   const currentKey = $derived(
     songMetadata.key
       ? transposeForKeyAndCapo(
@@ -64,6 +66,15 @@
           notationForChordNameStyle(chordNames),
         )
       : undefined,
+  );
+  const titleSubline = $derived(
+    [
+      source ? headerComments(source).join(" · ") : "",
+      songMetadata.artist,
+      currentKey ? labelValue(m.key(), currentKey) : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
   );
 
   function toggleSettings() {
@@ -222,6 +233,11 @@
     class="z-10 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
   >
     <BrandMark />
+    <IconButton
+      icon={Search}
+      label={m.search()}
+      onclick={() => (globalSearchOpen = true)}
+    />
     <a
       href="/"
       aria-label={m.back()}
@@ -234,16 +250,11 @@
       <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
         {songMetadata.title ?? path.split("/").at(-1) ?? path}
       </h1>
-      <div
-        class="hidden min-w-0 items-center gap-2 truncate text-xs text-neutral-500 dark:text-neutral-400 sm:flex"
-      >
-        {#if songMetadata.artist}<span class="truncate">
-            {songMetadata.artist}
-          </span>{/if}
-        {#if currentKey}
-          <span>{labelValue(m.key(), currentKey)}</span>
-        {/if}
-      </div>
+      {#if titleSubline}
+        <p class="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
+          {titleSubline}
+        </p>
+      {/if}
     </div>
     {#if connectivityState.server === "offline"}
       <span
@@ -267,6 +278,8 @@
       onFileAction={canEdit ? requestDeleteSong : undefined}
     />
   </header>
+
+  <GlobalSearch showTrigger={false} bind:open={globalSearchOpen} />
 
   {#if settingsOpen}
     <section

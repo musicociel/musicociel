@@ -33,13 +33,15 @@ function waitForExit(child: ChildProcess): Promise<void> {
 
 function createServer(
   tempDir: string,
-  workerIndex: number,
+  portIndex: number,
   withLibrary = true,
 ): E2EServer {
   const portBase = Number(process.env.MUSICOCIEL_E2E_PORT_BASE ?? 34000);
   if (!Number.isInteger(portBase) || portBase < 1024 || portBase > 64000)
     throw new Error("MUSICOCIEL_E2E_PORT_BASE must be an available TCP port");
-  const port = portBase + workerIndex;
+  const port = portBase + portIndex;
+  if (port > 65535)
+    throw new Error("MUSICOCIEL_E2E_PORT_BASE leaves no room for E2E workers");
   const localUrl = `http://127.0.0.1:${port}`;
   const libraryPath = join(tempDir, "library");
   const dataPath = join(tempDir, "data");
@@ -163,7 +165,7 @@ export const test = base.extend<{
         stdio: "pipe",
       });
 
-      const server = createServer(tempDir, testInfo.workerIndex);
+      const server = createServer(tempDir, testInfo.workerIndex * 2);
       try {
         await server.start();
         await use(server);
@@ -176,7 +178,7 @@ export const test = base.extend<{
   },
   emptyServer: async ({ browserName: _browserName }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-empty-e2e-"));
-    const server = createServer(tempDir, testInfo.workerIndex, false);
+    const server = createServer(tempDir, testInfo.workerIndex * 2 + 1, false);
     try {
       await server.start();
       await use(server);

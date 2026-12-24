@@ -100,18 +100,23 @@ test("links join the right people and refresh their visible QR", async ({
       viewport: desktopViewport,
     });
     contexts.push(followerContext, slidesContext);
+    const restrictedBaseUrl = `http://musicociel-test.localhost:${server.port}`;
     const follower = await joinSession(
       followerContext,
       server,
       followLink.secret,
       "Follower",
+      { baseUrl: restrictedBaseUrl },
     );
     const slideController = await joinSession(
       slidesContext,
       server,
       slidesLink.secret,
       "Slide controller",
+      { baseUrl: restrictedBaseUrl },
     );
+    expect(followLink.rights).toEqual(["view"]);
+    expect(slidesLink.rights).toEqual(["view", "setSlide"]);
     await expect(
       follower.getByRole("button", { name: "Next slide" }),
     ).toHaveCount(0);
@@ -130,6 +135,12 @@ test("links join the right people and refresh their visible QR", async ({
     await expect(
       followerRow.getByRole("checkbox", { name: "View", exact: true }),
     ).toBeChecked();
+    await expect(
+      followerRow.getByRole("checkbox", {
+        name: "Set current slide",
+        exact: true,
+      }),
+    ).not.toBeChecked();
     await followerContext.setOffline(true);
     await waitForConnection(follower, false);
     await followerRow
@@ -170,6 +181,7 @@ test("links join the right people and refresh their visible QR", async ({
       server,
       shareOnlyLink.secret,
       "Share only",
+      { baseUrl: restrictedBaseUrl },
     );
     await openSessionPanel(shareOnlyPage);
     await shareOnlyPage
@@ -259,6 +271,9 @@ test("revoking a session link clears the device cache", async ({
       server,
       link.secret,
       "Revoked device",
+      {
+        baseUrl: `http://musicociel-test.localhost:${server.port}`,
+      },
     );
     expect(
       Boolean(

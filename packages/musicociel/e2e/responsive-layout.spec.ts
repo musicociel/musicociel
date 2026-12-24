@@ -2,6 +2,7 @@ import { expect, test } from "./fixtures.js";
 import {
   desktopViewport,
   expectPageFits,
+  openAccessLinks,
   openSessionPanel,
   startSession,
 } from "./helpers.js";
@@ -30,4 +31,186 @@ test("phone home and create-link sheet fit a 390px viewport", async ({
     return rect.left >= 0 && rect.right <= window.innerWidth;
   });
   expect(fits).toBe(true);
+});
+
+test("small-phone routes fit at 320px and 360px", async ({
+  page,
+  server,
+  emptyServer,
+}) => {
+  const screenshots = "/home/ubuntu/client-review/screenshots/v6";
+  const sizes = [
+    { width: 320, height: 640 },
+    { width: 360, height: 740 },
+  ];
+  await page.addInitScript(() =>
+    localStorage.setItem("musicociel.theme", "light"),
+  );
+  const capture = async (name: string) => {
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      await expectPageFits(page);
+      await page.screenshot({
+        path: `${screenshots}/${name}-${size.width}x${size.height}.png`,
+      });
+    }
+  };
+
+  await page.goto(emptyServer.localUrl);
+  await expect(
+    page.getByText("No libraries yet.", { exact: true }),
+  ).toBeVisible();
+  await capture("home-empty");
+
+  await page.goto(server.localUrl);
+  await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
+  await capture("home-libraries");
+  await page.getByRole("button", { name: "Add a library" }).click();
+  await capture("library-add");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Add a library" }).click();
+  const addLibraryDialog = page.getByRole("dialog");
+  await addLibraryDialog.getByLabel("Library name").fill("small-phone");
+  await addLibraryDialog
+    .getByRole("button", { name: "Create library" })
+    .click();
+  const libraryCard = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "small-phone", exact: true }),
+  });
+  await expect(libraryCard).toBeVisible();
+  await libraryCard.locator("summary").last().click();
+  await libraryCard.getByRole("menuitem", { name: "Access" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await capture("library-access");
+  await page.keyboard.press("Escape");
+  await libraryCard.locator("summary").last().click();
+  await libraryCard.getByRole("menuitem", { name: "Remove library" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await capture("library-remove-confirm");
+  await page.keyboard.press("Escape");
+
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await expect(
+    page.getByRole("heading", { name: "Amazing Grace" }),
+  ).toBeVisible();
+  await capture("song");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await capture("song-controls");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await capture("song-delete-confirm");
+  await page.keyboard.press("Escape");
+
+  await page.goto(`${server.localUrl}/lib/e2e/edit/amazing-grace.cho`);
+  await expect(page.getByRole("textbox", { name: "Source" })).toBeVisible();
+  await capture("song-editor");
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`);
+  await expect(
+    page.getByRole("heading", { name: "E2E setlist" }),
+  ).toBeVisible();
+  await capture("setlist-editor");
+
+  await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const searchDialog = page.getByRole("dialog", { name: "Search" });
+  const searchInput = searchDialog.getByRole("searchbox", {
+    name: /Search songs/u,
+  });
+  await searchInput.fill("");
+  await expect(searchDialog.locator("li").nth(1)).toBeVisible();
+  await capture("search-overlay");
+  await page.setViewportSize(sizes[0]!);
+  const resultsArea = searchDialog.locator(".overflow-y-auto");
+  await resultsArea.evaluate((list) => {
+    const firstResult = list.querySelector("li");
+    const resultList = list.querySelector("ul");
+    if (!firstResult || !resultList) return;
+    for (let index = 0; index < 12; index += 1)
+      resultList.appendChild(firstResult.cloneNode(true));
+    list.scrollTop = list.scrollHeight;
+  });
+  await expect(searchInput).not.toBeFocused();
+  await page.keyboard.press("Escape");
+
+  await openAccessLinks(page, server);
+  await expect(
+    page.getByRole("tab", { name: "Links", exact: true }),
+  ).toBeVisible();
+  await capture("access-links");
+  await page.goto(`${server.localUrl}/devices`);
+  const devicesTab = page.getByRole("tab", { name: "Devices", exact: true });
+  await devicesTab.click();
+  await expect(devicesTab).toHaveAttribute("aria-selected", "true");
+  await capture("access-devices");
+
+  await page.setViewportSize(desktopViewport);
+  await startSession(page, server, "Small phone review");
+  await capture("session");
+  await openSessionPanel(page);
+  const firstPlanRow = page.locator(".plan-row").first();
+  const planActions = firstPlanRow.getByRole("button", { name: "Actions" });
+  const planMenu = page.locator("#plan-actions-0");
+  for (const size of sizes) {
+    await page.setViewportSize(size);
+    await planActions.click();
+    await expect(planMenu).toBeVisible();
+    const aligned = await planActions.evaluate((button) => {
+      const menu = document.getElementById("plan-actions-0");
+      if (!menu) return false;
+      const anchorBounds = button.getBoundingClientRect();
+      const menuBounds = menu.getBoundingClientRect();
+      return (
+        Math.abs(menuBounds.right - anchorBounds.right) <= 1 &&
+        (menuBounds.top >= anchorBounds.bottom - 1 ||
+          menuBounds.bottom <= anchorBounds.top + 1) &&
+        menuBounds.left >= 0 &&
+        menuBounds.right <= window.innerWidth
+      );
+    });
+    expect(aligned).toBe(true);
+    await page.screenshot({
+      path: `${screenshots}/session-songs-${size.width}x${size.height}.png`,
+    });
+    await planActions.click();
+    await expect(planMenu).toBeHidden();
+  }
+  await page.setViewportSize(sizes[0]!);
+  await planActions.click();
+  await page
+    .locator("#plan-actions-0")
+    .getByRole("button", { name: "Key & capo…" })
+    .click();
+  await expect(planMenu).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Key & capo" })).toBeVisible();
+  await capture("session-key-capo");
+  await page.keyboard.press("Escape");
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  await capture("session-share");
+  await page.getByRole("button", { name: "Create access link" }).click();
+  await capture("session-share-dialog");
+  await page.keyboard.press("Escape");
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "People", exact: true }).click();
+  await capture("session-people");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const sessionSearch = page.getByRole("dialog", { name: "Search" });
+  const sessionSearchInput = sessionSearch.getByRole("searchbox", {
+    name: /Search songs/u,
+  });
+  await sessionSearchInput.fill("wretch");
+  const searchedSong = sessionSearch
+    .locator("li")
+    .filter({ hasText: "Amazing Grace" })
+    .first();
+  await expect(searchedSong).toBeVisible({ timeout: 30_000 });
+  await expect(
+    searchedSong.getByRole("button", { name: "Add to plan" }),
+  ).toBeVisible();
+  await capture("session-search");
+  await page.keyboard.press("Escape");
 });

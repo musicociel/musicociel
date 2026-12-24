@@ -92,20 +92,26 @@ test("private library links, song and setlist deletion, author, and removal", as
   });
   contexts.push(guestContext);
   const guest = await guestContext.newPage();
-  await guest.goto(emptyServer.url);
+  const restrictedBaseUrl = `http://musicociel-test.localhost:${emptyServer.port}`;
+  await guest.goto(restrictedBaseUrl);
   await expect(
     guest.getByRole("heading", { name: "private", exact: true }),
   ).toHaveCount(0);
-  const fileUrl = `${emptyServer.url}/api/libraries/private/files/songs/private.cho`;
+  const fileUrl = `${restrictedBaseUrl}/api/libraries/private/files/songs/private.cho`;
   expect((await guest.request.get(fileUrl)).status()).toBe(404);
-  await redeemServerLink(guest, emptyServer, readLink.secret);
+  await redeemServerLink(
+    guest,
+    emptyServer,
+    readLink.secret,
+    restrictedBaseUrl,
+  );
   await expect(
     guest.getByRole("heading", { name: "private", exact: true }),
   ).toBeVisible();
   expect(
     await guest.evaluate(async (url) => (await fetch(url)).status, fileUrl),
   ).toBe(200);
-  await guest.goto(`${emptyServer.url}/lib/private/song/songs/private.cho`);
+  await guest.goto(`${restrictedBaseUrl}/lib/private/song/songs/private.cho`);
   await expect(guest.getByText("Private lyrics").first()).toBeVisible();
 
   await page.goto(`${emptyServer.localUrl}/lib/private/song/songs/private.cho`);
