@@ -676,3 +676,39 @@ test("global search finds lyric words and adds a song to the session plan", asyn
   await expect(page.locator("#session-panel")).toBeVisible();
   await expect(page.getByRole("button", { name: "Add song" })).toBeFocused();
 });
+
+test("global search does not send slide shortcuts to the session", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E search shortcut admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Search shortcut");
+  const activeSection = page.locator(
+    ".session-song .song-section[aria-current='true']",
+  );
+  await expect(activeSection).toBeVisible();
+  const initialSectionId = await activeSection.getAttribute("id");
+
+  await openSessionPanel(page);
+  await page.getByRole("button", { name: "Add song" }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  const input = search.getByRole("searchbox", { name: /Search songs/u });
+  await input.fill("Be Thou My Vision");
+  await expect(
+    search.locator("li").filter({ hasText: "Be Thou My Vision" }),
+  ).toBeVisible();
+  await search
+    .locator(".overflow-y-auto")
+    .evaluate((element) => element.dispatchEvent(new Event("scroll")));
+  await expect(input).not.toBeFocused();
+
+  await page.keyboard.press("PageDown");
+  await expect(
+    page.locator(".session-song .song-section[aria-current='true']"),
+  ).toHaveAttribute("id", initialSectionId!);
+});

@@ -1323,7 +1323,7 @@
   }
 
   function handleKeyboard(event: KeyboardEvent) {
-    if (sessionEnded) return;
+    if (sessionEnded || globalSearchOpen) return;
     if (
       shouldIgnoreSessionShortcut(
         event.target as {
