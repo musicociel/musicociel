@@ -111,6 +111,52 @@ test("global search preserves its query across navigation and reload until clear
   ).toHaveValue("");
 });
 
+test("search actions recover after the server returns online", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Search online recovery");
+  await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const warmSearch = page.getByRole("dialog", { name: "Search" });
+  await warmSearch
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Chord Style");
+  await expect(
+    warmSearch.locator("li").filter({ hasText: "Chord Style" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.route("**/api/libraries", (route) => route.abort());
+  await page.reload();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+
+  const search = page.getByRole("dialog", { name: "Search" });
+  const input = search.getByRole("searchbox", { name: /Search songs/u });
+  await input.fill("Chord Style");
+  const addAndMakeCurrent = search
+    .locator("li")
+    .filter({ hasText: "Chord Style" })
+    .getByRole("button", { name: "Add and make current" });
+  await expect(addAndMakeCurrent).toBeVisible();
+  await expect(addAndMakeCurrent).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await page.unroute("**/api/libraries");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const reopenedSearch = page.getByRole("dialog", { name: "Search" });
+  const reopenedInput = reopenedSearch.getByRole("searchbox", {
+    name: /Search songs/u,
+  });
+  await reopenedInput.fill("Chord Style");
+  await expect(
+    reopenedSearch
+      .locator("li")
+      .filter({ hasText: "Chord Style" })
+      .getByRole("button", { name: "Add and make current" }),
+  ).toBeEnabled();
+});
+
 test("adds a home search result to the current live session", async ({
   page,
   server,

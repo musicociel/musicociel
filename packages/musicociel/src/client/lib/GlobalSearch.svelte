@@ -2,7 +2,7 @@
   import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
   import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
-  import { getLibraries, browserFetch } from "#lib/api";
+  import { browserFetch, loadLibraries } from "#lib/api";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     addToCurrentSession,
@@ -113,6 +113,10 @@
     );
   }
 
+  function markServerReachable() {
+    connectivityState.server = "online";
+  }
+
   function openSongFromResult(event: MouseEvent, song: GlobalSearchSong) {
     if (
       event.button !== 0 ||
@@ -142,9 +146,12 @@
     const loaded: GlobalSearchSong[] = [];
     let cacheUnavailable = false;
     try {
-      const libraries = await getLibraries();
+      const libraryResult = await loadLibraries(browserFetch);
+      if (libraryResult.reachable) markServerReachable();
+      if (libraryResult.error && !libraryResult.libraries.length)
+        throw libraryResult.error;
       await Promise.all(
-        libraries.map(async (library) => {
+        libraryResult.libraries.map(async (library) => {
           const store = new IndexedDbPublicationStore(library.name);
           try {
             await syncLibraryPublication(
