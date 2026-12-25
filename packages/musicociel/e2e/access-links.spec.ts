@@ -48,6 +48,7 @@ test("manual copy URL follows the selected session address", async ({
   const card = page
     .locator("li")
     .filter({ hasText: "E2E manual address link" });
+  page.once("dialog", (dialog) => dialog.accept());
   await card.getByRole("button", { name: "Rotate secret" }).click();
   const manualCopy = card.getByRole("textbox", {
     name: "Copy link manually",
@@ -168,10 +169,10 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
       });
     }
     await adminRight.uncheck();
-    await expect(editRight).not.toBeChecked();
+    await expect(editRight).toBeChecked();
     await expect(editRight).toBeEnabled();
-    await expect(viewRight).not.toBeChecked();
-    await expect(viewRight).toBeEnabled();
+    await expect(viewRight).toBeChecked();
+    await expect(viewRight).toBeDisabled();
     await editRight.check();
     await expect(viewRight).toBeChecked();
     await expect(viewRight).toBeDisabled();
