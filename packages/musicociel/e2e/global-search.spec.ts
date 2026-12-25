@@ -170,6 +170,39 @@ test("adds a home search result to the current live session", async ({
   ).toBeVisible();
 });
 
+test("refreshes song-page session actions after a plan change in another tab", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Cross-tab plan refresh");
+  const songPage = await page.context().newPage();
+  try {
+    await songPage.goto(`${server.localUrl}/lib/e2e/song/chord-style.cho`);
+    await expect(
+      songPage.getByRole("button", { name: "Add and make current" }),
+    ).toBeVisible();
+
+    await page.goto(server.localUrl);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const search = page.getByRole("dialog", { name: "Search" });
+    await search
+      .getByRole("searchbox", { name: /Search songs/u })
+      .fill("Chord Style");
+    const result = search.locator("li").filter({ hasText: "Chord Style" });
+    await expect(result).toBeVisible();
+    await result.getByRole("button", { name: "Add to plan" }).click();
+
+    await expect(
+      songPage.getByRole("button", { name: "Make current", exact: true }),
+    ).toBeVisible();
+    await expect(
+      songPage.getByRole("button", { name: "Add and make current" }),
+    ).toHaveCount(0);
+  } finally {
+    await songPage.close();
+  }
+});
+
 test("making a planned song current from its page updates a follower", async ({
   page,
   server,

@@ -109,6 +109,7 @@ import {
   sessionPlanContentKey,
   sessionPlanEntryFromCurrentHead,
   sessionPlanEntryFromSource,
+  sessionSnapshotPlanChanged,
   shouldIgnoreSessionShortcut,
   sessionSlideSection,
   sessionEntryTitle,
@@ -1549,6 +1550,28 @@ describe("client helpers", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("detects plan and live-entry snapshot changes", () => {
+    const current = {
+      plan: [],
+      state: { entry: "one", slide: { entry: "one", section: 0 } },
+    };
+    expect(
+      sessionSnapshotPlanChanged(current, {
+        ...current,
+        state: { ...current.state, slide: { entry: "one", section: 1 } },
+      }),
+    ).toBe(false);
+    expect(
+      sessionSnapshotPlanChanged(current, { ...current, plan: [{ id: "one" }] }),
+    ).toBe(true);
+    expect(
+      sessionSnapshotPlanChanged(current, {
+        ...current,
+        state: { ...current.state, entry: "two" },
+      }),
+    ).toBe(true);
   });
 
   it("persists pending plan edits per session", () => {

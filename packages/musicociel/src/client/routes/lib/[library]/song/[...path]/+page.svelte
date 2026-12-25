@@ -35,14 +35,17 @@
   import { labelValue } from "#lib/label-value";
   import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
-  import {
-    addToCurrentSession,
-    currentSessionStore,
+import {
+  addToCurrentSession,
+  currentSessionStore,
     loadCurrentSessionPlan,
     makeCurrentInSession,
-    type CurrentSessionRecord,
-  } from "#lib/current-session";
-  import { sessionSongActions } from "#lib/session-state";
+  type CurrentSessionRecord,
+} from "#lib/current-session";
+import {
+  sessionSnapshotUpdatedEvent,
+  sessionSongActions,
+} from "#lib/session-state";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
@@ -107,6 +110,27 @@
       : undefined,
   );
 
+  function refreshCurrentSessionPlan(
+    session: CurrentSessionRecord | null = currentSession,
+  ) {
+    if (!session) {
+      currentSessionPlan = undefined;
+      return undefined;
+    }
+    const lookup = ++sessionPlanLookup;
+    currentSessionPlan = undefined;
+    void loadCurrentSessionPlan()
+      .then((plan) => {
+        if (
+          lookup === sessionPlanLookup &&
+          currentSession?.room === session.room
+        )
+          currentSessionPlan = plan;
+      })
+      .catch(() => {});
+    return lookup;
+  }
+
   $effect(() => {
     const session = currentSession;
     const requestedLibrary = library;
@@ -115,15 +139,10 @@
       currentSessionPlan = undefined;
       return;
     }
-    const lookup = ++sessionPlanLookup;
-    currentSessionPlan = undefined;
-    void loadCurrentSessionPlan()
-      .then((plan) => {
-        if (lookup === sessionPlanLookup) currentSessionPlan = plan;
-      })
-      .catch(() => {});
+    const lookup = refreshCurrentSessionPlan(session);
     return () => {
-      if (lookup === sessionPlanLookup) sessionPlanLookup += 1;
+      if (lookup !== undefined && lookup === sessionPlanLookup)
+        sessionPlanLookup += 1;
     };
   });
 
@@ -306,10 +325,40 @@
     chordNames = chordNameStyleFromStorage(
       localStorage.getItem("musicociel.chordNames"),
     );
-    return currentSessionStore.subscribe((value) => {
+    const unsubscribe = currentSessionStore.subscribe((value) => {
       currentSession = value;
       currentSessionPlan = undefined;
     });
+    const refreshCurrentPlan = () => {
+      if (document.visibilityState === "visible")
+        refreshCurrentSessionPlan();
+    };
+    const handleSnapshotUpdate = (event: Event) => {
+      const room = (event as CustomEvent<{ room?: string }>).detail?.room;
+      if (room && room === currentSession?.room)
+        refreshCurrentSessionPlan();
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (
+        currentSession &&
+        event.key === `musicociel.session.${currentSession.room}`
+      )
+        refreshCurrentSessionPlan();
+    };
+    window.addEventListener("focus", refreshCurrentPlan);
+    document.addEventListener("visibilitychange", refreshCurrentPlan);
+    window.addEventListener(sessionSnapshotUpdatedEvent, handleSnapshotUpdate);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", refreshCurrentPlan);
+      document.removeEventListener("visibilitychange", refreshCurrentPlan);
+      window.removeEventListener(
+        sessionSnapshotUpdatedEvent,
+        handleSnapshotUpdate,
+      );
+      window.removeEventListener("storage", handleStorage);
+    };
   });
 
   $effect(() => {

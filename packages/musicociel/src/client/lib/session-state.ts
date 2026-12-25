@@ -11,6 +11,19 @@ export interface SessionSnapshot {
   state: SessionState | null;
 }
 
+export const sessionSnapshotUpdatedEvent =
+  "musicociel:session-snapshot-updated";
+
+export function sessionSnapshotPlanChanged(
+  previous: SessionSnapshot,
+  next: SessionSnapshot,
+): boolean {
+  return (
+    JSON.stringify(previous.plan) !== JSON.stringify(next.plan) ||
+    previous.state?.entry !== next.state?.entry
+  );
+}
+
 export interface SessionSongActions {
   inPlan: boolean;
   addToPlan: boolean;
@@ -405,7 +418,15 @@ export function confirmedPlanEntryId(
 
 export function saveSessionSnapshot(room: string, snapshot: SessionSnapshot) {
   if (typeof localStorage === "undefined") return;
+  const previous = loadSessionSnapshot(room);
   localStorage.setItem(`musicociel.session.${room}`, JSON.stringify(snapshot));
+  if (
+    typeof window !== "undefined" &&
+    sessionSnapshotPlanChanged(previous, snapshot)
+  )
+    window.dispatchEvent(
+      new CustomEvent(sessionSnapshotUpdatedEvent, { detail: { room } }),
+    );
 }
 
 export function savePendingPlanEdit(
