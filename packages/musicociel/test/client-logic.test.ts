@@ -1140,6 +1140,10 @@ describe("client helpers", () => {
       "Gm",
       "Abm",
     ]);
+    expect(compatibleKeyOptions("A-")).toEqual(compatibleKeyOptions("Am"));
+    expect(
+      keyTransposeOptions("A-").find(({ value }) => value === 2),
+    ).toMatchObject({ key: "Bm" });
     expect(keyTransposition("Am", "Bbm")).toBe(1);
     expect(compatibleKeyOptions("G")).toEqual([
       "C",

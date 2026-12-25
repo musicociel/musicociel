@@ -182,7 +182,9 @@ function chordNotation(chord: string): Notation {
 }
 
 function isMinorKey(quality: string): boolean {
-  return quality.startsWith("m") && !quality.startsWith("maj");
+  return (
+    quality === "-" || (quality.startsWith("m") && !quality.startsWith("maj"))
+  );
 }
 
 export function compatibleKeyOptions(sourceKey?: string): string[] {
