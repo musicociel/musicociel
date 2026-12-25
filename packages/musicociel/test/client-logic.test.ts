@@ -1815,6 +1815,39 @@ describe("client helpers", () => {
     }
   });
 
+  it("keeps the live entry when its viewed slide entry leaves the plan", () => {
+    const liveEntry = {
+      id: "live",
+      library: "demo",
+      path: "live.cho",
+      commit: "a".repeat(40),
+    };
+    const slideEntry = {
+      id: "viewed",
+      library: "demo",
+      path: "viewed.cho",
+      commit: "b".repeat(40),
+    };
+    const current = {
+      plan: [liveEntry, slideEntry],
+      state: {
+        entry: liveEntry.id,
+        slide: { entry: slideEntry.id, section: 2 },
+        maxSlideLines: 3,
+      },
+    };
+
+    expect(
+      applySessionMessage(current, {
+        type: "plan",
+        plan: [liveEntry],
+      }),
+    ).toEqual({
+      plan: [liveEntry],
+      state: { entry: liveEntry.id, maxSlideLines: 3 },
+    });
+  });
+
   it("treats missing and ended rooms as ended only during rejoin", () => {
     expect(isEndedJoinError({ type: "error", code: "not_found" }, true)).toBe(
       true,
