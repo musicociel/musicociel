@@ -278,7 +278,7 @@
 <div
   bind:this={container}
   role="group"
-  class={`paged-view relative h-full w-full touch-pan-y overflow-hidden ${measured ? "" : "paged-view-initial"} ${dragging ? "paged-view-dragging" : ""} ${className}`}
+  class={`paged-view relative h-full w-full overflow-hidden ${measured ? "" : "paged-view-initial"} ${dragging ? "paged-view-dragging" : ""} ${className}`}
   {style}
   data-page-count={pageCount}
   data-current-page={page}
@@ -319,6 +319,10 @@
 </div>
 
 <style>
+  .paged-view {
+    touch-action: pan-y pinch-zoom;
+  }
+
   .paged-view :global([data-page-item]) {
     position: absolute;
     top: 0;
