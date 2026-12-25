@@ -392,14 +392,6 @@ function mimeType(path: string): string {
   return types[ext] ?? "application/octet-stream";
 }
 
-function songSectionCount(path: string, text: string): number {
-  try {
-    return sections(parseSong(path, text)).length;
-  } catch {
-    return 0;
-  }
-}
-
 function validRepositoryPath(path: string): boolean {
   return (
     !!path &&
@@ -707,10 +699,15 @@ export async function startServer(
     if (!library) return undefined;
     try {
       const source = await library.readFile(entry.path, entry.commit);
-      const songSections = sections(
-        parseSong(entry.path, source.toString("utf8")),
-        { maxLines },
-      );
+      let songSections: ReturnType<typeof sections>;
+      try {
+        songSections = sections(
+          parseSong(entry.path, source.toString("utf8")),
+          { maxLines },
+        );
+      } catch {
+        songSections = [];
+      }
       sessionSectionCounts.set(key, songSections.length);
       sessionSectionsCache.set(key, songSections);
       return songSections;
