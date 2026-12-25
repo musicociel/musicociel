@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { LoaderCircle } from "@lucide/svelte";
   import { SvelteMap } from "svelte/reactivity";
   import * as m from "#lib/paraglide/messages.js";
   import type { LiveParticipant } from "@musicociel/live";
+  import StatusOverlay from "./StatusOverlay.svelte";
 
   interface GrantInfo {
     device: { id: string; name: string };
@@ -172,18 +174,9 @@
   });
 </script>
 
-<div class="grid min-w-0 gap-3">
-  {#if error}
-    <p class="text-sm text-red-700 dark:text-red-300" role="alert">{error}</p>
-  {/if}
-  {#if status}
-    <p class="text-sm text-neutral-600 dark:text-neutral-300" role="status">
-      {status}
-    </p>
-  {/if}
-  {#if loading}
-    <p class="text-sm text-neutral-500" role="status">{m.loading()}</p>
-  {:else if people.length}
+<div class="relative grid min-w-0 gap-3">
+  <StatusOverlay {loading} {status} {error} />
+  {#if people.length}
     <ul class="grid gap-2">
       {#each people as person (person.id)}
         <li
@@ -203,11 +196,19 @@
                 {person.online ? m.connected() : m.disconnected()}
               </p>
             </div>
-            {#if busyDevice === person.id}
-              <span class="text-xs text-neutral-500" role="status">
-                {m.loading()}
-              </span>
-            {/if}
+            <span
+              class="flex h-4 w-4 shrink-0 items-center justify-center"
+              role={busyDevice === person.id ? "status" : undefined}
+              aria-label={busyDevice === person.id ? m.loading() : undefined}
+            >
+              {#if busyDevice === person.id}
+                <LoaderCircle
+                  size={14}
+                  class="animate-spin"
+                  aria-hidden="true"
+                />
+              {/if}
+            </span>
           </div>
           {#if canManageRights}
             <fieldset class="grid grid-cols-2 gap-x-3 gap-y-1">

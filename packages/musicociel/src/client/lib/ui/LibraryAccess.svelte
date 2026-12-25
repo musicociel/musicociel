@@ -1,6 +1,7 @@
 <script lang="ts">
   import * as m from "#lib/paraglide/messages.js";
   import AccessLinks from "./AccessLinks.svelte";
+  import StatusOverlay from "./StatusOverlay.svelte";
 
   interface GrantInfo {
     device: { id: string; name: string };
@@ -67,13 +68,10 @@
     {canManage}
     {active}
   />
-  <section class="grid min-w-0 gap-2">
+  <section class="relative grid min-w-0 gap-2">
     <h3 class="text-sm font-semibold">{m.libraryGrants()}</h3>
-    {#if error}
-      <p role="alert" class="text-sm text-red-700 dark:text-red-300">{error}</p>
-    {:else if loading}
-      <p role="status" class="text-sm text-neutral-500">{m.loading()}</p>
-    {:else if grants.length}
+    <StatusOverlay {loading} {error} />
+    {#if grants.length}
       <ul class="grid gap-2">
         {#each grants as grant (grant.device.id)}
           <li
@@ -94,7 +92,7 @@
           </li>
         {/each}
       </ul>
-    {:else}
+    {:else if !loading && !error}
       <p class="text-sm text-neutral-500">{m.noLibraryGrants()}</p>
     {/if}
   </section>

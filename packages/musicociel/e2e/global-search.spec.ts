@@ -48,6 +48,62 @@ test("global search refreshes its cached song index when reopened", async ({
   ).toHaveCount(0);
 });
 
+test("global search keeps result positions stable while refreshing", async ({
+  page,
+  server,
+}) => {
+  await page.goto(server.localUrl);
+  const searchTrigger = page.getByRole("button", {
+    name: "Search",
+    exact: true,
+  });
+  await searchTrigger.click();
+  let search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Amazing Grace");
+  const result = search.locator("li").filter({ hasText: "Amazing Grace" });
+  await expect(result).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  let releaseLoad = () => {};
+  let markLoadStarted = () => {};
+  const loadGate = new Promise<void>((resolve) => (releaseLoad = resolve));
+  const loadStarted = new Promise<void>(
+    (resolve) => (markLoadStarted = resolve),
+  );
+  await page.route("**/api/libraries", async (route) => {
+    markLoadStarted();
+    await loadGate;
+    await route.continue();
+  });
+
+  try {
+    await searchTrigger.click();
+    search = page.getByRole("dialog", { name: "Search" });
+    await loadStarted;
+    const refreshedResult = search
+      .locator("li")
+      .filter({ hasText: "Amazing Grace" });
+    await expect(refreshedResult).toBeVisible();
+    await expect(search.getByRole("status")).toBeVisible();
+    const during = await refreshedResult.boundingBox();
+    expect(during).not.toBeNull();
+
+    releaseLoad();
+    await expect(search.getByRole("status")).toHaveCount(0);
+    const after = await refreshedResult.boundingBox();
+    expect(after).not.toBeNull();
+    expect(after!.x).toBeCloseTo(during!.x, 1);
+    expect(after!.y).toBeCloseTo(during!.y, 1);
+    expect(after!.width).toBeCloseTo(during!.width, 1);
+    expect(after!.height).toBeCloseTo(during!.height, 1);
+  } finally {
+    releaseLoad();
+    await page.unroute("**/api/libraries");
+  }
+});
+
 test("global search preserves its query across navigation and reload until cleared", async ({
   page,
   server,

@@ -977,6 +977,63 @@ test("Escape closes the access-link dialog without closing the session panel", a
   await expect(planActions).toBeFocused();
 });
 
+test("session people controls keep their positions while rights load", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E stable people controls",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  const roomId = await startSession(page, server, "Stable people controls");
+
+  let releaseLoad = () => {};
+  let markLoadStarted = () => {};
+  const loadGate = new Promise<void>((resolve) => (releaseLoad = resolve));
+  const loadStarted = new Promise<void>(
+    (resolve) => (markLoadStarted = resolve),
+  );
+  await page.route("**/api/auth/grants?*", async (route) => {
+    const scope = new URL(route.request().url()).searchParams.get("scope");
+    if (scope !== `session:${roomId}`) {
+      await route.continue();
+      return;
+    }
+    markLoadStarted();
+    await loadGate;
+    await route.continue();
+  });
+
+  try {
+    await openSessionPanel(page);
+    const panel = page.getByRole("dialog", { name: "Session", exact: true });
+    await panel.getByRole("tab", { name: "People", exact: true }).click();
+    await loadStarted;
+
+    const people = panel.locator("#session-people-tab");
+    const rightsControl = people.locator('input[type="checkbox"]').first();
+    await expect(rightsControl).toBeVisible();
+    await expect(people.getByRole("status")).toBeVisible();
+    const during = await rightsControl.boundingBox();
+    expect(during).not.toBeNull();
+
+    releaseLoad();
+    await expect(people.getByRole("status")).toHaveCount(0);
+    await expect(rightsControl).toBeEnabled();
+    const after = await rightsControl.boundingBox();
+    expect(after).not.toBeNull();
+    expect(after!.x).toBeCloseTo(during!.x, 1);
+    expect(after!.y).toBeCloseTo(during!.y, 1);
+    expect(after!.width).toBeCloseTo(during!.width, 1);
+    expect(after!.height).toBeCloseTo(during!.height, 1);
+  } finally {
+    releaseLoad();
+    await page.unroute("**/api/auth/grants?*");
+  }
+});
+
 test("minor key options preserve an unset capo override", async ({
   page,
   server,

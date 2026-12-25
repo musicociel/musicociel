@@ -4,6 +4,7 @@
   import { loadApiConfig, type ApiConfig, type DeviceIdentity } from "#lib/api";
   import { isLoopbackHostname, usableServerUrls } from "#lib/session-links";
   import AccessLinks from "./AccessLinks.svelte";
+  import StatusOverlay from "./StatusOverlay.svelte";
 
   let apiConfig = $state<ApiConfig>();
   let devices = $state<DeviceIdentity[]>([]);
@@ -130,15 +131,14 @@
         {m.devices()}
       </button>
     </div>
-    {#if error}
-      <p role="alert" class="text-sm text-red-700 dark:text-red-300">{error}</p>
-    {/if}
     {#if tab === "links"}
       <div
         id="access-links-tab"
         role="tabpanel"
         aria-labelledby="access-links-button"
+        class="relative"
       >
+        <StatusOverlay {error} />
         <AccessLinks
           scope="server"
           rights={serverRights}
@@ -152,15 +152,10 @@
         id="access-devices-tab"
         role="tabpanel"
         aria-labelledby="access-devices-button"
+        class="relative"
       >
-        {#if loading}
-          <p
-            role="status"
-            class="text-sm text-neutral-600 dark:text-neutral-300"
-          >
-            {m.loading()}
-          </p>
-        {:else if devices.length}
+        <StatusOverlay {loading} {error} />
+        {#if devices.length}
           <ul class="grid gap-2">
             {#each devices as device (device.id)}
               <li
@@ -188,7 +183,7 @@
               </li>
             {/each}
           </ul>
-        {:else}
+        {:else if !loading && !error}
           <p class="text-sm text-neutral-600 dark:text-neutral-300">
             {m.noDevices()}
           </p>

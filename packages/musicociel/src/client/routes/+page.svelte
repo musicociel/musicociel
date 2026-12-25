@@ -38,6 +38,7 @@
   import IconButton from "#lib/ui/IconButton.svelte";
   import LibraryAccess from "#lib/ui/LibraryAccess.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
 
   const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
   let libraries = $state<LibraryHead[]>([]);
@@ -459,290 +460,305 @@
     </div>
   </div>
 
-  {#if offline}
-    <p
-      class="flex flex-wrap items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300"
-      role="status"
-    >
-      <Badge variant="danger">{m.offline()}</Badge>
-      <span>{m.offlineSaved()}</span>
-    </p>
-  {/if}
-  {#if error}
-    <p
-      class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
-      role="alert"
-    >
-      {error}
-    </p>
-  {/if}
-  {#if libraryActionError}
-    <p
-      class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
-      role="alert"
-    >
-      {libraryActionError}
-    </p>
-  {/if}
-  {#if loading}
-    <p class="text-sm text-neutral-500" role="status">{m.loading()}</p>
-  {/if}
-
-  {#if activeSessions.length}
-    <section
-      class="min-w-0 rounded-lg border border-brand-200 bg-brand-50 p-3 dark:border-brand-900 dark:bg-brand-950 md:p-4"
-      aria-labelledby="live-sessions-heading"
-    >
-      <header class="mb-2 flex items-center justify-between gap-3">
-        <h2 id="live-sessions-heading" class="text-base font-semibold">
-          {m.liveSessions()}
-        </h2>
-        <Badge variant="brand">{activeSessions.length}</Badge>
-      </header>
-      <ul class="grid gap-1">
-        {#each activeSessions as session (session.id)}
-          <li>
-            <a
-              href={`/session/${encodeURIComponent(session.id)}`}
-              class="flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-white/70 dark:hover:bg-neutral-900"
-            >
-              <span class="min-w-0">
-                <span class="block truncate text-sm font-semibold">
-                  {session.title}
-                </span>
-                {#if session.currentSong}
-                  <span
-                    class="block truncate text-xs text-neutral-600 dark:text-neutral-300"
-                  >
-                    {session.currentSong}
-                  </span>
-                {/if}
-              </span>
-              <span class="flex shrink-0 items-center gap-2">
-                <Badge>{session.participants}</Badge>
-                <span
-                  class="hidden text-xs font-semibold text-brand-800 sm:inline dark:text-brand-200"
-                >
-                  {m.joinSession()}
-                </span>
-              </span>
-            </a>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
-
-  <div class="grid gap-3">
-    {#if visibleLibraries.length}
-      {#each visibleLibraries as library (library.name)}
-        <section
-          class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
+  <div class="relative min-w-0">
+    {#if libraries.length || activeSessions.length}
+      <StatusOverlay
+        {loading}
+        status={offline ? `${m.offline()} · ${m.offlineSaved()}` : ""}
+        error={error || libraryActionError}
+      />
+    {:else}
+      {#if offline}
+        <p
+          class="flex flex-wrap items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300"
+          role="status"
         >
-          <header class="mb-2 flex items-center justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-2">
-              <h2 class="truncate text-base font-semibold tracking-tight">
-                {library.name}
-              </h2>
-              {#if !library.public}
-                <Lock
-                  size={15}
-                  class="shrink-0 text-neutral-500"
-                  aria-hidden="true"
-                />
-                <span class="sr-only">{m.privateLibrary()}</span>
-              {/if}
-              {#if syncing === library.name}
-                <span class="text-xs text-neutral-500">{m.syncing()}</span>
-              {/if}
-            </div>
-            <div class="flex shrink-0 items-center gap-1">
-              {#if library.canEdit}
-                <details class="relative shrink-0">
-                  <summary
-                    class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                  >
-                    <Plus size={20} aria-hidden="true" />
-                    <span class="sr-only">{m.newSong()}, {m.newSetlist()}</span>
-                  </summary>
-                  <div
-                    class="absolute right-0 top-full z-20 mt-1 grid min-w-40 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
-                  >
-                    <a
-                      class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      href={`/lib/${encodeURIComponent(library.name)}/edit/new`}
-                    >
-                      {m.newSong()}
-                    </a>
-                    <a
-                      class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      href={`/lib/${encodeURIComponent(library.name)}/setlist/new`}
-                    >
-                      {m.newSetlist()}
-                    </a>
-                  </div>
-                </details>
-              {/if}
-              {#if library.canManage}
-                <details class="relative shrink-0">
-                  <summary
-                    class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                  >
-                    <EllipsisVertical size={19} aria-hidden="true" />
-                    <span class="sr-only">
-                      {m.libraryActions({ name: library.name })}
-                    </span>
-                  </summary>
-                  <div
-                    role="menu"
-                    class="absolute right-0 top-full z-20 grid w-56 max-w-[calc(100vw-2rem)] gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      onclick={(event) => {
-                        event.currentTarget
-                          .closest("details")
-                          ?.removeAttribute("open");
-                        openLibraryAccess(library);
-                      }}
-                    >
-                      {m.access()}
-                    </button>
-                    {#if library.source === "managed" && canManageLibraries}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={libraryActionBusy}
-                        class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-                        onclick={(event) => {
-                          event.currentTarget
-                            .closest("details")
-                            ?.removeAttribute("open");
-                          void changeLibraryVisibility(library);
-                        }}
-                      >
-                        {library.public ? m.makePrivate() : m.makePublic()}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={libraryActionBusy}
-                        class="min-h-10 rounded-md px-3 text-left text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950"
-                        onclick={(event) => {
-                          event.currentTarget
-                            .closest("details")
-                            ?.removeAttribute("open");
-                          requestRemoveLibrary(library);
-                        }}
-                      >
-                        {m.removeLibrary()}
-                      </button>
-                    {:else if library.source === "cli"}
-                      <p class="px-3 py-2 text-xs text-neutral-500">
-                        {m.configuredOnCommandLine()}
-                      </p>
-                    {/if}
-                  </div>
-                </details>
-              {/if}
-            </div>
-          </header>
+          <Badge variant="danger">{m.offline()}</Badge>
+          <span>{m.offlineSaved()}</span>
+        </p>
+      {/if}
+      {#if error || libraryActionError}
+        <p
+          class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+          role="alert"
+        >
+          {error || libraryActionError}
+        </p>
+      {/if}
+    {/if}
 
-          {#if library.visibleSongs.length}
-            <div class="grid gap-1 lg:grid-cols-2">
-              {#each library.visibleSongs as song (song.path)}
-                <a
-                  class="group flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-neutral-50 active:bg-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700"
-                  href={songHref(library.name, song.path)}
-                >
-                  <span class="min-w-0">
-                    <span
-                      class="block break-words text-sm font-semibold leading-5 group-hover:text-brand-800 dark:group-hover:text-brand-200"
-                    >
-                      {song.title}
-                    </span>
-                    {#if song.artist}
-                      <span
-                        class="block truncate text-xs text-neutral-500 dark:text-neutral-400"
-                      >
-                        {song.artist}
-                      </span>
-                    {/if}
-                  </span>
-                  {#if song.key}
-                    <Badge variant="brand">{song.key}</Badge>
-                  {/if}
-                </a>
-              {/each}
-            </div>
-          {:else}
-            <p
-              class="rounded-lg bg-neutral-50 px-3 py-3 text-sm text-neutral-500 dark:bg-neutral-800/60 dark:text-neutral-400"
-            >
-              {query ? m.emptySearch() : m.emptyLibrary()}
-            </p>
-          {/if}
-
-          {#if library.content.setlists.length || library.canEdit}
-            <section
-              class="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800"
-            >
-              <h3
-                class="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+    {#if activeSessions.length}
+      <section
+        class="min-w-0 rounded-lg border border-brand-200 bg-brand-50 p-3 dark:border-brand-900 dark:bg-brand-950 md:p-4"
+        aria-labelledby="live-sessions-heading"
+      >
+        <header class="mb-2 flex items-center justify-between gap-3">
+          <h2 id="live-sessions-heading" class="text-base font-semibold">
+            {m.liveSessions()}
+          </h2>
+          <Badge variant="brand">{activeSessions.length}</Badge>
+        </header>
+        <ul class="grid gap-1">
+          {#each activeSessions as session (session.id)}
+            <li>
+              <a
+                href={`/session/${encodeURIComponent(session.id)}`}
+                class="flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-white/70 dark:hover:bg-neutral-900"
               >
-                {m.setlists()}
-              </h3>
-              {#if library.content.setlists.length}
-                <ul class="divide-y divide-neutral-100 dark:divide-neutral-800">
-                  {#each library.content.setlists as setlist (setlist.path)}
-                    <li
-                      class="flex min-h-12 items-center justify-between gap-3 py-1"
+                <span class="min-w-0">
+                  <span class="block truncate text-sm font-semibold">
+                    {session.title}
+                  </span>
+                  {#if session.currentSong}
+                    <span
+                      class="block truncate text-xs text-neutral-600 dark:text-neutral-300"
+                    >
+                      {session.currentSong}
+                    </span>
+                  {/if}
+                </span>
+                <span class="flex shrink-0 items-center gap-2">
+                  <Badge>{session.participants}</Badge>
+                  <span
+                    class="hidden text-xs font-semibold text-brand-800 sm:inline dark:text-brand-200"
+                  >
+                    {m.joinSession()}
+                  </span>
+                </span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <div class="grid gap-3">
+      {#if visibleLibraries.length}
+        {#each visibleLibraries as library (library.name)}
+          <section
+            class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
+          >
+            <header class="mb-2 flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-2">
+                <h2 class="truncate text-base font-semibold tracking-tight">
+                  {library.name}
+                </h2>
+                {#if !library.public}
+                  <Lock
+                    size={15}
+                    class="shrink-0 text-neutral-500"
+                    aria-hidden="true"
+                  />
+                  <span class="sr-only">{m.privateLibrary()}</span>
+                {/if}
+                <span
+                  class="flex h-4 w-4 shrink-0 items-center justify-center"
+                  role={syncing === library.name ? "status" : undefined}
+                  aria-label={syncing === library.name
+                    ? m.syncing()
+                    : undefined}
+                >
+                  {#if syncing === library.name}
+                    <RefreshCw
+                      size={14}
+                      class="animate-spin"
+                      aria-hidden="true"
+                    />
+                  {/if}
+                </span>
+              </div>
+              <div class="flex shrink-0 items-center gap-1">
+                {#if library.canEdit}
+                  <details class="relative shrink-0">
+                    <summary
+                      class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    >
+                      <Plus size={20} aria-hidden="true" />
+                      <span class="sr-only">
+                        {m.newSong()}, {m.newSetlist()}
+                      </span>
+                    </summary>
+                    <div
+                      class="absolute right-0 top-full z-20 mt-1 grid min-w-40 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
                     >
                       <a
-                        class="min-w-0 break-words py-2 text-sm font-medium hover:text-brand-800 dark:hover:text-brand-200"
-                        href={setlistHref(library.name, setlist.path)}
+                        class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        href={`/lib/${encodeURIComponent(library.name)}/edit/new`}
                       >
-                        {setlist.title}
+                        {m.newSong()}
                       </a>
-                      {#if canCreateSession}
+                      <a
+                        class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        href={`/lib/${encodeURIComponent(library.name)}/setlist/new`}
+                      >
+                        {m.newSetlist()}
+                      </a>
+                    </div>
+                  </details>
+                {/if}
+                {#if library.canManage}
+                  <details class="relative shrink-0">
+                    <summary
+                      class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    >
+                      <EllipsisVertical size={19} aria-hidden="true" />
+                      <span class="sr-only">
+                        {m.libraryActions({ name: library.name })}
+                      </span>
+                    </summary>
+                    <div
+                      role="menu"
+                      class="absolute right-0 top-full z-20 grid w-56 max-w-[calc(100vw-2rem)] gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        onclick={(event) => {
+                          event.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          openLibraryAccess(library);
+                        }}
+                      >
+                        {m.access()}
+                      </button>
+                      {#if library.source === "managed" && canManageLibraries}
                         <button
-                          aria-label={m.startFromSetlist()}
-                          title={m.startFromSetlist()}
-                          class="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-2 text-sm font-medium text-brand-800 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-brand-200 dark:hover:bg-neutral-800"
-                          onclick={() =>
-                            startFromSetlist(library.name, setlist.path)}
+                          type="button"
+                          role="menuitem"
+                          disabled={libraryActionBusy}
+                          class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+                          onclick={(event) => {
+                            event.currentTarget
+                              .closest("details")
+                              ?.removeAttribute("open");
+                            void changeLibraryVisibility(library);
+                          }}
                         >
-                          <Play
-                            size={16}
-                            fill="currentColor"
-                            aria-hidden="true"
-                          />
-                          <span class="hidden sm:inline">
-                            {m.startFromSetlist()}
-                          </span>
+                          {library.public ? m.makePrivate() : m.makePublic()}
                         </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={libraryActionBusy}
+                          class="min-h-10 rounded-md px-3 text-left text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950"
+                          onclick={(event) => {
+                            event.currentTarget
+                              .closest("details")
+                              ?.removeAttribute("open");
+                            requestRemoveLibrary(library);
+                          }}
+                        >
+                          {m.removeLibrary()}
+                        </button>
+                      {:else if library.source === "cli"}
+                        <p class="px-3 py-2 text-xs text-neutral-500">
+                          {m.configuredOnCommandLine()}
+                        </p>
                       {/if}
-                    </li>
-                  {/each}
-                </ul>
-              {:else}
-                <p class="text-sm text-neutral-500 dark:text-neutral-400">
-                  {m.emptySetlists()}
-                </p>
-              {/if}
-            </section>
-          {/if}
-        </section>
-      {/each}
-    {:else if !loading}
-      <p
-        class="rounded-lg border border-dashed border-neutral-300 p-4 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
-      >
-        {offline ? m.offlineSaved() : m.noLibraries()}
-      </p>
-    {/if}
+                    </div>
+                  </details>
+                {/if}
+              </div>
+            </header>
+
+            {#if library.visibleSongs.length}
+              <div class="grid gap-1 lg:grid-cols-2">
+                {#each library.visibleSongs as song (song.path)}
+                  <a
+                    class="group flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-neutral-50 active:bg-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700"
+                    href={songHref(library.name, song.path)}
+                  >
+                    <span class="min-w-0">
+                      <span
+                        class="block break-words text-sm font-semibold leading-5 group-hover:text-brand-800 dark:group-hover:text-brand-200"
+                      >
+                        {song.title}
+                      </span>
+                      {#if song.artist}
+                        <span
+                          class="block truncate text-xs text-neutral-500 dark:text-neutral-400"
+                        >
+                          {song.artist}
+                        </span>
+                      {/if}
+                    </span>
+                    {#if song.key}
+                      <Badge variant="brand">{song.key}</Badge>
+                    {/if}
+                  </a>
+                {/each}
+              </div>
+            {:else}
+              <p
+                class="rounded-lg bg-neutral-50 px-3 py-3 text-sm text-neutral-500 dark:bg-neutral-800/60 dark:text-neutral-400"
+              >
+                {query ? m.emptySearch() : m.emptyLibrary()}
+              </p>
+            {/if}
+
+            {#if library.content.setlists.length || library.canEdit}
+              <section
+                class="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800"
+              >
+                <h3
+                  class="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+                >
+                  {m.setlists()}
+                </h3>
+                {#if library.content.setlists.length}
+                  <ul
+                    class="divide-y divide-neutral-100 dark:divide-neutral-800"
+                  >
+                    {#each library.content.setlists as setlist (setlist.path)}
+                      <li
+                        class="flex min-h-12 items-center justify-between gap-3 py-1"
+                      >
+                        <a
+                          class="min-w-0 break-words py-2 text-sm font-medium hover:text-brand-800 dark:hover:text-brand-200"
+                          href={setlistHref(library.name, setlist.path)}
+                        >
+                          {setlist.title}
+                        </a>
+                        {#if canCreateSession}
+                          <button
+                            aria-label={m.startFromSetlist()}
+                            title={m.startFromSetlist()}
+                            class="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-2 text-sm font-medium text-brand-800 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-brand-200 dark:hover:bg-neutral-800"
+                            onclick={() =>
+                              startFromSetlist(library.name, setlist.path)}
+                          >
+                            <Play
+                              size={16}
+                              fill="currentColor"
+                              aria-hidden="true"
+                            />
+                            <span class="hidden sm:inline">
+                              {m.startFromSetlist()}
+                            </span>
+                          </button>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {:else}
+                  <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                    {m.emptySetlists()}
+                  </p>
+                {/if}
+              </section>
+            {/if}
+          </section>
+        {/each}
+      {:else if !loading}
+        <p
+          class="rounded-lg border border-dashed border-neutral-300 p-4 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
+        >
+          {offline ? m.offlineSaved() : m.noLibraries()}
+        </p>
+      {/if}
+    </div>
   </div>
 </div>
 

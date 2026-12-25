@@ -34,6 +34,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
   import SongPicker from "#lib/ui/SongPicker.svelte";
   import DeleteFileMenu from "#lib/ui/DeleteFileMenu.svelte";
   import {
@@ -570,27 +571,6 @@
       />
     </label>
   {/if}
-  {#if parseError || pathError || message}
-    <div
-      class="flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
-    >
-      <p class="min-w-0 flex-1" role="alert">
-        {parseError || pathError || message}
-      </p>
-      {#if message === m.conflict()}
-        <IconButton
-          icon={RefreshCw}
-          label={m.reloadConflict()}
-          onclick={reload}
-        />
-      {/if}
-      {#if message === m.setlistLoadFailed()}
-        <Button variant="secondary" icon={RefreshCw} onclick={retryLoad}>
-          {m.retry()}
-        </Button>
-      {/if}
-    </div>
-  {/if}
   {#if !creating && canEdit}
     <div class="flex justify-end">
       <DeleteFileMenu
@@ -602,180 +582,212 @@
       />
     </div>
   {/if}
-  {#if loading}
-    <p class="text-sm text-neutral-500" role="status">{m.loading()}</p>
-  {/if}
-  <section
-    class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
-  >
-    {#if setlistRows.length}
-      <div class="grid gap-2">
-        {#each setlistRows as row (row.entry.id)}
-          {#if canEdit}
-            <div
-              class="grid gap-1"
-              data-setlist-row
-              data-comment-empty={!row.entry.comment}
-            >
-              <article
-                class="grid min-w-0 gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-800 dark:bg-neutral-900"
-                data-setlist-entry
+  <div class="relative min-w-0">
+    <StatusOverlay loading={loading && !parseError && !pathError && !message} />
+    {#if parseError || pathError || message}
+      <div
+        class="pointer-events-auto absolute right-2 top-2 z-20 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 shadow-sm dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+      >
+        <p class="min-w-0 flex-1" role="alert">
+          {parseError || pathError || message}
+        </p>
+        {#if message === m.conflict()}
+          <IconButton
+            icon={RefreshCw}
+            label={m.reloadConflict()}
+            onclick={reload}
+          />
+        {/if}
+        {#if message === m.setlistLoadFailed()}
+          <Button variant="secondary" icon={RefreshCw} onclick={retryLoad}>
+            {m.retry()}
+          </Button>
+        {/if}
+      </div>
+    {/if}
+    <section
+      class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
+    >
+      {#if setlistRows.length}
+        <div class="grid gap-2">
+          {#each setlistRows as row (row.entry.id)}
+            {#if canEdit}
+              <div
+                class="grid gap-1"
+                data-setlist-row
+                data-comment-empty={!row.entry.comment}
               >
-                <div class="flex min-w-0 items-center gap-2">
-                  <div class="min-w-0 flex-1">
-                    {#if row.songPath}
-                      <a
-                        class="block truncate text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
-                        href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
-                      >
-                        {row.entry.title ??
-                          row.song?.title ??
-                          row.entry.extends}
-                      </a>
-                    {:else}
-                      <span class="block truncate text-sm font-semibold">
-                        {row.entry.title ?? row.entry.extends}
-                      </span>
-                    {/if}
-                    {#if row.song?.artist}
-                      <span
-                        class="block truncate text-[11px] text-neutral-500 dark:text-neutral-400"
-                      >
-                        {row.song.artist}
-                      </span>
-                    {/if}
+                <article
+                  class="grid min-w-0 gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-800 dark:bg-neutral-900"
+                  data-setlist-entry
+                >
+                  <div class="flex min-w-0 items-center gap-2">
+                    <div class="min-w-0 flex-1">
+                      {#if row.songPath}
+                        <a
+                          class="block truncate text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
+                          href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
+                        >
+                          {row.entry.title ??
+                            row.song?.title ??
+                            row.entry.extends}
+                        </a>
+                      {:else}
+                        <span class="block truncate text-sm font-semibold">
+                          {row.entry.title ?? row.entry.extends}
+                        </span>
+                      {/if}
+                      {#if row.song?.artist}
+                        <span
+                          class="block truncate text-[11px] text-neutral-500 dark:text-neutral-400"
+                        >
+                          {row.song.artist}
+                        </span>
+                      {/if}
+                    </div>
+                    <IconButton
+                      icon={MessageSquare}
+                      label={`${m.comment()} ${row.entry.title ?? row.song?.title ?? ""}`}
+                      pressed={openCommentEntry === row.entry.id ||
+                        Boolean(row.entry.comment)}
+                      onclick={() => toggleComment(row.entry.id)}
+                    />
+                    <IconButton
+                      icon={Trash2}
+                      label={m.remove()}
+                      onclick={() => remove(row.entry.id)}
+                    />
                   </div>
-                  <IconButton
-                    icon={MessageSquare}
-                    label={`${m.comment()} ${row.entry.title ?? row.song?.title ?? ""}`}
-                    pressed={openCommentEntry === row.entry.id ||
-                      Boolean(row.entry.comment)}
-                    onclick={() => toggleComment(row.entry.id)}
-                  />
-                  <IconButton
-                    icon={Trash2}
-                    label={m.remove()}
-                    onclick={() => remove(row.entry.id)}
-                  />
+                  <div class="flex min-w-0 items-center gap-1">
+                    <IconButton
+                      icon={ArrowUp}
+                      label={m.moveUp()}
+                      disabled={row.index === 0}
+                      onclick={() => move(row.entry.id, row.index - 1)}
+                    />
+                    <IconButton
+                      icon={ArrowDown}
+                      label={m.moveDown()}
+                      disabled={row.index === setlist.entries.length - 1}
+                      onclick={() => move(row.entry.id, row.index + 1)}
+                    />
+                    <label class="relative h-10 w-14 shrink-0">
+                      <span
+                        class="pointer-events-none absolute left-1 top-0.5 text-[8px] leading-3 text-neutral-500"
+                      >
+                        {m.key()}
+                      </span>
+                      <input
+                        aria-label={`${m.key()} ${row.entry.title ?? row.song?.title ?? ""}`}
+                        value={row.entry.key ?? row.song?.key ?? ""}
+                        onchange={(event) =>
+                          update(
+                            row.entry.id,
+                            "key",
+                            event.currentTarget.value,
+                          )}
+                        class="h-10 w-14 rounded-md border border-neutral-200 bg-white px-1 pt-2 text-center text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                      />
+                    </label>
+                    <label class="relative h-10 w-14 shrink-0">
+                      <span
+                        class="pointer-events-none absolute left-1 top-0.5 text-[8px] leading-3 text-neutral-500"
+                      >
+                        {m.capo()}
+                      </span>
+                      <input
+                        type="number"
+                        min="-11"
+                        max="11"
+                        step="1"
+                        aria-label={`${m.capo()} ${row.entry.title ?? row.song?.title ?? ""}`}
+                        value={row.entry.capo ?? ""}
+                        onchange={(event) =>
+                          update(
+                            row.entry.id,
+                            "capo",
+                            event.currentTarget.value,
+                          )}
+                        class="h-10 w-14 rounded-md border border-neutral-200 bg-white px-1 pt-2 text-center text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                      />
+                    </label>
+                  </div>
+                </article>
+                {#if row.entry.comment || openCommentEntry === row.entry.id}
+                  <label class="grid gap-1 px-1">
+                    <span class="sr-only">
+                      {m.comment()}
+                      {row.entry.title ?? row.song?.title ?? ""}
+                    </span>
+                    <input
+                      aria-label={`${m.comment()} ${row.entry.title ?? row.song?.title ?? ""}`}
+                      placeholder={m.comment()}
+                      value={row.entry.comment ?? ""}
+                      onchange={(event) =>
+                        update(
+                          row.entry.id,
+                          "comment",
+                          event.currentTarget.value,
+                        )}
+                      class="min-h-10 min-w-0 rounded-md border border-neutral-200 bg-white px-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                    />
+                  </label>
+                {/if}
+              </div>
+            {:else}
+              <article
+                class="grid min-w-0 gap-2 rounded-lg border border-neutral-100 p-2 dark:border-neutral-800 sm:p-3"
+              >
+                <div class="min-w-0">
+                  {#if row.songPath}
+                    <a
+                      class="break-words text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
+                      href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
+                    >
+                      {row.entry.title ?? row.song?.title ?? row.entry.extends}
+                    </a>
+                  {:else}
+                    <span class="break-words text-sm font-semibold">
+                      {row.entry.title ?? row.entry.extends}
+                    </span>
+                  {/if}
+                  {#if row.song?.artist}
+                    <p
+                      class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400"
+                    >
+                      {row.song.artist}
+                    </p>
+                  {/if}
                 </div>
-                <div class="flex min-w-0 items-center gap-1">
-                  <IconButton
-                    icon={ArrowUp}
-                    label={m.moveUp()}
-                    disabled={row.index === 0}
-                    onclick={() => move(row.entry.id, row.index - 1)}
-                  />
-                  <IconButton
-                    icon={ArrowDown}
-                    label={m.moveDown()}
-                    disabled={row.index === setlist.entries.length - 1}
-                    onclick={() => move(row.entry.id, row.index + 1)}
-                  />
-                  <label class="relative h-10 w-14 shrink-0">
-                    <span
-                      class="pointer-events-none absolute left-1 top-0.5 text-[8px] leading-3 text-neutral-500"
-                    >
-                      {m.key()}
+                <div
+                  class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400"
+                >
+                  {#if row.entry.key ?? row.song?.key}
+                    <span>
+                      {labelValue(
+                        m.key(),
+                        row.entry.key ?? row.song?.key ?? "",
+                      )}
                     </span>
-                    <input
-                      aria-label={`${m.key()} ${row.entry.title ?? row.song?.title ?? ""}`}
-                      value={row.entry.key ?? row.song?.key ?? ""}
-                      onchange={(event) =>
-                        update(row.entry.id, "key", event.currentTarget.value)}
-                      class="h-10 w-14 rounded-md border border-neutral-200 bg-white px-1 pt-2 text-center text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-                    />
-                  </label>
-                  <label class="relative h-10 w-14 shrink-0">
-                    <span
-                      class="pointer-events-none absolute left-1 top-0.5 text-[8px] leading-3 text-neutral-500"
-                    >
-                      {m.capo()}
-                    </span>
-                    <input
-                      type="number"
-                      min="-11"
-                      max="11"
-                      step="1"
-                      aria-label={`${m.capo()} ${row.entry.title ?? row.song?.title ?? ""}`}
-                      value={row.entry.capo ?? ""}
-                      onchange={(event) =>
-                        update(row.entry.id, "capo", event.currentTarget.value)}
-                      class="h-10 w-14 rounded-md border border-neutral-200 bg-white px-1 pt-2 text-center text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-                    />
-                  </label>
+                  {/if}
+                  {#if row.entry.capo !== undefined}
+                    <span>{m.capo()} {row.entry.capo}</span>
+                  {/if}
+                  {#if row.entry.comment}<span class="break-words">
+                      {row.entry.comment}
+                    </span>{/if}
                 </div>
               </article>
-              {#if row.entry.comment || openCommentEntry === row.entry.id}
-                <label class="grid gap-1 px-1">
-                  <span class="sr-only">
-                    {m.comment()}
-                    {row.entry.title ?? row.song?.title ?? ""}
-                  </span>
-                  <input
-                    aria-label={`${m.comment()} ${row.entry.title ?? row.song?.title ?? ""}`}
-                    placeholder={m.comment()}
-                    value={row.entry.comment ?? ""}
-                    onchange={(event) =>
-                      update(
-                        row.entry.id,
-                        "comment",
-                        event.currentTarget.value,
-                      )}
-                    class="min-h-10 min-w-0 rounded-md border border-neutral-200 bg-white px-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-                  />
-                </label>
-              {/if}
-            </div>
-          {:else}
-            <article
-              class="grid min-w-0 gap-2 rounded-lg border border-neutral-100 p-2 dark:border-neutral-800 sm:p-3"
-            >
-              <div class="min-w-0">
-                {#if row.songPath}
-                  <a
-                    class="break-words text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
-                    href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
-                  >
-                    {row.entry.title ?? row.song?.title ?? row.entry.extends}
-                  </a>
-                {:else}
-                  <span class="break-words text-sm font-semibold">
-                    {row.entry.title ?? row.entry.extends}
-                  </span>
-                {/if}
-                {#if row.song?.artist}
-                  <p
-                    class="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400"
-                  >
-                    {row.song.artist}
-                  </p>
-                {/if}
-              </div>
-              <div
-                class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400"
-              >
-                {#if row.entry.key ?? row.song?.key}
-                  <span>
-                    {labelValue(m.key(), row.entry.key ?? row.song?.key ?? "")}
-                  </span>
-                {/if}
-                {#if row.entry.capo !== undefined}
-                  <span>{m.capo()} {row.entry.capo}</span>
-                {/if}
-                {#if row.entry.comment}<span class="break-words">
-                    {row.entry.comment}
-                  </span>{/if}
-              </div>
-            </article>
-          {/if}
-        {/each}
-      </div>
-    {:else}
-      <p class="text-sm text-neutral-500 dark:text-neutral-400">
-        {m.emptySetlist()}
-      </p>
-    {/if}
-  </section>
+            {/if}
+          {/each}
+        </div>
+      {:else}
+        <p class="text-sm text-neutral-500 dark:text-neutral-400">
+          {m.emptySetlist()}
+        </p>
+      {/if}
+    </section>
+  </div>
 
   {#if canEdit}
     <section

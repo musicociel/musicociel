@@ -59,6 +59,7 @@
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
 
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
@@ -101,7 +102,7 @@
       (typeof navigator !== "undefined" && !navigator.onLine),
   );
   const currentSessionActions = $derived(
-    currentSession && currentSessionPlan
+    !loading && !error && currentSession && currentSessionPlan
       ? sessionSongActions(
           currentSessionPlan.plan,
           currentSessionPlan.liveEntryId,
@@ -178,8 +179,6 @@
     const generation = ++loadGeneration;
     loading = true;
     error = "";
-    source = undefined;
-    songMetadata = {};
     canEdit = false;
     baseCommit = "";
     deleteConfirmOpen = false;
@@ -401,16 +400,26 @@
         extra={currentKey ? labelValue(m.key(), currentKey) : ""}
       />
     </div>
-    {#if connectivityState.server === "offline"}
-      <span
-        class="h-2 w-2 shrink-0 rounded-full bg-red-500 sm:hidden"
-        role="status"
-        aria-label={m.offline()}
-      ></span>
-      <Badge variant="danger" class="hidden sm:inline-flex">
-        {m.offline()}
-      </Badge>
-    {/if}
+    <span
+      class={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
+        connectivityState.server === "offline" ? "bg-red-500" : "invisible"
+      }`}
+      role={connectivityState.server === "offline" ? "status" : undefined}
+      aria-label={connectivityState.server === "offline"
+        ? m.offline()
+        : undefined}
+    ></span>
+    <span
+      class={`hidden w-16 shrink-0 justify-center sm:flex ${
+        connectivityState.server === "offline" ? "" : "invisible"
+      }`}
+      role={connectivityState.server === "offline" ? "status" : undefined}
+      aria-label={connectivityState.server === "offline"
+        ? m.offline()
+        : undefined}
+    >
+      <Badge variant="danger">{m.offline()}</Badge>
+    </span>
     <CurrentSessionButton />
     {#if currentSession && currentSessionPlan && currentSessionActions}
       {#if currentSessionActions.inPlan}
@@ -506,25 +515,12 @@
     </section>
   {/if}
 
-  {#if loading}
-    <p role="status" class="shrink-0 px-3 py-2 text-sm text-neutral-500">
-      {m.loading()}
-    </p>
-  {/if}
-  {#if error}
-    <p
-      role="alert"
-      class="shrink-0 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-    >
-      {error}
-    </p>
-  {/if}
-
   <main
     id="song-content"
-    class="min-h-0 flex-1 overflow-auto overscroll-contain"
+    class="relative min-h-0 flex-1 overflow-auto overscroll-contain"
     tabindex="-1"
   >
+    <StatusOverlay {loading} {error} />
     {#if source}
       <SongText
         song={source}

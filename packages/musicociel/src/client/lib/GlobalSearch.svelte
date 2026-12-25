@@ -28,6 +28,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
   import type { GlobalSearchSong } from "#lib/global-search";
 
   interface Props {
@@ -389,117 +390,110 @@
         autocomplete="off"
       />
     </header>
-    {#if error}
-      <p class="shrink-0 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
-        {error}
-      </p>
-    {/if}
-    {#if loading}
-      <p class="shrink-0 px-4 py-3 text-sm text-neutral-500" role="status">
-        {m.loading()}
-      </p>
-    {/if}
-    <div
-      class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
-      onscroll={() => searchInput?.blur()}
-    >
-      {#if !loading && $globalSearchQuery.trim() && results.length === 0}
-        <p class="px-2 py-6 text-center text-sm text-neutral-500">
-          {m.noSongsFound()}
-        </p>
-      {/if}
-      <ul class="divide-y divide-neutral-200 py-1 dark:divide-neutral-800">
-        {#each visibleResults as song (`${song.library}\0${song.path}`)}
-          <li class="flex min-w-0 items-center gap-2 py-1.5">
-            <a
-              class="min-w-0 flex-1"
-              href={songHref(song)}
-              onclick={(event) => openSongFromResult(event, song)}
-            >
-              <span class="block truncate text-base font-semibold leading-5">
-                {song.title}
-              </span>
-              <span
-                class="block truncate text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
+    <div class="relative min-h-0 flex-1">
+      <StatusOverlay {loading} {error} />
+      <div
+        class="h-full min-h-0 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
+        onscroll={() => searchInput?.blur()}
+      >
+        {#if !loading && $globalSearchQuery.trim() && results.length === 0}
+          <p class="px-2 py-6 text-center text-sm text-neutral-500">
+            {m.noSongsFound()}
+          </p>
+        {/if}
+        <ul class="divide-y divide-neutral-200 py-1 dark:divide-neutral-800">
+          {#each visibleResults as song (`${song.library}\0${song.path}`)}
+            <li class="flex min-w-0 items-center gap-2 py-1.5">
+              <a
+                class="min-w-0 flex-1"
+                href={songHref(song)}
+                onclick={(event) => openSongFromResult(event, song)}
               >
-                {[
-                  song.artist,
-                  song.key,
-                  `${song.library} · ${song.path}`,
-                  globalSearchQueryMatchesLyrics(song, debouncedQuery)
-                    ? song.firstLyricLine
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </a>
-            {#if actionPlanLoaded && (onAddToPlan !== undefined || currentSession !== null)}
-              <div class="flex shrink-0 items-center gap-1">
-                {#if songActionsFor(song).addToPlan}
-                  <IconButton
-                    icon={ListPlus}
-                    label={m.addToPlan()}
-                    title={externalOffline
-                      ? m.currentSessionOffline()
-                      : m.addToPlan()}
-                    class="h-8 min-h-8 w-8 min-w-8"
-                    disabled={addingKey !== "" ||
-                      externalOffline ||
-                      searchActionsDisabled}
-                    onclick={() => void addSong(song, "add")}
-                  />
-                {/if}
-                {#if songActionsFor(song).addAndMakeCurrent && (onAddAndMakeCurrent !== undefined || currentSession !== null)}
-                  <IconButton
-                    icon={CirclePlus}
-                    label={m.addAndMakeCurrent()}
-                    title={externalOffline
-                      ? m.currentSessionOffline()
-                      : makeCurrentDisabled
-                        ? m.reconnectToMakeCurrent()
-                        : m.addAndMakeCurrent()}
-                    class="h-8 min-h-8 w-8 min-w-8"
-                    disabled={addingKey !== "" ||
-                      makeCurrentDisabled ||
-                      externalOffline ||
-                      searchActionsDisabled}
-                    onclick={() => void addSong(song, "addAndMakeCurrent")}
-                  />
-                {/if}
-                {#if songActionsFor(song).makeCurrent && songActionsFor(song).makeCurrentEntryId && (onMakeCurrent !== undefined || currentSession !== null)}
-                  <IconButton
-                    icon={CirclePlay}
-                    label={m.makeCurrent()}
-                    title={externalOffline
-                      ? m.currentSessionOffline()
-                      : makeCurrentDisabled
-                        ? m.reconnectToMakeCurrent()
-                        : m.makeCurrent()}
-                    class="h-8 min-h-8 w-8 min-w-8"
-                    disabled={addingKey !== "" ||
-                      makeCurrentDisabled ||
-                      externalOffline ||
-                      searchActionsDisabled}
-                    onclick={() => makeSongCurrent(song)}
-                  />
-                {/if}
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      {#if results.length > visibleResults.length}
-        <Button
-          size="sm"
-          variant="secondary"
-          class="mb-3 w-full"
-          onclick={() =>
-            (resultLimit = nextGlobalSearchResultLimit(resultLimit))}
-        >
-          {m.showMore()}
-        </Button>
-      {/if}
+                <span class="block truncate text-base font-semibold leading-5">
+                  {song.title}
+                </span>
+                <span
+                  class="block truncate text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
+                >
+                  {[
+                    song.artist,
+                    song.key,
+                    `${song.library} · ${song.path}`,
+                    globalSearchQueryMatchesLyrics(song, debouncedQuery)
+                      ? song.firstLyricLine
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </a>
+              {#if actionPlanLoaded && (onAddToPlan !== undefined || currentSession !== null)}
+                <div class="flex shrink-0 items-center gap-1">
+                  {#if songActionsFor(song).addToPlan}
+                    <IconButton
+                      icon={ListPlus}
+                      label={m.addToPlan()}
+                      title={externalOffline
+                        ? m.currentSessionOffline()
+                        : m.addToPlan()}
+                      class="h-8 min-h-8 w-8 min-w-8"
+                      disabled={addingKey !== "" ||
+                        externalOffline ||
+                        searchActionsDisabled}
+                      onclick={() => void addSong(song, "add")}
+                    />
+                  {/if}
+                  {#if songActionsFor(song).addAndMakeCurrent && (onAddAndMakeCurrent !== undefined || currentSession !== null)}
+                    <IconButton
+                      icon={CirclePlus}
+                      label={m.addAndMakeCurrent()}
+                      title={externalOffline
+                        ? m.currentSessionOffline()
+                        : makeCurrentDisabled
+                          ? m.reconnectToMakeCurrent()
+                          : m.addAndMakeCurrent()}
+                      class="h-8 min-h-8 w-8 min-w-8"
+                      disabled={addingKey !== "" ||
+                        makeCurrentDisabled ||
+                        externalOffline ||
+                        searchActionsDisabled}
+                      onclick={() => void addSong(song, "addAndMakeCurrent")}
+                    />
+                  {/if}
+                  {#if songActionsFor(song).makeCurrent && songActionsFor(song).makeCurrentEntryId && (onMakeCurrent !== undefined || currentSession !== null)}
+                    <IconButton
+                      icon={CirclePlay}
+                      label={m.makeCurrent()}
+                      title={externalOffline
+                        ? m.currentSessionOffline()
+                        : makeCurrentDisabled
+                          ? m.reconnectToMakeCurrent()
+                          : m.makeCurrent()}
+                      class="h-8 min-h-8 w-8 min-w-8"
+                      disabled={addingKey !== "" ||
+                        makeCurrentDisabled ||
+                        externalOffline ||
+                        searchActionsDisabled}
+                      onclick={() => makeSongCurrent(song)}
+                    />
+                  {/if}
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if results.length > visibleResults.length}
+          <Button
+            size="sm"
+            variant="secondary"
+            class="mb-3 w-full"
+            onclick={() =>
+              (resultLimit = nextGlobalSearchResultLimit(resultLimit))}
+          >
+            {m.showMore()}
+          </Button>
+        {/if}
+      </div>
     </div>
   </div>
 {/if}

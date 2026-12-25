@@ -29,6 +29,7 @@
   import SongText from "#lib/SongText.svelte";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
   import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
@@ -304,71 +305,59 @@
       />
     </div>
   {/if}
-  {#if message}
-    <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 md:px-4">
-      <p
-        class="min-w-0 flex-1 text-sm text-red-700 dark:text-red-300"
-        role="alert"
+  <div class="relative min-h-0 flex-1">
+    <StatusOverlay {loading} error={message} />
+    {#if canEdit}
+      <div
+        class="grid h-full min-h-0 gap-3 overflow-hidden p-3 md:grid-cols-2 md:p-4"
       >
-        {message}
-      </p>
-    </div>
-  {/if}
-  {#if loading}
-    <p class="shrink-0 px-3 pt-2 text-sm text-neutral-500" role="status">
-      {m.loading()}
-    </p>
-  {/if}
-  {#if canEdit}
-    <div
-      class="grid min-h-0 flex-1 gap-3 overflow-hidden p-3 md:grid-cols-2 md:p-4"
-    >
-      <section
-        class={`min-h-0 flex-col ${
-          editorView === "source" ? "flex" : "hidden"
-        } md:flex`}
-      >
-        <label class="sr-only" for="chordpro-source">{m.source()}</label>
-        <textarea
-          id="chordpro-source"
-          value={source}
-          spellcheck="false"
-          oninput={(event) => updateSource(event.currentTarget.value)}
-          class="min-h-0 flex-1 resize-none rounded-lg border border-neutral-200 bg-white p-3 font-mono text-sm leading-6 text-neutral-900 shadow-sm focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
-        ></textarea>
-      </section>
-      <section
-        class={`min-h-0 flex-col ${
-          editorView === "preview" ? "flex" : "hidden"
-        } md:flex`}
-      >
-        <h2
-          class="mb-2 shrink-0 text-xs font-semibold uppercase tracking-wide text-neutral-500"
+        <section
+          class={`min-h-0 flex-col ${
+            editorView === "source" ? "flex" : "hidden"
+          } md:flex`}
         >
-          {m.preview()}
-        </h2>
-        <div
-          class="min-h-0 flex-1 overflow-auto rounded-lg border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+          <label class="sr-only" for="chordpro-source">{m.source()}</label>
+          <textarea
+            id="chordpro-source"
+            value={source}
+            spellcheck="false"
+            oninput={(event) => updateSource(event.currentTarget.value)}
+            class="min-h-0 flex-1 resize-none rounded-lg border border-neutral-200 bg-white p-3 font-mono text-sm leading-6 text-neutral-900 shadow-sm focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
+          ></textarea>
+        </section>
+        <section
+          class={`min-h-0 flex-col ${
+            editorView === "preview" ? "flex" : "hidden"
+          } md:flex`}
         >
-          <div
-            class="border-b border-neutral-100 px-3 py-2 dark:border-neutral-800"
-            data-editor-preview-header
+          <h2
+            class="mb-2 shrink-0 text-xs font-semibold uppercase tracking-wide text-neutral-500"
           >
-            <h3 class="break-words text-sm font-semibold">
-              {metadata(song).title ?? path}
-            </h3>
-            <SongHeaderSubline
+            {m.preview()}
+          </h2>
+          <div
+            class="min-h-0 flex-1 overflow-auto rounded-lg border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+          >
+            <div
+              class="border-b border-neutral-100 px-3 py-2 dark:border-neutral-800"
+              data-editor-preview-header
+            >
+              <h3 class="break-words text-sm font-semibold">
+                {metadata(song).title ?? path}
+              </h3>
+              <SongHeaderSubline
+                {song}
+                artist={metadata(song).artist}
+                class="text-xs text-neutral-500 dark:text-neutral-400"
+              />
+            </div>
+            <SongText
               {song}
-              artist={metadata(song).artist}
-              class="text-xs text-neutral-500 dark:text-neutral-400"
+              displayNotation={notationForChordNameStyle(chordNames)}
             />
           </div>
-          <SongText
-            {song}
-            displayNotation={notationForChordNameStyle(chordNames)}
-          />
-        </div>
-      </section>
-    </div>
-  {/if}
+        </section>
+      </div>
+    {/if}
+  </div>
 </div>

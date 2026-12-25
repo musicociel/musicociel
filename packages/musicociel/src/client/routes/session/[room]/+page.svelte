@@ -136,6 +136,7 @@
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
 
   const routeRoom = $derived(page.params.room ?? "");
   const isProjector = $derived(
@@ -1719,22 +1720,20 @@
           {#if capo}<span>{m.capo()} {capo}</span>{/if}
         </div>
       </div>
-      {#if !connected}
-        <div
-          class="flex shrink-0 items-center gap-1"
-          role="status"
-          aria-label={m.reconnecting()}
-        >
-          <span class="hidden text-xs text-neutral-500 sm:inline">
-            {m.reconnecting()}
-          </span>
+      <div
+        class="flex h-10 w-10 shrink-0 items-center justify-center"
+        role={!connected ? "status" : undefined}
+        aria-label={!connected ? m.reconnecting() : undefined}
+      >
+        {#if !connected}
           <IconButton
             icon={RefreshCw}
             label={m.retryNow()}
+            class="h-8 min-h-8 w-8 min-w-8"
             onclick={() => client?.retryNow()}
           />
-        </div>
-      {/if}
+        {/if}
+      </div>
       <IconButton
         icon={Settings2}
         label={m.settings()}
@@ -1799,39 +1798,15 @@
       </section>
     {/if}
 
-    {#if message && !sessionPanelOpen}
-      <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 md:px-4">
-        <p
-          class="min-w-0 flex-1 text-sm text-red-700 dark:text-red-300"
-          role="alert"
-        >
-          {message}
-        </p>
-      </div>
-    {/if}
-    {#if sessionEnded}
-      <div
-        class="mx-3 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100 md:mx-4"
-        role="status"
-      >
-        <span>{m.sessionEndedReadOnly()}</span>
-        <a class="font-semibold underline" href="/">{m.goHome()}</a>
-      </div>
-    {/if}
-    {#if preloadTotal && (preloadCompleted < preloadTotal || preloadFailed)}
-      <p class="shrink-0 px-3 py-1 text-xs text-neutral-500" role="status">
-        {preloadFailed
-          ? m.offlineSaved()
-          : `${m.preload()} · ${preloadCompleted}/${preloadTotal}`}
-      </p>
-    {/if}
-
     <main
-      class="session-song min-h-0 flex-1 overflow-auto overscroll-contain"
+      class="session-song relative min-h-0 flex-1 overflow-auto overscroll-contain"
       id="session-song"
       tabindex="-1"
       data-viewed-entry={activeEntry?.id ?? ""}
       data-live-entry={liveEntry?.id ?? ""}
+      aria-busy={Boolean(
+        preloadTotal && preloadCompleted < preloadTotal && !preloadFailed,
+      )}
       onscroll={handleSongScroll}
       onwheel={markUserScrollIntent}
       ontouchmove={markUserScrollIntent}
@@ -1840,6 +1815,24 @@
       onpointerup={handleSongPointerUp}
       onpointercancel={handleSongPointerUp}
     >
+      {#if sessionEnded}
+        <div
+          class="pointer-events-auto absolute left-3 right-3 top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 shadow-sm dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100 md:left-4 md:right-4"
+          role="status"
+        >
+          <span>{m.sessionEndedReadOnly()}</span>
+          <a class="font-semibold underline" href="/">{m.goHome()}</a>
+        </div>
+      {/if}
+      <StatusOverlay
+        error={!sessionPanelOpen ? message : ""}
+        status={preloadTotal &&
+        (preloadCompleted < preloadTotal || preloadFailed)
+          ? preloadFailed
+            ? m.offlineSaved()
+            : `${m.preload()} · ${preloadCompleted}/${preloadTotal}`
+          : ""}
+      />
       {#if activeEntry && currentSong}
         <SongText
           song={currentSong}
@@ -1960,12 +1953,9 @@
     >
       <div id="session-panel" class="grid gap-5">
         {#if message}
-          <p
-            class="rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"
-            role="alert"
-          >
-            {message}
-          </p>
+          <div class="relative h-0">
+            <StatusOverlay error={message} />
+          </div>
         {/if}
         <div
           class={`grid gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
