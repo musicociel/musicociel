@@ -132,7 +132,7 @@ describe("OpenSong parsing and formatting", () => {
 
   it("bounds expanded presentation output", () => {
     const repeatedPresentation = Array.from({ length: 4_000 }, () => "V").join(
-      ",",
+      " ",
     );
     const song = parse(
       `<song><presentation>${repeatedPresentation}</presentation><lyrics>[V]\nOriginal line</lyrics></song>`,
