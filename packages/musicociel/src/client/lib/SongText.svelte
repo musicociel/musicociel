@@ -8,6 +8,7 @@
   } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
   import {
+    computeChordLineSpacing,
     layoutChordWords,
     projectorCommentText,
     transposeForKeyAndCapo,
@@ -63,6 +64,7 @@
     sectionPages = $bindable([]),
   }: Props = $props();
   const MIN_READABLE_SCALE = 0.8;
+  const CHORD_GAP_EM = 0.45;
   let root: HTMLElement | undefined = $state();
   let fitFrame = 0;
   let fragmentPages = $state<number[]>([]);
@@ -238,11 +240,73 @@
     );
   }
 
+  function adjustChordSpacing() {
+    if (!root) return;
+    const lines = root.querySelectorAll<HTMLElement>(
+      ".song-line:not(.chords-only)",
+    );
+    for (const line of lines) {
+      line.style.paddingInlineEnd = "";
+      const segments = line.querySelectorAll<HTMLElement>(".chord-segment");
+      for (const segment of segments) segment.style.paddingInlineEnd = "";
+      if (!showChords) continue;
+
+      const symbols = Array.from(
+        line.querySelectorAll<HTMLElement>(
+          ".chord-symbol:not(.chord-placeholder)",
+        ),
+      );
+      if (symbols.length === 0) continue;
+
+      const section = line.closest<HTMLElement>(".song-section");
+      const scale =
+        section && section.offsetWidth > 0
+          ? section.getBoundingClientRect().width / section.offsetWidth
+          : 1;
+      const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+      const chordFontSize =
+        Number.parseFloat(window.getComputedStyle(symbols[0]!).fontSize) || 0;
+      const gap = chordFontSize * CHORD_GAP_EM;
+
+      const measurements = symbols.map((symbol) => {
+        const rect = symbol.getBoundingClientRect();
+        const segment = symbol.closest<HTMLElement>(".chord-segment");
+        return {
+          left: rect.left / safeScale,
+          top: rect.top / safeScale,
+          width: rect.width / safeScale,
+          chordOnly: segment?.classList.contains("chord-only") ?? false,
+        };
+      });
+
+      const lastWord = line.lastElementChild as HTMLElement | null;
+      const lineContentRight = lastWord
+        ? lastWord.getBoundingClientRect().right / safeScale
+        : 0;
+      const { segmentPaddings, linePaddingEnd } = computeChordLineSpacing(
+        measurements,
+        gap,
+        lineContentRight,
+      );
+
+      for (let index = 0; index < symbols.length; index += 1) {
+        const padding = segmentPaddings[index] ?? 0;
+        if (padding <= 0) continue;
+        const segment = symbols[index]!.closest<HTMLElement>(".chord-segment");
+        if (segment) segment.style.paddingInlineEnd = `${padding}px`;
+      }
+      if (linePaddingEnd > 0) {
+        line.style.paddingInlineEnd = `${linePaddingEnd}px`;
+      }
+    }
+  }
+
   function scheduleFit() {
     window.cancelAnimationFrame(fitFrame);
     fitFrame = requestAnimationFrame(() => {
       fitFrame = 0;
       fitText();
+      adjustChordSpacing();
     });
   }
 
@@ -362,6 +426,18 @@
   });
 
   $effect(() => {
+    void visibleSectionFragments;
+    void showChords;
+    void semitones;
+    void capo;
+    void sourceKey;
+    void targetKey;
+    void displayNotation;
+    void fontSize;
+    adjustChordSpacing();
+  });
+
+  $effect(() => {
     if (autoFit) {
       void visibleSections;
       scheduleFit();
@@ -465,29 +541,27 @@
                           }}
                         >
                           <span class="chord-symbol">
-                            {segment.chord
-                              ? transposeForKeyAndCapo(
-                                  segment.chord,
-                                  sourceKey,
-                                  targetKey,
-                                  semitones,
-                                  capo,
-                                  displayNotation,
-                                )
-                              : "\u00a0"}
+                            {transposeForKeyAndCapo(
+                              segment.chord,
+                              sourceKey,
+                              targetKey,
+                              semitones,
+                              capo,
+                              displayNotation,
+                            )}
                           </span>
                           <span class="lyric-segment">
                             {segment.lyrics || "\u00a0"}
                           </span>
                         </span>
                       {:else if showChords && lineLayout.lineHasChords}
-                        <span
-                          class={{
-                            "chord-segment": true,
-                            "chord-only": !segment.lyrics.trim(),
-                          }}
-                        >
-                          <span class="chord-symbol">&nbsp;</span>
+                        <span class="chord-segment">
+                          <span
+                            class="chord-symbol chord-placeholder"
+                            aria-hidden="true"
+                          >
+                            &nbsp;
+                          </span>
                           <span class="lyric-segment">
                             {segment.lyrics || "\u00a0"}
                           </span>

@@ -137,6 +137,7 @@ import {
   keyTransposeOptionLabel,
   keyTransposeOptions,
   layoutChordLine,
+  computeChordLineSpacing,
   layoutChordWords,
   notationForChordNameStyle,
   projectorCommentText,
@@ -1052,6 +1053,67 @@ describe("client helpers", () => {
         segments: [{ chord: "G", lyrics: "" }],
       },
     ]);
+  });
+
+  it("adds spacing only when chords would collide or overhang the line end", () => {
+    // [Laadd2/Mi]je m’envoler[Mi]ai. -> Laadd2/Mi overhangs unchorded lyrics without collision
+    expect(
+      computeChordLineSpacing(
+        [
+          { left: 0, top: 0, width: 85, chordOnly: false },
+          { left: 130, top: 0, width: 20, chordOnly: false },
+        ],
+        7,
+        156,
+      ),
+    ).toEqual({
+      segmentPaddings: [0, 0],
+      linePaddingEnd: 0,
+    });
+
+    // la [Sol7sus]ter[Sol7]re, [Fa] [Sol] -> Sol7sus collides with Sol7, Sol7 collides with Fa
+    expect(
+      computeChordLineSpacing(
+        [
+          { left: 20, top: 0, width: 60, chordOnly: false },
+          { left: 48, top: 0, width: 35, chordOnly: false },
+          { left: 86, top: 0, width: 20, chordOnly: true },
+          { left: 113, top: 0, width: 24, chordOnly: true },
+        ],
+        7,
+        137,
+      ),
+    ).toEqual({
+      segmentPaddings: [39, 4, 0, 0],
+      linePaddingEnd: 0,
+    });
+
+    // Wrapped line: chords on different visual lines do not push each other
+    expect(
+      computeChordLineSpacing(
+        [
+          { left: 180, top: 0, width: 80, chordOnly: false },
+          { left: 0, top: 48, width: 30, chordOnly: false },
+        ],
+        7,
+        120,
+      ),
+    ).toEqual({
+      segmentPaddings: [0, 0],
+      linePaddingEnd: 0,
+    });
+
+    // Trailing chord overhanging past the last lyric reserves linePaddingEnd
+    expect(
+      computeChordLineSpacing(
+        [{ left: 60, top: 0, width: 85, chordOnly: false }],
+        7,
+        80,
+      ),
+    ).toEqual({
+      segmentPaddings: [0],
+      linePaddingEnd: 65,
+    });
   });
 
   it("transposes solfege chords with Latin notation and respects capo", () => {
