@@ -18,6 +18,7 @@
   } from "#lib/api";
   import * as m from "#lib/paraglide/messages.js";
   import BrandMark from "#lib/BrandMark.svelte";
+  import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
   import { installUnsavedGuard } from "../../../../unsaved-guard.js";
   import {
@@ -346,13 +347,16 @@
         >
           <div
             class="border-b border-neutral-100 px-3 py-2 dark:border-neutral-800"
+            data-editor-preview-header
           >
             <h3 class="break-words text-sm font-semibold">
               {metadata(song).title ?? path}
             </h3>
-            {#if metadata(song).artist}
-              <p class="text-xs text-neutral-500">{metadata(song).artist}</p>
-            {/if}
+            <SongHeaderSubline
+              {song}
+              artist={metadata(song).artist}
+              class="text-xs text-neutral-500 dark:text-neutral-400"
+            />
           </div>
           <SongText
             {song}

@@ -70,6 +70,24 @@ test("dirty setlist drafts stay open when navigation is cancelled", async ({
   await expect(page.getByRole("button", { name: "Add song" })).toBeVisible();
 });
 
+test("song editor preview includes leading header comments", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/edit/minor-key-capo.cho`);
+  const source = page.getByRole("textbox", { name: "Source" });
+  await expect(source).toBeVisible();
+  await expect(source).toHaveValue(/Minor Key Capo/u);
+  await source.fill(
+    "{comment: © Copyright}\n{title: Preview header}\n{artist: Preview artist}\n\n[C]Lyrics\n",
+  );
+  const previewHeader = page.locator("[data-editor-preview-header]");
+  await expect(previewHeader).toBeVisible();
+  await expect(previewHeader.locator("p")).toHaveText(
+    "© Copyright · Preview artist",
+  );
+});
+
 test("song creation keeps edits typed during the first save", async ({
   page,
   server,

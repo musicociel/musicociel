@@ -9,7 +9,7 @@
     Search,
     Settings2,
   } from "@lucide/svelte";
-  import { headerComments, metadata, parse } from "@musicociel/chordpro";
+  import { metadata, parse } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
   import {
     authHeaders,
@@ -34,6 +34,7 @@
   } from "#lib/song-loading";
   import { labelValue } from "#lib/label-value";
   import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
+  import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
     addToCurrentSession,
     currentSessionStore,
@@ -90,15 +91,6 @@
           notationForChordNameStyle(chordNames),
         )
       : undefined,
-  );
-  const titleSubline = $derived(
-    [
-      source ? headerComments(source).join(" · ") : "",
-      songMetadata.artist,
-      currentKey ? labelValue(m.key(), currentKey) : "",
-    ]
-      .filter(Boolean)
-      .join(" · "),
   );
   const currentSessionOffline = $derived(
     connectivityState.server === "offline" ||
@@ -359,11 +351,11 @@
       <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
         {songMetadata.title ?? path.split("/").at(-1) ?? path}
       </h1>
-      {#if titleSubline}
-        <p class="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
-          {titleSubline}
-        </p>
-      {/if}
+      <SongHeaderSubline
+        song={source}
+        artist={songMetadata.artist}
+        extra={currentKey ? labelValue(m.key(), currentKey) : ""}
+      />
     </div>
     {#if connectivityState.server === "offline"}
       <span
