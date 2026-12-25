@@ -1313,6 +1313,116 @@ describe("device authentication and scoped access", () => {
     );
   });
 
+  it("protects the administrator who most recently changed a link grant", async () => {
+    const dataDir = await createDataDir();
+    const auth = await createAuth(dataDir);
+    const scope = "session:room";
+    const creator = await grantOwner(auth, scope, ["admin"]);
+    const editor = await grantOwner(auth, scope, ["admin"]);
+    const unprotected = await auth.createDevice("Unprotected admin");
+    await auth.grant(unprotected.device.id, scope, ["admin"]);
+
+    const link = await auth.createLink(creator.principal, [
+      { scope, rights: ["view"] },
+    ]);
+    expect(link.link.grants[0]).not.toHaveProperty("grantedBy");
+    await auth.flush();
+    const createdLinks = JSON.parse(
+      await readFile(join(dataDir, "auth", "links.json"), "utf8"),
+    ) as Array<{
+      id: string;
+      grants: Array<{ scope: string; rights: string[]; grantedBy?: string }>;
+    }>;
+    expect(createdLinks.find(({ id }) => id === link.link.id)?.grants).toEqual([
+      { scope, rights: ["view"], grantedBy: creator.device.id },
+    ]);
+    await auth.updateLink(editor.principal, link.link.id, {
+      grants: [{ scope, rights: ["admin"] }],
+    });
+    await auth.updateLink(editor.principal, link.link.id, {
+      label: "Rights updated",
+    });
+    const rotated = await auth.rotateLink(editor.principal, link.link.id);
+    expect(rotated?.link.grants[0]).not.toHaveProperty("grantedBy");
+
+    const duplicate = await auth.createLink(editor.principal, [
+      { scope, rights: ["admin"] },
+    ]);
+    await auth.flush();
+    const storedLinks = JSON.parse(
+      await readFile(join(dataDir, "auth", "links.json"), "utf8"),
+    ) as Array<{
+      id: string;
+      grants: Array<{
+        scope: string;
+        rights: string[];
+        grantedBy?: string;
+      }>;
+    }>;
+    expect(storedLinks.find(({ id }) => id === link.link.id)?.grants).toEqual([
+      { scope, rights: ["admin"], grantedBy: editor.device.id },
+    ]);
+    expect(
+      storedLinks.find(({ id }) => id === duplicate.link.id)?.grants,
+    ).toEqual([{ scope, rights: ["admin"], grantedBy: editor.device.id }]);
+    const listed = await auth.listLinks(editor.principal, scope);
+    expect(listed.find(({ id }) => id === link.link.id)?.grants).toEqual([
+      { scope, rights: ["admin"] },
+    ]);
+
+    const redeemer = await auth.createDevice("Redeemer");
+    const { baseUrl } = await listen(auth);
+    const listedResponse = await call(
+      baseUrl,
+      `/api/auth/links?scope=${encodeURIComponent(scope)}`,
+      { token: editor.token },
+    );
+    const listedResponseLinks = (await listedResponse.json()) as Array<{
+      grants: Array<Record<string, unknown>>;
+    }>;
+    expect(listedResponseLinks[0]?.grants[0]).not.toHaveProperty("grantedBy");
+    const directGrant = await auth.createDevice("Direct grant");
+    await auth.grant(directGrant.device.id, scope, ["admin"], {
+      link: link.link.id,
+    });
+    expect(
+      (
+        await call(baseUrl, "/api/auth/links/redeem", {
+          method: "POST",
+          token: redeemer.token,
+          body: { secret: rotated!.secret },
+        })
+      ).status,
+    ).toBe(200);
+    await auth.flush();
+    const storedGrants = JSON.parse(
+      await readFile(join(dataDir, "auth", "grants.json"), "utf8"),
+    ) as Array<{
+      device: string;
+      scope: string;
+      grantedBy: string;
+      link?: string;
+    }>;
+    expect(
+      storedGrants.find(({ device }) => device === directGrant.device.id),
+    ).toMatchObject({ grantedBy: editor.device.id, link: link.link.id });
+    expect(
+      storedGrants.find(({ device }) => device === redeemer.device.id),
+    ).toMatchObject({ grantedBy: editor.device.id, link: link.link.id });
+    const principal = await auth.principalOfToken(redeemer.token);
+    await expect(
+      auth.editGrant(principal, editor.device.id, scope, {
+        remove: ["admin"],
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    await auth.editGrant(principal, unprotected.device.id, scope, {
+      remove: ["admin"],
+    });
+    expect(
+      auth.rightsForDevice(unprotected.device.id, scope).has("admin"),
+    ).toBe(false);
+  });
+
   it("revoking a device removes all of its grants", async () => {
     const dataDir = await createDataDir();
     const changes: string[] = [];

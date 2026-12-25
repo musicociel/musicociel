@@ -34,14 +34,26 @@ export interface AccessLink {
   redeemedBy: string[];
 }
 
-export type ManagedAccessLink = Omit<AccessLink, "redeemedBy">;
-
 export interface LinkGrant {
+  scope: string;
+  rights: string[];
+  grantedBy?: string;
+}
+
+export interface PublicLinkGrant {
   scope: string;
   rights: string[];
 }
 
-export type ListedAccessLink = Omit<AccessLink, "secret" | "redeemedBy"> & {
+export type ManagedAccessLink = Omit<AccessLink, "redeemedBy" | "grants"> & {
+  grants: PublicLinkGrant[];
+};
+
+export type ListedAccessLink = Omit<
+  AccessLink,
+  "secret" | "redeemedBy" | "grants"
+> & {
+  grants: PublicLinkGrant[];
   secret?: string;
   manageable: boolean;
 };
@@ -233,6 +245,7 @@ function validLinkGrant(value: unknown): value is LinkGrant {
     typeof grant.scope === "string" &&
     grant.scope.length > 0 &&
     grant.scope.length <= 200 &&
+    (grant.grantedBy === undefined || typeof grant.grantedBy === "string") &&
     rights !== undefined &&
     Array.isArray(grant.rights) &&
     rights.length === grant.rights.length &&
@@ -559,6 +572,10 @@ export async function createDeviceAuth(
     return id ? devices.find((device) => device.id === id) : undefined;
   }
 
+  function grantorForPrincipal(principal: Principal): string {
+    return principal.kind === "device" ? principal.device.id : "localhost";
+  }
+
   function isSuperuser(principal: Principal): boolean {
     if (principal.kind === "localhost") return true;
     const device =
@@ -681,6 +698,10 @@ export async function createDeviceAuth(
     } = {},
   ): Promise<void> {
     const previous = grants;
+    const link = grantOptions.link
+      ? links.find((item) => item.id === grantOptions.link)
+      : undefined;
+    const linkGrant = link?.grants.find((item) => item.scope === scope);
     grants = grants.filter((item) => !isExpired(item.expires));
     grants = [
       ...grants,
@@ -690,8 +711,7 @@ export async function createDeviceAuth(
         scope,
         rights: [...new Set(rights)],
         grantedBy: grantOptions.link
-          ? (links.find((link) => link.id === grantOptions.link)?.createdBy ??
-            "localhost")
+          ? (linkGrant?.grantedBy ?? link?.createdBy ?? "localhost")
           : (grantOptions.grantedBy ?? "localhost"),
         created: new Date().toISOString(),
         ...(grantOptions.link ? { link: grantOptions.link } : {}),
@@ -978,7 +998,10 @@ export async function createDeviceAuth(
     const link: AccessLink = {
       id: randomId(),
       label: cleanLabel,
-      grants: normalized,
+      grants: normalized.map((grant) => ({
+        ...grant,
+        grantedBy: grantorForPrincipal(principal),
+      })),
       secret,
       created: new Date(createdAt).toISOString(),
       createdBy: device?.id ?? "localhost",
@@ -1056,12 +1079,28 @@ export async function createDeviceAuth(
       throw Object.assign(new Error("invalid_link"), { status: 400 });
     if (!canManageGrants(principal, nextGrants))
       throw Object.assign(new Error("rights_subset"), { status: 403 });
+    const grantor = grantorForPrincipal(principal);
+    const grants = nextGrants.map((grant) => {
+      const previous = link.grants.find((item) => item.scope === grant.scope);
+      const rightsChanged =
+        !previous ||
+        previous.rights.length !== grant.rights.length ||
+        previous.rights.some((right) => !grant.rights.includes(right));
+      return rightsChanged
+        ? { ...grant, grantedBy: grantor }
+        : {
+            ...grant,
+            ...(previous.grantedBy !== undefined
+              ? { grantedBy: previous.grantedBy }
+              : {}),
+          };
+    });
     const updated = {
       ...link,
       ...(update.label !== undefined
         ? { label: sanitizeDeviceName(update.label) }
         : {}),
-      grants: nextGrants,
+      grants,
     };
     const previousLinks = links;
     links = links.map((item) => (item.id === id ? updated : item));
@@ -1170,12 +1209,12 @@ export async function createDeviceAuth(
     );
     grants = [
       ...grants,
-      ...link.grants.map(({ scope, rights }) => ({
+      ...link.grants.map(({ scope, rights, grantedBy }) => ({
         id: randomId(),
         device: deviceId,
         scope,
         rights: [...rights],
-        grantedBy: link.createdBy,
+        grantedBy: grantedBy ?? link.createdBy,
         link: link.id,
         created: new Date().toISOString(),
       })),
