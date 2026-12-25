@@ -20,6 +20,10 @@ export function rightLabel(right: string, scope = ""): string {
       return scope === "server" ? m.rightEditAllLibraries() : m.rightEdit();
     case "createSessions":
       return m.rightCreateSessions();
+    case "display":
+      return m.rightDisplay();
+    case "use":
+      return m.rightUseDisplay();
     case "admin":
       return scope.startsWith("library:")
         ? m.rightAdminLibrary()
@@ -39,5 +43,7 @@ export function scopeLabel(scope: string, name = ""): string {
     return m.scopeLibraryName({ name: name || scope.slice("library:".length) });
   if (scope.startsWith("session:"))
     return m.scopeSessionName({ name: name || scope.slice("session:".length) });
+  if (scope.startsWith("display:"))
+    return m.scopeDisplayName({ name: name || scope.slice("display:".length) });
   return scope;
 }

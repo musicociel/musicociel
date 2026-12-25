@@ -1,5 +1,11 @@
-export const SERVER_RIGHTS = ["admin", "edit", "createSessions"] as const;
+export const SERVER_RIGHTS = [
+  "admin",
+  "edit",
+  "createSessions",
+  "display",
+] as const;
 export const LIBRARY_RIGHTS = ["view", "edit", "admin"] as const;
+export const DISPLAY_RIGHTS = ["use"] as const;
 export const SESSION_RIGHTS = [
   "view",
   "setSong",
@@ -9,13 +15,22 @@ export const SESSION_RIGHTS = [
   "manageRights",
   "share",
 ] as const;
+export const DISPLAY_ASSIGNMENT_SESSION_RIGHT =
+  "share" satisfies (typeof SESSION_RIGHTS)[number];
 
-export type ScopeKind = "server" | "library" | "session";
+export function hasDisplayAssignmentSessionRight(
+  rights: readonly string[],
+): boolean {
+  return rights.includes(DISPLAY_ASSIGNMENT_SESSION_RIGHT);
+}
+
+export type ScopeKind = "server" | "library" | "session" | "display";
 
 export function scopeKind(scope: string): ScopeKind | undefined {
   if (scope === "server") return "server";
   if (/^library:.+$/u.test(scope)) return "library";
   if (/^session:.+$/u.test(scope)) return "session";
+  if (/^display:.+$/u.test(scope)) return "display";
   return undefined;
 }
 
@@ -27,6 +42,8 @@ export function rightsForScope(scope: string): readonly string[] {
       return LIBRARY_RIGHTS;
     case "session":
       return SESSION_RIGHTS;
+    case "display":
+      return DISPLAY_RIGHTS;
     default:
       return [];
   }
@@ -43,7 +60,8 @@ export function impliedRights(scope: string, right: string): string[] {
     if (SESSION_RIGHTS.includes(right as (typeof SESSION_RIGHTS)[number]))
       return right === "view" ? [] : ["view"];
   }
-  if (kind === "server" && right === "admin") return ["edit", "createSessions"];
+  if (kind === "server" && right === "admin")
+    return ["edit", "createSessions", "display"];
   return [];
 }
 
