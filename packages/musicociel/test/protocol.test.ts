@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isSessionPlan, isSessionState } from "../src/protocol/index.js";
+import {
+  DEFAULT_MAX_SLIDE_LINES,
+  isSessionPlan,
+  isSessionState,
+  sessionMaxSlideLines,
+} from "../src/protocol/index.js";
 
 describe("session protocol", () => {
   it("rejects duplicate plan entry IDs", () => {
@@ -60,5 +65,15 @@ describe("session protocol", () => {
     expect(isSessionState({ entry: "song", position: { section: 0 } })).toBe(
       false,
     );
+  });
+
+  it("validates the optional session slide line limit", () => {
+    expect(sessionMaxSlideLines(undefined)).toBe(DEFAULT_MAX_SLIDE_LINES);
+    expect(sessionMaxSlideLines({ maxSlideLines: 0 })).toBe(0);
+    expect(isSessionState({ entry: "song", maxSlideLines: 0 })).toBe(true);
+    expect(isSessionState({ entry: "song", maxSlideLines: 50 })).toBe(true);
+    for (const maxSlideLines of [-1, 51, 2.5, null]) {
+      expect(isSessionState({ entry: "song", maxSlideLines })).toBe(false);
+    }
   });
 });

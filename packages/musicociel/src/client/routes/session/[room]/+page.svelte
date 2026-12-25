@@ -33,6 +33,10 @@
   import { LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
   import type { LiveParticipant } from "@musicociel/live";
+  import {
+    DEFAULT_MAX_SLIDE_LINES,
+    sessionMaxSlideLines,
+  } from "../../../../protocol/index.js";
   import type {
     SessionPlanEntry,
     SessionState,
@@ -133,6 +137,7 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
+  import StepperControl from "#lib/ui/StepperControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import BrandMark from "#lib/BrandMark.svelte";
   import Badge from "#lib/ui/Badge.svelte";
@@ -172,6 +177,7 @@
   let songPage = $state(0);
   let songPageCount = $state(1);
   let itemPages = $state<number[]>([]);
+  let sectionPages = $state<number[][]>([]);
   let pagedEntryId = "";
   let pagedSongKey = "";
   let serverUrls = $state<string[]>([]);
@@ -261,7 +267,13 @@
     activeEntry ? songContents.get(activeEntry.id) : undefined,
   );
   const currentSong = $derived(viewedContent?.song);
-  const sectionList = $derived(currentSong ? sections(currentSong) : []);
+  const sectionList = $derived(
+    currentSong
+      ? sections(currentSong, {
+          maxLines: sessionMaxSlideLines(snapshot.state),
+        })
+      : [],
+  );
   const currentMetadata = $derived(
     currentSong ? metadata(currentSong) : undefined,
   );
@@ -443,13 +455,20 @@
     nextPage: number,
     detail: { byUser: boolean },
   ) {
+    const livePages =
+      visibleSection === undefined ? [] : (sectionPages[visibleSection] ?? []);
+    const firstLivePage =
+      visibleSection === undefined ? undefined : itemPages[visibleSection];
+    const isLivePage =
+      livePages.length > 0
+        ? livePages.includes(nextPage)
+        : firstLivePage === nextPage;
     if (
       detail.byUser &&
       following &&
       isViewingLive &&
       visibleSection !== undefined &&
-      itemPages[visibleSection] !== undefined &&
-      itemPages[visibleSection] !== nextPage
+      !isLivePage
     )
       stopFollowing();
   }
@@ -1075,7 +1094,8 @@
       sessionEnded ||
       accessRevoked ||
       ("entry" in patch && !canSetSong) ||
-      ("slide" in patch && !canSetSlide)
+      ("slide" in patch && !canSetSlide) ||
+      ("maxSlideLines" in patch && !canEditPlan)
     )
       return;
     if ("entry" in patch && patch.entry !== makeCurrentAfterPlanEditEntryId)
@@ -1610,6 +1630,11 @@
   $effect(() => {
     if (isProjector || !currentSong || !following) return;
     if (!isViewingLive || visibleSection === undefined) return;
+    const livePages = sectionPages[visibleSection] ?? [];
+    if (livePages.length > 0) {
+      if (!livePages.includes(songPage)) songPage = livePages[0]!;
+      return;
+    }
     const livePage = itemPages[visibleSection];
     if (livePage !== undefined && songPage !== livePage) songPage = livePage;
   });
@@ -1625,11 +1650,17 @@
       pagedSongKey = songKey;
       songPage = 0;
       itemPages = [];
+      sectionPages = [];
       return;
     }
     if (following && isViewingLive && visibleSection !== undefined) {
-      const livePage = itemPages[visibleSection];
-      if (livePage !== undefined) songPage = livePage;
+      const livePages = sectionPages[visibleSection] ?? [];
+      if (livePages.length > 0) {
+        if (!livePages.includes(songPage)) songPage = livePages[0]!;
+      } else {
+        const livePage = itemPages[visibleSection];
+        if (livePage !== undefined) songPage = livePage;
+      }
     }
   });
 </script>
@@ -1665,6 +1696,7 @@
     {#if liveEntry && currentSong}
       <SongText
         song={currentSong}
+        maxLines={sessionMaxSlideLines(snapshot.state)}
         onlySection={visibleSection}
         showChords={false}
         showCommentSections
@@ -1792,6 +1824,29 @@
           class="ml-auto h-8 min-h-8 w-8 min-w-8 shrink-0"
           onclick={toggleSettings}
         />
+        <StepperControl
+          label={m.linesPerSlide()}
+          value={sessionMaxSlideLines(snapshot.state)}
+          min={0}
+          max={50}
+          prefix={m.linesPerSlide()}
+          resetVisible={sessionMaxSlideLines(snapshot.state) !==
+            DEFAULT_MAX_SLIDE_LINES}
+          resetLabel={m.resetLinesPerSlide()}
+          disabled={!canEditPlan || sessionEnded}
+          onChange={(value) => patchState({ maxSlideLines: value })}
+          onReset={() => patchState({ maxSlideLines: DEFAULT_MAX_SLIDE_LINES })}
+        >
+          <output
+            aria-label={m.linesPerSlide()}
+            class="min-w-8 px-1 text-center text-sm font-semibold tabular-nums text-neutral-800 dark:text-neutral-100"
+            aria-live="polite"
+          >
+            {sessionMaxSlideLines(snapshot.state) === 0
+              ? m.off()
+              : sessionMaxSlideLines(snapshot.state)}
+          </output>
+        </StepperControl>
       </section>
     {/if}
 
@@ -1833,6 +1888,7 @@
       {#if activeEntry && currentSong}
         <SongText
           song={currentSong}
+          maxLines={sessionMaxSlideLines(snapshot.state)}
           activeSection={visibleSection}
           onSelectSection={!sessionEnded ? selectSection : undefined}
           sourceKey={currentMetadata?.key}
@@ -1847,6 +1903,7 @@
           onPageCount={handleSessionPageCount}
           onPageChange={handleSessionPageChange}
           bind:itemPages
+          bind:sectionPages
         />
       {:else}
         <div class="grid h-full place-items-center px-4">

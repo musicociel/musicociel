@@ -13,6 +13,15 @@ export interface SessionPlanEntry {
 export interface SessionState {
   entry: string;
   slide?: { entry: string; section: number };
+  maxSlideLines?: number;
+}
+
+export const DEFAULT_MAX_SLIDE_LINES = 5;
+
+export function sessionMaxSlideLines(
+  state: Pick<SessionState, "maxSlideLines"> | null | undefined,
+): number {
+  return state?.maxSlideLines ?? DEFAULT_MAX_SLIDE_LINES;
 }
 
 export function isGitObjectId(value: string): boolean {
@@ -56,6 +65,14 @@ export function isSessionState(value: unknown): value is SessionState {
     typeof state.entry !== "string" ||
     !state.entry ||
     Object.hasOwn(state, "position")
+  )
+    return false;
+  if (
+    state.maxSlideLines !== undefined &&
+    (typeof state.maxSlideLines !== "number" ||
+      !Number.isInteger(state.maxSlideLines) ||
+      state.maxSlideLines < 0 ||
+      state.maxSlideLines > 50)
   )
     return false;
   if (state.slide === undefined) return true;

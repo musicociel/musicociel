@@ -44,7 +44,11 @@ import type { Principal } from "@musicociel/auth";
 import type { DeviceAuth } from "@musicociel/auth/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
-import { isSessionPlan, isSessionState } from "../protocol/index.js";
+import {
+  isSessionPlan,
+  isSessionState,
+  sessionMaxSlideLines,
+} from "../protocol/index.js";
 import { scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 
@@ -668,6 +672,31 @@ export async function startServer(
     },
   );
   const sessionSectionCounts = new Map<string, number>();
+  const sessionSectionsCache = new Map<string, ReturnType<typeof sections>>();
+  const sessionSectionsKey = (entry: SessionPlanEntry, maxLines: number) =>
+    `${entry.library}\0${entry.commit}\0${entry.path}\0${maxLines}`;
+  async function loadSessionSections(
+    entry: SessionPlanEntry,
+    maxLines: number,
+  ): Promise<ReturnType<typeof sections> | undefined> {
+    const key = sessionSectionsKey(entry, maxLines);
+    const count = sessionSectionCounts.get(key);
+    const cached = sessionSectionsCache.get(key);
+    if (count !== undefined && cached) return cached;
+    const library = libraries.get(entry.library);
+    if (!library) return undefined;
+    try {
+      const source = await library.readFile(entry.path, entry.commit);
+      const songSections = sections(parseChordPro(source.toString("utf8")), {
+        maxLines,
+      });
+      sessionSectionCounts.set(key, songSections.length);
+      sessionSectionsCache.set(key, songSections);
+      return songSections;
+    } catch {
+      return undefined;
+    }
+  }
   const live = await createLiveServer({
     dataDir,
     canCreate: (principal) =>
@@ -686,6 +715,7 @@ export async function startServer(
       const required = [
         ...(Object.hasOwn(action.patch, "entry") ? ["setSong"] : []),
         ...(Object.hasOwn(action.patch, "slide") ? ["setSlide"] : []),
+        ...(Object.hasOwn(action.patch, "maxSlideLines") ? ["editPlan"] : []),
       ];
       return (
         required.length > 0 &&
@@ -769,55 +799,58 @@ export async function startServer(
       if (!state.slide || state.slide.entry !== state.entry) return true;
       const slideEntry = plan.find((entry) => entry.id === state.entry);
       if (!slideEntry) return false;
-      const key = `${slideEntry.library}\0${slideEntry.commit}\0${slideEntry.path}`;
-      let count = sessionSectionCounts.get(key);
-      if (count === undefined) {
-        const library = libraries.get(slideEntry.library);
-        if (!library) return false;
-        try {
-          const source = await library.readFile(
-            slideEntry.path,
-            slideEntry.commit,
-          );
-          count = sections(parseChordPro(source.toString("utf8"))).length;
-          sessionSectionCounts.set(key, count);
-        } catch {
-          return false;
-        }
-      }
-      return state.slide.section < count;
+      const songSections = await loadSessionSections(
+        slideEntry,
+        sessionMaxSlideLines(state),
+      );
+      return Boolean(songSections && state.slide.section < songSections.length);
     },
-    normalizeState: async (value, planValue) => {
+    normalizeState: async (value, planValue, previousValue) => {
       if (!isSessionState(value) || !isSessionPlan(planValue)) return value;
       const state = value as SessionState;
+      const previousState = isSessionState(previousValue)
+        ? previousValue
+        : undefined;
       if (state.slide && state.slide.entry === state.entry) {
         const slideEntry = planValue.find((entry) => entry.id === state.entry);
         if (slideEntry) {
-          const key = `${slideEntry.library}\0${slideEntry.commit}\0${slideEntry.path}`;
-          let count = sessionSectionCounts.get(key);
-          if (count === undefined) {
-            const library = libraries.get(slideEntry.library);
-            if (!library) return state;
-            try {
-              const source = await library.readFile(
-                slideEntry.path,
-                slideEntry.commit,
-              );
-              count = sections(parseChordPro(source.toString("utf8"))).length;
-              sessionSectionCounts.set(key, count);
-            } catch {
-              return state;
-            }
+          const maxLines = sessionMaxSlideLines(state);
+          const songSections = await loadSessionSections(slideEntry, maxLines);
+          if (!songSections) return state;
+          if (
+            previousState?.entry === state.entry &&
+            previousState.slide?.entry === state.entry &&
+            state.slide.section === previousState.slide.section &&
+            sessionMaxSlideLines(previousState) !== maxLines
+          ) {
+            const previousSections = await loadSessionSections(
+              slideEntry,
+              sessionMaxSlideLines(previousState),
+            );
+            const previousSection =
+              previousSections?.[previousState.slide.section];
+            const remappedSection = previousSection
+              ? songSections.findIndex(
+                  (section) =>
+                    section.startLine <= previousSection.startLine &&
+                    section.endLine >= previousSection.startLine,
+                )
+              : -1;
+            if (remappedSection >= 0)
+              state.slide = { ...state.slide, section: remappedSection };
           }
-          if (count === 0) {
+          if (songSections.length === 0) {
             const current = { ...state };
             delete current.slide;
             return current;
           }
-          if (state.slide.section >= count)
+          if (state.slide.section >= songSections.length)
             return {
               ...state,
-              slide: { ...state.slide, section: count - 1 },
+              slide: {
+                ...state.slide,
+                section: songSections.length - 1,
+              },
             };
         }
       }

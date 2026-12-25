@@ -61,6 +61,7 @@ export interface LiveServerOptions {
   normalizeState?: (
     state: unknown,
     plan: unknown,
+    previousState?: unknown,
   ) => unknown | Promise<unknown>;
   canCreate?: (principal: unknown) => boolean | Promise<boolean>;
   authorize?: (
@@ -390,7 +391,7 @@ export async function createLiveServer(
       return false;
     let state = room.state;
     if (state !== null && options.normalizeState)
-      state = await options.normalizeState(state, plan);
+      state = await options.normalizeState(state, plan, room.state);
     if (
       state !== null &&
       options.validateState &&
@@ -639,7 +640,7 @@ export async function createLiveServer(
         ...typedPatch,
       };
       if (options.normalizeState)
-        state = await options.normalizeState(state, room.plan);
+        state = await options.normalizeState(state, room.plan, room.state);
       if (
         options.validateState &&
         !(await options.validateState(state, room.plan))

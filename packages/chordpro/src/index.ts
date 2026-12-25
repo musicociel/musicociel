@@ -208,7 +208,7 @@ export function metadata(song: ChordProSong): SongMetadata {
   return result;
 }
 
-export function sections(song: ChordProSong): SongSection[] {
+function extractSections(song: ChordProSong): SongSection[] {
   const output: SongSection[] = [];
   const headerCommentLines = leadingHeaderCommentLines(song);
   type CommentGroup = {
@@ -490,6 +490,84 @@ export function sections(song: ChordProSong): SongSection[] {
   if (open) closeOpen(song.lines.length - 1, "eof");
   flushParagraph();
   flushPendingComment();
+  return output;
+}
+
+export function balancedChunks(count: number, parts: number): number[] {
+  if (
+    !Number.isInteger(count) ||
+    count <= 0 ||
+    !Number.isInteger(parts) ||
+    parts <= 0
+  )
+    return [];
+  const chunkCount = Math.min(count, parts);
+  const base = Math.floor(count / chunkCount);
+  const remainder = count % chunkCount;
+  return Array.from(
+    { length: chunkCount },
+    (_, index) => base + (index < remainder ? 1 : 0),
+  );
+}
+
+export function sections(
+  song: ChordProSong,
+  options: { maxLines?: number } = {},
+): SongSection[] {
+  const extracted = extractSections(song);
+  const configuredMaxLines = options.maxLines;
+  if (
+    configuredMaxLines === undefined ||
+    configuredMaxLines <= 0 ||
+    !Number.isFinite(configuredMaxLines)
+  )
+    return extracted;
+  const maxLines = Math.floor(configuredMaxLines);
+  if (maxLines <= 0) return extracted;
+
+  const output: SongSection[] = [];
+  for (const section of extracted) {
+    const lyricLines: number[] = [];
+    if (section.type !== "grid" && section.type !== "tab") {
+      for (
+        let lineIndex = section.startLine;
+        lineIndex <= section.endLine;
+        lineIndex += 1
+      ) {
+        const line = song.lines[lineIndex];
+        if (line?.type === "lyrics" && line.raw.trim())
+          lyricLines.push(lineIndex);
+      }
+    }
+    if (lyricLines.length <= maxLines) {
+      output.push({ ...section, index: output.length });
+      continue;
+    }
+
+    const chunkSizes = balancedChunks(
+      lyricLines.length,
+      Math.ceil(lyricLines.length / maxLines),
+    );
+    const { label, continued, ...baseSection } = section;
+    let lyricOffset = 0;
+    let startLine = section.startLine;
+    for (const [partIndex, chunkSize] of chunkSizes.entries()) {
+      const lastPart = partIndex === chunkSizes.length - 1;
+      const endLine = lastPart
+        ? section.endLine
+        : lyricLines[lyricOffset + chunkSize - 1]!;
+      output.push({
+        ...baseSection,
+        index: output.length,
+        ...(partIndex === 0 && label ? { label } : {}),
+        ...(partIndex > 0 || continued ? { continued: true } : {}),
+        startLine,
+        endLine,
+      });
+      startLine = endLine + 1;
+      lyricOffset += chunkSize;
+    }
+  }
   return output;
 }
 

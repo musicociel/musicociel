@@ -2393,6 +2393,145 @@ describe("Musicociel server", () => {
     socket.close();
   });
 
+  it("remaps the live slide by source line when the session line limit changes", async () => {
+    const libraryPath = await createLibrary();
+    await writeFile(
+      join(libraryPath, "long.cho"),
+      [
+        "{title: Beacon Road}",
+        '{start_of_verse label="Refrain"}',
+        ...Array.from({ length: 12 }, (_, index) => `Beacon line ${index + 1}`),
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-session-line-limit-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { choir: libraryPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const library = server.libraries.get("choir")!;
+    const owner = await grantServerAccess(server, baseUrl, "Line limit leader");
+    const socket = await connectBearerSocket(server.port, owner.token);
+    const entry = {
+      id: "long-song",
+      library: "choir",
+      path: "long.cho",
+      commit: await library.head(),
+    };
+    const created = nextSocketMessage(socket, "created");
+    const joined = nextSocketMessage(socket, "joined");
+    socket.send(JSON.stringify({ type: "create", plan: [entry] }));
+    const room = String((await created).room);
+    await joined;
+
+    const initialState = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: { entry: entry.id, slide: { entry: entry.id, section: 2 } },
+      }),
+    );
+    expect((await initialState).state).toEqual({
+      entry: entry.id,
+      slide: { entry: entry.id, section: 2 },
+    });
+
+    const smallerChunks = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({ type: "patchState", room, patch: { maxSlideLines: 2 } }),
+    );
+    expect((await smallerChunks).state).toEqual({
+      entry: entry.id,
+      slide: { entry: entry.id, section: 4 },
+      maxSlideLines: 2,
+    });
+
+    const oneSection = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({ type: "patchState", room, patch: { maxSlideLines: 0 } }),
+    );
+    expect((await oneSection).state).toEqual({
+      entry: entry.id,
+      slide: { entry: entry.id, section: 0 },
+      maxSlideLines: 0,
+    });
+    socket.close();
+  });
+
+  it("requires editPlan to change the session line limit", async () => {
+    const libraryPath = await createLibrary();
+    await writeFile(join(libraryPath, "song.cho"), "[C]Beacon\n");
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-session-line-limit-rights-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { choir: libraryPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const owner = await grantServerAccess(server, baseUrl, "Rights leader");
+    const library = server.libraries.get("choir")!;
+    const entry = {
+      id: "song",
+      library: "choir",
+      path: "song.cho",
+      commit: await library.head(),
+    };
+    const ownerSocket = await connectBearerSocket(server.port, owner.token);
+    const created = nextSocketMessage(ownerSocket, "created");
+    const joined = nextSocketMessage(ownerSocket, "joined");
+    ownerSocket.send(JSON.stringify({ type: "create", plan: [entry] }));
+    const room = String((await created).room);
+    await joined;
+
+    const linkResponse = await fetch(`${baseUrl}/api/auth/links`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        Host: "musicociel.test",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        scope: `session:${room}`,
+        rights: ["view", "setSlide"],
+        label: "Slides only",
+      }),
+    });
+    expect(linkResponse.status).toBe(201);
+    const { secret } = (await linkResponse.json()) as { secret: string };
+    const follower = await registerDevice(baseUrl, "Slides-only follower");
+    expect(
+      (await redeemAccessLink(baseUrl, follower.token, secret)).status,
+    ).toBe(200);
+    const followerSocket = await connectBearerSocket(
+      server.port,
+      follower.token,
+    );
+    const followerJoined = nextSocketMessage(followerSocket, "joined");
+    followerSocket.send(JSON.stringify({ type: "join", room }));
+    await followerJoined;
+
+    const denied = nextSocketMessage(followerSocket, "error");
+    followerSocket.send(
+      JSON.stringify({ type: "patchState", room, patch: { maxSlideLines: 0 } }),
+    );
+    expect(await denied).toMatchObject({ code: "forbidden" });
+    followerSocket.close();
+    ownerSocket.close();
+  });
+
   it("clamps a current slide after a live song edit removes sections", async () => {
     const libraryPath = await createLibrary();
     await writeFile(

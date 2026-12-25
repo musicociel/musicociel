@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { transposeChord } from "@musicociel/chords";
 import { describe, expect, it } from "vitest";
 import {
+  balancedChunks,
   format,
   headerComments,
   metadata,
@@ -47,6 +48,69 @@ describe("ChordPro", () => {
     expect(sections(openSection)).toMatchObject([
       { type: "verse", startLine: 0, endLine: 1 },
     ]);
+  });
+
+  it("balances chunks with remainder lines at the beginning", () => {
+    expect(balancedChunks(7, 2)).toEqual([4, 3]);
+    expect(balancedChunks(11, 3)).toEqual([4, 4, 3]);
+    expect(balancedChunks(3, 5)).toEqual([1, 1, 1]);
+    expect(balancedChunks(7, 0)).toEqual([]);
+  });
+
+  it("splits long sections with labels and comments kept at part boundaries", () => {
+    const source = [
+      '{start_of_verse label="Verse A"}',
+      "{c: opening cue}",
+      "First verse line",
+      "Second verse line",
+      "Third verse line",
+      "Fourth verse line",
+      "{c: next part cue}",
+      "Fifth verse line",
+      "Sixth verse line",
+      "Seventh verse line",
+      "{c: trailing cue}",
+      "{end_of_verse}",
+      "{start_of_grid}",
+      "| Grid 1 |",
+      "| Grid 2 |",
+      "| Grid 3 |",
+      "| Grid 4 |",
+      "| Grid 5 |",
+      "| Grid 6 |",
+      "| Grid 7 |",
+      "{end_of_grid}",
+      "{start_of_tab}",
+      "Tab line 1",
+      "Tab line 2",
+      "Tab line 3",
+      "Tab line 4",
+      "Tab line 5",
+      "Tab line 6",
+      "Tab line 7",
+      "{end_of_tab}",
+    ].join("\n");
+    const song = parse(source);
+    const split = sections(song, { maxLines: 5 });
+
+    expect(split).toMatchObject([
+      { index: 0, type: "verse", label: "Verse A", startLine: 0, endLine: 5 },
+      { index: 1, type: "verse", continued: true, startLine: 6, endLine: 11 },
+      { index: 2, type: "grid", startLine: 12, endLine: 20 },
+      { index: 3, type: "tab", startLine: 21, endLine: 29 },
+    ]);
+    expect(split[1]?.label).toBeUndefined();
+    expect(sectionLines(song, split[1]!).map(({ raw }) => raw)).toEqual([
+      "{c: next part cue}",
+      "Fifth verse line",
+      "Sixth verse line",
+      "Seventh verse line",
+      "{c: trailing cue}",
+      "{end_of_verse}",
+    ]);
+    expect(split.map(({ index }) => index)).toEqual([0, 1, 2, 3]);
+    expect(sections(song, { maxLines: 0 })).toEqual(sections(song));
+    expect(sections(song)).toHaveLength(3);
   });
 
   it("extracts metadata and stable sections", () => {

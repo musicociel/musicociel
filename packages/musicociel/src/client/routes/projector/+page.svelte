@@ -12,6 +12,7 @@
     SessionPlanEntry,
     SessionState,
   } from "../../../protocol/index.js";
+  import { sessionMaxSlideLines } from "../../../protocol/index.js";
   import { deviceToken, ensureDevice } from "#lib/api";
   import {
     applySessionMessage,
@@ -287,6 +288,7 @@
     {#if liveEntry && currentSong}
       <SongText
         song={currentSong}
+        maxLines={sessionMaxSlideLines(snapshot.state)}
         onlySection={visibleSection}
         showChords={false}
         fontSize={72}
