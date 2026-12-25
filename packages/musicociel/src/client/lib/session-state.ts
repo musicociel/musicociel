@@ -317,10 +317,9 @@ function stateForPlan(
   plan: SessionPlanEntry[],
 ): SessionState | null {
   if (!isSessionState(value)) return null;
-  if (!plan.some((entry) => entry.id === value.entry)) return null;
   if (
-    value.slide?.entry === value.entry &&
-    !plan.some((entry) => entry.id === value.slide?.entry)
+    (value.entry && !plan.some((entry) => entry.id === value.entry)) ||
+    (value.slide && !plan.some((entry) => entry.id === value.slide?.entry))
   )
     return null;
   return value;
@@ -431,7 +430,7 @@ export function applySessionMessage(
       : current.plan;
     return {
       plan,
-      state: plan.length ? stateForPlan(message.state, plan) : null,
+      state: stateForPlan(message.state, plan),
     };
   }
   if (message.type === "plan" && Array.isArray(message.plan)) {
@@ -439,7 +438,7 @@ export function applySessionMessage(
     return {
       ...current,
       plan,
-      state: plan.length ? stateForPlan(current.state, plan) : null,
+      state: stateForPlan(current.state, plan),
     };
   }
   if (message.type === "ended") return { plan: [], state: null };
@@ -554,10 +553,9 @@ export function loadSessionSnapshot(room: string): SessionSnapshot {
     ) as Partial<SessionSnapshot> | null;
     return {
       plan: Array.isArray(value?.plan) ? value.plan : [],
-      state:
-        Array.isArray(value?.plan) && value.plan.length
-          ? stateForPlan(value.state, value.plan)
-          : null,
+      state: Array.isArray(value?.plan)
+        ? stateForPlan(value.state, value.plan)
+        : null,
     };
   } catch {
     return { plan: [], state: null };

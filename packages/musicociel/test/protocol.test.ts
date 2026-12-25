@@ -38,6 +38,9 @@ describe("session protocol", () => {
 
   it("validates live entry and optional slide state", () => {
     expect(isSessionState({ entry: "song" })).toBe(true);
+    expect(isSessionState({ maxSlideLines: 3 })).toBe(true);
+    expect(isSessionState({ entry: "" })).toBe(false);
+    expect(isSessionState({ entry: undefined })).toBe(false);
     expect(
       isSessionState({
         entry: "song",

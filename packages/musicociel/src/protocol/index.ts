@@ -11,7 +11,7 @@ export interface SessionPlanEntry {
 }
 
 export interface SessionState {
-  entry: string;
+  entry?: string;
   slide?: { entry: string; section: number };
   maxSlideLines?: number;
 }
@@ -62,8 +62,8 @@ export function isSessionState(value: unknown): value is SessionState {
   if (!value || typeof value !== "object") return false;
   const state = value as SessionState;
   if (
-    typeof state.entry !== "string" ||
-    !state.entry ||
+    (Object.hasOwn(state, "entry") &&
+      (typeof state.entry !== "string" || !state.entry)) ||
     Object.hasOwn(state, "position")
   )
     return false;

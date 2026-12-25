@@ -1102,7 +1102,8 @@
       makeCurrentAfterPlanEditEntryId = undefined;
     const currentState =
       snapshot.state ?? (liveEntry ? { entry: liveEntry.id } : undefined);
-    if (!currentState && !("entry" in patch)) return;
+    if (!currentState && !("entry" in patch) && !("maxSlideLines" in patch))
+      return;
     const state = { ...(currentState ?? {}), ...patch } as SessionState;
     snapshot = { ...snapshot, state };
     reconcileViewedEntry();
@@ -1116,7 +1117,8 @@
 
   function ensureCurrentEntry() {
     const firstEntry = snapshot.plan[0];
-    if (!canSetSong || sessionEnded || snapshot.state || !firstEntry) return;
+    if (!canSetSong || sessionEnded || snapshot.state?.entry || !firstEntry)
+      return;
     patchState({ entry: firstEntry.id });
   }
 

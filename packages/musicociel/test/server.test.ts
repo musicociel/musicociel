@@ -2632,6 +2632,67 @@ describe("Musicociel server", () => {
     ownerSocket.close();
   });
 
+  it("keeps the session line limit when its live plan entry is removed", async () => {
+    const libraryPath = await createLibrary();
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-session-line-limit-no-live-song-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { choir: libraryPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const library = server.libraries.get("choir")!;
+    const owner = await grantServerAccess(
+      server,
+      baseUrl,
+      "No live line limit leader",
+    );
+    const socket = await connectBearerSocket(server.port, owner.token);
+    const entry = {
+      id: "song",
+      library: "choir",
+      path: "song.cho",
+      commit: await library.head(),
+    };
+    const created = nextSocketMessage(socket, "created");
+    const joined = nextSocketMessage(socket, "joined");
+    socket.send(JSON.stringify({ type: "create", plan: [entry] }));
+    const room = String((await created).room);
+    await joined;
+
+    const initialState = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: { entry: entry.id, maxSlideLines: 3 },
+      }),
+    );
+    expect((await initialState).state).toEqual({
+      entry: entry.id,
+      maxSlideLines: 3,
+    });
+
+    const planUpdated = nextSocketMessage(socket, "plan");
+    const stateKept = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({
+        type: "setPlan",
+        room,
+        baseVersion: 1,
+        entries: [],
+      }),
+    );
+    await planUpdated;
+    expect((await stateKept).state).toEqual({ maxSlideLines: 3 });
+    socket.close();
+  });
+
   it("clamps a current slide after a live song edit removes sections", async () => {
     const libraryPath = await createLibrary();
     await writeFile(

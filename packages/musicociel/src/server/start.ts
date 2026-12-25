@@ -795,9 +795,13 @@ export async function startServer(
     validateState: async (value, plan) => {
       if (!isSessionState(value) || !isSessionPlan(plan)) return false;
       const state = value as SessionState;
-      if (!plan.some((entry) => entry.id === state.entry)) return false;
+      if (
+        (state.entry && !plan.some((entry) => entry.id === state.entry)) ||
+        (state.slide && !plan.some((entry) => entry.id === state.slide?.entry))
+      )
+        return false;
       if (!state.slide || state.slide.entry !== state.entry) return true;
-      const slideEntry = plan.find((entry) => entry.id === state.entry);
+      const slideEntry = plan.find((entry) => entry.id === state.slide?.entry);
       if (!slideEntry) return false;
       const songSections = await loadSessionSections(
         slideEntry,
@@ -807,10 +811,16 @@ export async function startServer(
     },
     normalizeState: async (value, planValue, previousValue) => {
       if (!isSessionState(value) || !isSessionPlan(planValue)) return value;
-      const state = value as SessionState;
+      const sourceState = value as SessionState;
+      const state: SessionState = {
+        ...sourceState,
+        ...(sourceState.slide ? { slide: { ...sourceState.slide } } : {}),
+      };
       const previousState = isSessionState(previousValue)
         ? previousValue
         : undefined;
+      if (state.entry && !planValue.some((entry) => entry.id === state.entry))
+        delete state.entry;
       if (state.slide) {
         const slideEntry = planValue.find(
           (entry) => entry.id === state.slide?.entry,
@@ -859,13 +869,11 @@ export async function startServer(
       }
       if (
         state.slide &&
-        state.slide.entry !== state.entry &&
         !planValue.some((entry) => entry.id === state.slide?.entry)
-      ) {
-        const current = { ...state };
-        delete current.slide;
-        return current;
-      }
+      )
+        delete state.slide;
+      if (!state.entry && !state.slide && state.maxSlideLines === undefined)
+        return null;
       return state;
     },
     principalOf: (req) =>

@@ -132,6 +132,37 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
   await expect(newerTitle).toHaveText("Be Thou My Vision");
 });
 
+test("sets the slide line limit before a live song exists", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E empty session admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+
+  await page.goto(`${server.localUrl}/session/new?library=e2e`);
+  await setPseudo(page, "Empty session leader");
+  await waitForConnection(page, true);
+  await expect(page.locator(".session-song")).toHaveAttribute(
+    "data-live-entry",
+    "",
+  );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+
+  const lineLimit = page.getByRole("group", {
+    name: "Lines per slide",
+    exact: true,
+  });
+  await expect(lineLimit.locator("output")).toHaveText("5");
+  await lineLimit
+    .getByRole("button", { name: "Lines per slide +1", exact: true })
+    .click();
+  await expect(lineLimit.locator("output")).toHaveText("6");
+});
+
 test("builds sessions from the pinned setlist revision", async ({
   page,
   server,
