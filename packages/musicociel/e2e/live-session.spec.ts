@@ -121,8 +121,9 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
     .locator(".plan-row")
     .filter({ hasText: "Be Thou My Vision" });
   await expect(newerRow).toBeVisible();
-  await newerRow.getByRole("button", { name: "Actions" }).click();
-  await page.getByRole("button", { name: "Make current", exact: true }).click();
+  await newerRow
+    .getByRole("button", { name: "Make current", exact: true })
+    .click();
   await expect(newerTitle).toHaveText("Be Thou My Vision");
 
   if (!releasePlanAcks)
