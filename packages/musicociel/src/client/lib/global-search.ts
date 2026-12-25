@@ -3,6 +3,13 @@ import { normalizeSearch } from "./search.js";
 
 export const GLOBAL_SEARCH_PAGE_SIZE = 50;
 
+export function globalSearchActionsEnabled(
+  indexLoaded: boolean,
+  sessionPlanLoaded: boolean,
+): boolean {
+  return indexLoaded && sessionPlanLoaded;
+}
+
 export interface GlobalSearchSong {
   library: string;
   path: string;

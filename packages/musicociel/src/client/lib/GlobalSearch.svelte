@@ -14,6 +14,7 @@
   import { readLibraryCache, syncLibraryPublication } from "#lib/library";
   import {
     extractGlobalSearchSong,
+    globalSearchActionsEnabled,
     globalSearchQueryMatchesLyrics,
     globalSearchResultPage,
     GLOBAL_SEARCH_PAGE_SIZE,
@@ -93,6 +94,9 @@
   );
   const actionPlanLoaded = $derived(
     onAddToPlan !== undefined || currentSessionPlanLoaded,
+  );
+  const searchActionsDisabled = $derived(
+    !globalSearchActionsEnabled(!loading, actionPlanLoaded),
   );
   const externalOffline = $derived(
     !onAddToPlan &&
@@ -423,7 +427,9 @@
                       ? m.currentSessionOffline()
                       : m.addToPlan()}
                     class="h-8 min-h-8 w-8 min-w-8"
-                    disabled={addingKey !== "" || externalOffline}
+                    disabled={addingKey !== "" ||
+                      externalOffline ||
+                      searchActionsDisabled}
                     onclick={() => void addSong(song, "add")}
                   />
                 {/if}
@@ -439,7 +445,8 @@
                     class="h-8 min-h-8 w-8 min-w-8"
                     disabled={addingKey !== "" ||
                       makeCurrentDisabled ||
-                      externalOffline}
+                      externalOffline ||
+                      searchActionsDisabled}
                     onclick={() => void addSong(song, "addAndMakeCurrent")}
                   />
                 {/if}
@@ -455,7 +462,8 @@
                     class="h-8 min-h-8 w-8 min-w-8"
                     disabled={addingKey !== "" ||
                       makeCurrentDisabled ||
-                      externalOffline}
+                      externalOffline ||
+                      searchActionsDisabled}
                     onclick={() => makeSongCurrent(song)}
                   />
                 {/if}

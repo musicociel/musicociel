@@ -46,6 +46,7 @@ import {
 import { searchSongs, searchSongsLimited } from "../src/client/lib/search.js";
 import {
   extractGlobalSearchSong,
+  globalSearchActionsEnabled,
   globalSearchQueryMatchesLyrics,
   globalSearchResultPage,
   GLOBAL_SEARCH_PAGE_SIZE,
@@ -1198,6 +1199,12 @@ describe("client helpers", () => {
       rankedResults.slice(0, 100),
     );
     expect(nextGlobalSearchResultLimit(secondPageLimit)).toBe(150);
+  });
+
+  it("enables search actions only after the index and session plan load", () => {
+    expect(globalSearchActionsEnabled(false, true)).toBe(false);
+    expect(globalSearchActionsEnabled(true, false)).toBe(false);
+    expect(globalSearchActionsEnabled(true, true)).toBe(true);
   });
 
   it("persists and clears the current session record", () => {
