@@ -59,7 +59,7 @@ test("manual copy URL follows the selected session address", async ({
     .filter({ hasText: "E2E manual address link" });
   await card.getByRole("button", { name: "Copy access link" }).click();
   const manualCopy = card.getByRole("textbox", {
-    name: "Copy link manually",
+    name: "Copy this link manually",
   });
   await expect(manualCopy).toHaveValue(/follow-a\.example\.test/u);
   await page
