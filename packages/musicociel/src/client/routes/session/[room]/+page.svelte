@@ -110,6 +110,7 @@
     mergePlanKeyCapoDraft,
     isEndedJoinError,
     sessionEntryTitle,
+    hasOpenKeyboardOverlay,
     isRevokedJoinError,
     sessionSlideSection,
     shouldIgnoreSessionShortcut,
@@ -1454,7 +1455,7 @@
   }
 
   function handleKeyboard(event: KeyboardEvent) {
-    if (sessionEnded || globalSearchOpen) return;
+    if (sessionEnded || globalSearchOpen || hasOpenKeyboardOverlay()) return;
     if (
       shouldIgnoreSessionShortcut(
         event.target as {

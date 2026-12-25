@@ -78,6 +78,17 @@ export function isInteractiveKeyboardTarget(
   );
 }
 
+export function hasOpenKeyboardOverlay(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    Boolean(
+      document.querySelector(
+        '[role="dialog"],dialog[open],[popover]:popover-open',
+      ),
+    )
+  );
+}
+
 export function shouldIgnoreSessionShortcut(
   target: {
     tagName?: string;

@@ -153,6 +153,22 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   await page.keyboard.press("PageDown");
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
 
+  const pageBeforeSearch = (await pageInfo(pager)).current;
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog");
+  await expect(search).toBeVisible();
+  const searchInput = search.getByRole("searchbox");
+  await search
+    .locator(".overflow-y-auto")
+    .evaluate((element) => element.dispatchEvent(new Event("scroll")));
+  await expect(searchInput).not.toBeFocused();
+  await page.keyboard.press("PageDown");
+  await search.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(search).toHaveCount(0);
+  await expect
+    .poll(async () => (await pageInfo(pager)).current)
+    .toBe(pageBeforeSearch);
+
   await page.setViewportSize({ width: 320, height: 640 });
   await expect
     .poll(async () => (await pageInfo(pager)).count)

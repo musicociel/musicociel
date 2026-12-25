@@ -44,6 +44,7 @@
     type CurrentSessionRecord,
   } from "#lib/current-session";
   import {
+    hasOpenKeyboardOverlay,
     sessionSnapshotUpdatedEvent,
     sessionSongActions,
     shouldIgnoreSessionShortcut,
@@ -167,6 +168,7 @@
 
   function handleSongPageKeyboard(event: KeyboardEvent) {
     if (
+      hasOpenKeyboardOverlay() ||
       shouldIgnoreSessionShortcut(
         event.target as {
           tagName?: string;
