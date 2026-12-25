@@ -193,7 +193,22 @@ describe("OpenSong parsing and formatting", () => {
       compacted.lines.filter(
         (line) => line.type === "lyrics" && line.raw === "[G]  [D]",
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
+  });
+
+  it("keeps shared chord-only rows when presentation skips the first verse", () => {
+    const presented = toChordPro(
+      parse(
+        "<song><presentation>V2</presentation><lyrics>[V]\n.G    D\n\n1First line\n2Second line</lyrics></song>",
+      ),
+    );
+
+    expect(presented.lines).toContainEqual(
+      expect.objectContaining({
+        type: "lyrics",
+        raw: "[G]  [D]",
+      }),
+    );
   });
 
   it("applies a chord row only to its first unnumbered lyric line", () => {

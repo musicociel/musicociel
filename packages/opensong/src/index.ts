@@ -397,15 +397,13 @@ function expandedSections(song: OpenSongSong): ExpandedSongSection[] {
       ),
     ];
     if (!verses.some((verse) => verse !== undefined)) return [{ ...section }];
-    return verses.map((verse, verseIndex) => ({
+    return verses.map((verse) => ({
       name: `${section.name}${verse ?? ""}`,
       verse,
       lines: section.lines.flatMap((line): OpenSongLyricsLine[] => {
         if (line.type !== ".") return [line];
         if (!line.lyrics?.length)
-          return verseIndex === 0 && line.chords?.some(({ chord }) => chord)
-            ? [line]
-            : [];
+          return line.chords?.some(({ chord }) => chord) ? [line] : [];
         const lyrics = line.lyrics?.filter((item) => item.verse === verse);
         return lyrics?.length ? [{ ...line, lyrics }] : [];
       }),
