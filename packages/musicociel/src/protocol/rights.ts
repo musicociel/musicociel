@@ -12,11 +12,10 @@ export const SESSION_RIGHTS = [
   "setSlide",
   "editPlan",
   "listParticipants",
-  "manageRights",
-  "share",
+  "admin",
 ] as const;
 export const DISPLAY_ASSIGNMENT_SESSION_RIGHT =
-  "share" satisfies (typeof SESSION_RIGHTS)[number];
+  "admin" satisfies (typeof SESSION_RIGHTS)[number];
 
 export function hasDisplayAssignmentSessionRight(
   rights: readonly string[],
@@ -57,7 +56,8 @@ export function impliedRights(scope: string, right: string): string[] {
   }
   if (kind === "session") {
     if (right === "setSong") return ["setSlide", "view"];
-    if (right === "manageRights") return ["listParticipants", "view"];
+    if (right === "admin")
+      return SESSION_RIGHTS.filter((item) => item !== "admin");
     if (SESSION_RIGHTS.includes(right as (typeof SESSION_RIGHTS)[number]))
       return right === "view" ? [] : ["view"];
   }

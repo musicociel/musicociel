@@ -8,13 +8,13 @@ import { createDeviceAuth } from "@musicociel/auth/server";
 
 const auth = await createDeviceAuth({
   dataDir: "./data",
-  shareRight: () => "share",
-  manageRight: () => "manageRights",
+  manageRightFor: (scope) => ({ scope, right: "admin" }),
 });
 ```
 
 Each browser receives a device token. Access links can be redeemed on multiple
 devices, and grants are the union of the rights attached to those links.
-Secrets are persisted in mode-0600 files so authorized sharers can show a link
+Secrets are persisted in mode-0600 files so scope administrators can show a link
 again; they are never logged by this package. Old-format auth data is ignored,
-not migrated.
+unknown stored rights are filtered by the app's rights registry, and missing
+grant provenance is attributed to localhost.

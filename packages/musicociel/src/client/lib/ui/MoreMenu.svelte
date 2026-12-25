@@ -28,7 +28,7 @@
     displaySettingsOpen = false,
   }: Props = $props();
   let open = $state(false);
-  let canShareAccess = $state(false);
+  let canManageAccess = $state(false);
   let deviceName = $state("Guest");
   let nameDraft = $state("");
   let nameDialogOpen = $state(false);
@@ -83,10 +83,10 @@
       .catch(() => {});
     void loadApiConfig()
       .then((config) => {
-        canShareAccess = config.canShare;
+        canManageAccess = config.canManageAccess;
       })
       .catch(() => {
-        canShareAccess = false;
+        canManageAccess = false;
       });
     const savedTheme = localStorage.getItem("musicociel.theme");
     if (
@@ -171,7 +171,7 @@
           {deviceName}
         </span>
       </button>
-      {#if canShareAccess}
+      {#if canManageAccess}
         <a
           href="/devices"
           onclick={() => (open = false)}

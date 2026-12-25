@@ -246,8 +246,7 @@
     "setSlide",
     "editPlan",
     "listParticipants",
-    "manageRights",
-    "share",
+    "admin",
   ];
 
   const activeEntry = $derived(
@@ -317,11 +316,10 @@
   const canSetSlide = $derived(sessionRights.includes("setSlide"));
   const canEditPlan = $derived(sessionRights.includes("editPlan"));
   const canListParticipants = $derived(
-    sessionRights.includes("listParticipants") ||
-      sessionRights.includes("manageRights"),
+    sessionRights.includes("listParticipants"),
   );
-  const canManageRights = $derived(sessionRights.includes("manageRights"));
-  const canShare = $derived(sessionRights.includes("share"));
+  const canManageRights = $derived(sessionRights.includes("admin"));
+  const canShare = $derived(sessionRights.includes("admin"));
   const canEditSong = $derived(
     Boolean(
       activeEntry &&

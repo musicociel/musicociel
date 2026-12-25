@@ -6,7 +6,7 @@ import { afterAll, expect, it } from "vitest";
 import { createDeviceAuth, type DeviceAuth } from "../src/server.js";
 
 const rights = {
-  server: ["admin", "edit", "createSessions"],
+  server: ["admin", "edit", "createSessions", "display"],
   library: ["view", "edit", "admin"],
   session: [
     "view",
@@ -14,8 +14,7 @@ const rights = {
     "setSlide",
     "editPlan",
     "listParticipants",
-    "manageRights",
-    "share",
+    "admin",
   ],
 } as const;
 const scopes = ["server", "library:choir", "session:room"] as const;
@@ -39,13 +38,28 @@ function expandModel(
     if (server.has("edit") || direct.has("admin") || direct.has("edit"))
       result.add("view");
   } else if (scope.startsWith("session:")) {
-    if (direct.has("manageRights")) result.add("listParticipants");
+    if (direct.has("admin"))
+      for (const right of rights.session) result.add(right);
     if (direct.size) result.add("view");
   } else if (direct.has("admin")) {
     result.add("edit");
     result.add("createSessions");
   }
   return result;
+}
+
+async function editGrantTo(
+  auth: DeviceAuth,
+  principal: Parameters<DeviceAuth["editGrant"]>[0],
+  deviceId: string,
+  scope: string,
+  next: readonly string[],
+): Promise<void> {
+  const before = auth.rightsForDevice(deviceId, scope);
+  await auth.editGrant(principal, deviceId, scope, {
+    add: next.filter((right) => !before.has(right)),
+    remove: [...before].filter((right) => !next.includes(right)),
+  });
 }
 
 function mulberry32(seed: number): () => number {
@@ -86,8 +100,7 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
     directories.push(directory);
     const auth = await createDeviceAuth({
       dataDir: directory,
-      shareRight: () => "share",
-      manageRight: (scope) => (scope === "server" ? "admin" : "manageRights"),
+      manageRightFor: (scope) => ({ scope, right: "admin" }),
       expandRights: expandModel,
     });
     const { server, baseUrl } = await listen(auth);
@@ -109,7 +122,7 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
               : rights.session;
         await auth.grant(devices[0]!.device.id, scope, [...rightSet]);
         if (scope !== "server")
-          await auth.grant(devices[1]!.device.id, scope, ["share", "view"]);
+          await auth.grant(devices[1]!.device.id, scope, ["view"]);
       }
       const random = mulberry32(0x51a7 + sequence);
       const links: Array<{
@@ -211,22 +224,39 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
           });
         } else if (action === 5) {
           const target = devices[Math.floor(random() * devices.length)]!.device;
+          const before = auth.rightsForDevice(target.id, scope);
+          let edited = false;
           try {
-            await auth.setGrant(principal, target.id, scope, grantRights);
+            await editGrantTo(auth, principal, target.id, scope, grantRights);
+            edited = true;
           } catch {
             // Includes the expected self-lockout and rights-subset denials.
+          }
+          const actorId =
+            principal.kind === "device" ? principal.device.id : undefined;
+          if (
+            edited &&
+            actorId !== target.id &&
+            auth.has(principal, scope, "admin")
+          ) {
+            const after = auth.rightsForDevice(target.id, scope);
+            await auth.editGrant(principal, target.id, scope, {
+              add: [...before].filter((right) => !after.has(right)),
+              remove: [...after].filter((right) => !before.has(right)),
+            });
+            expect(auth.rightsForDevice(target.id, scope)).toEqual(before);
           }
         } else {
           const listed = await auth.listLinks(principal);
           for (const item of listed) {
             expect(
               item.grants.every((grant) =>
-                auth.has(principal, grant.scope, "share"),
+                auth.has(principal, grant.scope, "admin"),
               ),
             ).toBe(true);
             const canManage = item.grants.every(
               (grant) =>
-                auth.has(principal, grant.scope, "share") &&
+                auth.has(principal, grant.scope, "admin") &&
                 grant.rights.every((right) =>
                   auth.has(principal, grant.scope, right),
                 ),

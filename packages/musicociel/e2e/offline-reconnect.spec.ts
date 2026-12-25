@@ -114,14 +114,7 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
     const coLeaderLink = await createAccessLink(leader, {
       label: "E2E plan co-leader",
       preset: "custom",
-      rights: [
-        "view",
-        "setSong",
-        "setSlide",
-        "editPlan",
-        "manageRights",
-        "share",
-      ],
+      rights: ["view", "setSong", "setSlide", "editPlan", "admin"],
     });
     const coLeaderContext = await browser.newContext({
       serviceWorkers: "allow",

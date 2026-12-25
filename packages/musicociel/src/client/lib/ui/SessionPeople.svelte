@@ -3,6 +3,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import type { LiveParticipant } from "@musicociel/live";
   import { rightLabel } from "../rights-labels.js";
+  import { diffRights } from "../access-links.js";
   import { SESSION_RIGHTS } from "../../../protocol/rights.js";
   import RightsPicker from "./RightsPicker.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
@@ -11,6 +12,7 @@
     device: { id: string; name: string };
     rights: string[];
     links: string[];
+    protected: boolean;
   }
 
   interface Person {
@@ -18,6 +20,7 @@
     name: string;
     online: boolean;
     rights: string[];
+    protected: boolean;
   }
 
   interface Props {
@@ -58,6 +61,7 @@
         name: grant.device.name,
         online: participants.some(({ id }) => id === grant.device.id),
         rights: grant.rights,
+        protected: grant.protected,
       });
     }
     for (const participant of participants) {
@@ -67,6 +71,7 @@
         name: participant.name,
         online: participant.online,
         rights: existing?.rights ?? [],
+        protected: existing?.protected ?? false,
       });
     }
     return [...values.values()].sort((left, right) =>
@@ -110,19 +115,23 @@
     )
       return;
     const requestScope = scope;
+    const changes = diffRights(person.rights, nextRights);
+    if (!changes.add.length && !changes.remove.length) return;
     busyDevice = person.id;
     error = "";
     status = "";
     try {
-      const response = await fetch("/api/auth/grants", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scope: requestScope,
-          device: person.id,
-          rights: nextRights,
-        }),
-      });
+      const response = await fetch(
+        `/api/auth/devices/${encodeURIComponent(person.id)}/grants`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scope: requestScope,
+            ...changes,
+          }),
+        },
+      );
       if (!response.ok) throw new Error("Could not update session rights");
       status = m.accessUpdated();
       await loadGrants(requestScope);
@@ -165,11 +174,6 @@
                 {person.online ? m.connected() : m.disconnected()}
               </p>
             </div>
-            {#if busyDevice === person.id}
-              <span class="text-xs text-neutral-500" role="status">
-                {m.loading()}
-              </span>
-            {/if}
           </div>
           {#if canManageRights}
             <RightsPicker
@@ -183,7 +187,10 @@
               disabledRights={SESSION_RIGHTS.filter(
                 (right) =>
                   !rights.includes(right) ||
-                  (person.id === currentDeviceId && right === "manageRights"),
+                  (person.id === currentDeviceId && right === "admin") ||
+                  (person.protected &&
+                    right === "admin" &&
+                    person.rights.includes(right)),
               )}
               onchange={(nextRights) => void updateRights(person, nextRights)}
             />

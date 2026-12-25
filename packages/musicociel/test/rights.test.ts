@@ -26,13 +26,16 @@ describe("access rights", () => {
   });
 
   it("returns transitive implications within each scope", () => {
-    expect(DISPLAY_ASSIGNMENT_SESSION_RIGHT).toBe("share");
-    expect(hasDisplayAssignmentSessionRight(["view", "share"])).toBe(true);
+    expect(DISPLAY_ASSIGNMENT_SESSION_RIGHT).toBe("admin");
+    expect(hasDisplayAssignmentSessionRight(["view", "admin"])).toBe(true);
     expect(hasDisplayAssignmentSessionRight(["view"])).toBe(false);
     expect(impliedRights("library:songs", "admin")).toEqual(["edit", "view"]);
-    expect(impliedRights("session:room", "manageRights")).toEqual([
-      "listParticipants",
+    expect(impliedRights("session:room", "admin")).toEqual([
       "view",
+      "setSong",
+      "setSlide",
+      "editPlan",
+      "listParticipants",
     ]);
     expect(impliedRights("session:room", "setSlide")).toEqual(["view"]);
     expect(impliedRights("session:room", "setSong")).toEqual([
@@ -53,9 +56,9 @@ describe("access rights", () => {
     expect(expandRights("library:songs", new Set(["admin"]), none)).toEqual(
       new Set(["admin", "edit", "view"]),
     );
-    expect(
-      expandRights("session:room", new Set(["manageRights"]), none),
-    ).toEqual(new Set(["manageRights", "listParticipants", "view"]));
+    expect(expandRights("session:room", new Set(["admin"]), none)).toEqual(
+      new Set(SESSION_RIGHTS),
+    );
     expect(expandRights("session:room", new Set(["setSong"]), none)).toEqual(
       new Set(["setSong", "setSlide", "view"]),
     );

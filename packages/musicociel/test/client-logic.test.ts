@@ -290,12 +290,11 @@ describe("client helpers", () => {
         "Voir les participants",
       ],
       [
-        "manageRights",
+        "admin",
         "session:room",
-        "Manage rights",
-        "Gérer les autorisations",
+        "Manage session access",
+        "Gérer l’accès à la session",
       ],
-      ["share", "session:room", "Share links", "Partager des liens"],
     ] as const;
     const storedLocale = getLocale();
     try {

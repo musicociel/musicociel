@@ -55,6 +55,7 @@ import {
   SERVER_RIGHTS,
   SESSION_RIGHTS,
   expandRights,
+  rightsForScope,
 } from "../protocol/rights.js";
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
@@ -670,18 +671,33 @@ export async function startServer(
   const auth = await createDeviceAuth({
     dataDir,
     expandRights,
-    shareRight: (scope) =>
-      scope === "server" ||
-      scope.startsWith("library:") ||
+    manageRightFor: (scope) =>
       scope.startsWith("display:")
-        ? "admin"
-        : "share",
-    manageRight: (scope) =>
-      scope === "server" ||
-      scope.startsWith("library:") ||
-      scope.startsWith("display:")
-        ? "admin"
-        : "manageRights",
+        ? { scope: "server", right: "admin" }
+        : { scope, right: "admin" },
+    isValidRight: (scope, right) => rightsForScope(scope).includes(right),
+    isProtected: (scope, deviceId) => {
+      if (!scope.startsWith("session:")) return false;
+      const roomId = scope.slice("session:".length);
+      return (
+        liveServerRef.current
+          ?.listRooms()
+          .some((room) => room.id === roomId && room.createdBy === deviceId) ??
+        false
+      );
+    },
+    visibleDeviceIds: (principal) =>
+      liveServerRef.current
+        ?.listRooms()
+        .filter((room) =>
+          auth.has(principal, `session:${room.id}`, "listParticipants"),
+        )
+        .flatMap(
+          (room) =>
+            liveServerRef.current
+              ?.listParticipants(room.id)
+              .map((participant) => participant.id) ?? [],
+        ) ?? [],
     onDeviceChanged: (device) => {
       void liveServerRef.current?.renameParticipant(
         device.id,
@@ -710,7 +726,7 @@ export async function startServer(
         void liveServerRef.current?.notifyRoom(
           scope.slice("session:".length),
           "linksChanged",
-          (principal) => auth.has(principal as Principal, scope, "share"),
+          (principal) => auth.has(principal as Principal, scope, "admin"),
         );
     },
   });
@@ -829,7 +845,7 @@ export async function startServer(
       if (action === "listParticipants")
         return auth.has(principal, scope, "listParticipants");
       if (action === "setPlan") return auth.has(principal, scope, "editPlan");
-      if (action === "end") return auth.has(principal, scope, "manageRights");
+      if (action === "end") return auth.has(principal, scope, "admin");
       const required = [
         ...(Object.hasOwn(action.patch, "entry") ? ["setSong"] : []),
         ...(Object.hasOwn(action.patch, "slide") ? ["setSlide"] : []),
@@ -867,7 +883,9 @@ export async function startServer(
             ? principal.device?.id
             : undefined;
       if (deviceId)
-        await auth.grant(deviceId, `session:${roomId}`, [...sessionRights]);
+        await auth.grant(deviceId, `session:${roomId}`, [...sessionRights], {
+          grantedBy: principal.kind === "localhost" ? "localhost" : deviceId,
+        });
     },
     onEnd: async (_principal, roomId) => {
       await mutateDisplays((current) => ({
@@ -1214,20 +1232,20 @@ export async function startServer(
             ]),
         ),
       };
-      const canShare =
+      const canManageAccess =
         auth.has(principal, "server", "admin") ||
         [...libraries.keys()].some((name) =>
           auth.has(principal, `library:${name}`, "admin"),
         ) ||
         live
           .listRooms(() => true)
-          .some((room) => auth.has(principal, `session:${room.id}`, "share"));
+          .some((room) => auth.has(principal, `session:${room.id}`, "admin"));
       writeJson(res, 200, {
         ...(device ? { device } : {}),
         superuser:
           principal.kind === "localhost" ||
           auth.has(principal, "server", "admin"),
-        canShare,
+        canManageAccess,
         rights,
       });
       return;
@@ -1392,7 +1410,14 @@ export async function startServer(
         writeJson(res, 403, { error: "display_busy" });
         return;
       }
-      await auth.grant(deviceId, `session:${roomId}`, ["view"]);
+      await auth.grant(deviceId, `session:${roomId}`, ["view"], {
+        grantedBy:
+          principal.kind === "localhost"
+            ? "localhost"
+            : principal.kind === "device"
+              ? principal.device.id
+              : "localhost",
+      });
       await mutateDisplays((current) => ({
         ...current,
         assignments: {

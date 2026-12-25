@@ -188,6 +188,7 @@ export async function createAccessLink(
   page: Page,
   {
     label,
+    scope,
     preset,
     maxUses,
     expires,
@@ -195,6 +196,7 @@ export async function createAccessLink(
     additionalGrants = [],
   }: {
     label: string;
+    scope?: string;
     preset?: string;
     maxUses?: number;
     expires?: number;
@@ -206,6 +208,11 @@ export async function createAccessLink(
   await page.getByRole("button", { name: "Create access link" }).click();
   const dialog = page.getByRole("dialog", { name: "Create access link" });
   const presetControl = dialog.getByLabel(/Link (?:preset|type)/u);
+  if (scope)
+    await dialog
+      .getByLabel("Scope", { exact: true })
+      .first()
+      .selectOption(scope);
   if (preset) {
     await expect(presetControl).toBeVisible();
     await presetControl.selectOption(preset);
@@ -233,9 +240,6 @@ export async function createAccessLink(
       const row = rows.nth(index);
       const scope = await row.getByLabel("Scope", { exact: true }).inputValue();
       const labels: Record<string, string> = {
-        admin: scope.startsWith("library:")
-          ? "Administer library"
-          : "Administer server",
         edit: "Edit library",
         createSessions: "Create sessions",
         view: "View",
@@ -243,8 +247,11 @@ export async function createAccessLink(
         setSlide: "Set current slide",
         editPlan: "Edit plan",
         listParticipants: "List participants",
-        manageRights: "Manage rights",
-        share: "Share links",
+        admin: scope.startsWith("session:")
+          ? "Manage session access"
+          : scope.startsWith("library:")
+            ? "Administer library"
+            : "Administer server",
       };
       for (const shouldBeSelected of [false, true]) {
         for (const [right, labelText] of Object.entries(labels)) {

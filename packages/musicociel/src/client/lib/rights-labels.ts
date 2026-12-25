@@ -12,10 +12,6 @@ export function rightLabel(right: string, scope = ""): string {
       return m.rightEditPlan();
     case "listParticipants":
       return m.rightListParticipants();
-    case "manageRights":
-      return m.rightManageRights();
-    case "share":
-      return m.rightShare();
     case "edit":
       return scope === "server" ? m.rightEditAllLibraries() : m.rightEdit();
     case "createSessions":
@@ -25,9 +21,9 @@ export function rightLabel(right: string, scope = ""): string {
     case "use":
       return m.rightUseDisplay();
     case "admin":
-      return scope.startsWith("library:")
-        ? m.rightAdminLibrary()
-        : m.rightAdmin();
+      if (scope.startsWith("library:")) return m.rightAdminLibrary();
+      if (scope.startsWith("session:")) return m.rightAdminSession();
+      return m.rightAdmin();
     default:
       return right;
   }

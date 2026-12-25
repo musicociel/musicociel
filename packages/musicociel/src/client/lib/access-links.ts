@@ -1,8 +1,20 @@
-import { impliedRights, rightsForScope } from "../../protocol/rights.js";
+import { impliedRights } from "../../protocol/rights.js";
 
 export interface DirectLinkGrant {
   scope: string;
   rights: readonly string[];
+}
+
+export function diffRights(
+  previous: readonly string[],
+  next: readonly string[],
+): { add: string[]; remove: string[] } {
+  const before = new Set(previous);
+  const after = new Set(next);
+  return {
+    add: [...after].filter((right) => !before.has(right)),
+    remove: [...before].filter((right) => !after.has(right)),
+  };
 }
 
 export function rightsForPreset(scope: string, preset: string): string[] {
@@ -15,7 +27,7 @@ export function rightsForPreset(scope: string, preset: string): string[] {
     projector: ["view"],
     slides: ["setSlide"],
     songLeader: ["setSong", "setSlide"],
-    coLeader: rightsForScope(scope).filter((right) => right !== "view"),
+    coLeader: ["admin"],
   };
   return presets[preset] ?? ["view"];
 }

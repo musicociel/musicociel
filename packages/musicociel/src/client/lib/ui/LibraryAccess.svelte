@@ -2,6 +2,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import { LIBRARY_RIGHTS } from "../../../protocol/rights.js";
   import { rightLabel } from "../rights-labels.js";
+  import { diffRights } from "../access-links.js";
   import AccessLinks from "./AccessLinks.svelte";
   import RightsPicker from "./RightsPicker.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
@@ -10,6 +11,7 @@
     device: { id: string; name: string };
     rights: string[];
     links: string[];
+    protected: boolean;
   }
 
   interface Props {
@@ -46,19 +48,23 @@
 
   async function updateGrant(grant: GrantInfo, nextRights: string[]) {
     if (busyDevice || loading) return;
+    const changes = diffRights(grant.rights, nextRights);
+    if (!changes.add.length && !changes.remove.length) return;
     busyDevice = grant.device.id;
     error = "";
     status = "";
     try {
-      const response = await fetch("/api/auth/grants", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scope,
-          device: grant.device.id,
-          rights: nextRights,
-        }),
-      });
+      const response = await fetch(
+        `/api/auth/devices/${encodeURIComponent(grant.device.id)}/grants`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scope,
+            ...changes,
+          }),
+        },
+      );
       if (!response.ok) throw new Error("Could not update library rights");
       status = m.accessUpdated();
       await loadGrants();
@@ -96,7 +102,10 @@
                 disabledRights={LIBRARY_RIGHTS.filter(
                   (right) =>
                     !rights.includes(right) ||
-                    (grant.device.id === deviceId && right === "admin"),
+                    (grant.device.id === deviceId && right === "admin") ||
+                    (grant.protected &&
+                      right === "admin" &&
+                      grant.rights.includes(right)),
                 )}
                 onchange={(nextRights) => void updateGrant(grant, nextRights)}
               />

@@ -1435,19 +1435,26 @@ test("session people controls keep their positions while rights load", async ({
 
   let releaseLoad = () => {};
   let markLoadStarted = () => {};
+  let markLoadContinued = () => {};
+  let heldLoad = false;
   const loadGate = new Promise<void>((resolve) => (releaseLoad = resolve));
   const loadStarted = new Promise<void>(
     (resolve) => (markLoadStarted = resolve),
   );
+  const loadContinued = new Promise<void>(
+    (resolve) => (markLoadContinued = resolve),
+  );
   await page.route("**/api/auth/grants?*", async (route) => {
     const scope = new URL(route.request().url()).searchParams.get("scope");
-    if (scope !== `session:${roomId}`) {
+    if (scope !== `session:${roomId}` || heldLoad) {
       await route.continue();
       return;
     }
+    heldLoad = true;
     markLoadStarted();
     await loadGate;
     await route.continue();
+    markLoadContinued();
   });
 
   try {
@@ -1470,7 +1477,9 @@ test("session people controls keep their positions while rights load", async ({
     expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
 
     const people = panel.locator("#session-people-tab");
-    const rightsControl = people.getByLabel("Share links", { exact: true });
+    const rightsControl = people.getByLabel("Manage session access", {
+      exact: true,
+    });
     await expect(rightsControl).toBeVisible();
     await expect(people.getByRole("status")).toBeVisible();
     const during = await rightsControl.boundingBox();
@@ -1478,7 +1487,8 @@ test("session people controls keep their positions while rights load", async ({
 
     releaseLoad();
     await expect(people.getByRole("status")).toHaveCount(0);
-    await expect(rightsControl).toBeEnabled();
+    await expect(peopleTab).toBeEnabled();
+    await expect(rightsControl).toBeDisabled();
     const after = await rightsControl.boundingBox();
     expect(after).not.toBeNull();
     expect(after!.x).toBeCloseTo(during!.x, 1);
@@ -1494,6 +1504,7 @@ test("session people controls keep their positions while rights load", async ({
     expect(afterTab!.height).toBeCloseTo(beforeTab!.height, 1);
   } finally {
     releaseLoad();
+    if (heldLoad) await loadContinued;
     await page.unroute("**/api/auth/grants?*");
   }
 });

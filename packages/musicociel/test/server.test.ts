@@ -40,8 +40,7 @@ const sessionRightsForTest = [
   "setSlide",
   "editPlan",
   "listParticipants",
-  "manageRights",
-  "share",
+  "admin",
 ];
 
 async function createLibrary(): Promise<string> {
@@ -306,15 +305,18 @@ describe("Musicociel server", () => {
 
     const device = await registerDevice(baseUrl, "Library guest");
     const scope = "library:rehearsal";
-    const grant = await fetch(`${baseUrl}/api/auth/grants`, {
-      method: "PUT",
-      headers: jsonHeaders,
-      body: JSON.stringify({
-        device: device.device.id,
-        scope,
-        rights: ["view"],
-      }),
-    });
+    const grant = await fetch(
+      `${baseUrl}/api/auth/devices/${encodeURIComponent(device.device.id)}/grants`,
+      {
+        method: "PATCH",
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          scope,
+          add: ["view"],
+          remove: [],
+        }),
+      },
+    );
     expect(grant.status).toBe(204);
     const link = await fetch(`${baseUrl}/api/auth/links`, {
       method: "POST",
@@ -526,15 +528,18 @@ describe("Musicociel server", () => {
 
     const guest = await registerDevice(baseUrl, "Session guest");
     principals.set(guest.token, { kind: "device", device: guest.device });
-    const sessionGrant = await fetch(`${baseUrl}/api/auth/grants`, {
-      method: "PUT",
-      headers: jsonHeaders,
-      body: JSON.stringify({
-        device: guest.device.id,
-        scope: `session:${room}`,
-        rights: ["view", "editPlan"],
-      }),
-    });
+    const sessionGrant = await fetch(
+      `${baseUrl}/api/auth/devices/${encodeURIComponent(guest.device.id)}/grants`,
+      {
+        method: "PATCH",
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          scope: `session:${room}`,
+          add: ["view", "editPlan"],
+          remove: [],
+        }),
+      },
+    );
     expect(sessionGrant.status).toBe(204);
     const guestHeaders = { Authorization: `Bearer ${guest.token}` };
     expect(
@@ -1264,7 +1269,7 @@ describe("Musicociel server", () => {
     });
     expect(await (await fetch(`${baseUrl}/api/config`)).json()).toMatchObject({
       superuser: true,
-      canShare: true,
+      canManageAccess: true,
       rights: { server: ["admin", "edit", "createSessions", "display"] },
     });
     const listed = (await (
@@ -1595,8 +1600,7 @@ describe("Musicociel server", () => {
       "setSlide",
       "editPlan",
       "listParticipants",
-      "manageRights",
-      "share",
+      "admin",
     ]);
     const ownerSessions = await requestWithHost(baseUrl, "/api/sessions", {
       host: "musicociel.test",
@@ -1638,9 +1642,7 @@ describe("Musicociel server", () => {
       method: "POST",
       headers: { ...authHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({
-        grants: [
-          { scope: `session:${room}`, rights: ["view", "manageRights"] },
-        ],
+        grants: [{ scope: `session:${room}`, rights: ["view", "admin"] }],
         label: "People manager",
       }),
     });
@@ -2045,18 +2047,21 @@ describe("Musicociel server", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    const revoked = await fetch(`${baseUrl}/api/auth/grants`, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${admin.token}`,
-        "Content-Type": "application/json",
+    const revoked = await fetch(
+      `${baseUrl}/api/auth/devices/${encodeURIComponent(editor.device.id)}/grants`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          scope: "server",
+          add: [],
+          remove: ["admin", "edit", "createSessions", "display"],
+        }),
       },
-      body: JSON.stringify({
-        device: editor.device.id,
-        scope: "server",
-        rights: [],
-      }),
-    });
+    );
     expect(revoked.status).toBe(204);
     upload.end("}\n[C]Pending\n");
 
@@ -3265,7 +3270,7 @@ The water answers in a hush
     const config = await requestWithHost("GET", "/api/config");
     expect(JSON.parse(config.body)).toMatchObject({
       superuser: false,
-      canShare: false,
+      canManageAccess: false,
       rights: { server: [], libraries: { choir: ["view"] } },
     });
     const response = await requestWithHost(
@@ -3411,12 +3416,29 @@ The water answers in a hush
         method,
         payload === undefined ? undefined : JSON.stringify(payload),
       );
-    const grant = async (device: string, scope: string, rights: string[]) =>
-      fetch(`${baseUrl}/api/auth/grants`, {
-        method: "PUT",
-        headers: jsonHeaders,
-        body: JSON.stringify({ device, scope, rights }),
-      });
+    const grant = async (device: string, scope: string, rights: string[]) => {
+      const current = await fetch(
+        `${baseUrl}/api/auth/grants?scope=${encodeURIComponent(scope)}`,
+      );
+      const grants = (await current.json()) as Array<{
+        device: { id: string };
+        rights: string[];
+      }>;
+      const previous =
+        grants.find((item) => item.device.id === device)?.rights ?? [];
+      return fetch(
+        `${baseUrl}/api/auth/devices/${encodeURIComponent(device)}/grants`,
+        {
+          method: "PATCH",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            scope,
+            add: rights.filter((right) => !previous.includes(right)),
+            remove: previous.filter((right) => !rights.includes(right)),
+          }),
+        },
+      );
+    };
     const createRoom = async (
       socket: WebSocket,
       title: string,
@@ -3461,7 +3483,7 @@ The water answers in a hush
 
     const noUse = await registerDevice(baseUrl, "No use");
     expect(
-      (await grant(noUse.device.id, `session:${firstRoom}`, ["share"])).status,
+      (await grant(noUse.device.id, `session:${firstRoom}`, ["admin"])).status,
     ).toBe(204);
     const noUseAssignment = await deviceRequest(
       `/api/displays/${encodeURIComponent(display.device.id)}`,
@@ -3491,7 +3513,7 @@ The water answers in a hush
       (await grant(assigner.device.id, displayScope, ["use"])).status,
     ).toBe(204);
     expect(
-      (await grant(assigner.device.id, `session:${firstRoom}`, ["share"]))
+      (await grant(assigner.device.id, `session:${firstRoom}`, ["admin"]))
         .status,
     ).toBe(204);
     const firstAssignment = await deviceRequest(
@@ -3507,7 +3529,7 @@ The water answers in a hush
       (await grant(secondSharer.device.id, displayScope, ["use"])).status,
     ).toBe(204);
     expect(
-      (await grant(secondSharer.device.id, `session:${secondRoom}`, ["share"]))
+      (await grant(secondSharer.device.id, `session:${secondRoom}`, ["admin"]))
         .status,
     ).toBe(204);
     const deniedDisplayScopeLink = await deviceRequest(
@@ -3577,7 +3599,7 @@ The water answers in a hush
     );
     expect(thirdAssignment.status).toBe(200);
     expect(
-      (await grant(secondSharer.device.id, `session:${thirdRoom}`, ["share"]))
+      (await grant(secondSharer.device.id, `session:${thirdRoom}`, ["admin"]))
         .status,
     ).toBe(204);
     const refusedClear = await deviceRequest(

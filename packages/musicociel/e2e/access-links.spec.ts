@@ -434,57 +434,72 @@ test("links join the right people and are listed centrally", async ({
     ).toHaveAttribute("id", followerSectionId ?? "");
 
     await leaderPage.getByRole("tab", { name: "Share", exact: true }).click();
-    const shareOnlyLink = await createAccessLink(leaderPage, {
-      label: "E2E share only",
+    const viewerLink = await createAccessLink(leaderPage, {
+      label: "E2E view only",
       preset: "custom",
-      rights: ["view", "share"],
+      rights: ["view"],
     });
-    await createAccessLink(leaderPage, {
-      label: "E2E co-leader created by another device",
+    const coLeaderLink = await createAccessLink(leaderPage, {
+      label: "E2E session admin created by another device",
       preset: "custom",
-      rights: [
-        "view",
-        "setSong",
-        "setSlide",
-        "editPlan",
-        "listParticipants",
-        "manageRights",
-        "share",
-      ],
+      rights: ["admin"],
     });
-    const shareOnlyContext = await browser.newContext({
+    const viewerContext = await browser.newContext({
       serviceWorkers: "allow",
       viewport: desktopViewport,
     });
-    contexts.push(shareOnlyContext);
-    const shareOnlyPage = await joinSession(
-      shareOnlyContext,
+    contexts.push(viewerContext);
+    const viewerPage = await joinSession(
+      viewerContext,
       server,
-      shareOnlyLink.secret,
-      "Share only",
+      viewerLink.secret,
+      "Viewer",
       { baseUrl: restrictedBaseUrl },
     );
-    await openSessionPanel(shareOnlyPage);
-    await shareOnlyPage
-      .getByRole("tab", { name: "Share", exact: true })
-      .click();
-    await shareOnlyPage.goto(
+    await openSessionPanel(viewerPage);
+    await expect(
+      viewerPage.getByRole("tab", { name: "Share", exact: true }),
+    ).toHaveCount(0);
+    await viewerPage.goto(
       `${restrictedBaseUrl}/devices?scope=session:${encodeURIComponent(roomId)}`,
     );
-    const shareOnlyCard = shareOnlyPage
+    await expect(
+      viewerPage.getByRole("button", {
+        name: "Create access link",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+
+    const adminContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: desktopViewport,
+    });
+    contexts.push(adminContext);
+    const sessionAdminPage = await joinSession(
+      adminContext,
+      server,
+      coLeaderLink.secret,
+      "Session admin",
+      { baseUrl: restrictedBaseUrl },
+    );
+    await sessionAdminPage.goto(
+      `${restrictedBaseUrl}/devices?scope=session:${encodeURIComponent(roomId)}`,
+    );
+    const viewerCard = sessionAdminPage
       .locator("li")
-      .filter({ hasText: "E2E share only" });
-    const coLeaderCard = shareOnlyPage
+      .filter({ hasText: "E2E view only" });
+    const coLeaderCard = sessionAdminPage
       .locator("li")
-      .filter({ hasText: "E2E co-leader created by another device" });
+      .filter({ hasText: "E2E session admin created by another device" });
+    await expect(viewerCard).toBeVisible();
     await expect(coLeaderCard).toBeVisible();
     await expect(
       coLeaderCard.getByRole("button", { name: "Revoke link" }),
-    ).toHaveCount(0);
-    const ownLink = await createAccessLink(shareOnlyPage, {
-      label: "E2E share-only own link",
+    ).toBeVisible();
+    const ownLink = await createAccessLink(sessionAdminPage, {
+      label: "E2E session-admin own link",
       preset: "custom",
-      rights: ["view", "share"],
+      rights: ["view"],
     });
     const ownRedeemerContext = await browser.newContext({
       serviceWorkers: "allow",
@@ -498,21 +513,18 @@ test("links join the right people and are listed centrally", async ({
       "Own-link redeemer",
       { baseUrl: restrictedBaseUrl },
     );
-    await shareOnlyPage.goto(
-      `${restrictedBaseUrl}/devices?scope=session:${encodeURIComponent(roomId)}`,
-    );
-    const ownCard = shareOnlyPage.locator("li").filter({
+    const ownCard = sessionAdminPage.locator("li").filter({
       hasText: ownLink.label,
     });
     await ownCard.getByRole("button", { name: "Revoke link" }).click();
-    const revokeDialog = shareOnlyPage.getByRole("dialog", {
+    const revokeDialog = sessionAdminPage.getByRole("dialog", {
       name: "Revoke link",
     });
     await expect(
       revokeDialog.getByText(/does not remove access already granted/i),
     ).toBeVisible();
     const [revokeResponse] = await Promise.all([
-      shareOnlyPage.waitForResponse(
+      sessionAdminPage.waitForResponse(
         (response) =>
           new URL(response.url()).pathname.startsWith("/api/auth/links/") &&
           response.request().method() === "DELETE",
@@ -521,7 +533,8 @@ test("links join the right people and are listed centrally", async ({
     ]);
     expect([200, 204]).toContain(revokeResponse.status());
     await expect(ownCard).toHaveCount(0);
-    await expect(shareOnlyCard).toBeVisible();
+    await expect(viewerCard).toBeVisible();
+    await expect(coLeaderCard).toBeVisible();
     await expect(ownRedeemer).toHaveURL(/\/session\//);
     await expect(
       ownRedeemer.getByRole("button", { name: "Next slide" }),

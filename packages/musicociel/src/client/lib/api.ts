@@ -120,7 +120,7 @@ if (typeof window !== "undefined") {
 export interface ApiConfig {
   device?: DeviceIdentity;
   superuser: boolean;
-  canShare: boolean;
+  canManageAccess: boolean;
   rights: {
     server: string[];
     libraries: Record<string, string[]>;

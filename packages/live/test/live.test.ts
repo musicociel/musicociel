@@ -254,7 +254,7 @@ describe("live rooms", () => {
         const held = rights[String(principal)] ?? new Set<string>();
         if (action === "join" || action === "listParticipants") return true;
         if (action === "setPlan") return held.has("editPlan");
-        if (action === "end") return held.has("manageRights");
+        if (action === "end") return held.has("admin");
         if (action.type === "patchState") {
           const needed = [
             ...(Object.hasOwn(action.patch, "entry") ? ["setSong"] : []),

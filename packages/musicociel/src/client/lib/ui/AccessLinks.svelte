@@ -299,7 +299,7 @@
         rights: string[];
       }>;
       for (const session of sessions)
-        if (session.rights.includes("share"))
+        if (session.rights.includes("admin"))
           options.push({
             scope: `session:${session.id}`,
             label: scopeLabel(`session:${session.id}`, session.title),

@@ -16,6 +16,7 @@ import type { LiveParticipant } from "./index.js";
 interface PersistedRoom {
   id: string;
   created: number;
+  createdBy?: string;
   title?: string;
   plan: unknown;
   planVersion: number;
@@ -39,6 +40,7 @@ export interface LiveRoomInfo {
   id: string;
   title?: string;
   created: number;
+  createdBy?: string;
   lastActivity: number;
   participants: number;
   plan: unknown;
@@ -94,6 +96,7 @@ export interface LiveServer {
     predicate?: (principal: unknown) => boolean | Promise<boolean>,
   ): Promise<void>;
   listRooms(filter?: (roomId: string) => boolean): LiveRoomInfo[];
+  listParticipants(roomId: string): LiveParticipant[];
   updatePlan(
     roomId: string,
     update: (currentPlan: unknown) => unknown | undefined,
@@ -218,6 +221,7 @@ export async function createLiveServer(
       const data: PersistedRoom = {
         id: room.id,
         created: room.created,
+        ...(room.createdBy ? { createdBy: room.createdBy } : {}),
         ...(room.title ? { title: room.title } : {}),
         plan: room.plan,
         planVersion: room.planVersion,
@@ -490,6 +494,7 @@ export async function createLiveServer(
         const room: Room = {
           id: roomId,
           created: now(),
+          createdBy: participant.id,
           ...(typeof message.title === "string"
             ? { title: message.title }
             : {}),
@@ -896,6 +901,7 @@ export async function createLiveServer(
             id: room.id,
             ...(room.title ? { title: room.title } : {}),
             created: room.created,
+            ...(room.createdBy ? { createdBy: room.createdBy } : {}),
             lastActivity: room.lastActivity,
             participants: room.participants.size,
             plan: room.plan,
@@ -904,6 +910,14 @@ export async function createLiveServer(
               : {}),
           };
         });
+    },
+    listParticipants(roomId) {
+      const room = rooms.get(roomId);
+      return room
+        ? [...room.participants.values()].map((participant) => ({
+            ...participant,
+          }))
+        : [];
     },
     async updatePlan(roomId, update) {
       await ready;
