@@ -75,15 +75,6 @@ function sectionDirectiveName(line: ChordProLine): string | undefined {
     : undefined;
 }
 
-function isDisplayable(line: ChordProLine): boolean {
-  return (
-    line.type === "lyrics" ||
-    (line.type === "directive" &&
-      line.name !== undefined &&
-      commentDirectives.has(line.name))
-  );
-}
-
 function isSectionStart(line: ChordProLine | undefined): boolean {
   const name = line && sectionDirectiveName(line);
   return Boolean(name && startPattern.test(name));
@@ -220,20 +211,22 @@ export function metadata(song: ChordProSong): SongMetadata {
 export function sections(song: ChordProSong): SongSection[] {
   const output: SongSection[] = [];
   const headerCommentLines = leadingHeaderCommentLines(song);
+  type CommentGroup = {
+    startLine: number;
+    endLine: number;
+    label?: string;
+  };
   let open:
     | {
         type: string;
-        label?: string;
-        startLine: number;
-        continued: boolean;
-        hadSplit: boolean;
-        hasDisplayableContent: boolean;
-        trailingComment?: {
-          startLine: number;
-          endLine: number;
-          label: string;
-          continued: boolean;
-        };
+        blockLabel?: string;
+        blockStartLine: number;
+        carryStartLine: number;
+        segmentHasLyrics: boolean;
+        segmentCommentStart?: number;
+        segmentCommentLabels: string[];
+        hasEmitted: boolean;
+        pendingComments: CommentGroup[];
       }
     | undefined;
   let paragraphStart: number | undefined;
@@ -257,19 +250,7 @@ export function sections(song: ChordProSong): SongSection[] {
       endLine,
     });
   };
-  const commentOnlyLabel = (startLine: number, endLine: number) => {
-    const segment = song.lines
-      .slice(startLine, endLine + 1)
-      .filter(isDisplayable);
-    if (!segment.length) return undefined;
-    const labels: string[] = [];
-    for (const line of segment) {
-      if (line.type !== "directive" || !line.name) return undefined;
-      const label = line.args?.trim();
-      if (label) labels.push(label);
-    }
-    return { label: labels.join(" · ") || undefined };
-  };
+  const commentLabel = (labels: string[]) => labels.join(" · ") || undefined;
   const flushParagraph = () => {
     if (paragraphStart === undefined || paragraphEnd === undefined) return;
     append("paragraph", paragraphStart, paragraphEnd, paragraphLabel);
@@ -287,44 +268,117 @@ export function sections(song: ChordProSong): SongSection[] {
     );
     pendingComment = undefined;
   };
-  const flushTrailingComment = () => {
-    if (!open?.trailingComment) return;
-    const trailingComment = open.trailingComment;
-    append(
-      open.type,
-      trailingComment.startLine,
-      trailingComment.endLine,
-      trailingComment.label,
-      trailingComment.continued,
-    );
-    open.startLine = trailingComment.endLine + 1;
-    delete open.trailingComment;
-  };
-  const finishOpen = (endLine: number) => {
-    if (!open) return;
-    const commentOnly = commentOnlyLabel(open.startLine, endLine);
-    if (open.trailingComment && !open.hasDisplayableContent) {
-      const trailingComment = open.trailingComment;
-      append(
-        open.type,
-        trailingComment.startLine,
-        trailingComment.endLine,
-        trailingComment.label,
-        trailingComment.continued,
-      );
-    } else if (commentOnly) {
-      if (commentOnly.label)
+  const flushOpenSegment = (endLine: number): boolean => {
+    if (!open) return false;
+    const segmentComments: CommentGroup[] = [];
+    if (open.segmentCommentStart !== undefined) {
+      const label = commentLabel(open.segmentCommentLabels);
+      segmentComments.push({
+        startLine: open.segmentCommentStart,
+        endLine,
+        ...(label ? { label } : {}),
+      });
+    }
+    if (open.segmentHasLyrics) {
+      const comments = [...open.pendingComments, ...segmentComments];
+      if (!open.hasEmitted) {
         append(
           open.type,
-          open.startLine,
+          open.blockStartLine,
           endLine,
-          commentOnly.label,
-          open.continued,
+          open.blockLabel ?? comments.at(-1)?.label,
         );
-    } else if (open.hasDisplayableContent || !open.hadSplit) {
-      append(open.type, open.startLine, endLine, open.label, open.continued);
+      } else {
+        for (const comment of comments.slice(0, -1))
+          append(
+            open.type,
+            comment.startLine,
+            comment.endLine,
+            comment.label,
+            true,
+          );
+        const labelComment = comments.at(-1);
+        append(
+          open.type,
+          labelComment?.startLine ?? open.carryStartLine,
+          endLine,
+          labelComment?.label,
+          true,
+        );
+      }
+      open.hasEmitted = true;
+      open.carryStartLine = endLine + 1;
+      open.pendingComments = [];
+      open.segmentHasLyrics = false;
+      delete open.segmentCommentStart;
+      open.segmentCommentLabels = [];
+      return true;
+    }
+    open.pendingComments.push(...segmentComments);
+    open.segmentHasLyrics = false;
+    delete open.segmentCommentStart;
+    open.segmentCommentLabels = [];
+    return false;
+  };
+  const flushOpenComments = () => {
+    if (!open) return;
+    for (const comment of open.pendingComments)
+      append(
+        open.type,
+        comment.startLine,
+        comment.endLine,
+        comment.label,
+        true,
+      );
+    open.pendingComments = [];
+  };
+  const closeOpen = (
+    endLine: number,
+    reason: "start" | "end" | "eof",
+    nextStartHasLabel = false,
+    closingLine?: number,
+  ): string | undefined => {
+    if (!open) return undefined;
+    flushOpenSegment(endLine);
+    let nextLabel: string | undefined;
+    if (!open.hasEmitted) {
+      append(
+        open.type,
+        open.blockStartLine,
+        closingLine ?? endLine,
+        open.blockLabel ?? open.pendingComments.at(-1)?.label,
+      );
+    } else if (reason === "start") {
+      const lastComment = open.pendingComments.at(-1);
+      const transfer =
+        !nextStartHasLabel && lastComment?.label ? lastComment : undefined;
+      const emitCount = transfer
+        ? open.pendingComments.length - 1
+        : nextStartHasLabel && lastComment?.label
+          ? open.pendingComments.length - 1
+          : open.pendingComments.length;
+      for (const comment of open.pendingComments.slice(0, emitCount))
+        append(
+          open.type,
+          comment.startLine,
+          comment.endLine,
+          comment.label,
+          true,
+        );
+      nextLabel = transfer?.label;
+    } else {
+      const hadPendingComments = open.pendingComments.length > 0;
+      flushOpenComments();
+      if (
+        reason === "end" &&
+        !hadPendingComments &&
+        output.length > 0 &&
+        open.hasEmitted
+      )
+        output[output.length - 1]!.endLine = closingLine ?? endLine;
     }
     open = undefined;
+    return nextLabel;
   };
 
   for (let i = 0; i < song.lines.length; i++) {
@@ -335,16 +389,6 @@ export function sections(song: ChordProSong): SongSection[] {
     const end = name ? endPattern.exec(name) : null;
 
     if (start) {
-      const trailingLabel =
-        open?.trailingComment && !open.hasDisplayableContent
-          ? open.trailingComment.label
-          : undefined;
-      if (trailingLabel) {
-        open!.startLine = i;
-        delete open!.trailingComment;
-      }
-      finishOpen(i - 1);
-      flushParagraph();
       const labelMatch =
         /(?:^|\s)label\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(args);
       const directiveLabel =
@@ -352,122 +396,62 @@ export function sections(song: ChordProSong): SongSection[] {
         labelMatch?.[2] ??
         labelMatch?.[3] ??
         args.replace(/^\s*label\s*=\s*/, "");
+      const trailingLabel = closeOpen(i - 1, "start", Boolean(directiveLabel));
+      flushParagraph();
       const label = directiveLabel || trailingLabel || pendingComment?.label;
       pendingComment = undefined;
       open = {
         type: start[1]!.replaceAll("_", "-"),
-        ...(label ? { label } : {}),
-        startLine: i,
-        continued: false,
-        hadSplit: false,
-        hasDisplayableContent: false,
+        ...(label ? { blockLabel: label } : {}),
+        blockStartLine: i,
+        carryStartLine: i,
+        segmentHasLyrics: false,
+        segmentCommentLabels: [],
+        hasEmitted: false,
+        pendingComments: [],
       };
       continue;
     }
     if (open) {
-      if (
-        open.hadSplit &&
-        !open.hasDisplayableContent &&
-        line.type === "directive" &&
-        line.name &&
-        commentDirectives.has(line.name) &&
-        args
-      ) {
-        flushTrailingComment();
-        open.startLine = i;
-        open.trailingComment = {
-          startLine: i,
-          endLine: i,
-          label: args,
-          continued: open.continued,
-        };
-        continue;
-      }
       if (end && end[1]!.toLowerCase() === open.type.replaceAll("-", "_")) {
-        finishOpen(i);
+        closeOpen(i - 1, "end", false, i);
         continue;
       }
       if (
-        open.trailingComment &&
-        !open.hasDisplayableContent &&
-        line.type === "lyrics"
-      ) {
-        open.startLine = open.trailingComment.startLine;
-        open.label = open.trailingComment.label;
-        delete open.trailingComment;
-        open.hasDisplayableContent = true;
-        continue;
-      }
-      if (
-        open.trailingComment &&
-        !open.hasDisplayableContent &&
-        line.type !== "empty" &&
-        line.type !== "comment"
+        line.type === "empty" &&
+        (open.type === "grid" || open.type === "tab")
       )
-        flushTrailingComment();
+        continue;
       if (
         line.type === "empty" &&
         open.type !== "grid" &&
         open.type !== "tab"
       ) {
-        if (open.hasDisplayableContent) {
-          const commentOnly = commentOnlyLabel(open.startLine, i - 1);
-          if (
-            commentOnly?.label &&
-            !open.label &&
-            !open.continued &&
-            !open.hadSplit
-          ) {
-            open.label = commentOnly.label;
-            continue;
-          }
-          if (commentOnly) {
-            const continuation = {
-              ...open,
-              startLine: i + 1,
-              continued: true,
-              hadSplit: true,
-              hasDisplayableContent: false,
-            };
-            if (commentOnly.label) {
-              continuation.label = commentOnly.label;
-              continuation.trailingComment = {
-                startLine: open.startLine,
-                endLine: i - 1,
-                label: commentOnly.label,
-                continued: open.continued,
-              };
-            } else {
-              delete continuation.label;
-              delete continuation.trailingComment;
-            }
-            open = continuation;
-            continue;
-          }
-          append(open.type, open.startLine, i - 1, open.label, open.continued);
-          const continuation = {
-            ...open,
-            startLine: i + 1,
-            continued: true,
-            hadSplit: true,
-            hasDisplayableContent: false,
-          };
-          delete continuation.label;
-          open = continuation;
-        } else if (
-          open.hadSplit &&
-          song.lines
-            .slice(open.startLine, i)
-            .every((segmentLine) => segmentLine.type === "empty")
-        ) {
-          open.startLine = i + 1;
-        }
+        if (flushOpenSegment(i - 1)) open.carryStartLine = i + 1;
         continue;
       }
-      if (isDisplayable(line)) {
-        delete open.trailingComment;
-        open.hasDisplayableContent = true;
+      const isCommentDirective =
+        line.type === "directive" &&
+        line.name !== undefined &&
+        commentDirectives.has(line.name);
+      if (
+        open.hasEmitted &&
+        !open.segmentHasLyrics &&
+        (open.pendingComments.length > 0 ||
+          open.segmentCommentStart !== undefined) &&
+        line.type !== "lyrics" &&
+        !isCommentDirective &&
+        !(line.type === "comment" && open.segmentCommentStart !== undefined)
+      ) {
+        flushOpenSegment(i - 1);
+        flushOpenComments();
+        open.carryStartLine = i;
       }
+      if (isCommentDirective && !open.segmentHasLyrics) {
+        open.segmentCommentStart ??= i;
+        if (args) open.segmentCommentLabels.push(args);
+      }
+      if (line.type === "lyrics") open.segmentHasLyrics = true;
       continue;
     }
 
@@ -503,7 +487,7 @@ export function sections(song: ChordProSong): SongSection[] {
     }
     flushPendingComment();
   }
-  if (open) finishOpen(song.lines.length - 1);
+  if (open) closeOpen(song.lines.length - 1, "eof");
   flushParagraph();
   flushPendingComment();
   return output;

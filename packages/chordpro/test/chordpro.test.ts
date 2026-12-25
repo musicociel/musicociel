@@ -213,6 +213,109 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it.each([
+    {
+      name: "leading header comments",
+      source: [
+        "{comment: © Copyright}",
+        "{comment: musicociel.invalid}",
+        "{key: A}",
+        "",
+        '{start_of_verse label="Verse 1"}',
+        "[C]Text",
+        "{end_of_verse}",
+      ].join("\n"),
+      headers: ["© Copyright", "musicociel.invalid"],
+      expected: [{ type: "verse", label: "Verse 1" }],
+    },
+    {
+      name: "a comment label before a section start",
+      source: [
+        "{c: Strophe 1a}",
+        "",
+        "{start_of_verse}",
+        "[C]Text",
+        "{end_of_verse}",
+      ].join("\n"),
+      headers: [],
+      expected: [{ type: "verse", label: "Strophe 1a" }],
+    },
+    {
+      name: "a labeled verse that starts with a cue and blank line",
+      source: [
+        "{start_of_verse: Refrain A}",
+        "{c: cue}",
+        "",
+        "[G]Lyrics",
+        "{end_of_verse}",
+      ].join("\n"),
+      headers: [],
+      expected: [{ type: "verse", label: "Refrain A" }],
+    },
+    {
+      name: "several trailing cues after a verse",
+      source: [
+        "{start_of_verse}",
+        "[C]Verse text",
+        "",
+        "{c: A}",
+        "",
+        "{c: B}",
+        "",
+        "{c: C}",
+      ].join("\n"),
+      headers: [],
+      expected: [
+        { type: "verse" },
+        { type: "verse", label: "A", continued: true },
+        { type: "verse", label: "B", continued: true },
+        { type: "verse", label: "C", continued: true },
+      ],
+    },
+    {
+      name: "a blank split inside a verse",
+      source: [
+        '{start_of_verse label="Verse 1"}',
+        "[C]First part",
+        "",
+        "[G]Second part",
+        "{end_of_verse}",
+      ].join("\n"),
+      headers: [],
+      expected: [
+        { type: "verse", label: "Verse 1" },
+        { type: "verse", continued: true },
+      ],
+    },
+    {
+      name: "grid and tab blocks are not split by blanks",
+      source: [
+        "{start_of_grid}",
+        "| C |",
+        "",
+        "| G |",
+        "{end_of_grid}",
+        "{start_of_tab}",
+        "TAB",
+        "",
+        "TAB",
+        "{end_of_tab}",
+      ].join("\n"),
+      headers: [],
+      expected: [{ type: "grid" }, { type: "tab" }],
+    },
+  ])("applies section cue rules for $name", ({ source, headers, expected }) => {
+    const song = parse(source);
+    expect(headerComments(song)).toEqual(headers);
+    expect(
+      sections(song).map(({ type, label, continued }) => ({
+        type,
+        ...(label ? { label } : {}),
+        ...(continued ? { continued: true } : {}),
+      })),
+    ).toEqual(expected);
+  });
+
   it("splits empty-line-delimited environments except grids and tabs", () => {
     const song = parse(
       [

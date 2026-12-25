@@ -1449,6 +1449,54 @@ describe("client helpers", () => {
     );
   });
 
+  it.each([
+    {
+      name: "a labeled first block and a split third block",
+      source: [
+        '{start_of_verse label="Refrain A"}',
+        "{c: cue}",
+        "",
+        "[G]First lyrics",
+        "{end_of_verse}",
+        "{start_of_verse}",
+        "[D]Second verse",
+        "{end_of_verse}",
+        "{start_of_verse}",
+        "[A]Third verse, first part",
+        "",
+        "[E]Third verse, second part",
+        "{end_of_verse}",
+      ].join("\n"),
+      expected: [
+        "Refrain A",
+        m.sectionVerse({ number: 2 }),
+        m.sectionVerse({ number: 3 }),
+        "",
+      ],
+    },
+    {
+      name: "an unlabeled first block with a leading cue",
+      source: [
+        "{start_of_verse}",
+        "{c: Cue}",
+        "",
+        "[C]First verse",
+        "{end_of_verse}",
+        "{start_of_verse}",
+        "[G]Second verse",
+        "{end_of_verse}",
+      ].join("\n"),
+      expected: ["Cue", m.sectionVerse({ number: 2 })],
+    },
+  ])("numbers verse blocks across $name", ({ source, expected }) => {
+    const song = parse(source);
+    const songSections = sections(song);
+
+    expect(
+      songSections.map((section) => sectionLabel(section, songSections)),
+    ).toEqual(expected);
+  });
+
   it("formats French label punctuation and generated section labels", () => {
     const song = parse(
       [
