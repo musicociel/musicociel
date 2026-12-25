@@ -128,9 +128,7 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
     throw new Error("Plan acknowledgement interceptor was not initialized");
   releasePlanAcks();
   await expect
-    .poll(() =>
-      currentRow.getByRole("button", { name: "Actions" }).count(),
-    )
+    .poll(() => currentRow.getByRole("button", { name: "Actions" }).count())
     .toBe(1);
   await expect(currentRow).toHaveAttribute("data-live", "true");
   await expect(page.locator(".session-song .song-line").first()).toHaveText(
