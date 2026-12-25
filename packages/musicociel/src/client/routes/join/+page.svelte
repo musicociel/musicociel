@@ -16,7 +16,7 @@
   async function redeem() {
     const url = new URL(location.href);
     const secret = new URLSearchParams(url.hash.slice(1)).get("s");
-    const display = url.searchParams.get("display") === "projector";
+    const display = url.searchParams.get("display");
     window.history.replaceState(
       window.history.state,
       "",
@@ -43,11 +43,19 @@
       );
       if (sessionGrant) {
         const room = sessionGrant.scope.slice("session:".length);
-        targetPath = `/session/${encodeURIComponent(room)}${
-          display ? "?display=projector" : ""
-        }`;
+        targetPath =
+          display === "obs"
+            ? `/obs?room=${encodeURIComponent(room)}`
+            : `/session/${encodeURIComponent(room)}${
+                display === "projector" ? "?display=projector" : ""
+              }`;
       } else {
-        targetPath = "/";
+        targetPath =
+          display === "obs"
+            ? "/display?mode=obs"
+            : display === "projector"
+              ? "/display?mode=projector"
+              : "/";
       }
       joinState = "success";
       redirectTimer = window.setTimeout(continueToTarget, 1800);

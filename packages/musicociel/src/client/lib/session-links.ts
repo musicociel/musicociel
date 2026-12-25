@@ -7,17 +7,22 @@ export function isLoopbackHostname(hostname: string): boolean {
   return host.startsWith("::ffff:127.");
 }
 
+export type LinkDisplayMode = "projector" | "obs";
+
 export function buildAccessLinkUrl(
   secret: string,
   locationOrigin: string,
   hostname: string,
   serverBaseUrl?: string,
+  display?: LinkDisplayMode,
 ): string {
   const origin =
     isLoopbackHostname(hostname) && serverBaseUrl
       ? serverBaseUrl
       : locationOrigin;
-  return `${origin.replace(/\/+$/, "")}/join#s=${encodeURIComponent(secret)}`;
+  return `${origin.replace(/\/+$/, "")}/join${
+    display ? `?display=${display}` : ""
+  }#s=${encodeURIComponent(secret)}`;
 }
 
 export function usableServerUrls(value: unknown): string[] {

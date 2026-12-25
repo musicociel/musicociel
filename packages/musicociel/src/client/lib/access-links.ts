@@ -7,11 +7,12 @@ export interface DirectLinkGrant {
 
 export function rightsForPreset(scope: string, preset: string): string[] {
   if (preset === "custom") return [];
-  if (scope === "server") return ["edit"];
+  if (scope === "server") return preset === "display" ? ["display"] : ["edit"];
   if (scope.startsWith("library:"))
     return preset === "edit" ? ["edit"] : ["view"];
   const presets: Record<string, string[]> = {
     follow: ["view"],
+    projector: ["view"],
     slides: ["setSlide"],
     songLeader: ["setSong", "setSlide"],
     coLeader: rightsForScope(scope).filter((right) => right !== "view"),

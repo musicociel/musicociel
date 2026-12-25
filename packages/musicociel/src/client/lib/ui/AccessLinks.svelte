@@ -19,7 +19,11 @@
     invalidMaxUses,
     rightsForPreset,
   } from "../access-links.js";
-  import { buildAccessLinkUrl, preferredServerUrl } from "../session-links.js";
+  import {
+    buildAccessLinkUrl,
+    preferredServerUrl,
+    type LinkDisplayMode,
+  } from "../session-links.js";
   import { getLocale } from "../paraglide/runtime.js";
   import { rightLabel, scopeLabel } from "../rights-labels.js";
   import Button from "./Button.svelte";
@@ -86,6 +90,7 @@
   let maxUses = $state<number>();
   let maxUsesInput = $state<HTMLInputElement | null>(null);
   let shownQrId = $state("");
+  let copyVariantsId = $state("");
   let qrCode = $state("");
   let qrUrl = $state("");
   let qrRequest = 0;
@@ -106,18 +111,23 @@
 
   function defaultRights(scope: string): string[] {
     if (scope === "server") return ["edit"];
+    if (scope.startsWith("display:")) return ["use"];
     return ["view"];
   }
 
   function defaultLabel(scope: string): string {
     if (scope === "server") return m.access();
+    if (scope.startsWith("display:")) return m.rightUseDisplay();
     if (scope.startsWith("library:")) return m.readPreset();
     return m.followPreset();
   }
 
   function presetsFor(scope: string): Array<{ value: string; label: string }> {
     if (scope === "server")
-      return [{ value: "custom", label: m.customPreset() }];
+      return [
+        { value: "custom", label: m.customPreset() },
+        { value: "display", label: m.displayPreset() },
+      ];
     if (scope.startsWith("library:"))
       return [
         { value: "read", label: m.readPreset() },
@@ -126,6 +136,7 @@
       ];
     return [
       { value: "follow", label: m.followPreset() },
+      { value: "projector", label: m.projector() },
       { value: "slides", label: m.slidesPreset() },
       { value: "songLeader", label: m.songLeaderPreset() },
       { value: "coLeader", label: m.coLeaderPreset() },
@@ -233,12 +244,31 @@
     presetByIndex = presetByIndex.filter((_, item) => item !== index);
   }
 
-  function linkUrl(secret: string): string {
+  function linkUrl(secret: string, display?: LinkDisplayMode): string {
     return buildAccessLinkUrl(
       secret,
       location.origin,
       location.hostname,
       serverBaseUrl || detectedServerBaseUrl || location.origin,
+      display,
+    );
+  }
+
+  function showCopyVariants(link: AccessLink) {
+    if (hasSessionGrant(link) || hasNamedDisplayGrant(link)) {
+      copyVariantsId = copyVariantsId === link.id ? "" : link.id;
+      return;
+    }
+    void copyLink(link);
+  }
+
+  function hasSessionGrant(link: AccessLink): boolean {
+    return link.grants.some((grant) => grant.scope.startsWith("session:"));
+  }
+
+  function hasNamedDisplayGrant(link: AccessLink): boolean {
+    return link.grants.some(
+      (grant) => grant.scope === "server" && grant.rights.includes("display"),
     );
   }
 
@@ -275,6 +305,21 @@
             label: scopeLabel(`session:${session.id}`, session.title),
             rights: session.rights,
           });
+    }
+    const displaysResponse = await fetch("/api/displays", {
+      cache: "no-store",
+    });
+    if (displaysResponse.ok) {
+      const displays = (await displaysResponse.json()) as Array<{
+        id: string;
+        name: string;
+      }>;
+      for (const display of displays)
+        options.push({
+          scope: `display:${display.id}`,
+          label: scopeLabel(`display:${display.id}`, display.name),
+          rights: ["use"],
+        });
     }
     const firstLoad = scopeOptions.length === 0;
     scopeOptions = options;
@@ -497,9 +542,10 @@
     return copied;
   }
 
-  async function copyLink(link: AccessLink) {
+  async function copyLink(link: AccessLink, display?: LinkDisplayMode) {
     if (!link.secret) return;
-    const url = linkUrl(link.secret);
+    const url = linkUrl(link.secret, display);
+    copyVariantsId = "";
     try {
       await navigator.clipboard.writeText(url);
       status = m.copied();
@@ -641,7 +687,9 @@
                 <IconButton
                   icon={Copy}
                   label={m.copyAccessLink()}
-                  onclick={() => void copyLink(link)}
+                  expanded={copyVariantsId === link.id}
+                  controls={`copy-variants-${link.id}`}
+                  onclick={() => showCopyVariants(link)}
                 />
                 <IconButton
                   icon={QrCode}
@@ -677,6 +725,45 @@
               {/if}
             </div>
           </div>
+          {#if copyVariantsId === link.id}
+            <div
+              id={`copy-variants-${link.id}`}
+              class="flex flex-wrap gap-1"
+              role="group"
+              aria-label={m.linkCopyVariant()}
+            >
+              {#if hasSessionGrant(link)}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onclick={() => void copyLink(link)}
+                >
+                  {m.copyFollowLink()}
+                </Button>
+              {/if}
+              <Button
+                variant="secondary"
+                size="sm"
+                onclick={() => void copyLink(link, "projector")}
+              >
+                {m.copyProjectorLink()}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onclick={() => void copyLink(link, "obs")}
+              >
+                {m.copyObsLink()}
+              </Button>
+              {#if hasSessionGrant(link)}
+                <p
+                  class="basis-full text-xs text-neutral-500 dark:text-neutral-400"
+                >
+                  {m.obsLinkHelp()}
+                </p>
+              {/if}
+            </div>
+          {/if}
           <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {#each link.grants as grant (grant.scope)}
               <div

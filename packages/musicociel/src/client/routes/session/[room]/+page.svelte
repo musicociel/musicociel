@@ -126,6 +126,7 @@
   import { IndexedDbPublicationStore } from "#lib/storage";
   import { dismissDialogOnEscape } from "#lib/ui/dialog-escape.js";
   import AccessLinks from "#lib/ui/AccessLinks.svelte";
+  import SessionDisplays from "#lib/ui/SessionDisplays.svelte";
   import CapoControl from "#lib/CapoControl.svelte";
   import KeyTransposeControl from "#lib/KeyTransposeControl.svelte";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
@@ -2125,6 +2126,10 @@
               active={sessionPanelTab === "share"}
               ended={sessionEnded}
               refreshVersion={linksRevision}
+            />
+            <SessionDisplays
+              room={routeRoom}
+              active={sessionPanelTab === "share"}
             />
           </div>
         {:else if sessionPanelTab === "people" && canListParticipants && !sessionEnded}

@@ -34,6 +34,11 @@
     page.url.pathname === "/projector" ||
       page.url.searchParams.get("display") === "projector",
   );
+  const hideGlobalToast = $derived(
+    projector ||
+      page.url.pathname === "/obs" ||
+      page.url.pathname === "/display",
+  );
   const routeId = $derived(page.route.id ?? null);
   const immersivePage = $derived(isImmersiveRoute(routeId));
   const isHome = $derived(page.url.pathname === "/");
@@ -63,7 +68,9 @@
   <meta name="theme-color" content="#7e22ce" />
 </svelte:head>
 
-<CurrentSessionToast />
+{#if !hideGlobalToast}
+  <CurrentSessionToast />
+{/if}
 
 {#if projector}
   {@render children()}
