@@ -196,6 +196,18 @@ describe("OpenSong parsing and formatting", () => {
     ).toHaveLength(2);
   });
 
+  it("does not double-wrap bracketed chord cues", () => {
+    const converted = toChordPro(
+      parse("<song><lyrics>[V]\n.[N.C.]  G\nA quiet line</lyrics></song>"),
+    );
+    expect(converted.lines).toContainEqual(
+      expect.objectContaining({
+        type: "lyrics",
+        raw: "[N.C.]  [G]A quiet line",
+      }),
+    );
+  });
+
   it("keeps shared chord-only rows when presentation skips the first verse", () => {
     const presented = toChordPro(
       parse(

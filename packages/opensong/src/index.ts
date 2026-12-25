@@ -434,7 +434,13 @@ function chordProLine(
   let result = "";
   for (let index = 0; index < count; index += 1) {
     const chord = chords?.[index]?.chord;
-    if (chord) result += `[${chord}]`;
+    if (chord) {
+      const token =
+        chord.startsWith("[") && chord.endsWith("]")
+          ? chord.slice(1, -1)
+          : chord;
+      result += `[${token}]`;
+    }
     result += escapeChordProLyrics(parts[index] ?? "", result.length === 0);
   }
   return result;
