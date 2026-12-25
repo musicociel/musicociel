@@ -350,7 +350,12 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
             updating
-              ? { label: draftLabel.trim(), grants }
+              ? {
+                  label: draftLabel.trim(),
+                  ...(sameLinkGrants(grants, editingLink?.grants ?? [])
+                    ? {}
+                    : { grants }),
+                }
               : {
                   label: draftLabel.trim(),
                   grants,
@@ -514,6 +519,19 @@
       (link.createdBy === apiConfig?.device?.id &&
         link.grants.every((grant) => optionFor(grant.scope))),
     );
+  }
+
+  function sameLinkGrants(
+    a: readonly { scope: string; rights: readonly string[] }[],
+    b: readonly { scope: string; rights: readonly string[] }[],
+  ): boolean {
+    const key = (grants: typeof a) =>
+      JSON.stringify(
+        grants
+          .map(({ scope, rights }) => [scope, [...rights].sort()] as const)
+          .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)),
+      );
+    return key(a) === key(b);
   }
 
   function isExpired(link: AccessLink): boolean {
