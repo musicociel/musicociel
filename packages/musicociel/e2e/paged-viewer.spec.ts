@@ -1,0 +1,317 @@
+import type { BrowserContext, Locator } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import {
+  createAccessLink,
+  joinSession,
+  openAccessLinks,
+  openSessionPanel,
+  startSession,
+  waitForCurrentSong,
+} from "./helpers.js";
+
+const screenshotDirectory = process.env.MUSICOCIEL_PAGED_VIEWER_SCREENSHOT_DIR;
+
+async function pageInfo(pager: Locator) {
+  const label = await pager.getAttribute("aria-label");
+  const match = label?.match(/^(\d+) \/ (\d+)$/);
+  return match
+    ? { current: Number(match[1]), count: Number(match[2]) }
+    : { current: 1, count: 1 };
+}
+
+test("paginates long songs responsively and preserves chord spacing", async ({
+  page,
+  server,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  await expect(
+    page.getByRole("heading", { name: "Long Paged Reader", exact: true }),
+  ).toBeVisible();
+
+  const reader = page.locator(".paged-view");
+  const pager = reader.getByRole("group");
+  await expect(pager).toBeVisible();
+  const desktopPages = (await pageInfo(pager)).count;
+  expect(desktopPages).toBeGreaterThan(1);
+  const songContent = page.locator("main#song-content");
+  await expect
+    .poll(() =>
+      songContent.evaluate((main) => main.scrollHeight <= main.clientHeight),
+    )
+    .toBe(true);
+
+  const visibleSections = reader.locator(
+    '[data-page-item]:not([aria-hidden="true"])',
+  );
+  await expect
+    .poll(async () => {
+      const lefts = await visibleSections.evaluateAll((sections) =>
+        sections.map((section) =>
+          Math.round(section.getBoundingClientRect().left),
+        ),
+      );
+      return new Set(lefts).size;
+    })
+    .toBeGreaterThan(1);
+
+  const chordLine = reader
+    .locator(".song-section")
+    .first()
+    .locator(".song-line")
+    .first();
+  const chordSymbols = chordLine.locator(".chord-symbol");
+  await expect(chordSymbols).toHaveCount(4);
+  const chordGeometry = await chordSymbols.evaluateAll((symbols) => {
+    const boxes = symbols.map((symbol) => symbol.getBoundingClientRect());
+    const fontSize = Number.parseFloat(getComputedStyle(symbols[0]!).fontSize);
+    return {
+      fontSize,
+      gaps: boxes.slice(1).map((box, index) => box.left - boxes[index]!.right),
+    };
+  });
+  expect(
+    chordGeometry.gaps.every(
+      (gap) => gap >= chordGeometry.fontSize * 0.2 - 0.5,
+    ),
+  ).toBe(true);
+
+  const word = reader.locator('.song-word[data-lyrics="world"]');
+  await expect(word).toBeVisible();
+  const wordTops = await word
+    .locator(".lyric-segment")
+    .evaluateAll((parts) =>
+      parts.map((part) => part.getBoundingClientRect().top),
+    );
+  expect(Math.max(...wordTops) - Math.min(...wordTops)).toBeLessThanOrEqual(1);
+
+  if (screenshotDirectory) {
+    await page.screenshot({
+      path: `${screenshotDirectory}/paged-song-1280x720.png`,
+    });
+  }
+
+  const firstSection = reader.locator("#section-0");
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
+  await expect(firstSection).toHaveAttribute("aria-hidden", "true");
+  await expect(firstSection).toHaveAttribute("inert", "");
+  await page.keyboard.press("PageUp");
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
+  await page.keyboard.press("PageDown");
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect
+    .poll(async () => (await pageInfo(pager)).count)
+    .toBeGreaterThan(desktopPages);
+  for (let attempts = 0; attempts < 20; attempts += 1) {
+    if ((await pageInfo(pager)).current === 1) break;
+    await page
+      .getByRole("button", { name: "Previous page", exact: true })
+      .click();
+  }
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
+  const phonePages = (await pageInfo(pager)).count;
+  const phoneSections = reader.locator(
+    '[data-page-item]:not([aria-hidden="true"])',
+  );
+  await expect
+    .poll(async () => {
+      const lefts = await phoneSections.evaluateAll((sections) =>
+        sections.map((section) =>
+          Math.round(section.getBoundingClientRect().left),
+        ),
+      );
+      return new Set(lefts).size;
+    })
+    .toBe(1);
+  await expect
+    .poll(() =>
+      songContent.evaluate((main) => main.scrollHeight <= main.clientHeight),
+    )
+    .toBe(true);
+  const pagerBox = await pager.boundingBox();
+  expect(pagerBox).not.toBeNull();
+  expect(pagerBox!.x).toBeGreaterThanOrEqual(0);
+  expect(pagerBox!.x + pagerBox!.width).toBeLessThanOrEqual(320);
+
+  if (screenshotDirectory) {
+    await page.screenshot({
+      path: `${screenshotDirectory}/paged-song-320x640.png`,
+    });
+  }
+
+  await page.mouse.move(280, 400);
+  await page.mouse.down();
+  await page.mouse.move(60, 400, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect
+    .poll(async () => (await pageInfo(pager)).count)
+    .toBeLessThan(phonePages);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const fontSizeIncrease = page.getByRole("button", {
+    name: "Font size +2",
+    exact: true,
+  });
+  const pagesBeforeFontIncrease = (await pageInfo(pager)).count;
+  for (let step = 0; step < 8; step += 1) await fontSizeIncrease.click();
+  await expect
+    .poll(async () => (await pageInfo(pager)).count)
+    .toBeGreaterThan(pagesBeforeFontIncrease);
+});
+
+test("session pages follow live sections and return after local paging", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  try {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openAccessLinks(page, server);
+    const adminLink = await createAccessLink(page, {
+      label: "E2E paged reader admin",
+      rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
+    });
+    await page.goto(
+      `${server.localUrl}/join#s=${encodeURIComponent(adminLink.secret)}`,
+    );
+    await expect(
+      page.getByRole("heading", { name: "Access granted.", exact: true }),
+    ).toBeVisible();
+    await startSession(
+      page,
+      server,
+      "Paged reader session",
+      server.localUrl,
+      "paged-reader.setlist.musicociel",
+      "Long Paged Reader",
+    );
+
+    const leaderPager = page.locator(".session-song .paged-view [role=group]");
+    await expect(leaderPager).toBeVisible();
+    const leaderSection = page.locator(
+      ".session-song .song-section[aria-current='true']",
+    );
+
+    if (screenshotDirectory) {
+      await page.screenshot({
+        path: `${screenshotDirectory}/paged-session-1280x720.png`,
+      });
+      const desktopPages = (await pageInfo(leaderPager)).count;
+      await page.setViewportSize({ width: 320, height: 640 });
+      await expect
+        .poll(async () => (await pageInfo(leaderPager)).count)
+        .toBeGreaterThan(desktopPages);
+      await page.screenshot({
+        path: `${screenshotDirectory}/paged-session-320x640.png`,
+      });
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+
+    await openSessionPanel(page);
+    await page.getByRole("tab", { name: "Share", exact: true }).click();
+    const followLink = await createAccessLink(page, {
+      label: "E2E paged reader follower",
+      preset: "follow",
+    });
+    const followerContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: { width: 1280, height: 720 },
+    });
+    contexts.push(followerContext);
+    const follower = await joinSession(
+      followerContext,
+      server,
+      followLink.secret,
+      "Paged reader follower",
+      { baseUrl: `http://musicociel-test.localhost:${server.port}` },
+    );
+    await waitForCurrentSong(follower, "Long Paged Reader");
+    const followerPager = follower.locator(
+      ".session-song .paged-view [role=group]",
+    );
+    await expect(followerPager).toBeVisible();
+
+    await closeSessionPanelForTest(page);
+    for (let step = 0; step < 64; step += 1) {
+      if ((await pageInfo(leaderPager)).current > 1) break;
+      const previousSection = await leaderSection.getAttribute("id");
+      await page.keyboard.press("PageDown");
+      await expect
+        .poll(async () => leaderSection.getAttribute("id"))
+        .not.toBe(previousSection);
+    }
+    const leaderPage = (await pageInfo(leaderPager)).current;
+    expect(leaderPage).toBeGreaterThan(1);
+    await expect
+      .poll(async () => (await pageInfo(followerPager)).current)
+      .toBe(leaderPage);
+
+    await follower
+      .getByRole("button", { name: "Next page", exact: true })
+      .click();
+    const notFollowing = follower.getByRole("button", {
+      name: /Not following/u,
+    });
+    await expect(notFollowing).toBeVisible();
+    await notFollowing.click();
+    await expect(
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await pageInfo(followerPager)).current)
+      .toBe(leaderPage);
+
+    await follower
+      .getByRole("button", { name: "Next page", exact: true })
+      .click();
+    await expect(notFollowing).toBeVisible();
+    const localSection = follower
+      .locator(
+        '.session-song .song-section:not([aria-hidden="true"]):not([inert])',
+      )
+      .first();
+    await expect(localSection).toBeInViewport();
+    await localSection.click();
+    await expect(notFollowing).toBeVisible();
+
+    await follower
+      .getByRole("button", { name: "Next song", exact: true })
+      .click();
+    await expect(
+      follower.getByRole("heading", { name: "Amazing Grace", exact: true }),
+    ).toBeVisible();
+    await expect(
+      follower.locator(".session-song .paged-view [role=group]"),
+    ).toHaveCount(0);
+    await follower
+      .getByRole("button", { name: "Previous song", exact: true })
+      .click();
+    await expect(
+      follower.getByRole("heading", {
+        name: "Long Paged Reader",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await pageInfo(followerPager)).current)
+      .toBe(1);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+async function closeSessionPanelForTest(page: import("@playwright/test").Page) {
+  const dialog = page.getByRole("dialog", { name: "Session", exact: true });
+  if (await dialog.count()) {
+    await dialog.locator("header").getByRole("button").click();
+    await expect(dialog).toHaveCount(0);
+  }
+}

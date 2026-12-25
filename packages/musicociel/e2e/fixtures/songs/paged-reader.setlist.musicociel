@@ -1,0 +1,8 @@
+format: musicociel/1
+type: setlist
+title: Paged reader plan
+entries:
+  - id: long-reader
+    extends: paged-reader.cho
+  - id: next-song
+    extends: amazing-grace.cho
