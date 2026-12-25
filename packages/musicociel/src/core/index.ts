@@ -84,8 +84,12 @@ export function songFormat(
   return undefined;
 }
 
-export function parseSong(path: string, text: string): ChordProSong {
-  return songFormat(path, text) === "opensong"
+export function parseSong(
+  path: string,
+  text: string,
+  format: SongFormat | undefined = songFormat(path, text),
+): ChordProSong {
+  return format === "opensong"
     ? toChordPro(parseOpenSong(text))
     : parseChordPro(text);
 }

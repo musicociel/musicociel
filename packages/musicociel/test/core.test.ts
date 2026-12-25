@@ -50,6 +50,9 @@ describe("library scanning", () => {
     expect(parseSong("quiet.xml", openSongXml).lines).toContainEqual(
       expect.objectContaining({ type: "directive", name: "start_of_verse" }),
     );
+    expect(() =>
+      parseSong("quiet.xml", "<song><lyrics>unfinished</song>", "opensong"),
+    ).toThrow("Invalid OpenSong XML");
   });
 
   it("scans chordpro and sniffed OpenSong files but ignores unrelated XML", async () => {

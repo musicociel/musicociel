@@ -5,7 +5,11 @@
   import { ArrowLeft, RefreshCw, Save } from "@lucide/svelte";
   import { metadata, parse as parseChordPro } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
-  import { parseSong } from "../../../../../../core/index.js";
+  import {
+    parseSong,
+    songFormat,
+    type SongFormat,
+  } from "../../../../../../core/index.js";
   import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
   import {
     authHeaders,
@@ -42,6 +46,7 @@
   let source = $state(initialSource);
   let baselineSource = $state(initialSource);
   let baselinePath = $state("");
+  let sourceFormat = $state<SongFormat | undefined>();
   let baseCommit = $state("");
   let loading = $state(true);
   let loaded = $state(false);
@@ -66,9 +71,13 @@
     () => saveNavigation,
   );
 
-  function parsePreview(path: string, text: string): ChordProSong {
+  function parsePreview(
+    path: string,
+    text: string,
+    format: SongFormat | undefined = sourceFormat,
+  ): ChordProSong {
     try {
-      const parsed = parseSong(path, text);
+      const parsed = parseSong(path, text, format);
       if (message === m.error()) message = "";
       return parsed;
     } catch {
@@ -100,9 +109,10 @@
         const response = await fetch(libraryFileUrl(library, routePath));
         if (!response.ok) throw new Error(m.error());
         source = await response.text();
+        sourceFormat = songFormat(path, source);
         baselineSource = source;
         baselinePath = path;
-        song = parsePreview(path, source);
+        song = parsePreview(path, source, sourceFormat);
       }
       loaded = true;
     } catch {
@@ -121,9 +131,10 @@
     try {
       const reloaded = await readLibraryFileAtHead(library, path);
       source = reloaded.text;
+      sourceFormat = songFormat(path, source);
       baselineSource = source;
       baselinePath = path;
-      song = parsePreview(path, source);
+      song = parsePreview(path, source, sourceFormat);
       baseCommit = reloaded.commit;
       message = "";
     } catch {
