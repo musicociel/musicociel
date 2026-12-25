@@ -276,7 +276,7 @@
       const lastWord = words[words.length - 1];
       const appliedPaddings = symbols.map(() => 0);
 
-      let finalLinePaddingEnd = 0;
+      let appliedLinePaddingEnd = 0;
       for (let pass = 0; pass < MAX_PASSES; pass += 1) {
         const measurements = symbols.map((symbol) => {
           const rect = symbol.getBoundingClientRect();
@@ -301,7 +301,6 @@
           gap,
           lineContentRight,
         );
-        finalLinePaddingEnd = linePaddingEnd;
 
         let changed = false;
         for (let index = 0; index < symbols.length; index += 1) {
@@ -313,11 +312,12 @@
           segment.style.paddingInlineEnd = `${appliedPaddings[index]}px`;
           changed = true;
         }
+        if (linePaddingEnd > appliedLinePaddingEnd + 0.5) {
+          appliedLinePaddingEnd = linePaddingEnd;
+          line.style.paddingInlineEnd = `${appliedLinePaddingEnd}px`;
+          changed = true;
+        }
         if (!changed) break;
-      }
-
-      if (finalLinePaddingEnd > 0) {
-        line.style.paddingInlineEnd = `${finalLinePaddingEnd}px`;
       }
     }
   }
