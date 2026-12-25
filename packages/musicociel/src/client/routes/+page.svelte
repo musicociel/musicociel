@@ -203,6 +203,11 @@
     return `/lib/${encodeURIComponent(library)}/setlist/${encoded}`;
   }
 
+  function showTablePage(page: number) {
+    tablePageNumber = page;
+    document.getElementById("main")?.scrollTo({ top: 0 });
+  }
+
   function setTableKind(value: string) {
     if (value !== "song" && value !== "setlist") return;
     tableSettings = { ...tableSettings, kind: value as SongTableKind };
@@ -551,7 +556,7 @@
         <Columns3 size={19} aria-hidden="true" />
       </summary>
       <div
-        class="absolute right-0 top-full z-20 mt-1 grid min-w-44 gap-2 rounded-lg border border-neutral-200 bg-white p-3 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+        class="absolute top-full left-0 z-20 mt-1 grid min-w-44 sm:right-0 sm:left-auto gap-2 rounded-lg border border-neutral-200 bg-white p-3 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
       >
         {#each columnOptions as column (column)}
           <label class="flex items-center gap-2 text-sm">
@@ -817,7 +822,7 @@
           icon={ChevronLeft}
           label={m.previousPage()}
           disabled={tablePage.page === 0}
-          onclick={() => (tablePageNumber = tablePage.page - 1)}
+          onclick={() => showTablePage(tablePage.page - 1)}
         />
         <span class="text-sm tabular-nums">
           {tablePage.page + 1} / {tablePage.pageCount}
@@ -826,7 +831,7 @@
           icon={ChevronRight}
           label={m.nextPage()}
           disabled={tablePage.page >= tablePage.pageCount - 1}
-          onclick={() => (tablePageNumber = tablePage.page + 1)}
+          onclick={() => showTablePage(tablePage.page + 1)}
         />
       </nav>
     {/if}
