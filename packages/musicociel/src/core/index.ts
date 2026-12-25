@@ -1,7 +1,6 @@
 import {
   parse as parseChordPro,
   metadata as chordProMetadata,
-  type ChordProSong,
 } from "@musicociel/chordpro";
 import { parseSetlist } from "@musicociel/format";
 import { parse as parseOpenSong, toChordPro } from "@musicociel/opensong";
@@ -18,6 +17,18 @@ const xmlExtension = ".xml";
 const setlistExtension = ".musicociel";
 
 export type SongFormat = "chordpro" | "opensong";
+
+interface CoreSong {
+  source: string;
+  lines: Array<{
+    type: "directive" | "comment" | "empty" | "lyrics";
+    raw: string;
+    ending: string;
+    name?: string;
+    args?: string;
+    segments?: Array<{ chord?: string; lyrics: string }>;
+  }>;
+}
 
 export interface SongSummary {
   path: string;
@@ -91,7 +102,7 @@ export function parseSong(
   path: string,
   text: string,
   format: SongFormat | undefined = songFormat(path, text),
-): ChordProSong {
+): CoreSong {
   return format === "opensong"
     ? toChordPro(parseOpenSong(text))
     : parseChordPro(text);
@@ -100,9 +111,7 @@ export function parseSong(
 export function parseSongOrEmpty(
   path: string,
   text: string,
-):
-  | { song: ChordProSong; error?: never }
-  | { song: ChordProSong; error: unknown } {
+): { song: CoreSong; error?: never } | { song: CoreSong; error: unknown } {
   try {
     return { song: parseSong(path, text) };
   } catch (error) {
