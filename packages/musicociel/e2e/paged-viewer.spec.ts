@@ -70,29 +70,6 @@ test("paginates long songs responsively and preserves chord spacing", async ({
       songContent.evaluate((main) => main.scrollHeight <= main.clientHeight),
     )
     .toBe(true);
-  const chordlessLine = reader
-    .locator("#section-0 .song-line")
-    .filter({ hasText: "Lanterns trace the winding road" });
-  const chordlessGeometry = await chordlessLine.evaluate((line) => {
-    const tops = Array.from(line.querySelectorAll<HTMLElement>(".song-word"))
-      .map((word) => Math.round(word.getBoundingClientRect().top))
-      .filter((top, index, rows) => rows.indexOf(top) === index)
-      .sort((left, right) => left - right);
-    const fontSize = Number.parseFloat(getComputedStyle(line).fontSize);
-    return {
-      rowCount: tops.length,
-      gaps: tops.slice(1).map((top, index) => top - tops[index]!),
-      fontSize,
-    };
-  });
-  expect(chordlessGeometry.rowCount).toBeGreaterThan(1);
-  expect(
-    chordlessGeometry.gaps.every(
-      (gap) => gap <= chordlessGeometry.fontSize * 1.7,
-    ),
-  ).toBe(true);
-  await expect(chordlessLine.locator(".chord-segment")).toHaveCount(0);
-
   const visibleSections = reader.locator(
     '[data-page-item]:not([aria-hidden="true"])',
   );
@@ -181,6 +158,28 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   }
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
   await expectNoPagerOverlap(reader);
+  const chordlessLine = reader
+    .locator("#section-0 .song-line")
+    .filter({ hasText: "Lanterns trace the winding road" });
+  const chordlessGeometry = await chordlessLine.evaluate((line) => {
+    const tops = Array.from(line.querySelectorAll<HTMLElement>(".song-word"))
+      .map((word) => Math.round(word.getBoundingClientRect().top))
+      .filter((top, index, rows) => rows.indexOf(top) === index)
+      .sort((left, right) => left - right);
+    const fontSize = Number.parseFloat(getComputedStyle(line).fontSize);
+    return {
+      rowCount: tops.length,
+      gaps: tops.slice(1).map((top, index) => top - tops[index]!),
+      fontSize,
+    };
+  });
+  expect(chordlessGeometry.rowCount).toBeGreaterThan(1);
+  expect(
+    chordlessGeometry.gaps.every(
+      (gap) => gap <= chordlessGeometry.fontSize * 1.7,
+    ),
+  ).toBe(true);
+  await expect(chordlessLine.locator(".chord-segment")).toHaveCount(0);
   const phonePages = (await pageInfo(pager)).count;
   const gridRow = reader.locator(".song-grid");
   await expect(gridRow).toBeVisible();
