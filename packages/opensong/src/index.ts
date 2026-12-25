@@ -437,9 +437,16 @@ function chordProLine(
   for (let index = 0; index < count; index += 1) {
     const chord = chords?.[index]?.chord;
     if (chord) result += `[${chord}]`;
-    result += removeControlChars(parts[index] ?? "");
+    result += escapeChordProLyrics(parts[index] ?? "");
   }
   return result;
+}
+
+function escapeChordProLyrics(value: string): string {
+  return removeControlChars(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]");
 }
 
 function chordProChordLine(chords: OpenSongChord[] | undefined): string {

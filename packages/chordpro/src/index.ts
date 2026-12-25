@@ -41,7 +41,7 @@ export interface SongSection {
 
 const linePattern = /([^\r\n]*)(\r\n|\n\r|\r|\n|$)/g;
 const directivePattern = /^\s*\{\s*([^\s:{}]+)(?:\s*:\s*|\s+)?(.*?)\s*\}\s*$/i;
-const chordPattern = /\[([^\]]+)\]/g;
+const chordPattern = /(?<!\\)\[([^\]]+)\]/g;
 const sectionShortcuts: Record<string, string> = {
   sov: "start_of_verse",
   soc: "start_of_chorus",
@@ -109,6 +109,10 @@ export function headerComments(song: ChordProSong): string[] {
     .filter(Boolean);
 }
 
+function unescapeLiteralBrackets(value: string): string {
+  return value.replace(/\\(\[|\])/g, "$1");
+}
+
 function parseLine(raw: string, ending: string): ChordProLine {
   const trimmed = raw.trim();
   const directive = directivePattern.exec(trimmed);
@@ -130,7 +134,7 @@ function parseLine(raw: string, ending: string): ChordProLine {
     if (offset > index) {
       segments.push({
         ...(lastChord ? { chord: lastChord } : {}),
-        lyrics: raw.slice(index, offset),
+        lyrics: unescapeLiteralBrackets(raw.slice(index, offset)),
       });
     } else if (lastChord) {
       segments.push({ chord: lastChord, lyrics: "" });
@@ -141,12 +145,12 @@ function parseLine(raw: string, ending: string): ChordProLine {
   if (index < raw.length) {
     segments.push({
       ...(lastChord ? { chord: lastChord } : {}),
-      lyrics: raw.slice(index),
+      lyrics: unescapeLiteralBrackets(raw.slice(index)),
     });
   } else if (lastChord) {
     segments.push({ chord: lastChord, lyrics: "" });
   } else if (segments.length === 0) {
-    segments.push({ lyrics: raw });
+    segments.push({ lyrics: unescapeLiteralBrackets(raw) });
   }
   return { type: "lyrics", raw, ending, segments };
 }

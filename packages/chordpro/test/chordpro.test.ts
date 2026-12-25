@@ -751,6 +751,18 @@ describe("ChordPro", () => {
     expect(format(transpose(song, 2))).toBe("[D]Hello [A7]world\n");
   });
 
+  it("treats escaped brackets as literal lyrics when parsing and transposing", () => {
+    const source = "Say \\[x\\] and [C]stay\n";
+    const song = parse(source);
+
+    expect(song.lines[0]).toMatchObject({
+      raw: "Say \\[x\\] and [C]stay",
+      segments: [{ lyrics: "Say [x] and " }, { chord: "C", lyrics: "stay" }],
+    });
+    expect(format(song)).toBe(source);
+    expect(format(transpose(song, 2))).toBe("Say \\[x\\] and [D]stay\n");
+  });
+
   it("transposes chords with parenthesized qualities", () => {
     const song = parse("[C(maj7)]Hello [C7(+5)]world\n");
     expect(format(transpose(song, 2))).toBe("[D(maj7)]Hello [D7(+5)]world\n");

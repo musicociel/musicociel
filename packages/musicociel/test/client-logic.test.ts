@@ -1432,6 +1432,18 @@ describe("client helpers", () => {
     expect(searchGlobalSongs([malformed], "broken song")).toEqual([malformed]);
   });
 
+  it("searches escaped bracket lyrics as literal text", () => {
+    const song = extractGlobalSearchSong(
+      "choir",
+      "literal-brackets.cho",
+      "f".repeat(40),
+      "Say \\[softly\\] now",
+    );
+
+    expect(song.firstLyricLine).toBe("Say [softly] now");
+    expect(song.lyrics).toBe("Say [softly] now");
+  });
+
   it("excludes grid and tab content from global lyric search", () => {
     const song = extractGlobalSearchSong(
       "choir",

@@ -206,6 +206,18 @@ describe("OpenSong parsing and formatting", () => {
     expect(parse(format(song))).toEqual(song);
   });
 
+  it("keeps bracketed OpenSong lyrics as literal text", () => {
+    const converted = toChordPro(
+      parse("<song><lyrics>[V]\nSay [softly] now</lyrics></song>"),
+    );
+    const lyricLine = converted.lines.find((line) => line.type === "lyrics");
+
+    expect(lyricLine).toMatchObject({
+      raw: "Say \\[softly\\] now",
+      segments: [{ lyrics: "Say [softly] now" }],
+    });
+  });
+
   it("rejects invalid XML and roots other than song", () => {
     expect(() => parse("<song><lyrics>unfinished</song>")).toThrow(
       "Invalid OpenSong XML",
