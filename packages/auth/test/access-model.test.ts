@@ -219,6 +219,11 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
         } else {
           const listed = await auth.listLinks(principal);
           for (const item of listed) {
+            expect(
+              item.grants.every((grant) =>
+                auth.has(principal, grant.scope, "share"),
+              ),
+            ).toBe(true);
             const canManage = item.grants.every(
               (grant) =>
                 auth.has(principal, grant.scope, "share") &&

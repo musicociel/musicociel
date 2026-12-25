@@ -431,6 +431,25 @@ describe("device authentication and scoped access", () => {
     expect(await auth.listLinks(coLeader.principal, scope)).toEqual([]);
   });
 
+  it("does not list mixed-scope links to a principal who cannot share every scope", async () => {
+    const dataDir = await createDataDir();
+    const auth = await createAuth(dataDir);
+    const session = "session:room";
+    const library = "library:private";
+    const sharer = await grantOwner(auth, session, ["view", "share"]);
+    const mixed = await auth.createLink({ kind: "localhost" }, [
+      { scope: session, rights: ["view"] },
+      { scope: library, rights: ["view"] },
+    ]);
+
+    expect(await auth.listLinks(sharer.principal, session)).toEqual([]);
+    expect(await auth.listLinks(sharer.principal)).toEqual([]);
+    expect(mixed.link.grants.map(({ scope }) => scope)).toEqual([
+      session,
+      library,
+    ]);
+  });
+
   it("rejects expired and revoked links without removing granted rights", async () => {
     let now = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -954,12 +973,7 @@ describe("device authentication and scoped access", () => {
       new Set(["view", "setSlide"]),
     );
     const partial = await grantOwner(auth, library, ["share"]);
-    expect((await auth.listLinks(partial.principal))[0]).toMatchObject({
-      manageable: false,
-    });
-    expect(
-      (await auth.listLinks(partial.principal))[0]?.secret,
-    ).toBeUndefined();
+    expect(await auth.listLinks(partial.principal)).toEqual([]);
 
     const rotated = await auth.rotateLink(owner, link.link.id);
     const oldSecretDevice = await auth.createDevice("Old secret");

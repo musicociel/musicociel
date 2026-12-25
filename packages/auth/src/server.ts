@@ -889,7 +889,7 @@ export async function createDeviceAuth(
         (link) =>
           (scope === undefined ||
             link.grants.some((grant) => grant.scope === scope)) &&
-          link.grants.some((grant) => requireShare(principal, grant.scope)) &&
+          link.grants.every((grant) => requireShare(principal, grant.scope)) &&
           !link.revoked &&
           (!isExpired(link.expires) ||
             grants.some(
