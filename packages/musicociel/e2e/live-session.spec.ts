@@ -217,14 +217,14 @@ test("live song and slide controls preserve local browsing", async ({
         .getByRole("button", { name: "Previous song", exact: true })
         .evaluate((button) => getComputedStyle(button).cursor),
     );
-    await leader.getByRole("button", { name: "Settings" }).click();
+    await leader.getByRole("button", { name: "Settings", exact: true }).click();
     const capoDecrease = leader.getByRole("button", { name: "Capo −1" });
     await capoDecrease.click();
     await capoDecrease.click();
     await expect(
       leader.locator(".session-song .chord-symbol").first(),
     ).toHaveText("A");
-    await leader.getByRole("button", { name: "Settings" }).click();
+    await leader.getByRole("button", { name: "Settings", exact: true }).click();
 
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
