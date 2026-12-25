@@ -38,11 +38,15 @@
   let path = $state("");
   const initialSource = `{title: ${m.newSong()}}\n\n`;
   let source = $state(initialSource);
+  let baselineSource = $state(initialSource);
+  let baselinePath = $state("");
   let baseCommit = $state("");
   let loading = $state(true);
   let loaded = $state(false);
   let canEdit = $state(false);
-  let dirty = $state(false);
+  let dirty = $derived(
+    loaded && (source !== baselineSource || path !== baselinePath),
+  );
   let saveNavigation = false;
   let message = $state("");
   let editorView = $state("source");
@@ -83,6 +87,8 @@
         const response = await fetch(libraryFileUrl(library, routePath));
         if (!response.ok) throw new Error(m.error());
         source = await response.text();
+        baselineSource = source;
+        baselinePath = path;
         song = parse(source);
       }
       loaded = true;
@@ -96,16 +102,16 @@
   function updateSource(value: string) {
     source = value;
     song = parse(source);
-    dirty = true;
   }
 
   async function reload() {
     try {
       const reloaded = await readLibraryFileAtHead(library, path);
       source = reloaded.text;
+      baselineSource = source;
+      baselinePath = path;
       song = parse(source);
       baseCommit = reloaded.commit;
-      dirty = false;
       message = "";
     } catch {
       message = m.error();
@@ -176,8 +182,9 @@
       return;
     }
     if (wasCreating) path = sentPath;
+    baselineSource = sentSource;
+    baselinePath = sentPath;
     if (wasCreating && source !== sentSource) {
-      dirty = true;
       saveNavigation = true;
       try {
         await goto(
@@ -190,10 +197,8 @@
       return;
     }
     if (source !== sentSource || path !== sentPath) {
-      dirty = true;
       return;
     }
-    dirty = false;
     await goto(
       `/lib/${encodeURIComponent(library)}/song/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
     );

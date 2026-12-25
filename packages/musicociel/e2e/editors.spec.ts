@@ -45,6 +45,34 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   await expect(source).toHaveValue(draft);
 });
 
+test("a new song path alone prompts before leaving the editor", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Dirty new-song path");
+  await page.goto(`${server.localUrl}/lib/e2e/edit/new`);
+  const pathInput = page.getByLabel("File path", { exact: true });
+  await expect(pathInput).toBeVisible();
+  await pathInput.fill("path-only-draft.cho");
+  await expect(
+    page.getByRole("status", { name: /unsaved changes/i }),
+  ).toBeVisible();
+
+  const sessionButton = page.getByRole("button", {
+    name: /^Back to session:/u,
+  });
+  await expect(sessionButton).toBeVisible();
+  const dialogPromise = page.waitForEvent("dialog");
+  const click = sessionButton.click();
+  const dialog = await dialogPromise;
+  expect(dialog.type()).toBe("confirm");
+  await dialog.dismiss();
+  await click;
+
+  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/new$/u);
+  await expect(pathInput).toHaveValue("path-only-draft.cho");
+});
+
 test("dirty setlist drafts stay open when navigation is cancelled", async ({
   page,
   server,
