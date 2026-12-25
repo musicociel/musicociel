@@ -140,6 +140,30 @@ describe("paginate", () => {
     });
   });
 
+  it("keeps an item at the usable width on the first page", () => {
+    const options = {
+      width: 100,
+      height: 100,
+      xMargin: 10,
+      yMargin: 0,
+      xSpace: 0,
+      ySpace: 0,
+    };
+
+    for (const width of [80, 80 + 1e-9]) {
+      const result = paginate(
+        [
+          { width: 40, height: 10 },
+          { width, height: 10 },
+        ],
+        options,
+      );
+
+      expect(result.pageCount).toBe(1);
+      expect(result.items.map((item) => item.page)).toEqual([0, 0]);
+    }
+  });
+
   it("scales an oversized item proportionally and places it alone", () => {
     expect(
       paginate([{ width: 160, height: 120 }], {

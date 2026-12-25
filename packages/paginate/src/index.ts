@@ -77,6 +77,7 @@ export function paginate(
   } = options;
   const usableWidth = Math.max(0, width - 2 * xMargin);
   const usableHeight = Math.max(0, height - yMargin - bottomMargin);
+  const layoutTolerance = 0.5;
   if (!items.length) return { pageCount: 1, items: [], minScale: 1 };
 
   const placedItems = items.map((item) =>
@@ -93,10 +94,10 @@ export function paginate(
     minScale = Math.min(minScale, item.scale);
     if (
       column.items.length > 0 &&
-      column.height + ySpace + item.height > usableHeight
+      column.height + ySpace + item.height > usableHeight + layoutTolerance
     ) {
       column = { items: [], width: 0, height: 0 };
-      if (usedWidth + xSpace + item.width > usableWidth) {
+      if (usedWidth + xSpace + item.width > usableWidth + layoutTolerance) {
         page = { columns: [] };
         pages.push(page);
         usedWidth = 0;
@@ -106,13 +107,12 @@ export function paginate(
       page.columns.push(column);
     } else if (
       column.items.length > 0 &&
-      usedWidth + item.width - column.width > usableWidth
+      page.columns.length > 1 &&
+      usedWidth + item.width - column.width > usableWidth + layoutTolerance
     ) {
       const previousPage = page;
       previousPage.columns.pop();
-      if (previousPage.columns.length > 0) {
-        usedWidth -= xSpace + column.width;
-      }
+      usedWidth -= xSpace + column.width;
       page = { columns: [column] };
       pages.push(page);
       usedWidth = column.width;
