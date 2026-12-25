@@ -201,9 +201,9 @@ export interface KeyTransposeOption {
 }
 
 export function clampKeyTranspose(value: number): number {
-  return Number.isFinite(value)
-    ? Math.min(6, Math.max(-5, Math.round(value)))
-    : 0;
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.round(value);
+  return ((((rounded + 5) % 12) + 12) % 12) - 5;
 }
 
 export function keyTransposeOptions(

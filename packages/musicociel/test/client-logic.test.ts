@@ -1126,8 +1126,11 @@ describe("client helpers", () => {
   });
 
   it("labels key transpositions in the selected chord-name notation", () => {
-    expect(clampKeyTranspose(-8)).toBe(-5);
-    expect(clampKeyTranspose(9)).toBe(6);
+    expect(clampKeyTranspose(-5)).toBe(-5);
+    expect(clampKeyTranspose(6)).toBe(6);
+    expect(clampKeyTranspose(-6)).toBe(6);
+    expect(clampKeyTranspose(7)).toBe(-5);
+    expect(clampKeyTranspose(19)).toBe(-5);
     expect(clampKeyTranspose(Number.NaN)).toBe(0);
 
     const major = keyTransposeOptions("F");
