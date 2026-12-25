@@ -44,6 +44,7 @@
     type CurrentSessionRecord,
   } from "#lib/current-session";
   import {
+    hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
     sessionSnapshotUpdatedEvent,
     sessionSongActions,
@@ -168,6 +169,7 @@
 
   function handleSongPageKeyboard(event: KeyboardEvent) {
     if (
+      hasKeyboardModifiers(event) ||
       hasOpenKeyboardOverlay() ||
       shouldIgnoreSessionShortcut(
         event.target as {
@@ -180,6 +182,7 @@
       )
     )
       return;
+    if (songPageCount <= 1) return;
     if (event.key === "ArrowLeft" || event.key === "PageUp") {
       event.preventDefault();
       changeSongPage(-1);

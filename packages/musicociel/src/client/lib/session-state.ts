@@ -89,6 +89,12 @@ export function hasOpenKeyboardOverlay(): boolean {
   );
 }
 
+export function hasKeyboardModifiers(
+  event: Pick<KeyboardEvent, "altKey" | "ctrlKey" | "metaKey">,
+): boolean {
+  return event.altKey || event.ctrlKey || event.metaKey;
+}
+
 export function shouldIgnoreSessionShortcut(
   target: {
     tagName?: string;

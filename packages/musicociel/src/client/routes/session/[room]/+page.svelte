@@ -110,6 +110,7 @@
     mergePlanKeyCapoDraft,
     isEndedJoinError,
     sessionEntryTitle,
+    hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
     isRevokedJoinError,
     sessionSlideSection,
@@ -1455,7 +1456,13 @@
   }
 
   function handleKeyboard(event: KeyboardEvent) {
-    if (sessionEnded || globalSearchOpen || hasOpenKeyboardOverlay()) return;
+    if (
+      sessionEnded ||
+      globalSearchOpen ||
+      hasKeyboardModifiers(event) ||
+      hasOpenKeyboardOverlay()
+    )
+      return;
     if (
       shouldIgnoreSessionShortcut(
         event.target as {
@@ -1500,6 +1507,7 @@
       return;
     }
     if (slideKeys.includes(event.key)) {
+      if (songPageCount <= 1) return;
       event.preventDefault();
       changeSessionPage(
         event.key === "ArrowUp" || event.key === "PageUp" ? -1 : 1,

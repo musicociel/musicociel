@@ -319,6 +319,50 @@ test("paginates long songs responsively and preserves chord spacing", async ({
     .toBeGreaterThan(pagesBeforeFontIncrease);
 });
 
+test("paging shortcuts preserve browser defaults and no-op page keys", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  const reader = page.locator(".paged-view");
+  await expect(reader).toBeVisible();
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-page-count")))
+    .toBeGreaterThan(1);
+
+  const altArrowRightPrevented = await page.evaluate(() => {
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(altArrowRightPrevented).toBe(false);
+
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  const singlePageReader = page.locator(".paged-view");
+  await expect(singlePageReader).toBeVisible();
+  await expect
+    .poll(async () =>
+      Number(await singlePageReader.getAttribute("data-page-count")),
+    )
+    .toBe(1);
+  const pageDownPrevented = await page.evaluate(() => {
+    const event = new KeyboardEvent("keydown", {
+      key: "PageDown",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(pageDownPrevented).toBe(false);
+});
+
 test("session pages follow live sections and return after local paging", async ({
   browser,
   page,

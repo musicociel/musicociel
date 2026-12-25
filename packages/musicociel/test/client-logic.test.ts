@@ -97,6 +97,7 @@ import {
   isEndedJoinError,
   isRevokedJoinError,
   isEditableKeyboardTarget,
+  hasKeyboardModifiers,
   isInteractiveKeyboardTarget,
   loadSessionSnapshot,
   mergePlanKeyCapoDraft,
@@ -2209,4 +2210,19 @@ describe("client helpers", () => {
     ).toBe(2);
     await store.close();
   });
+});
+
+it("detects keyboard modifiers that should preserve browser shortcuts", () => {
+  expect(
+    hasKeyboardModifiers({ altKey: true, ctrlKey: false, metaKey: false }),
+  ).toBe(true);
+  expect(
+    hasKeyboardModifiers({ altKey: false, ctrlKey: true, metaKey: false }),
+  ).toBe(true);
+  expect(
+    hasKeyboardModifiers({ altKey: false, ctrlKey: false, metaKey: true }),
+  ).toBe(true);
+  expect(
+    hasKeyboardModifiers({ altKey: false, ctrlKey: false, metaKey: false }),
+  ).toBe(false);
 });
