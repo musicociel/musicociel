@@ -85,16 +85,18 @@ export function layoutChordLine(line: ChordProLine): LayoutSegment[] {
 export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
   const items: ChordLineItem[] = [];
   let word: { lyrics: string; segments: LayoutSegment[] } | undefined;
+  const segments = layoutChordLine(line);
   const flushWord = () => {
     if (!word) return;
     items.push({ type: "word", ...word });
     word = undefined;
   };
 
-  for (const segment of layoutChordLine(line)) {
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!;
     let lyrics = segment.lyrics;
     let chord = segment.chord;
-    if (chord && (!lyrics || /^\s/u.test(lyrics))) {
+    if (chord && /^\s/u.test(lyrics)) {
       flushWord();
       const whitespace = lyrics.match(/^\s+/u)?.[0] ?? "";
       items.push({
@@ -105,8 +107,23 @@ export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
       lyrics = lyrics.slice(whitespace.length);
       chord = undefined;
     }
+    if (chord && !lyrics) {
+      const nextLyrics = segments
+        .slice(index + 1)
+        .find((next) => next.lyrics.length > 0)?.lyrics;
+      if (!word || !nextLyrics || /^\s/u.test(nextLyrics)) {
+        flushWord();
+        items.push({
+          type: "word",
+          lyrics: "",
+          segments: [{ chord, lyrics: "" }],
+        });
+      } else {
+        word.segments.push({ chord, lyrics: "" });
+      }
+      continue;
+    }
     const tokens = lyrics.match(/\s+|[^\s]+/gu) ?? [];
-    let chordUsed = false;
     for (const token of tokens) {
       if (/^\s+$/u.test(token)) {
         flushWord();
@@ -120,11 +137,6 @@ export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
         lyrics: token,
       });
       chord = undefined;
-      chordUsed = true;
-    }
-    if (chord && !chordUsed) {
-      word ??= { lyrics: "", segments: [] };
-      word.segments.push({ chord, lyrics: "" });
     }
   }
   flushWord();

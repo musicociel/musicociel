@@ -970,6 +970,38 @@ describe("client helpers", () => {
     expect(transposeForKeyAndCapo("C", "C", undefined, 0, -2)).toBe("D");
   });
 
+  it("keeps adjacent chords inside a lyric word and separate without lyrics", () => {
+    expect(layoutChordWords(parse("[G]wo[C][D]rld").lines[0]!)).toEqual([
+      {
+        type: "word",
+        lyrics: "world",
+        segments: [
+          { chord: "G", lyrics: "wo" },
+          { chord: "C", lyrics: "" },
+          { chord: "D", lyrics: "rld" },
+        ],
+      },
+    ]);
+    expect(layoutChordWords(parse("[A]a[F][G]vant").lines[0]!)).toEqual([
+      {
+        type: "word",
+        lyrics: "avant",
+        segments: [
+          { chord: "A", lyrics: "a" },
+          { chord: "F", lyrics: "" },
+          { chord: "G", lyrics: "vant" },
+        ],
+      },
+    ]);
+    expect(layoutChordWords(parse("[A][Asus4][A][Asus4]").lines[0]!)).toEqual(
+      ["A", "Asus4", "A", "Asus4"].map((chord) => ({
+        type: "word",
+        lyrics: "",
+        segments: [{ chord, lyrics: "" }],
+      })),
+    );
+  });
+
   it("keeps chords before whitespace in their written position", () => {
     expect(layoutChordWords(parse("word [G] next").lines[0]!)).toEqual([
       {
