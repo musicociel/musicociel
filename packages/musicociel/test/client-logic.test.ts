@@ -89,6 +89,7 @@ import {
   applySessionMessage,
   loadPendingPlanEdit,
   clearSessionSnapshot,
+  clearSessionEntryViewSetting,
   clampSlideSection,
   confirmedPlanEntryId,
   completedSessionPlanPreloadKey,
@@ -1572,6 +1573,15 @@ describe("client helpers", () => {
         state: { ...current.state, entry: "two" },
       }),
     ).toBe(true);
+  });
+
+  it("clears one local session view override without discarding others", () => {
+    const settings = new Map([["entry", { capo: 4, transpose: 2 }]]);
+    clearSessionEntryViewSetting(settings, "entry", "transpose");
+    expect(settings.get("entry")).toEqual({ capo: 4 });
+
+    clearSessionEntryViewSetting(settings, "entry", "capo");
+    expect(settings.has("entry")).toBe(false);
   });
 
   it("persists pending plan edits per session", () => {

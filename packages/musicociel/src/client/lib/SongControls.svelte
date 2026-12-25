@@ -25,7 +25,9 @@
     onModeChange: (showChords: boolean) => void;
     onChordNamesChange: (chordNames: ChordNameStyle) => void;
     onTransposeChange: (semitones: number) => void;
+    onTransposeReset?: () => void;
     onCapoChange: (capo: number) => void;
+    onCapoReset?: () => void;
     onFontSizeChange: (fontSize: number) => void;
   }
 
@@ -43,7 +45,9 @@
     onModeChange,
     onChordNamesChange,
     onTransposeChange,
+    onTransposeReset,
     onCapoChange,
+    onCapoReset,
     onFontSizeChange,
   }: Props = $props();
   const modeOptions = [
@@ -79,6 +83,7 @@
         defaultValue={0}
         display={notationForChordNameStyle(chordNames)}
         onChange={onTransposeChange}
+        onReset={onTransposeReset}
       />
     </div>
     <div data-stepper-group="capo" class="flex shrink-0 items-center">
@@ -88,6 +93,7 @@
         value={capo}
         defaultValue={defaultCapo}
         onChange={onCapoChange}
+        onReset={onCapoReset}
       />
     </div>
     <div data-stepper-group="font" class="flex shrink-0 items-center">

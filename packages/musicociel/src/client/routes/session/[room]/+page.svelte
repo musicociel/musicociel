@@ -85,6 +85,7 @@
     applySessionMessage,
     clearPendingPlanEdit,
     clearSessionSnapshot,
+    clearSessionEntryViewSetting,
     clampSlideSection,
     confirmedPlanEntryId,
     completedSessionPlanPreloadKey,
@@ -1195,12 +1196,28 @@
       });
   }
 
+  function resetTranspose() {
+    if (!activeEntry) return;
+    clearSessionEntryViewSetting(
+      viewSettingsByEntry,
+      activeEntry.id,
+      "transpose",
+    );
+    transpose = 0;
+  }
+
   function changeCapo(value: number) {
     capo = capoFromInput(String(value)) ?? 0;
     if (activeEntry)
       rememberSessionEntryViewSettings(viewSettingsByEntry, activeEntry.id, {
         capo,
       });
+  }
+
+  function resetCapo() {
+    if (!activeEntry) return;
+    clearSessionEntryViewSetting(viewSettingsByEntry, activeEntry.id, "capo");
+    capo = sessionDefaultCapo;
   }
 
   function changeFontSize(value: number) {
@@ -1749,7 +1766,9 @@
           onModeChange={changeMode}
           onChordNamesChange={changeChordNames}
           onTransposeChange={changeTranspose}
+          onTransposeReset={resetTranspose}
           onCapoChange={changeCapo}
+          onCapoReset={resetCapo}
           onFontSizeChange={changeFontSize}
         />
       </section>

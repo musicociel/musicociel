@@ -255,6 +255,19 @@ export function rememberSessionEntryViewSettings(
   settings.set(entryId, { ...settings.get(entryId), ...value });
 }
 
+export function clearSessionEntryViewSetting(
+  settings: Map<string, Partial<SessionEntryViewSettings>>,
+  entryId: string,
+  key: keyof SessionEntryViewSettings,
+): void {
+  const stored = settings.get(entryId);
+  if (!stored) return;
+  const remaining = { ...stored };
+  delete remaining[key];
+  if (Object.keys(remaining).length) settings.set(entryId, remaining);
+  else settings.delete(entryId);
+}
+
 function stateForPlan(
   value: unknown,
   plan: SessionPlanEntry[],
