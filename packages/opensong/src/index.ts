@@ -482,8 +482,11 @@ function chordProSource(song: OpenSongSong): string {
     ["ccli", song.ccli],
     ["subtitle", song.aka],
   ];
-  for (const [name, value] of metadataFields)
-    if (value !== undefined) append(`{${name}: ${value}}`);
+  for (const [name, value] of metadataFields) {
+    if (value === undefined) continue;
+    const metadataValue = value.toString().replace(/\s+/g, " ").trim();
+    if (metadataValue) append(`{${name}: ${metadataValue}}`);
+  }
 
   const sections = expandedSections(song);
   const byName = new Map<string, ExpandedSongSection>();

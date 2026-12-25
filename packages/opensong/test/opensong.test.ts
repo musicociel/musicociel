@@ -97,6 +97,18 @@ describe("OpenSong parsing and formatting", () => {
     );
   });
 
+  it("collapses multiline metadata without creating lyric lines", () => {
+    const converted = toChordPro(
+      parse(
+        "<song><copyright>© 2026\nOriginal exercise</copyright><lyrics>[V]\nA quiet morning</lyrics></song>",
+      ),
+    );
+
+    expect(metadata(converted).copyright).toBe("© 2026 Original exercise");
+    expect(sections(converted)).toMatchObject([{ type: "verse", label: "V" }]);
+    expect(sections(converted)).toHaveLength(1);
+  });
+
   it("converts control characters and preserves a chord after the lyric text", () => {
     expect(removeControlChars("quiet_||shore")).toBe("quiet  shore");
     const song = parse(
