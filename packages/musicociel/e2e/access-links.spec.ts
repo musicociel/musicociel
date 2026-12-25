@@ -31,15 +31,6 @@ test("manual copy URL follows the selected session address", async ({
     });
     document.execCommand = () => false;
   });
-  await page.route("**/server.json", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        urls: ["http://follow-a.example.test", "http://follow-b.example.test"],
-      }),
-    }),
-  );
   await openAccessLinks(page, server);
   const adminLink = await createAccessLink(page, {
     label: "E2E manual address admin",
@@ -58,14 +49,26 @@ test("manual copy URL follows the selected session address", async ({
     .locator("li")
     .filter({ hasText: "E2E manual address link" });
   await card.getByRole("button", { name: "Copy access link" }).click();
+  const addressSelector = page.getByLabel("Follow address");
+  const addresses = await addressSelector
+    .locator("option")
+    .evaluateAll((options) =>
+      options.map((option) => (option as HTMLOptionElement).value),
+    );
+  expect(addresses.length).toBeGreaterThan(1);
+  const initialAddress = await addressSelector.inputValue();
   const manualCopy = card.getByRole("textbox", {
     name: "Copy this link manually",
   });
-  await expect(manualCopy).toHaveValue(/follow-a\.example\.test/u);
-  await page
-    .getByLabel("Follow address")
-    .selectOption("http://follow-b.example.test");
-  await expect(manualCopy).toHaveValue(/follow-b\.example\.test/u);
+  await expect
+    .poll(async () => new URL(await manualCopy.inputValue()).origin)
+    .toBe(new URL(initialAddress).origin);
+  const nextAddress = addresses.find((address) => address !== initialAddress);
+  if (!nextAddress) throw new Error("A second server address is unavailable");
+  await addressSelector.selectOption(nextAddress);
+  await expect
+    .poll(async () => new URL(await manualCopy.inputValue()).origin)
+    .toBe(new URL(nextAddress).origin);
 });
 
 test("multi-scope links are editable and rotation invalidates old secrets", async ({
