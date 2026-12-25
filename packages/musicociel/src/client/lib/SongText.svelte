@@ -181,12 +181,15 @@
     const title = sectionLabel(section, songSections);
     if (title) return title;
     const continuation = continuedSectionDetails(section, songSections);
+    const sectionPosition = songSections.findIndex(
+      (candidate) => candidate.index === section.index,
+    );
     return continuation
       ? m.sectionContinued({
           title: continuation.title,
           part: continuation.part,
         })
-      : title;
+      : `${m.section()} ${sectionPosition >= 0 ? sectionPosition + 1 : section.index + 1}`;
   }
 
   function fitText() {
@@ -406,7 +409,7 @@
             {projectorCommentText(song, fragmentLayout.sectionLayout.section)}
           </p>
         {:else}
-          {#if fragmentLayout.sectionLayout.section.label || !fragmentLayout.sectionLayout.section.continued}
+          {#if sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
             <h2>
               {sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
             </h2>
@@ -421,10 +424,7 @@
                 {transposeGrid(lineLayout.line.raw)}
               </div>
             {/if}
-          {:else if
-            showChords &&
-            lineLayout.lineHasChords &&
-            !lineLayout.lineHasLyrics}
+          {:else if showChords && lineLayout.lineHasChords && !lineLayout.lineHasLyrics}
             <div class="song-line chords-only">
               {#each lineLayout.chordWords as item, itemIndex (`${lineLayout.lineIndex}-${itemIndex}`)}
                 {#if item.type === "word"}

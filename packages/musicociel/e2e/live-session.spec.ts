@@ -163,6 +163,35 @@ test("sets the slide line limit before a live song exists", async ({
   await expect(lineLimit.locator("output")).toHaveText("6");
 });
 
+test("unlabeled paragraphs use numbered section-title fallbacks", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E paragraph session admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(
+    page,
+    server,
+    "Paragraph section leader",
+    server.localUrl,
+    "unlabeled-paragraph.setlist.musicociel",
+    "This section has no generated heading.",
+  );
+
+  const section = page.locator(".session-song .song-section").first();
+  await expect(section).toHaveAttribute("aria-label", /Section 1/u);
+  await expect(section.locator("h2")).toHaveCount(0);
+  const sessionSong = page.locator(
+    'nav[aria-label="Session"] button[aria-controls="session-panel"]',
+  );
+  await expect(sessionSong).toHaveAttribute("aria-label", /Section 1/u);
+  await expect(sessionSong).toContainText("Section 1");
+});
+
 test("builds sessions from the pinned setlist revision", async ({
   page,
   server,

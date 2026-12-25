@@ -11,3 +11,14 @@ test("continued comment labels render as section headings", async ({
     "Final note",
   ]);
 });
+
+test("unlabeled paragraphs do not render generated headings", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/song/unlabeled-paragraph.cho`);
+  await expect(page.locator(".song-section h2")).toHaveCount(0);
+  await expect(
+    page.getByText("This section has no generated heading.", { exact: true }),
+  ).toBeVisible();
+});

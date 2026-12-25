@@ -356,7 +356,8 @@
   );
   const sectionTitle = $derived(
     visibleSection !== undefined && sectionList[visibleSection]
-      ? sectionLabel(sectionList[visibleSection]!, sectionList)
+      ? sectionLabel(sectionList[visibleSection]!, sectionList) ||
+          `${m.section()} ${visibleSection + 1}`
       : m.noPlan(),
   );
   const songPosition = $derived(

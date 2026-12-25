@@ -1,0 +1,6 @@
+format: musicociel/1
+type: setlist
+title: Unlabeled paragraph
+entries:
+  - id: paragraph
+    extends: unlabeled-paragraph.cho

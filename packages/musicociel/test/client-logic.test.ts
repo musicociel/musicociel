@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it, vi } from "vitest";
 import { metadata, parse, sections } from "@musicociel/chordpro";
+import type { SongSection } from "@musicociel/chordpro";
 import { parse as parseYaml } from "@musicociel/plain-yaml";
 import { parseSetlist, resolveReference } from "@musicociel/format";
 import { MemoryPublicationStore, sha256 } from "@musicociel/publication/client";
@@ -1493,6 +1494,30 @@ describe("client helpers", () => {
     expect(sectionLabel(songSections[0]!, songSections)).toBe("Cue");
     expect(sectionLabel(songSections[1]!, songSections)).toBe(
       m.sectionVerse({ number: 2 }),
+    );
+  });
+
+  it("does not generate labels for unlabeled paragraph sections", () => {
+    const paragraph: SongSection = {
+      index: 0,
+      type: "paragraph",
+      label: "",
+      continued: false,
+      startLine: 0,
+      endLine: 0,
+    };
+    const continuedParagraph: SongSection = {
+      ...paragraph,
+      index: 1,
+      continued: true,
+      startLine: 1,
+      endLine: 1,
+    };
+    const songSections = [paragraph, continuedParagraph];
+
+    expect(sectionLabel(paragraph, songSections)).toBe("");
+    expect(continuedSectionDetails(continuedParagraph, songSections)).toBe(
+      undefined,
     );
   });
 
