@@ -57,6 +57,7 @@
     "@musicociel/format": "*",
     "@musicociel/git-server": "*",
     "@musicociel/live": "*",
+    "@musicociel/paginate": "*",
     "@musicociel/plain-yaml": "*",
     "@musicociel/publication": "*",
     "svelte": "^5.63.0",

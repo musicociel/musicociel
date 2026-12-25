@@ -9,6 +9,7 @@
     { "path": "./packages/publication" },
     { "path": "./packages/auth" },
     { "path": "./packages/live" },
+    { "path": "./packages/paginate" },
     { "path": "./packages/musicociel" }
   ]
 }

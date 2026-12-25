@@ -34,6 +34,8 @@
   "chordNamesEnglish": "Anglais (C D E … B)",
   "chordNamesGerman": "Allemand (C D E … H)",
   "chordNamesLatin": "Latin (Do Ré Mi …)",
+  "previousPage": "Page précédente",
+  "nextPage": "Page suivante",
   "transpose": "Transposer",
   "capo": "Capo",
   "resetSongCapo": "Réinitialiser au capo du chant",
