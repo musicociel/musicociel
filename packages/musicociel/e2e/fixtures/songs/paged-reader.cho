@@ -7,9 +7,6 @@
 Lanterns trace the winding road
 Neighbors carry water through meadows
 Quiet markers guide the northward path
-{start_of_grid}
-C       F       G       Bb      Dm      Am      E7      G/B     C/E     F/A     G7
-{end_of_grid}
 
 {start_of_verse: Passage 2}
 Lanterns trace the winding road
@@ -17,6 +14,10 @@ Neighbors carry water through meadows
 Quiet markers guide the northward path
 Morning light settles across the hills
 Small signs point toward the river
+
+{start_of_grid}
+C       F       G       Bb      Dm      Am
+{end_of_grid}
 
 {start_of_verse: Passage 3}
 Lanterns trace the winding road

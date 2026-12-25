@@ -181,13 +181,6 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   ).toBe(true);
   await expect(chordlessLine.locator(".chord-segment")).toHaveCount(0);
   const phonePages = (await pageInfo(pager)).count;
-  const gridRow = reader.locator(".song-grid");
-  await expect(gridRow).toBeVisible();
-  await expect
-    .poll(() =>
-      gridRow.evaluate((row) => row.getBoundingClientRect().right <= 320),
-    )
-    .toBe(true);
   const phoneSections = reader.locator(
     '[data-page-item]:not([aria-hidden="true"])',
   );
@@ -215,6 +208,37 @@ test("paginates long songs responsively and preserves chord spacing", async ({
     await page.screenshot({
       path: `${screenshotDirectory}/paged-song-320x640.png`,
     });
+  }
+
+  const gridRow = reader.locator(".song-grid");
+  const gridPage = await gridRow.evaluate((row) =>
+    Number(row.closest("[data-page-item]")?.getAttribute("data-page-index")),
+  );
+  for (
+    let targetPage = (await pageInfo(pager)).current;
+    targetPage <= gridPage;
+    targetPage += 1
+  ) {
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+  }
+  await expect(gridRow).toBeVisible();
+  await expect
+    .poll(() =>
+      gridRow.evaluate(
+        (row) =>
+          row.getBoundingClientRect().left >= 0 &&
+          row.getBoundingClientRect().right <= 320,
+      ),
+    )
+    .toBe(true);
+  for (
+    let targetPage = (await pageInfo(pager)).current;
+    targetPage > 1;
+    targetPage -= 1
+  ) {
+    await page
+      .getByRole("button", { name: "Previous page", exact: true })
+      .click();
   }
 
   await page.mouse.move(280, 400);
