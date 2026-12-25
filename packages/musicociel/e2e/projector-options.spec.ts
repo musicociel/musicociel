@@ -267,13 +267,38 @@ test("projector options and OBS named displays follow live sessions", async ({
     await expect(
       display.getByRole("heading", { name: "Waiting for a session" }),
     ).toBeVisible({ timeout: 15_000 });
+    let releaseProjectorLoad!: () => void;
+    let projectorLoadStarted!: () => void;
+    const projectorLoadGate = new Promise<void>((resolve) => {
+      releaseProjectorLoad = resolve;
+    });
+    const projectorLoadStartedPromise = new Promise<void>((resolve) => {
+      projectorLoadStarted = resolve;
+    });
+    const projectorResponse = display.waitForResponse((response) =>
+      response.url().endsWith("/api/libraries"),
+    );
+    await display.route("**/api/libraries", async (route) => {
+      projectorLoadStarted();
+      await projectorLoadGate;
+      await route.continue();
+    });
     await display.getByLabel("Display mode").selectOption("projector");
     await expect(display.getByLabel("Display mode")).toHaveValue("projector");
+    await projectorLoadStartedPromise;
     await display.mouse.move(12, 12);
     await display.getByRole("button", { name: "Projector settings" }).click();
-    await expect(
-      display.getByRole("region", { name: "Projector settings" }),
-    ).toBeVisible();
+    const projectorSettings = display.getByRole("region", {
+      name: "Projector settings",
+    });
+    await expect(projectorSettings).toBeVisible();
+    await expect(projectorSettings.getByRole("status")).toBeVisible();
+    const titleToggle = projectorSettings.getByRole("checkbox");
+    const titleToggleBox = await titleToggle.boundingBox();
+    releaseProjectorLoad();
+    await projectorResponse;
+    await display.unroute("**/api/libraries");
+    expect(await titleToggle.boundingBox()).toEqual(titleToggleBox);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
