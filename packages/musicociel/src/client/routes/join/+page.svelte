@@ -37,6 +37,7 @@
       const result = (await response.json()) as {
         grants: { scope: string }[];
       };
+      if (!result.grants.length) throw new Error(m.invalidJoinLink());
       const sessionGrant = result.grants.find((grant) =>
         grant.scope.startsWith("session:"),
       );
