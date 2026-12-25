@@ -834,8 +834,10 @@ test("session navigation uses pages, songs, and live-slide boundaries", async ({
         const pageCount = Number(await reader.getAttribute("data-page-count"));
         const currentPage =
           Number(await reader.getAttribute("data-current-page")) + 1;
-        return (await pageCounter.textContent())?.trim() ===
-          `${currentPage}/${pageCount}`;
+        return (
+          (await pageCounter.textContent())?.trim() ===
+          `${currentPage}/${pageCount}`
+        );
       })
       .toBe(true);
   };
@@ -864,9 +866,7 @@ test("session navigation uses pages, songs, and live-slide boundaries", async ({
   await captureNavigationView("live");
   await nav.getByRole("button", { name: "Next song", exact: true }).click();
   await expect
-    .poll(() =>
-      page.locator(".session-song").getAttribute("data-viewed-entry"),
-    )
+    .poll(() => page.locator(".session-song").getAttribute("data-viewed-entry"))
     .not.toBe(initialLiveEntry);
   await expectVisibleSongAndSynchronizedCounter();
   await nav.getByRole("button", { name: "Previous song", exact: true }).click();

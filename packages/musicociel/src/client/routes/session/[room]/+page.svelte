@@ -2000,8 +2000,8 @@
               <p class="text-sm text-neutral-500 dark:text-neutral-400">
                 {activeEntry ? m.loading() : m.noPlan()}
               </p>
-          </div>
-        {/if}
+            </div>
+          {/if}
         </div>
       {/key}
     </main>

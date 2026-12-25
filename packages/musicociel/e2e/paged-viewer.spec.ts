@@ -896,8 +896,7 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
-    const selectedFragmentPage =
-      (await sessionPageInfo(followerPager)).current;
+    const selectedFragmentPage = (await sessionPageInfo(followerPager)).current;
     await followerReader
       .locator(
         `[data-section-index="0"][data-page-index="${selectedFragmentPage - 1}"]`,
@@ -947,27 +946,32 @@ test("controllers page through adaptive live fragments", async ({
   await expect(lineLimit.locator("output")).toHaveText("Off");
 
   const reader = page.locator(".session-song .paged-view");
-  const pager = reader.locator(".paged-view-pager");
   const liveFragments = reader.locator('[data-section-index="0"]');
   await expect(reader).toBeVisible();
   await expect.poll(async () => liveFragments.count()).toBeGreaterThan(1);
-  await expect(pager).toBeVisible();
+  await expect(reader.locator(".paged-view-pager")).toHaveCount(0);
 
-  const initialPage = (await pageInfo(pager)).current;
-  await page.locator("body").press("PageDown");
+  const initialPage = (await sessionPageInfo(reader)).current;
+  await page
+    .getByRole("navigation", { name: "Session" })
+    .getByRole("button", { name: "Next page", exact: true })
+    .click();
   await expect
-    .poll(async () => (await pageInfo(pager)).current)
+    .poll(async () => (await sessionPageInfo(reader)).current)
     .toBe(initialPage + 1);
-  const nextPage = (await pageInfo(pager)).current - 1;
+  const nextPage = (await sessionPageInfo(reader)).current - 1;
   await expect(
     reader.locator(`[data-section-index="0"][data-page-index="${nextPage}"]`),
   ).toBeVisible();
 
-  await page.locator("body").press("PageUp");
+  await page
+    .getByRole("navigation", { name: "Session" })
+    .getByRole("button", { name: "Previous page", exact: true })
+    .click();
   await expect
-    .poll(async () => (await pageInfo(pager)).current)
+    .poll(async () => (await sessionPageInfo(reader)).current)
     .toBe(initialPage);
-  const previousPage = (await pageInfo(pager)).current - 1;
+  const previousPage = (await sessionPageInfo(reader)).current - 1;
   await expect(
     reader.locator(
       `[data-section-index="0"][data-page-index="${previousPage}"]`,

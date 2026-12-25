@@ -173,17 +173,17 @@
     }));
     const options = { width, height, xMargin, yMargin, xSpace, ySpace };
     const initialLayout = paginate(itemSizes, options);
-    if (initialLayout.pageCount > 1 && !pagerElement) {
+    if (showPager && initialLayout.pageCount > 1 && !pagerElement) {
       pageCount = initialLayout.pageCount;
       measured = false;
       scheduleMeasure();
       return;
     }
     layout =
-      initialLayout.pageCount > 1
+      initialLayout.pageCount > 1 && pagerElement
         ? paginate(itemSizes, {
             ...options,
-            bottomMargin: yMargin + pagerElement!.offsetHeight,
+            bottomMargin: yMargin + pagerElement.offsetHeight,
           })
         : initialLayout;
     itemPages = layout.items.map((item) => item.page);
