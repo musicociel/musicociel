@@ -1003,24 +1003,23 @@ export async function createDeviceAuth(
     const link = links.find((item) => item.secret === secret);
     if (!link || link.revoked || isExpired(link.expires)) return undefined;
     if (link.redeemedBy.includes(deviceId)) {
-      const currentGrants = link.grants.flatMap(({ scope }) => {
-        const rights = [
-          ...new Set(
-            grants
-              .filter(
-                (item) =>
-                  item.link === link.id &&
-                  item.device === deviceId &&
-                  item.scope === scope &&
-                  !isExpired(item.expires),
-              )
-              .flatMap((item) => item.rights),
-          ),
-        ];
-        return rights.length ? [{ scope, rights }] : [];
-      });
+      const currentGrants = new Map<string, Set<string>>();
+      for (const grant of grants) {
+        if (
+          grant.link !== link.id ||
+          grant.device !== deviceId ||
+          isExpired(grant.expires)
+        )
+          continue;
+        const rights = currentGrants.get(grant.scope) ?? new Set<string>();
+        for (const right of grant.rights) rights.add(right);
+        currentGrants.set(grant.scope, rights);
+      }
       return {
-        grants: currentGrants,
+        grants: [...currentGrants].map(([scope, rights]) => ({
+          scope,
+          rights: [...rights],
+        })),
         alreadyRedeemed: true,
       };
     }

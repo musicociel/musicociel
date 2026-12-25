@@ -972,6 +972,24 @@ describe("device authentication and scoped access", () => {
     expect(auth.rightsForDevice(second.device.id, session)).toEqual(
       new Set(["view", "setSlide"]),
     );
+    await auth.updateLink(owner, link.link.id, {
+      grants: [{ scope: library, rights: ["edit"] }],
+    });
+    const renewed = await redeem(first.token, link.secret);
+    expect(renewed.status).toBe(200);
+    expect(await renewed.json()).toMatchObject({
+      grants: [
+        { scope: library, rights: ["view"] },
+        { scope: session, rights: ["view"] },
+      ],
+      alreadyRedeemed: true,
+    });
+    await auth.updateLink(owner, link.link.id, {
+      grants: [
+        { scope: library, rights: ["edit"] },
+        { scope: session, rights: ["view", "setSlide"] },
+      ],
+    });
     const partial = await grantOwner(auth, library, ["share"]);
     expect(await auth.listLinks(partial.principal)).toEqual([]);
 
