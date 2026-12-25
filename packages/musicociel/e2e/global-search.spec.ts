@@ -64,6 +64,8 @@ test("global search keeps result positions stable while refreshing", async ({
     .fill("Amazing Grace");
   const result = search.locator("li").filter({ hasText: "Amazing Grace" });
   await expect(result).toBeVisible();
+  const before = await result.boundingBox();
+  expect(before).not.toBeNull();
   await page.keyboard.press("Escape");
 
   let releaseLoad = () => {};
@@ -89,15 +91,19 @@ test("global search keeps result positions stable while refreshing", async ({
     await expect(search.getByRole("status")).toBeVisible();
     const during = await refreshedResult.boundingBox();
     expect(during).not.toBeNull();
+    expect(during!.x).toBeCloseTo(before!.x, 1);
+    expect(during!.y).toBeCloseTo(before!.y, 1);
+    expect(during!.width).toBeCloseTo(before!.width, 1);
+    expect(during!.height).toBeCloseTo(before!.height, 1);
 
     releaseLoad();
     await expect(search.getByRole("status")).toHaveCount(0);
     const after = await refreshedResult.boundingBox();
     expect(after).not.toBeNull();
-    expect(after!.x).toBeCloseTo(during!.x, 1);
-    expect(after!.y).toBeCloseTo(during!.y, 1);
-    expect(after!.width).toBeCloseTo(during!.width, 1);
-    expect(after!.height).toBeCloseTo(during!.height, 1);
+    expect(after!.x).toBeCloseTo(before!.x, 1);
+    expect(after!.y).toBeCloseTo(before!.y, 1);
+    expect(after!.width).toBeCloseTo(before!.width, 1);
+    expect(after!.height).toBeCloseTo(before!.height, 1);
   } finally {
     releaseLoad();
     await page.unroute("**/api/libraries");

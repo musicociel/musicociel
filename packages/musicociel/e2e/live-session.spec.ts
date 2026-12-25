@@ -1009,8 +1009,21 @@ test("session people controls keep their positions while rights load", async ({
   try {
     await openSessionPanel(page);
     const panel = page.getByRole("dialog", { name: "Session", exact: true });
-    await panel.getByRole("tab", { name: "People", exact: true }).click();
+    const peopleTab = panel.getByRole("tab", {
+      name: "People",
+      exact: true,
+    });
+    const beforeTab = await peopleTab.boundingBox();
+    expect(beforeTab).not.toBeNull();
+    await peopleTab.click();
     await loadStarted;
+
+    const duringTab = await peopleTab.boundingBox();
+    expect(duringTab).not.toBeNull();
+    expect(duringTab!.x).toBeCloseTo(beforeTab!.x, 1);
+    expect(duringTab!.y).toBeCloseTo(beforeTab!.y, 1);
+    expect(duringTab!.width).toBeCloseTo(beforeTab!.width, 1);
+    expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
 
     const people = panel.locator("#session-people-tab");
     const rightsControl = people.locator('input[type="checkbox"]').first();
@@ -1028,6 +1041,13 @@ test("session people controls keep their positions while rights load", async ({
     expect(after!.y).toBeCloseTo(during!.y, 1);
     expect(after!.width).toBeCloseTo(during!.width, 1);
     expect(after!.height).toBeCloseTo(during!.height, 1);
+
+    const afterTab = await peopleTab.boundingBox();
+    expect(afterTab).not.toBeNull();
+    expect(afterTab!.x).toBeCloseTo(beforeTab!.x, 1);
+    expect(afterTab!.y).toBeCloseTo(beforeTab!.y, 1);
+    expect(afterTab!.width).toBeCloseTo(beforeTab!.width, 1);
+    expect(afterTab!.height).toBeCloseTo(beforeTab!.height, 1);
   } finally {
     releaseLoad();
     await page.unroute("**/api/auth/grants?*");

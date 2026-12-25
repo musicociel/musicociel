@@ -122,16 +122,18 @@
         </div>
       {/if}
       <CurrentSessionButton />
-      {#if connectivityState.server === "offline"}
-        <span
-          class="h-2 w-2 shrink-0 rounded-full bg-red-500 sm:hidden"
-          role="status"
-          aria-label={m.offline()}
-        ></span>
-        <Badge variant="danger" class="hidden sm:inline-flex">
-          {m.offline()}
-        </Badge>
-      {/if}
+      <div class="flex h-10 w-8 shrink-0 items-center justify-center sm:w-20">
+        {#if connectivityState.server === "offline"}
+          <span
+            class="h-2 w-2 rounded-full bg-red-500 sm:hidden"
+            role="status"
+            aria-label={m.offline()}
+          ></span>
+          <Badge variant="danger" class="hidden sm:inline-flex">
+            {m.offline()}
+          </Badge>
+        {/if}
+      </div>
       <MoreMenu />
     </header>
     <main
