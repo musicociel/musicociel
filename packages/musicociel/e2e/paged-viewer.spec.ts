@@ -47,6 +47,41 @@ async function expectNoPagerOverlap(reader: Locator) {
     .toBe(true);
 }
 
+async function offPageItemIntersections(reader: Locator) {
+  return reader.evaluate((root) => {
+    const currentPage = Number(root.dataset.currentPage);
+    const bounds = root.getBoundingClientRect();
+    return Array.from(
+      root.querySelectorAll<HTMLElement>("[data-page-item]"),
+    )
+      .filter((item) => Number(item.dataset.pageIndex) !== currentPage)
+      .filter((item) => {
+        const rect = item.getBoundingClientRect();
+        return (
+          rect.left < bounds.right &&
+          rect.right > bounds.left &&
+          rect.top < bounds.bottom &&
+          rect.bottom > bounds.top
+        );
+      })
+      .map((item) => ({
+        id: item.id,
+        page: item.dataset.pageIndex,
+        rect: item.getBoundingClientRect().toJSON(),
+      }));
+  });
+}
+
+async function expectNoOffPageItemIntersections(reader: Locator) {
+  expect(await offPageItemIntersections(reader)).toEqual([]);
+}
+
+async function expectNoOffPageItemsAfterTransition(reader: Locator) {
+  await expect
+    .poll(async () => offPageItemIntersections(reader))
+    .toEqual([]);
+}
+
 test("paginates long songs responsively and preserves chord spacing", async ({
   page,
   server,
@@ -64,6 +99,7 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   const desktopPages = (await pageInfo(pager)).count;
   expect(desktopPages).toBeGreaterThan(1);
   await expectNoPagerOverlap(reader);
+  await expectNoOffPageItemIntersections(reader);
   const songContent = page.locator("main#song-content");
   await expect
     .poll(() =>
@@ -146,10 +182,6 @@ test("paginates long songs responsively and preserves chord spacing", async ({
     .poll(async () => (await pageInfo(pager)).current)
     .toBe(pageBeforeSearch);
 
-  await page.setViewportSize({ width: 320, height: 640 });
-  await expect
-    .poll(async () => (await pageInfo(pager)).count)
-    .toBeGreaterThan(desktopPages);
   for (let attempts = 0; attempts < 20; attempts += 1) {
     if ((await pageInfo(pager)).current === 1) break;
     await page
@@ -157,7 +189,14 @@ test("paginates long songs responsively and preserves chord spacing", async ({
       .click();
   }
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
+  await expectNoOffPageItemsAfterTransition(reader);
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect
+    .poll(async () => (await pageInfo(pager)).count)
+    .toBeGreaterThan(desktopPages);
   await expectNoPagerOverlap(reader);
+  await expectNoOffPageItemIntersections(reader);
   const chordlessLine = reader
     .locator("#section-0 .song-line")
     .filter({ hasText: "Lanterns trace the winding road" });
@@ -251,6 +290,7 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   await expect
     .poll(async () => (await pageInfo(pager)).count)
     .toBeLessThan(phonePages);
+  await expectNoOffPageItemIntersections(reader);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const fontSizeIncrease = page.getByRole("button", {
     name: "Font size +2",
@@ -296,6 +336,7 @@ test("session pages follow live sections and return after local paging", async (
     const leaderPager = leaderView.locator(".paged-view-pager");
     await expect(leaderPager).toBeVisible();
     await expectNoPagerOverlap(leaderView);
+    await expectNoOffPageItemIntersections(leaderView);
     const leaderSection = page.locator(
       ".session-song .song-section[aria-current='true']",
     );
@@ -311,6 +352,7 @@ test("session pages follow live sections and return after local paging", async (
       .poll(async () => (await pageInfo(leaderPager)).count)
       .toBeGreaterThan(desktopPages);
     await expectNoPagerOverlap(leaderView);
+    await expectNoOffPageItemIntersections(leaderView);
     if (screenshotDirectory) {
       await page.screenshot({
         path: `${screenshotDirectory}/paged-session-320x640.png`,
@@ -353,6 +395,7 @@ test("session pages follow live sections and return after local paging", async (
     }
     const leaderPage = (await pageInfo(leaderPager)).current;
     expect(leaderPage).toBeGreaterThan(1);
+    await expectNoOffPageItemsAfterTransition(leaderView);
     await expect
       .poll(async () => (await pageInfo(followerPager)).current)
       .toBe(leaderPage);

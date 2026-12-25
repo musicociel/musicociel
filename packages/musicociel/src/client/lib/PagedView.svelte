@@ -32,11 +32,13 @@
   let pageCount = $state(1);
   let dragging = $state(false);
   let transitioning = $state(false);
+  let measuring = $state(false);
   let measured = $state(false);
   let layout: Pagination | undefined;
   let elements: HTMLElement[] = [];
   let reportedPageCount: number | undefined;
   let measurementFrame = 0;
+  let measurementReleaseFrame = 0;
   let transformFrame = 0;
   let transitionTimer = 0;
   let lastObservedPage = page;
@@ -47,7 +49,18 @@
 
   function scheduleMeasure() {
     if (measurementFrame) return;
-    measurementFrame = requestAnimationFrame(measure);
+    window.cancelAnimationFrame(measurementReleaseFrame);
+    measurementReleaseFrame = 0;
+    measuring = true;
+    measurementFrame = requestAnimationFrame(() => {
+      measure();
+      if (!measurementFrame) {
+        measurementReleaseFrame = requestAnimationFrame(() => {
+          measurementReleaseFrame = 0;
+          measuring = false;
+        });
+      }
+    });
   }
 
   function scheduleTransforms() {
@@ -151,11 +164,8 @@
       page = boundedPage;
     }
     applyTransforms();
-    if (measured) startTransition();
-    else {
-      measured = true;
-      applyInert();
-    }
+    measured = true;
+    applyInert();
   }
 
   function setPage(nextPage: number, byUser: boolean) {
@@ -269,6 +279,7 @@
       itemObserver.disconnect();
       mutationObserver.disconnect();
       window.cancelAnimationFrame(measurementFrame);
+      window.cancelAnimationFrame(measurementReleaseFrame);
       window.cancelAnimationFrame(transformFrame);
       window.clearTimeout(transitionTimer);
     };
@@ -278,7 +289,7 @@
 <div
   bind:this={container}
   role="group"
-  class={`paged-view relative h-full w-full overflow-hidden ${measured ? "" : "paged-view-initial"} ${dragging ? "paged-view-dragging" : ""} ${className}`}
+  class={`paged-view relative h-full w-full overflow-hidden ${measured ? "" : "paged-view-initial"} ${measuring ? "paged-view-measuring" : ""} ${dragging ? "paged-view-dragging" : ""} ${className}`}
   {style}
   data-page-count={pageCount}
   data-current-page={page}
@@ -332,6 +343,7 @@
   }
 
   .paged-view-initial :global([data-page-item]),
+  .paged-view-measuring :global([data-page-item]),
   .paged-view-dragging :global([data-page-item]) {
     transition: none;
   }
