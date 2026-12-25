@@ -2713,6 +2713,115 @@ describe("Musicociel server", () => {
     observer.close();
   });
 
+  it("serves OpenSong MIME types and validates section counts through ChordPro", async () => {
+    const libraryPath = await createLibrary();
+    const xml = `<song><title>Quiet Beacon</title><author>Rina Vale</author>
+<lyrics>[V1]
+.G       D
+We carry light across the inlet
+[C]
+.C        G
+The water answers in a hush
+</lyrics></song>`;
+    await writeFile(join(libraryPath, "quiet.opensong"), xml);
+    await writeFile(join(libraryPath, "quiet.xml"), xml);
+    await writeFile(join(libraryPath, "quiet"), xml);
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-opensong-live-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { choir: libraryPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    for (const path of ["quiet.opensong", "quiet.xml"]) {
+      const response = await fetch(
+        `${baseUrl}/api/libraries/choir/files/${path}`,
+      );
+      expect(response.headers.get("content-type")).toBe(
+        "application/xml; charset=utf-8",
+      );
+    }
+    expect(
+      (await fetch(`${baseUrl}/api/libraries/choir/files/quiet`)).headers.get(
+        "content-type",
+      ),
+    ).toBe("text/plain; charset=utf-8");
+
+    const libraryHead = (await (
+      await fetch(`${baseUrl}/api/libraries`)
+    ).json()) as Array<{ head: string }>;
+    const entry = {
+      id: "opensong",
+      library: "choir",
+      path: "quiet.opensong",
+      commit: libraryHead[0]!.head,
+    };
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const next = (type: string) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for ${type}`)),
+          3000,
+        );
+        const listener = (data: WebSocket.RawData) => {
+          const message = JSON.parse(data.toString()) as Record<
+            string,
+            unknown
+          >;
+          if (message.type !== type) return;
+          clearTimeout(timer);
+          socket.off("message", listener);
+          resolve(message);
+        };
+        socket.on("message", listener);
+      });
+    const createdMessage = next("created");
+    const joinedMessage = next("joined");
+    socket.send(JSON.stringify({ type: "create", plan: [entry] }));
+    const created = await createdMessage;
+    await joinedMessage;
+    const room = created.room as string;
+
+    const clampedSection = next("state");
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: {
+          entry: entry.id,
+          slide: { entry: entry.id, section: 20 },
+        },
+      }),
+    );
+    expect((await clampedSection).state).toEqual({
+      entry: entry.id,
+      slide: { entry: entry.id, section: 1 },
+    });
+    const lastSection = next("state");
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: {
+          entry: entry.id,
+          slide: { entry: entry.id, section: 1 },
+        },
+      }),
+    );
+    expect((await lastSection).state).toEqual({
+      entry: entry.id,
+      slide: { entry: entry.id, section: 1 },
+    });
+    socket.close();
+  });
+
   it("clamps a current slide after a live song edit removes sections", async () => {
     const libraryPath = await createLibrary();
     await writeFile(

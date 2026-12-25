@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { scanLibrary } from "../src/core/index.js";
+import { parseSong, scanLibrary, songFormat } from "../src/core/index.js";
+
+const openSongXml = `<?xml version="1.0"?>
+<!-- Original OpenSong test text -->
+<song><title>Quiet Beacon</title><author>Rina Vale</author><key>G</key>
+<lyrics>[V1]
+.G       D
+We carry light across the inlet
+</lyrics></song>`;
 
 describe("library scanning", () => {
   it("only lists setlists that pass full validation", async () => {
@@ -21,5 +29,49 @@ describe("library scanning", () => {
     });
 
     expect(scan.setlists).toEqual(["valid.musicociel"]);
+  });
+
+  it("recognizes OpenSong by extension or a bounded XML-root sniff", () => {
+    expect(songFormat("quiet.opensong")).toBe("opensong");
+    expect(songFormat("quiet.xml", openSongXml)).toBe("opensong");
+    expect(songFormat("quiet", `\uFEFF${openSongXml}`)).toBe("opensong");
+    expect(
+      songFormat("notes.xml", "<library><title>Notes</title></library>"),
+    ).toBeUndefined();
+    expect(
+      songFormat("large.xml", `<song>${"x".repeat(1024 * 1024)}</song>`),
+    ).toBeUndefined();
+    expect(songFormat("song.cho")).toBe("chordpro");
+    expect(parseSong("quiet.xml", openSongXml).lines).toContainEqual(
+      expect.objectContaining({ type: "directive", name: "start_of_verse" }),
+    );
+  });
+
+  it("scans chordpro and sniffed OpenSong files but ignores unrelated XML", async () => {
+    const contents = new Map([
+      ["known.cho", "{title: ChordPro Title}\nLyrics\n"],
+      ["quiet.opensong", openSongXml],
+      ["quiet.xml", openSongXml],
+      ["extensionless", openSongXml],
+      ["notes.xml", "<library><title>Notes</title></library>"],
+      ["readme.txt", "plain notes"],
+    ]);
+    const reads: string[] = [];
+    const scan = await scanLibrary({
+      files: [...contents.keys()].map((path) => ({ path })),
+      async read(path) {
+        reads.push(path);
+        return contents.get(path)!;
+      },
+    });
+
+    expect(scan.songs.map(({ path, title }) => ({ path, title }))).toEqual([
+      { path: "known.cho", title: "ChordPro Title" },
+      { path: "quiet.opensong", title: "Quiet Beacon" },
+      { path: "quiet.xml", title: "Quiet Beacon" },
+      { path: "extensionless", title: "Quiet Beacon" },
+    ]);
+    expect(reads).not.toContain("readme.txt");
+    expect(reads).toContain("notes.xml");
   });
 });
