@@ -77,6 +77,7 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
   let releasePlanAcks: (() => void) | undefined;
   await page.routeWebSocket("**/ws", (route) => {
     const serverSocket = route.connectToServer();
+    route.onMessage((message) => serverSocket.send(message));
     serverSocket.onMessage((message) => {
       const parsed = JSON.parse(String(message)) as { type?: string };
       if (holdPlanAcks && parsed.type === "plan") {
