@@ -81,7 +81,7 @@ test("projector options and OBS named displays follow live sessions", async ({
     const settings = projector.getByRole("region", {
       name: "Projector settings",
     });
-    await settings.getByLabel("Title display").selectOption("header");
+    await settings.getByLabel("Show title").check();
     await settings
       .getByLabel("Library background")
       .selectOption({ label: "e2e · phase3-background.svg" });
@@ -100,6 +100,34 @@ test("projector options and OBS named displays follow live sessions", async ({
       projector,
       "projector-header-library-background-1280x720.png",
     );
+
+    await projector.getByRole("button", { name: "Projector settings" }).click();
+    const settingsAgain = projector.getByRole("region", {
+      name: "Projector settings",
+    });
+    const backgroundImage = () =>
+      projector
+        .locator(".projector-backdrop")
+        .evaluate((element) => getComputedStyle(element).backgroundImage);
+    const libraryBackground = await backgroundImage();
+    await settingsAgain.locator('input[type="file"]').setInputFiles({
+      name: "local-background.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5qO2kAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    });
+    await expect(settingsAgain.getByLabel("Library background")).toHaveValue(
+      "local",
+    );
+    await expect(settingsAgain.locator('input[type="file"]')).toHaveValue("");
+    await expect.poll(backgroundImage).not.toBe(libraryBackground);
+    await expect.poll(backgroundImage).toContain("blob:");
+    await settingsAgain.getByLabel("Library background").selectOption("");
+    await expect(projector.locator(".projector-backdrop")).toHaveCount(0);
+    await projector.reload();
+    await expect(projector.locator(".projector-backdrop")).toHaveCount(0);
 
     const obs = await leaderContext.newPage();
     await obs.setViewportSize({ width: 1280, height: 720 });

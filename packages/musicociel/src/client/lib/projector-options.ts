@@ -1,4 +1,4 @@
-export type ProjectorTitleMode = "off" | "start" | "header";
+export type ProjectorTitleMode = "off" | "header";
 
 export type ProjectorBackground =
   | { kind: "none" }
@@ -54,10 +54,7 @@ export function parseProjectorSettings(value: unknown): ProjectorSettings {
   }
   const settings = record(input);
   const background = record(settings?.background);
-  const title =
-    settings?.title === "start" || settings?.title === "header"
-      ? settings.title
-      : "off";
+  const title = settings?.title === "header" ? "header" : "off";
   const parsedBackground: ProjectorBackground =
     background?.kind === "library" &&
     typeof background.library === "string" &&

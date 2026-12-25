@@ -189,6 +189,7 @@ describe("client helpers", () => {
         dim: 0.9,
       }),
     ).toEqual(DEFAULT_PROJECTOR_SETTINGS);
+    expect(parseProjectorSettings({ title: "start" }).title).toBe("off");
   });
 
   it("validates OBS overlay options and applies documented defaults", () => {

@@ -39,10 +39,7 @@
   const songTitle = $derived(
     [songMetadata?.title, songMetadata?.artist].filter(Boolean).join(" · "),
   );
-  const isFirstSlide = $derived(session.visibleSection === 0);
-  const showTitle = $derived(
-    settings.title === "header" || (settings.title === "start" && isFirstSlide),
-  );
+  const showTitle = $derived(settings.title === "header");
   const isObsDisplay = $derived(
     status.display && status.mode === "obs" && Boolean(status.room),
   );
