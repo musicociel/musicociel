@@ -115,15 +115,64 @@ describe("OpenSong parsing and formatting", () => {
     ]);
   });
 
-  it("uses document order when there is no presentation", () => {
-    const converted = toChordPro(
-      parse("<song><lyrics>[C]\nReply\n[V]\nOpening</lyrics></song>"),
+  it("uses document order when presentation is missing or whitespace", () => {
+    for (const presentation of ["", " \n\t "]) {
+      const song = parse(
+        `<song><presentation>${presentation}</presentation><lyrics>[C]\nReply\n[V]\nOpening</lyrics></song>`,
+      );
+      expect(song.presentation).toBeUndefined();
+      const converted = toChordPro(song);
+      expect(
+        sections(converted)
+          .filter((section) => section.label)
+          .map((section) => section.label),
+      ).toEqual(["C", "V"]);
+    }
+  });
+
+  it("keeps chord-only rows in ChordPro output with column spacing", () => {
+    const instrumental = toChordPro(
+      parse("<song><lyrics>[I]\n.G    C    D</lyrics></song>"),
+    );
+    expect(instrumental.lines).toContainEqual(
+      expect.objectContaining({
+        type: "lyrics",
+        raw: "[G]  [C]  [D]",
+      }),
+    );
+
+    const compacted = toChordPro(
+      parse(
+        "<song><lyrics>[V]\n.G    D\n\n1First line\n2Second line</lyrics></song>",
+      ),
     );
     expect(
-      sections(converted)
-        .filter((section) => section.label)
-        .map((section) => section.label),
-    ).toEqual(["C", "V"]);
+      compacted.lines.filter(
+        (line) => line.type === "lyrics" && line.raw === "[G]  [D]",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("applies a chord row only to its first unnumbered lyric line", () => {
+    const source =
+      "<song><lyrics>[V]\n.G    D\nFirst line\n1Verse one\n2Verse two\nSecond line</lyrics></song>";
+    const song = parse(source);
+    const lyricRows = song.lyrics.filter((line) => line.type === ".");
+
+    expect(lyricRows).toHaveLength(2);
+    expect(lyricRows[0]).toMatchObject({
+      chords: [{ chord: "G", width: 5 }, { chord: "D" }],
+      lyrics: [
+        { parts: expect.any(Array) },
+        { verse: "1", parts: expect.any(Array) },
+        { verse: "2", parts: expect.any(Array) },
+      ],
+    });
+    expect(lyricRows[1]).toEqual({
+      type: ".",
+      lyrics: [{ parts: ["Second line"] }],
+    });
+    expect(parse(format(song))).toEqual(song);
   });
 
   it("rejects invalid XML and roots other than song", () => {

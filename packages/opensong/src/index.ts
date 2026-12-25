@@ -106,6 +106,7 @@ export function removeControlChars(text: string): string {
 export function parseLyrics(lyrics: string): OpenSongLyricsLine[] {
   const lines = lyrics.split(newLinePattern);
   const content: OpenSongLyricsLine[] = [];
+  let lastChordLineHasUnnumberedLyrics = false;
 
   for (let curLine of lines) {
     curLine = curLine.trimEnd();
@@ -134,6 +135,7 @@ export function parseLyrics(lyrics: string): OpenSongLyricsLine[] {
         currentOffset = offset;
       }
       content.push({ type: ".", chords });
+      lastChordLineHasUnnumberedLyrics = false;
     } else {
       const curLyrics = curLine.substring(1);
       const parts: string[] = [];
@@ -158,13 +160,17 @@ export function parseLyrics(lyrics: string): OpenSongLyricsLine[] {
         }
       };
       const lastLine = content.at(-1);
+      const verse = /^[1-9]$/u.test(firstCharacter)
+        ? firstCharacter
+        : undefined;
       const chordLine =
-        lastLine?.type === "." && lastLine.chords ? lastLine : undefined;
+        lastLine?.type === "." &&
+        lastLine.chords &&
+        (verse !== undefined || !lastChordLineHasUnnumberedLyrics)
+          ? lastLine
+          : undefined;
 
       if (!chordLine) {
-        const verse = /^[0-9]$/u.test(firstCharacter)
-          ? firstCharacter
-          : undefined;
         content.push({
           type: ".",
           lyrics: [{ ...(verse ? { verse } : {}), parts }],
@@ -181,9 +187,12 @@ export function parseLyrics(lyrics: string): OpenSongLyricsLine[] {
         chordLine.lyrics.push({
           ...(fixFirstCharacter || firstCharacter === " "
             ? {}
-            : { verse: firstCharacter }),
+            : verse
+              ? { verse }
+              : {}),
           parts,
         });
+        if (verse === undefined) lastChordLineHasUnnumberedLyrics = true;
         if (curLyrics.length > lastChordOffset)
           addPart(curLyrics.length - lastChordOffset, false);
         if (firstCharacterIsLyric && parts.length === 0 && firstCharacter)
@@ -244,9 +253,10 @@ export function parse(xml: string): OpenSongSong {
   if (capoPrint !== undefined)
     song.capo_print = capoPrint === "true" || capoPrint === true;
 
-  const presentation = textValue(root.presentation);
-  if (presentation)
-    song.presentation = presentation.split(whitespacePattern).filter(Boolean);
+  const presentation = textValue(root.presentation)
+    .split(whitespacePattern)
+    .filter(Boolean);
+  if (presentation.length > 0) song.presentation = presentation;
 
   return song;
 }
@@ -387,11 +397,15 @@ function expandedSections(song: OpenSongSong): ExpandedSongSection[] {
       ),
     ];
     if (!verses.some((verse) => verse !== undefined)) return [{ ...section }];
-    return verses.map((verse) => ({
+    return verses.map((verse, verseIndex) => ({
       name: `${section.name}${verse ?? ""}`,
       verse,
       lines: section.lines.flatMap((line): OpenSongLyricsLine[] => {
         if (line.type !== ".") return [line];
+        if (!line.lyrics?.length)
+          return verseIndex === 0 && line.chords?.some(({ chord }) => chord)
+            ? [line]
+            : [];
         const lyrics = line.lyrics?.filter((item) => item.verse === verse);
         return lyrics?.length ? [{ ...line, lyrics }] : [];
       }),
@@ -426,6 +440,24 @@ function chordProLine(
   return result;
 }
 
+function chordProChordLine(chords: OpenSongChord[] | undefined): string {
+  let result = "";
+  let column = 0;
+  for (const chord of chords ?? []) {
+    if (chord.chord) {
+      if (result) {
+        const nextColumn = Math.max(column, result.length + 1);
+        result += " ".repeat(nextColumn - result.length);
+      } else if (column > 0) {
+        result = " ".repeat(column);
+      }
+      result += `[${chord.chord}]`;
+    }
+    column += chord.width ?? 0;
+  }
+  return result.trimEnd();
+}
+
 function chordProSource(song: OpenSongSong): string {
   const output: string[] = [];
   const metadataFields: Array<[string, string | number | undefined]> = [
@@ -458,7 +490,12 @@ function chordProSource(song: OpenSongSong): string {
     if (hasLabel) output.push(`{start_of_${type}: ${section.name}}`);
     for (const line of section.lines) {
       if (line.type === ".") {
-        for (const lyrics of line.lyrics ?? []) {
+        const lyricLines = line.lyrics ?? [];
+        if (lyricLines.length === 0) {
+          const chordLine = chordProChordLine(line.chords);
+          if (chordLine) output.push(chordLine);
+        }
+        for (const lyrics of lyricLines) {
           if (section.verse !== undefined && lyrics.verse !== section.verse)
             continue;
           output.push(chordProLine(line.chords, lyrics.parts));
