@@ -891,7 +891,7 @@ describe("Musicociel server", () => {
     runningServers.splice(runningServers.indexOf(normal), 1);
 
     const pairOutput: string[] = [];
-    const paired = await runCli([...args, "--pair"], (line) =>
+    const paired = await runCli([...args, "--pair=edit,edit"], (line) =>
       pairOutput.push(line),
     );
     runningServers.push(paired);
@@ -910,7 +910,7 @@ describe("Musicociel server", () => {
     }>;
     expect(linkState).toHaveLength(1);
     expect(linkState[0]).toMatchObject({
-      grants: [{ scope: "server", rights: ["edit", "createSessions"] }],
+      grants: [{ scope: "server", rights: ["edit"] }],
       maxUses: 1,
     });
     expect(

@@ -1517,11 +1517,15 @@ export async function startServer(
     host,
     libraries,
     async createAccessLink(rights = ["edit", "createSessions"]) {
-      if (!rights.length || rights.some((right) => !serverRightsSet.has(right)))
+      const uniqueRights = [...new Set(rights)];
+      if (
+        !uniqueRights.length ||
+        uniqueRights.some((right) => !serverRightsSet.has(right))
+      )
         throw new Error("Access link rights must be server rights");
       const created = await auth.createLink(
         { kind: "localhost" },
-        [{ scope: "server", rights }],
+        [{ scope: "server", rights: uniqueRights }],
         { label: "Server access", maxUses: 1, expiresInMinutes: 15 },
       );
       const baseUrl =
