@@ -185,9 +185,9 @@ test("unlabeled paragraphs use numbered section-title fallbacks", async ({
   const section = page.locator(".session-song .song-section").first();
   await expect(section).toHaveAttribute("aria-label", /Section 1/u);
   await expect(section.locator("h2")).toHaveCount(0);
-  const sessionSong = page.locator(
-    'nav[aria-label="Session"] button[aria-controls="session-panel"]',
-  );
+  const sessionSong = page
+    .getByRole("navigation", { name: "Live session", exact: true })
+    .getByRole("button", { name: /Section 1/u });
   await expect(sessionSong).toHaveAttribute("aria-label", /Section 1/u);
   await expect(sessionSong).toContainText("Section 1");
 });

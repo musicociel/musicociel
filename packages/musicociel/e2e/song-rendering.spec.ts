@@ -110,6 +110,7 @@ test("grid chords transpose and disappear in lyrics-only mode", async ({
     await gridRows.first().evaluate((row) => getComputedStyle(row).whiteSpace),
   ).toBe("pre");
 
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const displayMode = page.getByRole("group", { name: "Display mode" });
   await displayMode
     .getByRole("button", { name: "Lyrics", exact: true })
@@ -127,7 +128,7 @@ test("chord names can be reformatted and persist across reloads", async ({
     localStorage.setItem("musicociel.theme", "light"),
   );
   await page.goto(`${server.localUrl}/lib/e2e/song/chord-style.cho`);
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const chordNames = page.getByLabel("Chord names");
   const chord = (name: string) =>
     page.locator(".chord-symbol").filter({ hasText: new RegExp(`^${name}$`) });
@@ -236,7 +237,7 @@ test("negative setlist capos round-trip and song font size reaches 10px", async 
   await expect(capo).toHaveValue("-3");
 
   await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const fontSizeDecrease = page.getByRole("button", {
     name: "Font size −2",
   });
