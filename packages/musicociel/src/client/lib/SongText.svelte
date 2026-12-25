@@ -332,6 +332,10 @@
     let previousWidth = root.clientWidth;
     let previousHeight = root.clientHeight;
     const resetFragments = () => {
+      if (root) {
+        previousWidth = root.clientWidth;
+        previousHeight = root.clientHeight;
+      }
       sectionPartCounts = [];
       scheduleFit();
     };
