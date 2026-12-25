@@ -317,8 +317,11 @@ function stateForPlan(
   plan: SessionPlanEntry[],
 ): SessionState | null {
   if (!isSessionState(value)) return null;
-  if (value.entry && !plan.some((entry) => entry.id === value.entry))
-    return null;
+  if (value.entry && !plan.some((entry) => entry.id === value.entry)) {
+    return value.maxSlideLines === undefined
+      ? null
+      : { maxSlideLines: value.maxSlideLines };
+  }
   if (value.slide && !plan.some((entry) => entry.id === value.slide?.entry)) {
     const state = { ...value };
     delete state.slide;

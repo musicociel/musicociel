@@ -1873,6 +1873,33 @@ describe("client helpers", () => {
     });
   });
 
+  it("keeps the slide line limit when the live entry leaves the plan", () => {
+    const entry = {
+      id: "live",
+      library: "demo",
+      path: "live.cho",
+      commit: "a".repeat(40),
+    };
+    const current = {
+      plan: [entry],
+      state: {
+        entry: entry.id,
+        slide: { entry: entry.id, section: 7 },
+        maxSlideLines: 8,
+      },
+    };
+
+    expect(
+      applySessionMessage(current, {
+        type: "plan",
+        plan: [],
+      }),
+    ).toEqual({
+      plan: [],
+      state: { maxSlideLines: 8 },
+    });
+  });
+
   it("treats missing and ended rooms as ended only during rejoin", () => {
     expect(isEndedJoinError({ type: "error", code: "not_found" }, true)).toBe(
       true,
