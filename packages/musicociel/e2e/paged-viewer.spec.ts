@@ -330,6 +330,7 @@ test("paging shortcuts preserve browser defaults and no-op page keys", async ({
   await expect
     .poll(async () => Number(await reader.getAttribute("data-page-count")))
     .toBeGreaterThan(1);
+  const pager = reader.locator(".paged-view-pager");
 
   const altArrowRightPrevented = await page.evaluate(() => {
     const event = new KeyboardEvent("keydown", {
@@ -342,6 +343,32 @@ test("paging shortcuts preserve browser defaults and no-op page keys", async ({
     return event.defaultPrevented;
   });
   expect(altArrowRightPrevented).toBe(false);
+
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
+  const shiftSpacePrevented = await page.evaluate(() => {
+    const event = new KeyboardEvent("keydown", {
+      key: " ",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(shiftSpacePrevented).toBe(true);
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
+  const spacePrevented = await page.evaluate(() => {
+    const event = new KeyboardEvent("keydown", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(spacePrevented).toBe(true);
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
 
   await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
   const singlePageReader = page.locator(".paged-view");
@@ -456,6 +483,34 @@ test("session pages follow live sections and return after local paging", async (
     const leaderPage = (await pageInfo(leaderPager)).current;
     expect(leaderPage).toBeGreaterThan(1);
     await expectNoOffPageItemsAfterTransition(leaderView);
+    const liveSectionBeforeShiftSpace = await leaderSection.getAttribute("id");
+    const sessionShiftSpacePrevented = await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", {
+        key: " ",
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(sessionShiftSpacePrevented).toBe(true);
+    await expect
+      .poll(async () => leaderSection.getAttribute("id"))
+      .not.toBe(liveSectionBeforeShiftSpace);
+    const sessionSpacePrevented = await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", {
+        key: " ",
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(sessionSpacePrevented).toBe(true);
+    await expect
+      .poll(async () => leaderSection.getAttribute("id"))
+      .toBe(liveSectionBeforeShiftSpace);
     await expect
       .poll(async () => (await pageInfo(followerPager)).current)
       .toBe(leaderPage);

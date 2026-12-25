@@ -46,6 +46,7 @@
   import {
     hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
+    pageDirectionFromKeyboardEvent,
     sessionSnapshotUpdatedEvent,
     sessionSongActions,
     shouldIgnoreSessionShortcut,
@@ -182,19 +183,10 @@
       )
     )
       return;
-    if (songPageCount <= 1) return;
-    if (event.key === "ArrowLeft" || event.key === "PageUp") {
-      event.preventDefault();
-      changeSongPage(-1);
-    } else if (
-      event.key === "ArrowRight" ||
-      event.key === "PageDown" ||
-      event.key === " " ||
-      event.key === "Spacebar"
-    ) {
-      event.preventDefault();
-      changeSongPage(1);
-    }
+    const direction = pageDirectionFromKeyboardEvent(event);
+    if (songPageCount <= 1 || direction === undefined) return;
+    event.preventDefault();
+    changeSongPage(direction);
   }
 
   function updateCurrentSession(makeCurrent: boolean) {

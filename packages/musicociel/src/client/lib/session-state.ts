@@ -95,6 +95,29 @@ export function hasKeyboardModifiers(
   return event.altKey || event.ctrlKey || event.metaKey;
 }
 
+export function pageDirectionFromKeyboardEvent(
+  event: Pick<KeyboardEvent, "key" | "shiftKey">,
+  includeVerticalArrows = false,
+): -1 | 1 | undefined {
+  switch (event.key) {
+    case "ArrowLeft":
+    case "PageUp":
+      return -1;
+    case "ArrowRight":
+    case "PageDown":
+      return 1;
+    case "ArrowUp":
+      return includeVerticalArrows ? -1 : undefined;
+    case "ArrowDown":
+      return includeVerticalArrows ? 1 : undefined;
+    case " ":
+    case "Spacebar":
+      return event.shiftKey ? -1 : 1;
+    default:
+      return undefined;
+  }
+}
+
 export function shouldIgnoreSessionShortcut(
   target: {
     tagName?: string;

@@ -113,6 +113,7 @@
     hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
     isRevokedJoinError,
+    pageDirectionFromKeyboardEvent,
     sessionSlideSection,
     shouldIgnoreSessionShortcut,
     viewedEntryAfterLiveChange,
@@ -1493,26 +1494,16 @@
       makeCurrent();
       return;
     }
-    const slideKeys = [
-      "ArrowUp",
-      "PageUp",
-      "ArrowDown",
-      "PageDown",
-      " ",
-      "Spacebar",
-    ];
-    if (canSetSlide && isViewingLive && slideKeys.includes(event.key)) {
+    const pageDirection = pageDirectionFromKeyboardEvent(event, true);
+    if (pageDirection === undefined) return;
+    if (canSetSlide && isViewingLive) {
       event.preventDefault();
-      changeSlide(event.key === "ArrowUp" || event.key === "PageUp" ? -1 : 1);
+      changeSlide(pageDirection);
       return;
     }
-    if (slideKeys.includes(event.key)) {
-      if (songPageCount <= 1) return;
-      event.preventDefault();
-      changeSessionPage(
-        event.key === "ArrowUp" || event.key === "PageUp" ? -1 : 1,
-      );
-    }
+    if (songPageCount <= 1) return;
+    event.preventDefault();
+    changeSessionPage(pageDirection);
   }
 
   onMount(() => {

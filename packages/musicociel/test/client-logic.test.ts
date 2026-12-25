@@ -100,6 +100,7 @@ import {
   hasKeyboardModifiers,
   isInteractiveKeyboardTarget,
   loadSessionSnapshot,
+  pageDirectionFromKeyboardEvent,
   mergePlanKeyCapoDraft,
   nextSessionEntryId,
   pendingPlanEntriesAfterAcknowledgement,
@@ -2225,4 +2226,12 @@ it("detects keyboard modifiers that should preserve browser shortcuts", () => {
   expect(
     hasKeyboardModifiers({ altKey: false, ctrlKey: false, metaKey: false }),
   ).toBe(false);
+});
+
+it("maps Shift+Space backward and Space forward", () => {
+  expect(pageDirectionFromKeyboardEvent({ key: " ", shiftKey: false })).toBe(1);
+  expect(pageDirectionFromKeyboardEvent({ key: " ", shiftKey: true })).toBe(-1);
+  expect(
+    pageDirectionFromKeyboardEvent({ key: "ArrowUp", shiftKey: false }, true),
+  ).toBe(-1);
 });
