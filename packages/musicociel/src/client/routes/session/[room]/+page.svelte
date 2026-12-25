@@ -1873,13 +1873,6 @@
       aria-busy={Boolean(
         preloadTotal && preloadCompleted < preloadTotal && !preloadFailed,
       )}
-      onscroll={handleSongScroll}
-      onwheel={markUserScrollIntent}
-      ontouchmove={markUserScrollIntent}
-      onpointerdown={handleSongPointerDown}
-      onpointermove={handleSongPointerMove}
-      onpointerup={handleSongPointerUp}
-      onpointercancel={handleSongPointerUp}
     >
       {#if sessionEnded}
         <div
