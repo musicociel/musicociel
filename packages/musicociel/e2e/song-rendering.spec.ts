@@ -23,6 +23,37 @@ test("keeps a chord-split word on one line at 320px", async ({
     parts.map((part) => part.getBoundingClientRect().top),
   );
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  const mixedLine = page
+    .locator(".song-line")
+    .filter({ hasText: /That.*saved/u });
+  const chordlessWord = mixedLine.locator(".song-word").filter({
+    hasText: "That",
+  });
+  const chordedWord = mixedLine.locator(".song-word").filter({
+    hasText: "saved",
+  });
+  await expect(chordlessWord).toBeVisible();
+  await expect(chordedWord).toBeVisible();
+  const chordlessLyricTop = await chordlessWord
+    .locator(".lyric-segment")
+    .first()
+    .evaluate((part) => part.getBoundingClientRect().top);
+  const chordedLyricTop = await chordedWord
+    .locator(".lyric-segment")
+    .first()
+    .evaluate((part) => part.getBoundingClientRect().top);
+  expect(Math.abs(chordlessLyricTop - chordedLyricTop)).toBeLessThanOrEqual(1);
+
+  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  const chordlessLine = page
+    .locator(".song-line")
+    .filter({ hasText: "Lanterns trace the winding road" })
+    .first();
+  await expect(chordlessLine).toBeVisible();
+  await expect(chordlessLine.locator(".chord-symbol")).toHaveCount(0);
 });
 
 test("searching a new song does not carry the previous key", async ({

@@ -67,6 +67,27 @@
       ? songSections
       : songSections.filter((section) => section.index === onlySection),
   );
+  const visibleSectionLayouts = $derived(
+    visibleSections.map((section) => ({
+      section,
+      lines: sectionLines(song, section).map((line, lineIndex) => {
+        const chordWords =
+          line.type === "lyrics" && section.type !== "grid"
+            ? layoutChordWords(line)
+            : [];
+        return {
+          line,
+          lineIndex,
+          chordWords,
+          lineHasChords: chordWords.some(
+            (item) =>
+              item.type === "word" &&
+              item.segments.some((segment) => segment.chord),
+          ),
+        };
+      }),
+    })),
+  );
 
   function accessibleSectionTitle(section: Parameters<typeof sectionLabel>[0]) {
     const title = sectionLabel(section, songSections);
@@ -210,24 +231,30 @@
 </script>
 
 {#snippet sectionItems()}
-  {#each visibleSections as section (section.index)}
+  {#each visibleSectionLayouts as sectionLayout (sectionLayout.section.index)}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <section
       data-page-item
       class={{
         "song-section": true,
-        active: activeSection === section.index,
+        active: activeSection === sectionLayout.section.index,
         selectable: Boolean(onSelectSection),
       }}
-      id={`section-${section.index}`}
+      id={`section-${sectionLayout.section.index}`}
       role={onSelectSection ? "button" : undefined}
       tabindex={onSelectSection ? 0 : undefined}
-      aria-current={activeSection === section.index ? "true" : undefined}
-      aria-label={onSelectSection
-        ? m.selectSection({ title: accessibleSectionTitle(section) })
+      aria-current={activeSection === sectionLayout.section.index
+        ? "true"
         : undefined}
-      onclick={(event) => handleSectionClick(event, section.index)}
-      onkeydown={(event) => handleSectionKeydown(event, section.index)}
+      aria-label={onSelectSection
+        ? m.selectSection({
+            title: accessibleSectionTitle(sectionLayout.section),
+          })
+        : undefined}
+      onclick={(event) =>
+        handleSectionClick(event, sectionLayout.section.index)}
+      onkeydown={(event) =>
+        handleSectionKeydown(event, sectionLayout.section.index)}
       onpointerdown={handlePointerDown}
       onpointermove={handlePointerMove}
       onpointerup={handlePointerUp}
@@ -236,26 +263,26 @@
         pointerDragged = false;
       }}
     >
-      {#if showCommentSections && projectorCommentText(song, section)}
+      {#if showCommentSections && projectorCommentText(song, sectionLayout.section)}
         <p class="projector-comment">
-          {projectorCommentText(song, section)}
+          {projectorCommentText(song, sectionLayout.section)}
         </p>
       {:else}
-        {#if section.label || !section.continued}
-          <h2>{sectionLabel(section, songSections)}</h2>
+        {#if sectionLayout.section.label || !sectionLayout.section.continued}
+          <h2>{sectionLabel(sectionLayout.section, songSections)}</h2>
         {/if}
       {/if}
-      {#each sectionLines(song, section) as line, lineIndex (`${section.index}-${lineIndex}`)}
-        {#if line.type === "lyrics"}
-          {#if section.type === "grid"}
+      {#each sectionLayout.lines as lineLayout (`${sectionLayout.section.index}-${lineLayout.lineIndex}`)}
+        {#if lineLayout.line.type === "lyrics"}
+          {#if sectionLayout.section.type === "grid"}
             {#if showChords}
               <div class="song-grid whitespace-pre font-mono">
-                {transposeGrid(line.raw)}
+                {transposeGrid(lineLayout.line.raw)}
               </div>
             {/if}
           {:else}
             <div class="song-line">
-              {#each layoutChordWords(line) as item, itemIndex (`${lineIndex}-${itemIndex}`)}
+              {#each lineLayout.chordWords as item, itemIndex (`${lineLayout.lineIndex}-${itemIndex}`)}
                 {#if item.type === "space"}
                   <span class="song-space">{item.text}</span>
                 {:else}
@@ -284,7 +311,7 @@
                             {segment.lyrics || "\u00a0"}
                           </span>
                         </span>
-                      {:else if showChords && item.segments.some((candidate) => candidate.chord)}
+                      {:else if showChords && lineLayout.lineHasChords}
                         <span
                           class={{
                             "chord-segment": true,
@@ -305,7 +332,7 @@
               {/each}
             </div>
           {/if}
-        {:else if line.type === "empty"}
+        {:else if lineLayout.line.type === "empty"}
           <div class="song-line" aria-hidden="true">&nbsp;</div>
         {/if}
       {/each}
