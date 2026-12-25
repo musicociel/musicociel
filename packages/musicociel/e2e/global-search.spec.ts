@@ -218,3 +218,30 @@ test("making a planned song current from its page updates a follower", async ({
     await follower.close();
   }
 });
+
+test("modified search-result clicks do not stop session following", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Modified search click");
+  await expect(
+    page.getByRole("button", { name: "Following", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Chord Style");
+  const result = search.locator("li").filter({ hasText: "Chord Style" });
+  await expect(result).toBeVisible();
+
+  const newTabPromise = page.context().waitForEvent("page");
+  const click = result.locator("a").click({ modifiers: ["Control"] });
+  const newTab = await newTabPromise;
+  await click;
+  await expect(newTab).toHaveURL(/\/lib\/e2e\/song\/chord-style\.cho$/u);
+  await newTab.close();
+  await expect(
+    page.getByRole("button", { name: "Following", exact: true }),
+  ).toBeVisible();
+});

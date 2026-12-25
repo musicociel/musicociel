@@ -113,6 +113,19 @@
     );
   }
 
+  function openSongFromResult(event: MouseEvent, song: GlobalSearchSong) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    open = false;
+    onOpenSong?.(song);
+  }
+
   $effect(() => {
     const currentQuery = $globalSearchQuery;
     resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
@@ -394,10 +407,7 @@
             <a
               class="min-w-0 flex-1"
               href={songHref(song)}
-              onclick={() => {
-                open = false;
-                onOpenSong?.(song);
-              }}
+              onclick={(event) => openSongFromResult(event, song)}
             >
               <span class="block truncate text-base font-semibold leading-5">
                 {song.title}
