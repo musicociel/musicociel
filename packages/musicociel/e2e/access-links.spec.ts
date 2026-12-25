@@ -18,6 +18,47 @@ async function closeContexts(contexts: BrowserContext[]): Promise<void> {
   await Promise.all(contexts.map((context) => context.close()));
 }
 
+test("manual copy URL follows the selected session address", async ({
+  page,
+  server,
+}) => {
+  await page.route("**/server.json", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        urls: ["http://follow-a.example.test", "http://follow-b.example.test"],
+      }),
+    }),
+  );
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E manual address admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Manual address");
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  await createAccessLink(page, {
+    label: "E2E manual address link",
+    preset: "follow",
+  });
+
+  const card = page
+    .locator("li")
+    .filter({ hasText: "E2E manual address link" });
+  await card.getByRole("button", { name: "Rotate secret" }).click();
+  const manualCopy = card.getByRole("textbox", {
+    name: "Copy link manually",
+  });
+  await expect(manualCopy).toHaveValue(/follow-a\.example\.test/u);
+  await page
+    .getByLabel("Follow address")
+    .selectOption("http://follow-b.example.test");
+  await expect(manualCopy).toHaveValue(/follow-b\.example\.test/u);
+});
+
 test("multi-scope links are editable and rotation invalidates old secrets", async ({
   browser,
   page,
