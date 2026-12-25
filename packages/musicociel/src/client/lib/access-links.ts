@@ -1,4 +1,4 @@
-import { rightsForScope } from "../../protocol/rights.js";
+import { impliedRights, rightsForScope } from "../../protocol/rights.js";
 
 export interface DirectLinkGrant {
   scope: string;
@@ -20,14 +20,28 @@ export function rightsForPreset(scope: string, preset: string): string[] {
 }
 
 export function toggleDirectRight(
+  scope: string,
   selected: readonly string[],
   right: string,
   checked: boolean,
 ): string[] {
-  const next = checked
-    ? [...selected, right]
-    : selected.filter((item) => item !== right);
-  return [...new Set(next)];
+  if (checked) return [...new Set([...selected, right])];
+  const remaining = selected.filter((item) => item !== right);
+  const kept = new Set(
+    remaining.flatMap((item) => [item, ...impliedRights(scope, item)]),
+  );
+  const lost = impliedRights(scope, right).filter(
+    (implied) => implied !== right && !kept.has(implied),
+  );
+  const highest = lost.filter(
+    (candidate) =>
+      !lost.some(
+        (other) =>
+          other !== candidate &&
+          impliedRights(scope, other).includes(candidate),
+      ),
+  );
+  return [...new Set([...remaining, ...highest])];
 }
 
 export function invalidMaxUses(value: string, badInput: boolean): boolean {

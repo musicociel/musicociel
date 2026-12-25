@@ -28,7 +28,7 @@
   }
 
   function toggle(right: string, checked: boolean) {
-    onchange(toggleDirectRight(value, right, checked));
+    onchange(toggleDirectRight(scope, value, right, checked));
   }
 </script>
 

@@ -165,16 +165,27 @@ describe("client helpers", () => {
     expect(rightsForPreset("library:private", "read")).toEqual(["view"]);
     expect(rightsForPreset("library:private", "edit")).toEqual(["edit"]);
     expect(rightsForPreset("session:room", "slides")).toEqual(["setSlide"]);
-    expect(toggleDirectRight(["admin"], "admin", false)).toEqual([]);
+    expect(
+      toggleDirectRight("library:private", ["admin"], "admin", false),
+    ).toEqual(["edit"]);
+    expect(
+      toggleDirectRight("library:private", ["edit"], "edit", false),
+    ).toEqual(["view"]);
+    expect(
+      toggleDirectRight("library:private", ["view"], "view", false),
+    ).toEqual([]);
+    expect(
+      toggleDirectRight("session:room", ["setSlide"], "setSlide", false),
+    ).toEqual(["view"]);
     expect(invalidMaxUses("", false)).toBe(false);
     expect(invalidMaxUses("", true)).toBe(true);
     expect(invalidMaxUses(" ", false)).toBe(true);
     expect(invalidMaxUses("1.5", false)).toBe(true);
     expect(invalidMaxUses("0", false)).toBe(true);
     expect(invalidMaxUses("2", false)).toBe(false);
-    expect(toggleDirectRight(["admin", "view"], "admin", false)).toEqual([
-      "view",
-    ]);
+    expect(
+      toggleDirectRight("library:private", ["admin", "view"], "admin", false),
+    ).toEqual(["view", "edit"]);
     expect(
       directGrantsForRequest([
         { scope: "library:private", rights: ["view"] },
