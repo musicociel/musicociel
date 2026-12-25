@@ -214,14 +214,20 @@ export async function validateCurrentSession(): Promise<void> {
   }
 }
 
-function isTerminalError(message: SocketMessage): boolean {
+export function isTerminalError(message: SocketMessage): boolean {
   const code =
     typeof message.error === "string"
       ? message.error
       : typeof message.code === "string"
         ? message.code
         : "";
-  return ["ended", "not_found", "revoked", "access_revoked"].includes(code);
+  return [
+    "ended",
+    "not_found",
+    "revoked",
+    "access_revoked",
+    "access_denied",
+  ].includes(code);
 }
 
 function persistAcknowledgedSnapshot(
@@ -331,6 +337,14 @@ function withJoinedSession<T>(
   });
 }
 
+export function currentSessionPlanFallback(
+  currentRoom: string | undefined,
+  room: string,
+  cachedPlan: CurrentSessionPlan,
+): CurrentSessionPlan | undefined {
+  return currentRoom === room ? cachedPlan : undefined;
+}
+
 export async function loadCurrentSessionPlan(): Promise<
   CurrentSessionPlan | undefined
 > {
@@ -362,7 +376,11 @@ export async function loadCurrentSessionPlan(): Promise<
       },
     );
   } catch {
-    return cachedPlan;
+    return currentSessionPlanFallback(
+      getCurrentSession()?.room,
+      current.room,
+      cachedPlan,
+    );
   }
 }
 

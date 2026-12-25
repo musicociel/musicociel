@@ -1632,6 +1632,25 @@ describe("client helpers", () => {
     expect(values.size).toBe(0);
   });
 
+  it("treats access-denied joins as terminal and avoids stale plan fallback", async () => {
+    const { currentSessionPlanFallback, isTerminalError } =
+      await import("../src/client/lib/current-session.js");
+    const cachedPlan = {
+      plan: [{ id: "cached", library: "e2e", path: "old.cho", commit: "abc" }],
+      liveEntryId: "cached",
+    };
+
+    expect(isTerminalError({ type: "error", code: "access_denied" })).toBe(
+      true,
+    );
+    expect(currentSessionPlanFallback(undefined, "room", cachedPlan)).toBe(
+      undefined,
+    );
+    expect(currentSessionPlanFallback("room", "room", cachedPlan)).toEqual(
+      cachedPlan,
+    );
+  });
+
   it("clears the current song and projector content when a session is empty", () => {
     const current = {
       plan: [
