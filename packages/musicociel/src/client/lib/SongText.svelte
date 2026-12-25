@@ -261,7 +261,7 @@
                 {:else}
                   <span class="song-word" data-lyrics={item.lyrics}>
                     {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
-                      {#if showChords}
+                      {#if showChords && segment.chord}
                         <span
                           class={{
                             "chord-segment": true,
