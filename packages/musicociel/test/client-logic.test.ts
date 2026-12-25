@@ -1114,6 +1114,33 @@ describe("client helpers", () => {
       segmentPaddings: [0],
       linePaddingEnd: 65,
     });
+
+    // Negative viewport coordinates (earlier PagedView pages) do not trigger bogus padding
+    expect(
+      computeChordLineSpacing(
+        [
+          { left: -700, top: 0, width: 85, chordOnly: false },
+          { left: -570, top: 0, width: 20, chordOnly: false },
+        ],
+        7,
+        -540,
+      ),
+    ).toEqual({
+      segmentPaddings: [0, 0],
+      linePaddingEnd: 0,
+    });
+
+    // Unchorded lyrics wrapped onto a lower row omit lineContentRight -> no trailing line padding
+    expect(
+      computeChordLineSpacing(
+        [{ left: 200, top: 0, width: 40, chordOnly: false }],
+        7,
+        undefined,
+      ),
+    ).toEqual({
+      segmentPaddings: [0],
+      linePaddingEnd: 0,
+    });
   });
 
   it("transposes solfege chords with Latin notation and respects capo", () => {

@@ -242,6 +242,7 @@
 
   function adjustChordSpacing() {
     if (!root) return;
+    const MAX_PASSES = 4;
     const lines = root.querySelectorAll<HTMLElement>(
       ".song-line:not(.chords-only)",
     );
@@ -267,36 +268,57 @@
       const chordFontSize =
         Number.parseFloat(window.getComputedStyle(symbols[0]!).fontSize) || 0;
       const gap = chordFontSize * CHORD_GAP_EM;
-
-      const measurements = symbols.map((symbol) => {
-        const rect = symbol.getBoundingClientRect();
-        const segment = symbol.closest<HTMLElement>(".chord-segment");
-        return {
-          left: rect.left / safeScale,
-          top: rect.top / safeScale,
-          width: rect.width / safeScale,
-          chordOnly: segment?.classList.contains("chord-only") ?? false,
-        };
-      });
-
-      const lastWord = line.lastElementChild as HTMLElement | null;
-      const lineContentRight = lastWord
-        ? lastWord.getBoundingClientRect().right / safeScale
-        : 0;
-      const { segmentPaddings, linePaddingEnd } = computeChordLineSpacing(
-        measurements,
-        gap,
-        lineContentRight,
+      const symbolSegments = symbols.map((symbol) =>
+        symbol.closest<HTMLElement>(".chord-segment"),
       );
+      const words = line.querySelectorAll<HTMLElement>(".song-word");
+      const lastWord = words[words.length - 1];
+      const appliedPaddings = symbols.map(() => 0);
 
-      for (let index = 0; index < symbols.length; index += 1) {
-        const padding = segmentPaddings[index] ?? 0;
-        if (padding <= 0) continue;
-        const segment = symbols[index]!.closest<HTMLElement>(".chord-segment");
-        if (segment) segment.style.paddingInlineEnd = `${padding}px`;
+      let finalLinePaddingEnd = 0;
+      for (let pass = 0; pass < MAX_PASSES; pass += 1) {
+        const measurements = symbols.map((symbol, index) => {
+          const rect = symbol.getBoundingClientRect();
+          return {
+            left: rect.left / safeScale,
+            top: rect.top / safeScale,
+            width: rect.width / safeScale,
+            chordOnly:
+              symbolSegments[index]?.classList.contains("chord-only") ?? false,
+          };
+        });
+
+        const lastSegment = symbolSegments[symbolSegments.length - 1];
+        const lastWordRect = lastWord?.getBoundingClientRect();
+        const lastSegmentRect = lastSegment?.getBoundingClientRect();
+        const lineContentRight =
+          lastWordRect &&
+          lastSegmentRect &&
+          Math.abs(lastWordRect.top - lastSegmentRect.top) / safeScale <= 2
+            ? lastWordRect.right / safeScale
+            : undefined;
+        const { segmentPaddings, linePaddingEnd } = computeChordLineSpacing(
+          measurements,
+          gap,
+          lineContentRight,
+        );
+        finalLinePaddingEnd = linePaddingEnd;
+
+        let changed = false;
+        for (let index = 0; index < symbols.length; index += 1) {
+          const extra = segmentPaddings[index] ?? 0;
+          if (extra <= 0) continue;
+          const segment = symbolSegments[index];
+          if (!segment) continue;
+          appliedPaddings[index] = (appliedPaddings[index] ?? 0) + extra;
+          segment.style.paddingInlineEnd = `${appliedPaddings[index]}px`;
+          changed = true;
+        }
+        if (!changed) break;
       }
-      if (linePaddingEnd > 0) {
-        line.style.paddingInlineEnd = `${linePaddingEnd}px`;
+
+      if (finalLinePaddingEnd > 0) {
+        line.style.paddingInlineEnd = `${finalLinePaddingEnd}px`;
       }
     }
   }
