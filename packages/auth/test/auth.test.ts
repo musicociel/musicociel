@@ -463,6 +463,40 @@ describe("device authentication and scoped access", () => {
     ]);
   });
 
+  it("allows label edits but rejects grant edits for expired links", async () => {
+    let now = 1_800_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const dataDir = await createDataDir();
+    const auth = await createAuth(dataDir);
+    const scope = "session:room";
+    const owner = await grantOwner(auth, scope, [
+      "share",
+      "manageRights",
+      "view",
+      "setSong",
+    ]);
+    const expiring = await createScopedLink(
+      auth,
+      owner.principal,
+      scope,
+      ["view"],
+      { expiresInMinutes: 1 },
+    );
+
+    now += 61_000;
+    await expect(
+      auth.updateLink(owner.principal, expiring.link.id, {
+        grants: [{ scope, rights: ["view", "setSong"] }],
+      }),
+    ).rejects.toMatchObject({ message: "link_expired", status: 409 });
+
+    const updated = await auth.updateLink(owner.principal, expiring.link.id, {
+      label: "Updated label",
+    });
+    expect(updated?.label).toBe("Updated label");
+    expect(updated?.grants).toEqual([{ scope, rights: ["view"] }]);
+  });
+
   it("rejects expired and revoked links without removing granted rights", async () => {
     let now = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);

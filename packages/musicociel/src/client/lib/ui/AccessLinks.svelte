@@ -353,9 +353,11 @@
             updating
               ? {
                   label: draftLabel.trim(),
-                  ...(sameLinkGrants(grants, editingLink?.grants ?? [])
-                    ? {}
-                    : { grants }),
+                  ...(editingLink &&
+                  !isExpired(editingLink) &&
+                  !sameLinkGrants(grants, editingLink.grants)
+                    ? { grants }
+                    : {}),
                 }
               : {
                   label: draftLabel.trim(),
@@ -792,7 +794,10 @@
           class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
         />
       </label>
-      <fieldset class="grid gap-3">
+      <fieldset
+        class="grid gap-3"
+        disabled={editingLink !== undefined && isExpired(editingLink)}
+      >
         <legend
           class="text-xs font-semibold uppercase tracking-wide text-neutral-500"
         >

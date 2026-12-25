@@ -928,6 +928,8 @@ export async function createDeviceAuth(
     if (!link) return undefined;
     if (!canManageGrants(principal, link.grants))
       throw Object.assign(new Error("forbidden"), { status: 403 });
+    if (update.grants !== undefined && isExpired(link.expires))
+      throw Object.assign(new Error("link_expired"), { status: 409 });
     const nextGrants =
       update.grants === undefined
         ? link.grants
