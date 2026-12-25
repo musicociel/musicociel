@@ -119,8 +119,8 @@
     }
 
     const itemSizes = elements.map((element) => ({
-      width: element.offsetWidth,
-      height: element.offsetHeight,
+      width: Math.max(element.offsetWidth, element.scrollWidth),
+      height: Math.max(element.offsetHeight, element.scrollHeight),
     }));
     const options = { width, height, xMargin, yMargin, xSpace, ySpace };
     const initialLayout = paginate(itemSizes, options);

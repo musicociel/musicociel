@@ -166,6 +166,13 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
   await expectNoPagerOverlap(reader);
   const phonePages = (await pageInfo(pager)).count;
+  const gridRow = reader.locator(".song-grid");
+  await expect(gridRow).toBeVisible();
+  await expect
+    .poll(() =>
+      gridRow.evaluate((row) => row.getBoundingClientRect().right <= 320),
+    )
+    .toBe(true);
   const phoneSections = reader.locator(
     '[data-page-item]:not([aria-hidden="true"])',
   );
