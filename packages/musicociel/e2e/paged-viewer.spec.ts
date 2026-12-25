@@ -799,35 +799,6 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(leaderLineValue).toHaveText("2");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
 
-    const leaderPager = leaderReader.locator(".paged-view-pager");
-    const sectionZeroFragments = leaderReader.locator(
-      '[data-section-index="0"]',
-    );
-    await expect
-      .poll(async () => sectionZeroFragments.count())
-      .toBeGreaterThan(1);
-    const initialPage = (await pageInfo(leaderPager)).current;
-    await page.locator("body").press("PageDown");
-    await expect
-      .poll(async () => (await pageInfo(leaderPager)).current)
-      .toBe(initialPage + 1);
-    let visiblePage = (await pageInfo(leaderPager)).current - 1;
-    await expect(
-      leaderReader.locator(
-        `[data-section-index="0"][data-page-index="${visiblePage}"]`,
-      ),
-    ).toBeVisible();
-    await page.locator("body").press("PageUp");
-    await expect
-      .poll(async () => (await pageInfo(leaderPager)).current)
-      .toBe(initialPage);
-    visiblePage = (await pageInfo(leaderPager)).current - 1;
-    await expect(
-      leaderReader.locator(
-        `[data-section-index="0"][data-page-index="${visiblePage}"]`,
-      ),
-    ).toBeVisible();
-
     const nextSlide = page.getByRole("button", {
       name: "Next slide",
       exact: true,
@@ -922,4 +893,68 @@ test("fragments long passages per viewport and follows every live fragment page"
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
+});
+
+test("controllers page through adaptive live fragments", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(`${server.localUrl}/lib/e2e/song/adaptive-reader.cho`);
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E adaptive fragment controller",
+    rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(
+    page,
+    server,
+    "Adaptive fragment controller",
+    server.localUrl,
+    "adaptive-reader.setlist.musicociel",
+    "Quiet Road",
+  );
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .locator("#header-more-menu")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  const lineLimit = page.getByRole("group", { name: "Lines per slide" });
+  await expect(lineLimit.locator("output")).toHaveText("5");
+  const decreaseLimit = lineLimit.getByRole("button", {
+    name: "Lines per slide −1",
+    exact: true,
+  });
+  for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
+  await expect(lineLimit.locator("output")).toHaveText("Off");
+
+  const reader = page.locator(".session-song .paged-view");
+  const pager = reader.locator(".paged-view-pager");
+  const liveFragments = reader.locator('[data-section-index="0"]');
+  await expect(reader).toBeVisible();
+  await expect.poll(async () => liveFragments.count()).toBeGreaterThan(1);
+  await expect(pager).toBeVisible();
+
+  const initialPage = (await pageInfo(pager)).current;
+  await page.locator("body").press("PageDown");
+  await expect
+    .poll(async () => (await pageInfo(pager)).current)
+    .toBe(initialPage + 1);
+  const nextPage = (await pageInfo(pager)).current - 1;
+  await expect(
+    reader.locator(`[data-section-index="0"][data-page-index="${nextPage}"]`),
+  ).toBeVisible();
+
+  await page.locator("body").press("PageUp");
+  await expect
+    .poll(async () => (await pageInfo(pager)).current)
+    .toBe(initialPage);
+  const previousPage = (await pageInfo(pager)).current - 1;
+  await expect(
+    reader.locator(
+      `[data-section-index="0"][data-page-index="${previousPage}"]`,
+    ),
+  ).toBeVisible();
 });
