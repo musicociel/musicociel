@@ -16,7 +16,6 @@ export interface ChordLineMeasurement {
   left: number;
   top: number;
   width: number;
-  chordOnly: boolean;
 }
 
 export interface ChordLineSpacing {
@@ -46,12 +45,10 @@ export function computeChordLineSpacing(
       maxChordRight = -Infinity;
       continue;
     }
-    if (!current.chordOnly) {
-      const overlap = current.left + current.width + gap - next.left;
-      if (overlap > 0.5) {
-        segmentPaddings[index] = overlap;
-        lineShift += overlap;
-      }
+    const overlap = current.left + current.width + gap - next.left;
+    if (overlap > 0.5) {
+      segmentPaddings[index] = overlap;
+      lineShift += overlap;
     }
   }
 
@@ -68,6 +65,22 @@ export function computeChordLineSpacing(
 export type ChordLineItem =
   | { type: "word"; lyrics: string; segments: LayoutSegment[] }
   | { type: "space"; text: string };
+
+export function segmentLyricText(
+  segment: LayoutSegment,
+  items: readonly ChordLineItem[],
+  itemIndex: number,
+): string {
+  if (segment.lyrics.trim()) return segment.lyrics;
+  if (
+    segment.lyrics.length > 0 &&
+    itemIndex > 0 &&
+    items[itemIndex - 1]?.type !== "space"
+  ) {
+    return "\u00a0";
+  }
+  return "\u200b";
+}
 
 export type ChordNameStyle = "source" | Notation;
 

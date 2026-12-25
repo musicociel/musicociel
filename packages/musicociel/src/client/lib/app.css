@@ -266,7 +266,7 @@ a {
   grid-row: 2;
 }
 
-.chord-segment:not(.chord-only) .chord-symbol {
+.chord-segment .chord-symbol {
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: 0;
@@ -285,8 +285,7 @@ a {
   white-space: nowrap;
 }
 
-.song-line.chords-only .chord-symbol,
-.chord-segment.chord-only .chord-symbol:not(.chord-placeholder) {
+.song-line.chords-only .chord-symbol {
   margin-inline-end: 0.45em;
 }
 
