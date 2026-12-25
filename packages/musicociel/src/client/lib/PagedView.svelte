@@ -34,6 +34,7 @@
   let measured = $state(false);
   let layout: Pagination | undefined;
   let elements: HTMLElement[] = [];
+  let reportedPageCount: number | undefined;
   let measurementFrame = 0;
   let transformFrame = 0;
   let transitionTimer = 0;
@@ -111,6 +112,7 @@
     const ySpace = readOption("--page-y-space", 24);
     const itemMaxWidth = Math.max(0, width - 2 * xMargin);
     for (const element of elements) {
+      element.style.width = "max-content";
       element.style.maxWidth = `${itemMaxWidth}px`;
     }
 
@@ -124,11 +126,15 @@
     itemPages = layout.items.map((item) => item.page);
     if (layout.pageCount !== pageCount) {
       pageCount = layout.pageCount;
+    }
+    if (reportedPageCount !== pageCount) {
+      reportedPageCount = pageCount;
       onPageCount?.(pageCount);
     }
-    if (page >= pageCount) {
+    const boundedPage = Math.max(0, Math.min(pageCount - 1, page));
+    if (boundedPage !== page) {
       userPageChange = undefined;
-      page = pageCount - 1;
+      page = boundedPage;
     }
     applyTransforms();
     if (measured) startTransition();
@@ -198,6 +204,17 @@
     scheduleTransforms();
   }
 
+  function cancelPointer(event: PointerEvent) {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    const wasDragging = pointer.horizontal;
+    pointer = undefined;
+    if (!wasDragging) return;
+    dragging = false;
+    dragOffset = 0;
+    startTransition();
+    scheduleTransforms();
+  }
+
   $effect(() => {
     const currentPage = page;
     if (currentPage === lastObservedPage) return;
@@ -253,14 +270,14 @@
   onpointerdown={handlePointerDown}
   onpointermove={handlePointerMove}
   onpointerup={finishPointer}
-  onpointercancel={finishPointer}
+  onpointercancel={cancelPointer}
 >
   <div bind:this={itemsContainer} class="absolute inset-0">
     {@render children()}
   </div>
   {#if pageCount > 1}
     <div
-      class="absolute bottom-2 right-2 z-10 flex items-center gap-1 rounded-full border border-neutral-300 bg-white/95 px-1 py-1 text-xs text-neutral-700 shadow-md dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-200"
+      class="absolute bottom-2 right-2 z-10 flex items-center gap-0.5 rounded-full border border-neutral-300 bg-white/95 px-1 py-1 text-xs text-neutral-700 shadow-md dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-200"
       role="group"
       aria-label={`${page + 1} / ${pageCount}`}
     >
@@ -271,7 +288,7 @@
         disabled={page <= 0}
         onclick={() => setPage(page - 1, true)}
       />
-      <span class="min-w-8 text-center tabular-nums" aria-live="polite">
+      <span class="min-w-7 text-center tabular-nums" aria-live="polite">
         {page + 1}/{pageCount}
       </span>
       <IconButton

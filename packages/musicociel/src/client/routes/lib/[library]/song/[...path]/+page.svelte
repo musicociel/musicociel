@@ -46,6 +46,7 @@
   import {
     sessionSnapshotUpdatedEvent,
     sessionSongActions,
+    shouldIgnoreSessionShortcut,
   } from "#lib/session-state";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
@@ -74,6 +75,8 @@
   let semitones = $state(0);
   let capo = $state(0);
   let fontSize = $state(24);
+  let songPage = $state(0);
+  let songPageCount = $state(1);
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
   let settingsOpen = $state(false);
@@ -153,6 +156,42 @@
     localStorage.setItem("musicociel.settingsOpen", String(settingsOpen));
   }
 
+  function changeSongPage(offset: number) {
+    songPage = Math.max(0, Math.min(songPageCount - 1, songPage + offset));
+  }
+
+  function handleSongPageCount(pageCount: number) {
+    songPageCount = Math.max(1, pageCount);
+    songPage = Math.max(0, Math.min(songPageCount - 1, songPage));
+  }
+
+  function handleSongPageKeyboard(event: KeyboardEvent) {
+    if (
+      shouldIgnoreSessionShortcut(
+        event.target as {
+          tagName?: string;
+          isContentEditable?: boolean;
+          role?: string | null;
+          closest?: (selector: string) => unknown;
+        } | null,
+        event.key,
+      )
+    )
+      return;
+    if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      changeSongPage(-1);
+    } else if (
+      event.key === "ArrowRight" ||
+      event.key === "PageDown" ||
+      event.key === " " ||
+      event.key === "Spacebar"
+    ) {
+      event.preventDefault();
+      changeSongPage(1);
+    }
+  }
+
   function updateCurrentSession(makeCurrent: boolean) {
     if (!currentSession || !baseCommit) return;
     void addToCurrentSession({ library, path, commit: baseCommit }, makeCurrent)
@@ -177,6 +216,8 @@
     const controller = new window.AbortController();
     loadController = controller;
     const generation = ++loadGeneration;
+    songPage = 0;
+    songPageCount = 1;
     loading = true;
     error = "";
     canEdit = false;
@@ -368,6 +409,8 @@
   <title>{songMetadata.title ?? path} · {m.appName()}</title>
 </svelte:head>
 
+<svelte:window onkeydown={handleSongPageKeyboard} />
+
 <div
   class="flex h-dvh min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
 >
@@ -530,6 +573,9 @@
         {capo}
         displayNotation={notationForChordNameStyle(chordNames)}
         {fontSize}
+        paged
+        bind:page={songPage}
+        onPageCount={handleSongPageCount}
       />
     {/if}
   </main>

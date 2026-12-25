@@ -166,6 +166,10 @@
   let viewedEntryId = $state("");
   let libraries = $state<LibraryHead[]>([]);
   let following = $state(true);
+  let songPage = $state(0);
+  let songPageCount = $state(1);
+  let itemPages = $state<number[]>([]);
+  let pagedEntryId = "";
   let serverUrls = $state<string[]>([]);
   let selectedServerUrl = $state("");
   let preloadCompleted = $state(0);
@@ -188,9 +192,6 @@
   let showChords = $state(true);
   let chordNames = $state<ChordNameStyle>("source");
   let fontSize = $state(20);
-  let ignoreProgrammaticScrollUntil = 0;
-  let userScrollIntentUntil = 0;
-  let pointerScrollOrigin: { x: number; y: number } | undefined;
   const viewSettingsByEntry = new Map<
     string,
     Partial<SessionEntryViewSettings>
@@ -427,6 +428,36 @@
       snapshot.plan,
     );
     persistViewedEntry();
+  }
+
+  function handleSessionPageCount(pageCount: number) {
+    songPageCount = Math.max(1, pageCount);
+    songPage = Math.max(0, Math.min(songPageCount - 1, songPage));
+  }
+
+  function handleSessionPageChange(
+    nextPage: number,
+    detail: { byUser: boolean },
+  ) {
+    if (
+      detail.byUser &&
+      following &&
+      isViewingLive &&
+      visibleSection !== undefined &&
+      itemPages[visibleSection] !== undefined &&
+      itemPages[visibleSection] !== nextPage
+    )
+      stopFollowing();
+  }
+
+  function changeSessionPage(offset: number) {
+    const nextPage = Math.max(
+      0,
+      Math.min(songPageCount - 1, songPage + offset),
+    );
+    if (nextPage === songPage) return;
+    handleSessionPageChange(nextPage, { byUser: true });
+    songPage = nextPage;
   }
 
   async function loadServerUrls() {
@@ -1135,65 +1166,8 @@
       return;
     }
     stopFollowing();
-    scrollToSection(next);
-  }
-
-  function scrollToSection(section: number) {
-    const target = document.getElementById(`section-${section}`);
-    if (!target) return;
-    userScrollIntentUntil = 0;
-    ignoreProgrammaticScrollUntil = Date.now() + 900;
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-
-  function markUserScrollIntent() {
-    userScrollIntentUntil = Date.now() + 800;
-  }
-
-  function handleSongScroll(event: Event) {
-    if (!following || !isViewingLive) return;
-    const now = Date.now();
-    const userInitiated = now <= userScrollIntentUntil;
-    if (now <= ignoreProgrammaticScrollUntil && !userInitiated) return;
-    const container = event.currentTarget as HTMLElement;
-    const section = document.getElementById(`section-${visibleSection}`);
-    if (!section) return;
-    const bounds = container.getBoundingClientRect();
-    const sectionBounds = section.getBoundingClientRect();
-    if (
-      sectionBounds.bottom <= bounds.top ||
-      sectionBounds.top >= bounds.bottom
-    ) {
-      stopFollowing();
-    }
-    if (userInitiated) userScrollIntentUntil = 0;
-  }
-
-  function handleSongPointerDown(event: MouseEvent) {
-    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    if (event.clientX >= bounds.right - 14) {
-      markUserScrollIntent();
-      pointerScrollOrigin = undefined;
-      return;
-    }
-    pointerScrollOrigin = { x: event.clientX, y: event.clientY };
-  }
-
-  function handleSongPointerMove(event: MouseEvent) {
-    if (!pointerScrollOrigin) return;
-    if (
-      Math.hypot(
-        event.clientX - pointerScrollOrigin.x,
-        event.clientY - pointerScrollOrigin.y,
-      ) > 6
-    ) {
-      markUserScrollIntent();
-      pointerScrollOrigin = undefined;
-    }
-  }
-
-  function handleSongPointerUp() {
-    pointerScrollOrigin = undefined;
+    const targetPage = itemPages[next];
+    if (targetPage !== undefined) songPage = targetPage;
   }
 
   function changeMode(value: boolean) {
@@ -1523,7 +1497,12 @@
       changeSlide(event.key === "ArrowUp" || event.key === "PageUp" ? -1 : 1);
       return;
     }
-    if (slideKeys.includes(event.key)) markUserScrollIntent();
+    if (slideKeys.includes(event.key)) {
+      event.preventDefault();
+      changeSessionPage(
+        event.key === "ArrowUp" || event.key === "PageUp" ? -1 : 1,
+      );
+    }
   }
 
   onMount(() => {
@@ -1630,10 +1609,16 @@
   $effect(() => {
     if (isProjector || !currentSong || !following) return;
     if (!isViewingLive || visibleSection === undefined) return;
-    const section = visibleSection;
-    requestAnimationFrame(() => {
-      scrollToSection(section);
-    });
+    const livePage = itemPages[visibleSection];
+    if (livePage !== undefined && songPage !== livePage) songPage = livePage;
+  });
+
+  $effect(() => {
+    const entryId = activeEntry?.id ?? "";
+    if (entryId === pagedEntryId) return;
+    pagedEntryId = entryId;
+    songPage = 0;
+    itemPages = [];
   });
 </script>
 
@@ -1799,7 +1784,7 @@
     {/if}
 
     <main
-      class="session-song relative min-h-0 flex-1 overflow-auto overscroll-contain"
+      class="session-song relative min-h-0 flex-1 overflow-hidden"
       id="session-song"
       tabindex="-1"
       data-viewed-entry={activeEntry?.id ?? ""}
@@ -1845,6 +1830,11 @@
           {capo}
           displayNotation={notationForChordNameStyle(chordNames)}
           {fontSize}
+          paged
+          bind:page={songPage}
+          onPageCount={handleSessionPageCount}
+          onPageChange={handleSessionPageChange}
+          bind:itemPages
         />
       {:else}
         <div class="grid h-full place-items-center px-4">

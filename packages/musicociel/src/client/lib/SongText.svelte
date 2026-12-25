@@ -13,6 +13,7 @@
     type Notation,
   } from "./song-layout.js";
   import { continuedSectionDetails, sectionLabel } from "./section-label.js";
+  import PagedView from "./PagedView.svelte";
   import * as m from "./paraglide/messages.js";
 
   interface Props {
@@ -29,6 +30,11 @@
     onSelectSection?: (section: number) => void;
     autoFit?: boolean;
     showCommentSections?: boolean;
+    paged?: boolean;
+    page?: number;
+    onPageCount?: (pageCount: number) => void;
+    onPageChange?: (page: number, detail: { byUser: boolean }) => void;
+    itemPages?: number[];
   }
 
   let {
@@ -45,6 +51,11 @@
     onSelectSection,
     autoFit = false,
     showCommentSections = false,
+    paged = false,
+    page = $bindable(0),
+    onPageCount,
+    onPageChange,
+    itemPages = $bindable([]),
   }: Props = $props();
   let root: HTMLElement | undefined = $state();
   let fitFrame = 0;
@@ -198,10 +209,11 @@
   });
 </script>
 
-<article bind:this={root} class="reader" style={`--song-size: ${fontSize}px`}>
+{#snippet sectionItems()}
   {#each visibleSections as section (section.index)}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <section
+      data-page-item
       class={{
         "song-section": true,
         active: activeSection === section.index,
@@ -250,7 +262,12 @@
                   <span class="song-word" data-lyrics={item.lyrics}>
                     {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
                       {#if showChords}
-                        <span class="chord-segment">
+                        <span
+                          class={{
+                            "chord-segment": true,
+                            "chord-only": !segment.lyrics.trim(),
+                          }}
+                        >
                           <span class="chord-symbol">
                             {segment.chord
                               ? transposeForKeyAndCapo(
@@ -282,4 +299,20 @@
       {/each}
     </section>
   {/each}
-</article>
+{/snippet}
+
+{#if paged}
+  <article
+    bind:this={root}
+    class="reader paged-reader"
+    style={`--song-size: ${fontSize}px`}
+  >
+    <PagedView bind:page bind:itemPages {onPageCount} {onPageChange}>
+      {@render sectionItems()}
+    </PagedView>
+  </article>
+{:else}
+  <article bind:this={root} class="reader" style={`--song-size: ${fontSize}px`}>
+    {@render sectionItems()}
+  </article>
+{/if}

@@ -158,6 +158,24 @@ a {
   line-height: 1.55;
 }
 
+.reader.paged-reader {
+  --page-x-margin: 8px;
+  --page-y-margin: 8px;
+  --page-x-space: 40px;
+  --page-y-space: 24px;
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+  column-width: auto;
+  column-count: 1;
+  column-gap: 0;
+}
+
+.reader.paged-reader .song-section {
+  margin: 0;
+}
+
 .song-section {
   break-inside: avoid;
   margin: 0 0 1.5rem;
@@ -234,6 +252,10 @@ a {
   grid-template-rows: minmax(0, 0.82em) auto;
   vertical-align: top;
   white-space: pre-wrap;
+}
+
+.chord-segment.chord-only {
+  margin-inline-end: 0.4em;
 }
 
 .song-word .chord-segment,
@@ -314,6 +336,13 @@ a {
     column-width: auto;
     column-count: 1;
     padding: 0.5rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .reader.paged-reader {
+    --page-x-margin: 12px;
+    --page-y-margin: 12px;
   }
 }
 
