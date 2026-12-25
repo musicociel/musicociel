@@ -49,6 +49,12 @@ import {
   isSessionState,
   sessionMaxSlideLines,
 } from "../protocol/index.js";
+import {
+  LIBRARY_RIGHTS,
+  SERVER_RIGHTS,
+  SESSION_RIGHTS,
+  expandRights,
+} from "../protocol/rights.js";
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 
@@ -133,18 +139,10 @@ interface ServerHandle {
   address(): { address: string; port: number } | string | null;
 }
 
-const sessionRights = [
-  "view",
-  "setSong",
-  "setSlide",
-  "editPlan",
-  "listParticipants",
-  "manageRights",
-  "share",
-] as const;
-const serverRights = ["admin", "edit", "createSessions"] as const;
+const sessionRights = SESSION_RIGHTS;
+const serverRights = SERVER_RIGHTS;
 const serverRightsSet = new Set<string>(serverRights);
-const libraryRights = ["view", "edit", "admin"] as const;
+const libraryRights = LIBRARY_RIGHTS;
 
 export interface RunningServer {
   readonly server: ServerHandle;
@@ -585,6 +583,7 @@ export async function startServer(
   const liveServerRef: { current?: LiveServer } = {};
   const auth = await createDeviceAuth({
     dataDir,
+    expandRights,
     shareRight: (scope) =>
       scope === "server" || scope.startsWith("library:") ? "admin" : "share",
     manageRight: (scope) =>
@@ -621,17 +620,10 @@ export async function startServer(
     const metadata = libraryMetadata.get(name);
     if (!metadata) return { view: false, edit: false, admin: false };
     const scope = `library:${name}`;
-    const admin =
-      auth.has(principal, "server", "admin") ||
-      auth.has(principal, scope, "admin");
-    const edit =
-      admin ||
-      auth.has(principal, "server", "edit") ||
-      auth.has(principal, scope, "edit");
     return {
-      view: metadata.public || edit || auth.has(principal, scope, "view"),
-      edit,
-      admin,
+      view: metadata.public || auth.has(principal, scope, "view"),
+      edit: auth.has(principal, scope, "edit"),
+      admin: auth.has(principal, scope, "admin"),
     };
   }
   function apiCommitAuthor(principal: Principal): {
@@ -724,10 +716,7 @@ export async function startServer(
       const scope = `session:${roomId}`;
       if (action === "join") return auth.has(principal, scope, "view");
       if (action === "listParticipants")
-        return (
-          auth.has(principal, scope, "listParticipants") ||
-          auth.has(principal, scope, "manageRights")
-        );
+        return auth.has(principal, scope, "listParticipants");
       if (action === "setPlan") return auth.has(principal, scope, "editPlan");
       if (action === "end") return auth.has(principal, scope, "manageRights");
       const required = [
@@ -1088,23 +1077,26 @@ export async function startServer(
             ]),
         ),
       };
+      const canShare =
+        auth.has(principal, "server", "admin") ||
+        [...libraries.keys()].some((name) =>
+          auth.has(principal, `library:${name}`, "admin"),
+        ) ||
+        live
+          .listRooms(() => true)
+          .some((room) => auth.has(principal, `session:${room.id}`, "share"));
       writeJson(res, 200, {
         ...(device ? { device } : {}),
         superuser:
           principal.kind === "localhost" ||
           auth.has(principal, "server", "admin"),
+        canShare,
         rights,
       });
       return;
     }
     if (url.pathname === "/api/sessions" && req.method === "GET") {
       const principal = await getPrincipal(req, auth, principalResolver);
-      const deviceId =
-        principal.kind === "device"
-          ? principal.device.id
-          : principal.kind === "localhost"
-            ? principal.device?.id
-            : undefined;
       const superuser =
         principal.kind === "localhost" ||
         auth.has(principal, "server", "admin");
@@ -1117,13 +1109,9 @@ export async function startServer(
         200,
         rooms.map((room) => {
           const scope = `session:${room.id}`;
-          const rights = superuser
-            ? [...sessionRights]
-            : deviceId
-              ? sessionRights.filter((right) =>
-                  auth.rightsForDevice(deviceId, scope).has(right),
-                )
-              : [];
+          const rights = sessionRights.filter((right) =>
+            auth.has(principal, scope, right),
+          );
           const plan = Array.isArray(room.plan)
             ? (room.plan as SessionPlanEntry[])
             : [];
@@ -1533,8 +1521,7 @@ export async function startServer(
         throw new Error("Access link rights must be server rights");
       const created = await auth.createLink(
         { kind: "localhost" },
-        "server",
-        rights,
+        [{ scope: "server", rights }],
         { label: "Server access", maxUses: 1, expiresInMinutes: 15 },
       );
       const baseUrl =

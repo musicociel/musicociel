@@ -1,22 +1,31 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
-  import { Copy, QrCode, X } from "@lucide/svelte";
+  import { onMount, tick } from "svelte";
+  import { Copy, Pencil, Plus, QrCode, RotateCw, X } from "@lucide/svelte";
   import QRCode from "qrcode";
   import * as m from "#lib/paraglide/messages.js";
-  import { canRemoveAccessGrantedByLink } from "../access-links.js";
+  import { loadApiConfig, type ApiConfig } from "#lib/api";
+  import { rightsForScope } from "../../../protocol/rights.js";
+  import { directGrantsForRequest, rightsForPreset } from "../access-links.js";
   import { buildAccessLinkUrl } from "../session-links.js";
   import { getLocale } from "../paraglide/runtime.js";
+  import { rightLabel, scopeLabel } from "../rights-labels.js";
   import Button from "./Button.svelte";
   import { dismissDialogOnEscape } from "./dialog-escape.js";
   import IconButton from "./IconButton.svelte";
+  import RightsPicker from "./RightsPicker.svelte";
+
+  interface LinkGrant {
+    scope: string;
+    rights: string[];
+  }
 
   interface AccessLink {
     id: string;
     label: string;
-    scope: string;
-    rights: string[];
+    grants: LinkGrant[];
     createdBy: string;
     secret?: string;
+    manageable: boolean;
     created: string;
     expires?: string;
     maxUses?: number;
@@ -24,120 +33,188 @@
     revoked: boolean;
   }
 
-  interface Props {
+  interface ScopeOption {
     scope: string;
+    label: string;
     rights: string[];
-    deviceId: string;
-    serverBaseUrl: string;
-    canManage: boolean;
+  }
+
+  interface Props {
+    serverBaseUrl?: string;
+    scope?: string;
     active?: boolean;
     ended?: boolean;
     refreshVersion?: number;
   }
 
   let {
-    scope,
-    rights,
-    deviceId,
-    serverBaseUrl,
-    canManage,
+    serverBaseUrl = "",
+    scope = "",
     active = true,
     ended = false,
     refreshVersion = 0,
   }: Props = $props();
-
-  const sessionRights = [
-    "view",
-    "setSong",
-    "setSlide",
-    "editPlan",
-    "listParticipants",
-    "manageRights",
-    "share",
-  ];
-  const serverRights = ["admin", "edit", "createSessions"];
-  const initialScope = untrack(() => scope);
+  let apiConfig = $state<ApiConfig>();
+  let scopeOptions = $state<ScopeOption[]>([]);
   let links = $state<AccessLink[]>([]);
-  let loading = $state(false);
+  let filterScope = $state("");
+  let loading = $state(true);
   let busy = $state(false);
   let error = $state("");
   let status = $state("");
-  let createOpen = $state(false);
-  let revokeTarget = $state<AccessLink>();
-  let removeGrantAccess = $state(false);
-  let selectedPreset = $state(
-    initialScope === "server"
-      ? "custom"
-      : initialScope.startsWith("library:")
-        ? "read"
-        : "follow",
-  );
-  let selectedRights = $state<string[]>(
-    initialScope === "server" ? ["edit"] : ["view"],
-  );
-  let linkLabel = $state(
-    initialScope === "server"
-      ? m.access()
-      : initialScope.startsWith("library:")
-        ? m.readPreset()
-        : m.followPreset(),
-  );
+  let editorOpen = $state(false);
+  let editorMode = $state<"create" | "edit" | "duplicate">("create");
+  let editingLink = $state<AccessLink>();
+  let draftLabel = $state("");
+  let draftGrants = $state<LinkGrant[]>([]);
+  let presetByIndex = $state<string[]>([]);
   let expiryMinutes = $state("0");
-  let maxUses = $state<number | undefined>();
-  let maxUsesInvalid = $state(false);
+  let maxUses = $state<number>();
   let shownQrId = $state("");
   let qrCode = $state("");
   let qrUrl = "";
   let qrRequest = 0;
+  let revokeTarget = $state<AccessLink>();
   let manualCopyId = $state("");
   let manualCopyUrl = $state("");
   let manualCopyInput = $state<HTMLInputElement | null>(null);
+  let lastRefreshVersion = -1;
 
-  const linkOptions = $derived(
-    scope === "server"
-      ? serverRights
-      : scope.startsWith("library:")
-        ? ["view", "edit"]
-        : sessionRights,
-  );
-  const canRemoveGrantAccess = $derived(
-    canRemoveAccessGrantedByLink(scope, rights),
+  const visibleLinks = $derived(
+    filterScope
+      ? links.filter((link) =>
+          link.grants.some((grant) => grant.scope === filterScope),
+        )
+      : links,
   );
 
-  function canRevokeLink(link: AccessLink): boolean {
-    return (
-      !ended &&
-      (canRemoveGrantAccess ||
-        link.createdBy === deviceId ||
-        Boolean(link.secret))
+  function defaultRights(scope: string): string[] {
+    if (scope === "server") return ["edit"];
+    return ["view"];
+  }
+
+  function defaultLabel(scope: string): string {
+    if (scope === "server") return m.access();
+    if (scope.startsWith("library:")) return m.readPreset();
+    return m.followPreset();
+  }
+
+  function presetsFor(scope: string): Array<{ value: string; label: string }> {
+    if (scope === "server")
+      return [{ value: "custom", label: m.customPreset() }];
+    if (scope.startsWith("library:"))
+      return [
+        { value: "read", label: m.readPreset() },
+        { value: "edit", label: m.editPreset() },
+        { value: "custom", label: m.customPreset() },
+      ];
+    return [
+      { value: "follow", label: m.followPreset() },
+      { value: "slides", label: m.slidesPreset() },
+      { value: "songLeader", label: m.songLeaderPreset() },
+      { value: "coLeader", label: m.coLeaderPreset() },
+      { value: "custom", label: m.customPreset() },
+    ];
+  }
+
+  function optionFor(scope: string): ScopeOption | undefined {
+    return scopeOptions.find((option) => option.scope === scope);
+  }
+
+  function setGrant(index: number, grant: LinkGrant) {
+    draftGrants = draftGrants.map((current, item) =>
+      item === index ? grant : current,
     );
   }
 
-  function rightLabel(right: string): string {
-    switch (right) {
-      case "view":
-        return m.rightView();
-      case "setSong":
-        return m.rightSetSong();
-      case "setSlide":
-        return m.rightSetSlide();
-      case "editPlan":
-        return m.rightEditPlan();
-      case "listParticipants":
-        return m.rightListParticipants();
-      case "manageRights":
-        return m.rightManageRights();
-      case "share":
-        return m.rightShare();
-      case "edit":
-        return m.rightEdit();
-      case "createSessions":
-        return m.rightCreateSessions();
-      case "admin":
-        return m.rightAdmin();
-      default:
-        return right;
-    }
+  function setGrantRights(index: number, rights: string[]) {
+    const grant = draftGrants[index];
+    if (grant) setGrant(index, { ...grant, rights });
+  }
+
+  function choosePreset(index: number, preset: string) {
+    const grant = draftGrants[index];
+    if (!grant) return;
+    presetByIndex = presetByIndex.map((current, item) =>
+      item === index ? preset : current,
+    );
+    if (preset === "custom") return;
+    const allowed = new Set(optionFor(grant.scope)?.rights ?? []);
+    setGrant(index, {
+      ...grant,
+      rights: rightsForPreset(grant.scope, preset).filter((right) =>
+        allowed.has(right),
+      ),
+    });
+  }
+
+  function startCreate() {
+    const selectedScope =
+      (filterScope && optionFor(filterScope) ? filterScope : "") ||
+      scopeOptions[0]?.scope;
+    if (!selectedScope) return;
+    editorMode = "create";
+    editingLink = undefined;
+    draftLabel = defaultLabel(selectedScope);
+    const preset = presetsFor(selectedScope)[0]?.value ?? "custom";
+    draftGrants = [
+      {
+        scope: selectedScope,
+        rights:
+          preset === "custom"
+            ? defaultRights(selectedScope)
+            : rightsForPreset(selectedScope, preset),
+      },
+    ];
+    presetByIndex = [preset];
+    expiryMinutes = "0";
+    maxUses = undefined;
+    error = "";
+    editorOpen = true;
+  }
+
+  function startEdit(link: AccessLink, mode: "edit" | "duplicate") {
+    if (mode === "edit" && !link.manageable) return;
+    editorMode = mode;
+    editingLink = mode === "edit" ? link : undefined;
+    draftLabel =
+      mode === "duplicate"
+        ? `${link.label} (${m.linkCopySuffix()})`
+        : link.label;
+    draftGrants = link.grants.map(({ scope, rights }) => ({
+      scope,
+      rights:
+        mode === "duplicate"
+          ? rights.filter((right) => optionFor(scope)?.rights.includes(right))
+          : [...rights],
+    }));
+    presetByIndex = link.grants.map(() => "custom");
+    expiryMinutes = "0";
+    maxUses = undefined;
+    error = "";
+    editorOpen = true;
+  }
+
+  function addGrant() {
+    const scope = scopeOptions.find(
+      (option) => !draftGrants.some((grant) => grant.scope === option.scope),
+    )?.scope;
+    if (!scope) return;
+    draftGrants = [...draftGrants, { scope, rights: defaultRights(scope) }];
+    presetByIndex = [...presetByIndex, "custom"];
+  }
+
+  function changeGrantScope(index: number, scope: string) {
+    setGrant(index, { scope, rights: defaultRights(scope) });
+    presetByIndex = presetByIndex.map((preset, item) =>
+      item === index ? "custom" : preset,
+    );
+  }
+
+  function removeGrant(index: number) {
+    if (draftGrants.length <= 1) return;
+    draftGrants = draftGrants.filter((_, item) => item !== index);
+    presetByIndex = presetByIndex.filter((_, item) => item !== index);
   }
 
   function linkUrl(secret: string): string {
@@ -145,32 +222,200 @@
       secret,
       location.origin,
       location.hostname,
-      serverBaseUrl,
+      serverBaseUrl || location.origin,
     );
   }
 
+  async function loadScopeOptions(config?: ApiConfig) {
+    const nextConfig = config ?? (await loadApiConfig());
+    apiConfig = nextConfig;
+    const options: ScopeOption[] = [];
+    if (nextConfig.rights.server.includes("admin"))
+      options.push({
+        scope: "server",
+        label: scopeLabel("server"),
+        rights: nextConfig.rights.server,
+      });
+    for (const [name, rights] of Object.entries(nextConfig.rights.libraries))
+      if (rights.includes("admin"))
+        options.push({
+          scope: `library:${name}`,
+          label: scopeLabel(`library:${name}`),
+          rights,
+        });
+    const sessionsResponse = await fetch("/api/sessions", {
+      cache: "no-store",
+    });
+    if (sessionsResponse.ok) {
+      const sessions = (await sessionsResponse.json()) as Array<{
+        id: string;
+        title: string;
+        rights: string[];
+      }>;
+      for (const session of sessions)
+        if (session.rights.includes("share"))
+          options.push({
+            scope: `session:${session.id}`,
+            label: scopeLabel(`session:${session.id}`, session.title),
+            rights: session.rights,
+          });
+    }
+    const firstLoad = scopeOptions.length === 0;
+    scopeOptions = options;
+    if (firstLoad)
+      filterScope = options.some((option) => option.scope === scope)
+        ? scope
+        : "";
+  }
+
   async function loadLinks() {
-    if (!canManage || ended) return;
+    const query = filterScope
+      ? `?scope=${encodeURIComponent(filterScope)}`
+      : "";
+    const response = await fetch(`/api/auth/links${query}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Could not load access links");
+    links = (await response.json()) as AccessLink[];
+    if (
+      shownQrId &&
+      !links.some((link) => link.id === shownQrId && link.secret)
+    ) {
+      shownQrId = "";
+      qrCode = "";
+    }
+  }
+
+  async function refresh() {
     loading = true;
     error = "";
     try {
-      const response = await fetch(
-        `/api/auth/links?scope=${encodeURIComponent(scope)}`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw new Error("Could not load access links");
-      links = (await response.json()) as AccessLink[];
-      if (
-        shownQrId &&
-        !links.some((link) => link.id === shownQrId && link.secret)
-      ) {
-        shownQrId = "";
-        qrCode = "";
-      }
+      await Promise.all([loadScopeOptions(apiConfig), loadLinks()]);
     } catch {
       error = m.error();
     } finally {
       loading = false;
+    }
+  }
+
+  async function submitEditor() {
+    if (
+      busy ||
+      !draftLabel.trim() ||
+      !draftGrants.length ||
+      draftGrants.some(
+        (grant) => !grant.rights.length || !optionFor(grant.scope),
+      ) ||
+      new Set(draftGrants.map((grant) => grant.scope)).size !==
+        draftGrants.length ||
+      (maxUses !== undefined && (!Number.isInteger(maxUses) || maxUses < 1))
+    )
+      return;
+    busy = true;
+    error = "";
+    status = "";
+    const grants = directGrantsForRequest(draftGrants);
+    try {
+      const editingId = editorMode === "edit" ? editingLink?.id : undefined;
+      const updating = editingId !== undefined;
+      const response = await fetch(
+        updating
+          ? `/api/auth/links/${encodeURIComponent(editingId)}`
+          : "/api/auth/links",
+        {
+          method: updating ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            updating
+              ? { label: draftLabel.trim(), grants }
+              : {
+                  label: draftLabel.trim(),
+                  grants,
+                  ...(expiryMinutes !== "0"
+                    ? { expiresInMinutes: Number(expiryMinutes) }
+                    : {}),
+                  ...(maxUses !== undefined ? { maxUses } : {}),
+                },
+          ),
+        },
+      );
+      if (!response.ok) throw new Error("Could not save access link");
+      const result = (await response.json()) as {
+        link?: AccessLink;
+        secret?: string;
+      };
+      if (result.link?.secret && shownQrId === result.link.id)
+        qrUrl = linkUrl(result.link.secret);
+      editorOpen = false;
+      status = editorMode === "edit" ? m.linkUpdated() : m.linkCreated();
+      await loadLinks();
+    } catch {
+      error = m.error();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function rotateLink(link: AccessLink) {
+    if (!link.manageable || busy) return;
+    if (!window.confirm(m.confirmRotateLink({ label: link.label }))) return;
+    busy = true;
+    error = "";
+    try {
+      const response = await fetch(
+        `/api/auth/links/${encodeURIComponent(link.id)}/rotate`,
+        { method: "POST" },
+      );
+      if (!response.ok) throw new Error("Could not rotate access link");
+      const result = (await response.json()) as {
+        link?: AccessLink;
+        secret?: string;
+      };
+      await loadLinks();
+      const secret = result.secret ?? result.link?.secret;
+      if (secret) {
+        links = links.map((item) =>
+          item.id === link.id
+            ? { ...item, ...(result.link ?? {}), secret }
+            : item,
+        );
+        manualCopyId = link.id;
+        manualCopyUrl = linkUrl(secret);
+        if (shownQrId === link.id) {
+          qrUrl = "";
+          await refreshQr(links.find((item) => item.id === link.id));
+        }
+      }
+      status = m.linkRotated();
+    } catch {
+      error = m.error();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function revokeLink() {
+    if (!revokeTarget || busy) return;
+    busy = true;
+    error = "";
+    try {
+      const response = await fetch(
+        `/api/auth/links/${encodeURIComponent(revokeTarget.id)}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok && response.status !== 404)
+        throw new Error("Could not revoke access link");
+      links = links.filter((link) => link.id !== revokeTarget?.id);
+      if (shownQrId === revokeTarget.id) {
+        shownQrId = "";
+        qrCode = "";
+      }
+      revokeTarget = undefined;
+      status = m.linkRevoked();
+    } catch {
+      error = m.error();
+    } finally {
+      busy = false;
     }
   }
 
@@ -181,157 +426,24 @@
     const request = ++qrRequest;
     qrCode = "";
     if (!link?.secret) return Promise.resolve();
-    return QRCode.toDataURL(url, {
-      margin: 1,
-      width: 400,
-    })
+    return QRCode.toDataURL(url, { margin: 1, width: 400 })
       .then((code) => {
-        if (
-          request === qrRequest &&
-          shownQrId === link.id &&
-          linkUrl(link.secret!) === url
-        )
-          qrCode = code;
+        if (request === qrRequest && shownQrId === link.id) qrCode = code;
       })
       .catch(() => {
         if (request === qrRequest) error = m.error();
       });
   }
 
-  async function makeQr(link: AccessLink) {
+  async function toggleQr(link: AccessLink) {
     if (!link.secret) return;
+    if (shownQrId === link.id) {
+      shownQrId = "";
+      qrCode = "";
+      return;
+    }
     shownQrId = link.id;
     await refreshQr(link);
-  }
-
-  function choosePreset(value: string) {
-    selectedPreset = value;
-    if (value === "custom") return;
-    if (scope === "server") {
-      selectedRights = rights.filter((right) => serverRights.includes(right));
-      linkLabel = m.access();
-      return;
-    }
-    if (scope.startsWith("library:")) {
-      selectedRights = value === "edit" ? ["view", "edit"] : ["view"];
-      selectedRights = selectedRights.filter((right) => rights.includes(right));
-      linkLabel = value === "edit" ? m.editPreset() : m.readPreset();
-      return;
-    }
-    const presets: Record<string, string[]> = {
-      follow: ["view"],
-      slides: ["view", "setSlide"],
-      songLeader: ["view", "setSong", "setSlide"],
-      coLeader: sessionRights,
-    };
-    selectedRights = (presets[value] ?? ["view"]).filter((right) =>
-      rights.includes(right),
-    );
-    linkLabel =
-      value === "follow"
-        ? m.followPreset()
-        : value === "slides"
-          ? m.slidesPreset()
-          : value === "songLeader"
-            ? m.songLeaderPreset()
-            : m.coLeaderPreset();
-  }
-
-  function toggleRight(right: string, checked: boolean) {
-    selectedRights = checked
-      ? [...new Set([...selectedRights, right])]
-      : selectedRights.filter((item) => item !== right);
-    selectedPreset = "custom";
-  }
-
-  function updateMaxUses(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    maxUsesInvalid = input.validity.badInput;
-    const value = input.valueAsNumber;
-    if (
-      error === m.invalidMaxUses() &&
-      !maxUsesInvalid &&
-      (input.value === "" || (Number.isInteger(value) && value >= 1))
-    )
-      error = "";
-  }
-
-  async function createLink() {
-    if (ended || !canManage || !selectedRights.length) return;
-    const maxUsesValue = maxUses;
-    if (
-      maxUsesInvalid ||
-      (maxUsesValue !== undefined &&
-        (!Number.isInteger(maxUsesValue) || maxUsesValue < 1))
-    ) {
-      error = m.invalidMaxUses();
-      return;
-    }
-    busy = true;
-    error = "";
-    status = "";
-    try {
-      const body = {
-        scope,
-        rights: selectedRights,
-        label: linkLabel.trim() || m.newAccessLink(),
-        ...(Number(expiryMinutes) > 0
-          ? { expiresInMinutes: Number(expiryMinutes) }
-          : {}),
-        ...(maxUsesValue !== undefined ? { maxUses: maxUsesValue } : {}),
-      };
-      const response = await fetch("/api/auth/links", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error("Could not create access link");
-      const result = (await response.json()) as {
-        link?: AccessLink;
-        secret?: string;
-      };
-      createOpen = false;
-      status = m.linkCreated();
-      await loadLinks();
-      if (result.link?.id) {
-        const created = links.find((link) => link.id === result.link?.id);
-        if (created) await makeQr(created);
-        else if (result.secret) {
-          const link = { ...result.link, secret: result.secret };
-          await makeQr(link);
-        }
-      }
-    } catch {
-      error = m.error();
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function copyLink(link: AccessLink) {
-    if (!link.secret) return;
-    const url = linkUrl(link.secret);
-    manualCopyId = "";
-    manualCopyUrl = "";
-    error = "";
-    status = "";
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("clipboard");
-      await navigator.clipboard.writeText(url);
-      status = m.copied();
-      return;
-    } catch {
-      if (copyWithHiddenTextarea(url)) {
-        status = m.copied();
-        return;
-      }
-    }
-    manualCopyId = link.id;
-    manualCopyUrl = url;
-    error = m.copyFailed();
-    await tick();
-    manualCopyInput?.focus();
-    manualCopyInput?.select();
   }
 
   function copyWithHiddenTextarea(value: string): boolean {
@@ -354,71 +466,92 @@
     return copied;
   }
 
-  async function revokeLink() {
-    if (!revokeTarget || ended) return;
-    busy = true;
-    error = "";
-    status = "";
+  async function copyLink(link: AccessLink) {
+    if (!link.secret) return;
+    const url = linkUrl(link.secret);
     try {
-      const response = await fetch(
-        `/api/auth/links/${encodeURIComponent(revokeTarget.id)}?revokeGrants=${canRemoveGrantAccess && removeGrantAccess ? "1" : "0"}`,
-        { method: "DELETE" },
-      );
-      if (!response.ok && response.status !== 404)
-        throw new Error("Could not revoke access link");
-      links = links.filter((link) => link.id !== revokeTarget?.id);
-      if (shownQrId === revokeTarget.id) {
-        shownQrId = "";
-        qrCode = "";
-      }
-      revokeTarget = undefined;
-      status = m.linkRevoked();
+      await navigator.clipboard.writeText(url);
+      status = m.copied();
     } catch {
-      error = m.error();
-    } finally {
-      busy = false;
+      if (copyWithHiddenTextarea(url)) {
+        status = m.copied();
+        return;
+      }
+      manualCopyId = link.id;
+      manualCopyUrl = url;
+      await tick();
+      manualCopyInput?.focus();
+      manualCopyInput?.select();
     }
   }
 
-  $effect(() => {
-    void refreshVersion;
-    if (active && canManage && !ended) void loadLinks();
+  function canRevoke(link: AccessLink): boolean {
+    return Boolean(
+      link.manageable ||
+      (link.createdBy === apiConfig?.device?.id &&
+        link.grants.every((grant) => optionFor(grant.scope))),
+    );
+  }
+
+  onMount(() => {
+    filterScope = scope;
+    void loadApiConfig()
+      .then(async (config) => {
+        apiConfig = config;
+        if (active && !ended) {
+          lastRefreshVersion = refreshVersion;
+          await refresh();
+        }
+      })
+      .catch(() => {
+        error = m.error();
+        loading = false;
+      });
   });
 
   $effect(() => {
-    void refreshQr(links.find((link) => link.id === shownQrId && link.secret));
+    const version = refreshVersion;
+    if (!active || ended || !apiConfig || version === lastRefreshVersion)
+      return;
+    lastRefreshVersion = version;
+    void refresh();
   });
 </script>
 
 <div class="grid min-w-0 gap-3">
-  {#if canManage && !ended}
+  <div class="flex min-w-0 flex-wrap items-end justify-between gap-3">
+    {#if !scope}
+      <label class="grid min-w-0 flex-1 gap-1 text-sm">
+        <span
+          class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+        >
+          {m.scopeFilter()}
+        </span>
+        <select
+          bind:value={filterScope}
+          onchange={() => {
+            error = "";
+            void loadLinks().catch(() => (error = m.error()));
+          }}
+          class="min-h-10 min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+        >
+          <option value="">{m.allScopes()}</option>
+          {#each scopeOptions as option (option.scope)}
+            <option value={option.scope}>{option.label}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     <Button
-      icon={QrCode}
+      icon={Plus}
       ariaLabel={m.createAccessLink()}
       title={m.createAccessLink()}
-      onclick={() => {
-        selectedPreset = scope.startsWith("library:")
-          ? "read"
-          : scope === "server"
-            ? "custom"
-            : "follow";
-        selectedRights = scope === "server" ? ["edit"] : ["view"];
-        linkLabel = scope.startsWith("library:")
-          ? m.readPreset()
-          : scope === "server"
-            ? m.access()
-            : m.followPreset();
-        expiryMinutes = "0";
-        maxUses = undefined;
-        maxUsesInvalid = false;
-        error = "";
-        status = "";
-        createOpen = true;
-      }}
+      disabled={!scopeOptions.length || busy || ended}
+      onclick={startCreate}
     >
-      <span aria-hidden="true">{m.newLinkShort()}</span>
+      {m.newAccessLink()}
     </Button>
-  {/if}
+  </div>
   {#if error}
     <p class="text-sm text-red-700 dark:text-red-300" role="alert">{error}</p>
   {/if}
@@ -429,36 +562,40 @@
   {/if}
   {#if loading}
     <p class="text-sm text-neutral-500" role="status">{m.loading()}</p>
-  {:else if links.length}
+  {:else if visibleLinks.length}
     <ul class="grid gap-2">
-      {#each links as link (link.id)}
+      {#each visibleLinks as link (link.id)}
         <li
           class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900"
         >
           <div class="flex min-w-0 items-start justify-between gap-3">
             <div class="min-w-0">
               <p class="break-words text-sm font-semibold">{link.label}</p>
-              <div class="mt-1 flex flex-wrap gap-1">
-                {#each link.rights as right (right)}
-                  <span
-                    class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+              {#each link.grants as grant (grant.scope)}
+                <div class="mt-2">
+                  <p
+                    class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
                   >
-                    {rightLabel(right)}
-                  </span>
-                {/each}
-              </div>
-              <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                    {optionFor(grant.scope)?.label ?? scopeLabel(grant.scope)}
+                  </p>
+                  <div class="mt-1 flex flex-wrap gap-1">
+                    {#each grant.rights as right (right)}
+                      <span
+                        class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                      >
+                        {rightLabel(right, grant.scope)}
+                      </span>
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+              <p class="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
                 {#if link.maxUses !== undefined}
-                  {m.linkUsageLimited({
-                    used: link.uses,
-                    max: link.maxUses,
-                  })}
+                  {m.linkUsageLimited({ used: link.uses, max: link.maxUses })}
                 {:else if link.uses === 1}
-                  {m.linkUsageSingular()}
-                  · {m.unlimited()}
+                  {m.linkUsageSingular()} · {m.unlimited()}
                 {:else}
-                  {m.linkUsagePlural({ count: link.uses })}
-                  · {m.unlimited()}
+                  {m.linkUsagePlural({ count: link.uses })} · {m.unlimited()}
                 {/if}
                 {#if link.expires}
                   · {m.linkExpires({
@@ -471,31 +608,59 @@
                   })}
                 {/if}
               </p>
+              {#if !link.manageable}
+                <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  {m.linkNotManageable()}
+                </p>
+              {/if}
             </div>
-            {#if canRevokeLink(link)}
-              <IconButton
-                icon={X}
-                label={m.revokeAccessLink()}
-                onclick={() => {
-                  revokeTarget = link;
-                  removeGrantAccess = false;
-                }}
-              />
+            {#if link.manageable || canRevoke(link)}
+              <div class="flex shrink-0 gap-1">
+                {#if link.manageable}
+                  <IconButton
+                    icon={Pencil}
+                    label={m.editLink()}
+                    onclick={() => startEdit(link, "edit")}
+                  />
+                {/if}
+                {#if canRevoke(link)}
+                  <IconButton
+                    icon={X}
+                    label={m.revokeAccessLink()}
+                    onclick={() => (revokeTarget = link)}
+                  />
+                {/if}
+              </div>
             {/if}
           </div>
           <div class="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={Copy}
+              ariaLabel={m.duplicateLink()}
+              onclick={() => startEdit(link, "duplicate")}
+            >
+              {m.duplicateLink()}
+            </Button>
+            {#if link.manageable}
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={RotateCw}
+                ariaLabel={m.rotateLink()}
+                onclick={() => void rotateLink(link)}
+              >
+                {m.rotateLink()}
+              </Button>
+            {/if}
             {#if link.secret}
               <Button
                 variant="secondary"
                 size="sm"
                 icon={QrCode}
                 ariaLabel={shownQrId === link.id ? m.hideQr() : m.showQr()}
-                onclick={() => {
-                  if (shownQrId === link.id) {
-                    shownQrId = "";
-                    qrCode = "";
-                  } else void makeQr(link);
-                }}
+                onclick={() => void toggleQr(link)}
               >
                 {shownQrId === link.id ? m.hideQr() : m.showQr()}
               </Button>
@@ -543,12 +708,12 @@
   {/if}
 </div>
 
-{#if createOpen}
+{#if editorOpen}
   <div
     class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
     role="presentation"
     onclick={(event) => {
-      if (event.target === event.currentTarget) createOpen = false;
+      if (event.target === event.currentTarget) editorOpen = false;
     }}
   >
     <div
@@ -556,53 +721,18 @@
       role="dialog"
       aria-modal="true"
       aria-label={m.createAccessLink()}
-      {@attach dismissDialogOnEscape(() => (createOpen = false))}
+      {@attach dismissDialogOnEscape(() => (editorOpen = false))}
     >
       <header class="flex items-center justify-between gap-3">
-        <h2 class="text-base font-semibold">{m.createAccessLink()}</h2>
+        <h2 class="text-base font-semibold">
+          {editorMode === "edit" ? m.editLink() : m.createAccessLink()}
+        </h2>
         <IconButton
           icon={X}
           label={m.close()}
-          onclick={() => (createOpen = false)}
+          onclick={() => (editorOpen = false)}
         />
       </header>
-      {#if scope.startsWith("library:")}
-        <label class="grid gap-1 text-sm">
-          <span
-            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-          >
-            {m.linkPreset()}
-          </span>
-          <select
-            value={selectedPreset}
-            onchange={(event) => choosePreset(event.currentTarget.value)}
-            class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-          >
-            <option value="read">{m.readPreset()}</option>
-            <option value="edit">{m.editPreset()}</option>
-            <option value="custom">{m.customPreset()}</option>
-          </select>
-        </label>
-      {:else if scope !== "server"}
-        <label class="grid gap-1 text-sm">
-          <span
-            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-          >
-            {m.linkPreset()}
-          </span>
-          <select
-            value={selectedPreset}
-            onchange={(event) => choosePreset(event.currentTarget.value)}
-            class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-          >
-            <option value="follow">{m.followPreset()}</option>
-            <option value="slides">{m.slidesPreset()}</option>
-            <option value="songLeader">{m.songLeaderPreset()}</option>
-            <option value="coLeader">{m.coLeaderPreset()}</option>
-            <option value="custom">{m.customPreset()}</option>
-          </select>
-        </label>
-      {/if}
       <label class="grid gap-1 text-sm">
         <span
           class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
@@ -610,83 +740,162 @@
           {m.linkLabel()}
         </span>
         <input
-          bind:value={linkLabel}
+          bind:value={draftLabel}
+          aria-label={m.linkLabel()}
           class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
         />
       </label>
-      <fieldset class="grid gap-2">
+      <fieldset class="grid gap-3">
         <legend
           class="text-xs font-semibold uppercase tracking-wide text-neutral-500"
         >
-          {m.rights()}
+          {m.grantScopes()}
         </legend>
-        <div class="grid grid-cols-2 gap-2">
-          {#each linkOptions as right (right)}
-            <label class="flex min-h-9 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={selectedRights.includes(right)}
-                disabled={!rights.includes(right)}
-                onchange={(event) =>
-                  toggleRight(right, event.currentTarget.checked)}
-                class="h-4 w-4 accent-brand-700"
+        {#each draftGrants as grant, index (index)}
+          <section
+            class="grid min-w-0 gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
+          >
+            <div class="flex items-end gap-2">
+              <label class="grid min-w-0 flex-1 gap-1 text-sm">
+                <span
+                  class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+                >
+                  {m.scope()}
+                </span>
+                <select
+                  aria-label={m.scope()}
+                  value={grant.scope}
+                  onchange={(event) =>
+                    changeGrantScope(index, event.currentTarget.value)}
+                  class="min-h-10 min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  {#each scopeOptions as option (option.scope)}
+                    <option
+                      value={option.scope}
+                      disabled={draftGrants.some(
+                        (item, itemIndex) =>
+                          itemIndex !== index && item.scope === option.scope,
+                      )}
+                    >
+                      {option.label}
+                    </option>
+                  {/each}
+                </select>
+              </label>
+              {#if draftGrants.length > 1}
+                <IconButton
+                  icon={X}
+                  label={m.removeScopeGrant()}
+                  onclick={() => removeGrant(index)}
+                />
+              {/if}
+            </div>
+            {#if presetsFor(grant.scope).length > 1}
+              <label class="grid gap-1 text-sm">
+                <span
+                  class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+                >
+                  {m.linkPreset()}
+                </span>
+                <select
+                  aria-label={m.linkPreset()}
+                  value={presetByIndex[index] ?? "custom"}
+                  onchange={(event) =>
+                    choosePreset(index, event.currentTarget.value)}
+                  class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  {#each presetsFor(grant.scope) as preset (preset.value)}
+                    <option value={preset.value}>{preset.label}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+            <div class="grid gap-1">
+              <p
+                class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+              >
+                {m.rights()}
+              </p>
+              <RightsPicker
+                scope={grant.scope}
+                available={optionFor(grant.scope)?.rights ?? []}
+                value={grant.rights}
+                disabledRights={rightsForScope(grant.scope).filter(
+                  (right) => !optionFor(grant.scope)?.rights.includes(right),
+                )}
+                onchange={(next) => setGrantRights(index, next)}
               />
-              <span>{rightLabel(right)}</span>
-            </label>
-          {/each}
-        </div>
+            </div>
+          </section>
+        {/each}
+        {#if scopeOptions.some((option) => !draftGrants.some((grant) => grant.scope === option.scope))}
+          <Button variant="secondary" icon={Plus} size="sm" onclick={addGrant}>
+            {m.addScopeGrant()}
+          </Button>
+        {/if}
       </fieldset>
-      <div class="grid min-w-0 grid-cols-2 gap-3">
-        <label class="grid min-w-0 gap-1 text-sm">
-          <span
-            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-          >
-            {m.expires()}
-          </span>
-          <select
-            bind:value={expiryMinutes}
-            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-          >
-            <option value="0">{m.neverExpires()}</option>
-            <option value="60">{m.oneHour()}</option>
-            <option value="1440">{m.oneDay()}</option>
-          </select>
-        </label>
-        <label class="grid min-w-0 gap-1 text-sm">
-          <span
-            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-          >
-            {m.maxUses()}
-          </span>
-          <input
-            type="number"
-            min="1"
-            step="1"
-            oninput={updateMaxUses}
-            bind:value={maxUses}
-            placeholder={m.unlimited()}
-            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-          />
-        </label>
-      </div>
+      {#if editorMode !== "edit"}
+        <div class="grid min-w-0 grid-cols-2 gap-3">
+          <label class="grid min-w-0 gap-1 text-sm">
+            <span
+              class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+            >
+              {m.expires()}
+            </span>
+            <select
+              bind:value={expiryMinutes}
+              class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+            >
+              <option value="0">{m.neverExpires()}</option>
+              <option value="60">{m.oneHour()}</option>
+              <option value="1440">{m.oneDay()}</option>
+              <option value="10080">{m.oneWeek()}</option>
+            </select>
+          </label>
+          <label class="grid min-w-0 gap-1 text-sm">
+            <span
+              class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+            >
+              {m.maxUses()}
+            </span>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              bind:value={maxUses}
+              placeholder={m.unlimited()}
+              class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+            />
+          </label>
+        </div>
+      {/if}
       {#if error}
         <p class="text-sm text-red-700 dark:text-red-300" role="alert">
           {error}
+        </p>
+      {/if}
+      {#if editorMode === "edit"}
+        <p class="text-sm text-neutral-600 dark:text-neutral-300">
+          {m.linkUpdateFutureOnly()}
         </p>
       {/if}
       <div class="flex justify-end gap-2">
         <Button
           variant="secondary"
           disabled={busy}
-          onclick={() => (createOpen = false)}
+          onclick={() => (editorOpen = false)}
         >
           {m.cancel()}
         </Button>
         <Button
-          disabled={busy || !selectedRights.length || ended}
-          onclick={() => void createLink()}
+          disabled={busy ||
+            !draftLabel.trim() ||
+            draftGrants.some((grant) => !grant.rights.length) ||
+            (maxUses !== undefined &&
+              (!Number.isInteger(maxUses) || maxUses < 1))}
+          onclick={() => void submitEditor()}
         >
-          {m.create()}
+          {editorMode === "edit" ? m.save() : m.create()}
         </Button>
       </div>
     </div>
@@ -707,17 +916,9 @@
       <h2 class="text-base font-semibold">
         {m.confirmRevokeLink({ label: revokeTarget.label })}
       </h2>
-      {#if canRemoveGrantAccess}
-        <label class="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            bind:checked={removeGrantAccess}
-            disabled={ended}
-            class="mt-0.5 h-4 w-4 accent-brand-700"
-          />
-          <span>{m.removeAccessToo()}</span>
-        </label>
-      {/if}
+      <p class="text-sm text-neutral-600 dark:text-neutral-300">
+        {m.linkRevocationKeepsRights()}
+      </p>
       <div class="flex justify-end gap-2">
         <Button
           variant="secondary"
@@ -728,7 +929,7 @@
         </Button>
         <Button
           variant="danger"
-          disabled={busy || ended}
+          disabled={busy}
           onclick={() => void revokeLink()}
         >
           {m.revoke()}

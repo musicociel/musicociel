@@ -17,11 +17,7 @@
   const canManage = $derived(
     Boolean(apiConfig?.superuser || apiConfig?.rights.server.includes("admin")),
   );
-  const serverRights = $derived(
-    apiConfig?.superuser
-      ? ["admin", "edit", "createSessions"]
-      : (apiConfig?.rights.server ?? []),
-  );
+  const canShare = $derived(Boolean(apiConfig?.canShare));
 
   async function loadDevices() {
     if (!canManage) return;
@@ -91,47 +87,53 @@
 <div
   class="mx-auto grid min-h-full w-full max-w-3xl content-start gap-4 px-3 py-3 md:px-4 md:py-4"
 >
-  {#if canManage}
+  {#if canShare || canManage}
     <div
-      class="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900"
+      class={`grid gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
+        canShare && canManage ? "grid-cols-2" : "grid-cols-1"
+      }`}
       role="tablist"
       aria-label={m.access()}
     >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "links"}
-        id="access-links-button"
-        aria-controls="access-links-tab"
-        class={`min-h-10 rounded-md px-3 text-sm font-medium ${
-          tab === "links"
-            ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
-            : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
-        }`}
-        onclick={() => (tab = "links")}
-      >
-        {m.links()}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "devices"}
-        id="access-devices-button"
-        aria-controls="access-devices-tab"
-        class={`min-h-10 rounded-md px-3 text-sm font-medium ${
-          tab === "devices"
-            ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
-            : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
-        }`}
-        onclick={() => {
-          tab = "devices";
-          if (!devices.length) void loadDevices();
-        }}
-      >
-        {m.devices()}
-      </button>
+      {#if canShare}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "links"}
+          id="access-links-button"
+          aria-controls="access-links-tab"
+          class={`min-h-10 rounded-md px-3 text-sm font-medium ${
+            tab === "links"
+              ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
+              : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
+          }`}
+          onclick={() => (tab = "links")}
+        >
+          {m.links()}
+        </button>
+      {/if}
+      {#if canManage}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "devices"}
+          id="access-devices-button"
+          aria-controls="access-devices-tab"
+          class={`min-h-10 rounded-md px-3 text-sm font-medium ${
+            tab === "devices"
+              ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
+              : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
+          }`}
+          onclick={() => {
+            tab = "devices";
+            if (!devices.length) void loadDevices();
+          }}
+        >
+          {m.devices()}
+        </button>
+      {/if}
     </div>
-    {#if tab === "links"}
+    {#if tab === "links" && canShare}
       <div
         id="access-links-tab"
         role="tabpanel"
@@ -139,15 +141,9 @@
         class="relative"
       >
         <StatusOverlay {error} />
-        <AccessLinks
-          scope="server"
-          rights={serverRights}
-          deviceId={apiConfig?.device?.id ?? ""}
-          {serverBaseUrl}
-          {canManage}
-        />
+        <AccessLinks {serverBaseUrl} />
       </div>
-    {:else}
+    {:else if tab === "devices" && canManage}
       <div
         id="access-devices-tab"
         role="tabpanel"

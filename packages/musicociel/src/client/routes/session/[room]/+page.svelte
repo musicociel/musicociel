@@ -124,8 +124,8 @@
     SessionEntryViewSettings,
   } from "#lib/session-state";
   import { IndexedDbPublicationStore } from "#lib/storage";
-  import AccessLinks from "#lib/ui/AccessLinks.svelte";
   import { dismissDialogOnEscape } from "#lib/ui/dialog-escape.js";
+  import AccessLinks from "#lib/ui/AccessLinks.svelte";
   import CapoControl from "#lib/CapoControl.svelte";
   import KeyTransposeControl from "#lib/KeyTransposeControl.svelte";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
@@ -162,8 +162,8 @@
   let accessRevoked = $state(false);
   let joiningSession = $state(false);
   let sessionEnded = $state(false);
-  let linksRevision = $state(0);
   let peopleRevision = $state(0);
+  let linksRevision = $state(0);
   let connected = $state(false);
   let participants = $state<LiveParticipant[]>([]);
   let message = $state("");
@@ -780,8 +780,8 @@
       preloadPlanIfNeeded();
       message = m.planConflictNotice();
     } else if (payload.type === "linksChanged") {
-      linksRevision += 1;
       peopleRevision += 1;
+      linksRevision += 1;
     } else if (
       payload.type === "ended" ||
       isEndedJoinError(payload, joiningSession)
@@ -2120,11 +2120,8 @@
               </label>
             {/if}
             <AccessLinks
-              scope={sessionScope}
-              rights={sessionRights}
-              deviceId={currentDeviceId}
               serverBaseUrl={selectedServerUrl}
-              canManage={canShare}
+              scope={sessionScope}
               active={sessionPanelTab === "share"}
               ended={sessionEnded}
               refreshVersion={linksRevision}

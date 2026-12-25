@@ -19,13 +19,17 @@ import {
   ensureChordProExtension,
   isEditorSaveReady,
 } from "../src/client/lib/song-editor.js";
-import { canRemoveAccessGrantedByLink } from "../src/client/lib/access-links.js";
 import {
   isLoopbackHostname,
   buildAccessLinkUrl,
   onlyLoopbackServerUrls,
   usableServerUrls,
 } from "../src/client/lib/session-links.js";
+import {
+  directGrantsForRequest,
+  rightsForPreset,
+  toggleDirectRight,
+} from "../src/client/lib/access-links.js";
 import { isImmersiveRoute } from "../src/client/lib/app-header.js";
 import {
   cacheOnlineSongContent,
@@ -154,6 +158,27 @@ import {
 import { cacheOnlineSetlistContent } from "../src/client/lib/setlist-loading.js";
 
 describe("client helpers", () => {
+  it("sends direct preset rights without implied display rights", () => {
+    expect(rightsForPreset("library:private", "read")).toEqual(["view"]);
+    expect(rightsForPreset("library:private", "edit")).toEqual(["edit"]);
+    expect(rightsForPreset("session:room", "slides")).toEqual(["setSlide"]);
+    expect(toggleDirectRight(["admin"], "admin", false)).toEqual([]);
+    expect(toggleDirectRight(["admin", "view"], "admin", false)).toEqual([
+      "view",
+    ]);
+    expect(
+      directGrantsForRequest([
+        { scope: "library:private", rights: ["view"] },
+        { scope: "session:room", rights: ["setSlide"] },
+        { scope: "library:other", rights: ["admin", "view"] },
+      ]),
+    ).toEqual([
+      { scope: "library:private", rights: ["view"] },
+      { scope: "session:room", rights: ["setSlide"] },
+      { scope: "library:other", rights: ["admin", "view"] },
+    ]);
+  });
+
   it("keeps downloaded lyrics when caching the pinned snapshot fails", async () => {
     const store = {
       getSnapshot: vi.fn().mockResolvedValue(undefined),
@@ -520,15 +545,6 @@ describe("client helpers", () => {
         "http://192.168.1.12:8080",
       ),
     ).toBe("http://192.168.1.12:8080/join#s=secret");
-  });
-
-  it("only offers link grant removal to scope managers", () => {
-    expect(canRemoveAccessGrantedByLink("session:room", ["share"])).toBe(false);
-    expect(canRemoveAccessGrantedByLink("session:room", ["manageRights"])).toBe(
-      true,
-    );
-    expect(canRemoveAccessGrantedByLink("server", ["edit"])).toBe(false);
-    expect(canRemoveAccessGrantedByLink("server", ["admin"])).toBe(true);
   });
 
   it("uses cached song content offline but evicts it after an online 404", async () => {

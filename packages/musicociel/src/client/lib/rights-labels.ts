@@ -1,0 +1,43 @@
+import * as m from "#lib/paraglide/messages.js";
+
+export function rightLabel(right: string, scope = ""): string {
+  switch (right) {
+    case "view":
+      return m.rightView();
+    case "setSong":
+      return m.rightSetSong();
+    case "setSlide":
+      return m.rightSetSlide();
+    case "editPlan":
+      return m.rightEditPlan();
+    case "listParticipants":
+      return m.rightListParticipants();
+    case "manageRights":
+      return m.rightManageRights();
+    case "share":
+      return m.rightShare();
+    case "edit":
+      return m.rightEdit();
+    case "createSessions":
+      return m.rightCreateSessions();
+    case "admin":
+      return scope.startsWith("library:")
+        ? m.rightAdminLibrary()
+        : m.rightAdmin();
+    default:
+      return right;
+  }
+}
+
+export function includedIn(right: string, scope = ""): string {
+  return m.includedIn({ right: rightLabel(right, scope) });
+}
+
+export function scopeLabel(scope: string, name = ""): string {
+  if (scope === "server") return m.scopeServer();
+  if (scope.startsWith("library:"))
+    return m.scopeLibraryName({ name: name || scope.slice("library:".length) });
+  if (scope.startsWith("session:"))
+    return m.scopeSessionName({ name: name || scope.slice("session:".length) });
+  return scope;
+}

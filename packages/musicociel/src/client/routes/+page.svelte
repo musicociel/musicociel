@@ -44,7 +44,6 @@
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import { isLoopbackHostname, usableServerUrls } from "#lib/session-links";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
@@ -70,7 +69,6 @@
   let libraryActionError = $state("");
   let accessLibrary = $state<LibraryHead>();
   let libraryToRemove = $state<LibraryHead>();
-  let serverBaseUrl = $state("");
   let globalSearchOpen = $state(false);
   let activeSessions = $state<
     Array<{
@@ -347,22 +345,6 @@
     location.href = `/session/new?${query}`;
   }
 
-  async function findServerBaseUrl(): Promise<string> {
-    try {
-      const response = await fetch("/server.json", { cache: "no-store" });
-      if (!response.ok) return location.origin;
-      const info = (await response.json()) as { urls?: unknown };
-      const urls = usableServerUrls(info.urls);
-      return (
-        urls.find((url) => !isLoopbackHostname(new URL(url).hostname)) ??
-        urls[0] ??
-        location.origin
-      );
-    } catch {
-      return location.origin;
-    }
-  }
-
   async function createLibrary(event: Event) {
     event.preventDefault();
     if (!canManageLibraries || libraryActionBusy) return;
@@ -476,8 +458,6 @@
 
   function openLibraryAccess(library: LibraryHead) {
     accessLibrary = library;
-    if (!serverBaseUrl)
-      void findServerBaseUrl().then((url) => (serverBaseUrl = url));
   }
 
   onMount(() => {
@@ -496,7 +476,6 @@
     if (window.matchMedia("(min-width: 768px)").matches)
       requestAnimationFrame(() => searchInput?.focus());
     void refresh();
-    void findServerBaseUrl().then((url) => (serverBaseUrl = url));
     return () => {
       appHeader.setActions();
       for (const store of stores.values()) void store.close();
@@ -1060,7 +1039,6 @@
         scope={`library:${accessLibrary.name}`}
         rights={libraryRightsForAccess(accessLibrary)}
         deviceId={apiConfig?.device?.id ?? ""}
-        {serverBaseUrl}
         canManage={Boolean(
           accessLibrary.rights?.admin ||
           hasLibraryRight(

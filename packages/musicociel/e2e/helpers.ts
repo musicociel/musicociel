@@ -13,6 +13,7 @@ export interface CreatedAccessLink {
   id?: string;
   label: string;
   rights: string[];
+  grants?: Array<{ scope: string; rights: string[] }>;
   secret: string;
 }
 
@@ -126,6 +127,44 @@ export async function openAccessLinks(
   ).toBeVisible();
 }
 
+async function enterAccessManager(page: Page): Promise<() => Promise<void>> {
+  const previousUrl = page.url();
+  const current = new URL(previousUrl);
+  const createButton = page.getByRole("button", {
+    name: "Create access link",
+    exact: true,
+  });
+  if (!current.pathname.startsWith("/devices")) {
+    const embedded = await createButton
+      .waitFor({ state: "visible", timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (embedded) return async () => {};
+  }
+  const scope =
+    (current.pathname === "/devices"
+      ? current.searchParams.get("scope")
+      : "") ||
+    (current.pathname.startsWith("/session/")
+      ? `session:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
+      : current.pathname.startsWith("/lib/")
+        ? `library:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
+        : "");
+  const target = new URL("/devices", current.origin);
+  if (current.pathname === "/devices") {
+    target.search = current.search;
+  } else if (scope) {
+    target.searchParams.set("scope", scope);
+  }
+  if (target.href !== current.href) await page.goto(target.href);
+  await expect(
+    page.getByRole("tab", { name: "Links", exact: true }),
+  ).toBeVisible();
+  return async () => {
+    if (target.href !== current.href) await page.goto(previousUrl);
+  };
+}
+
 export async function startSession(
   page: Page,
   server: E2EServer,
@@ -153,36 +192,72 @@ export async function createAccessLink(
     maxUses,
     expires,
     rights,
+    additionalGrants = [],
   }: {
     label: string;
     preset?: string;
     maxUses?: number;
     expires?: number;
     rights?: string[];
+    additionalGrants?: Array<{ scope: string; rights: string[] }>;
   },
 ): Promise<CreatedAccessLink> {
+  const returnToOrigin = await enterAccessManager(page);
   await page.getByRole("button", { name: "Create access link" }).click();
   const dialog = page.getByRole("dialog", { name: "Create access link" });
-  if (preset) await dialog.getByLabel("Link type").selectOption(preset);
+  const presetControl = dialog.getByLabel(/Link (?:preset|type)/u);
+  if (preset) {
+    await expect(presetControl).toBeVisible();
+    await presetControl.selectOption(preset);
+    await expect(presetControl).toHaveValue(preset);
+    if (preset === "slides")
+      await expect(
+        dialog.getByLabel("Set current slide", { exact: true }),
+      ).toBeChecked();
+  }
   await dialog.getByLabel("Link name").fill(label);
-  if (rights) {
-    const labels: Record<string, string> = {
-      admin: "Administer server",
-      edit: "Edit library",
-      createSessions: "Create sessions",
-      view: "View",
-      setSong: "Set current song",
-      setSlide: "Set current slide",
-      editPlan: "Edit plan",
-      listParticipants: "List participants",
-      manageRights: "Manage rights",
-      share: "Share links",
-    };
-    for (const [right, labelText] of Object.entries(labels)) {
-      const checkbox = dialog.getByLabel(labelText, { exact: true });
-      if (!(await checkbox.count())) continue;
-      if (rights.includes(right)) await checkbox.check();
-      else if (await checkbox.isChecked()) await checkbox.uncheck();
+  for (const grant of additionalGrants) {
+    await dialog.getByRole("button", { name: /Add (?:access|scope)/u }).click();
+    const scopeControls = dialog.getByLabel("Scope", { exact: true });
+    await scopeControls.last().selectOption(grant.scope);
+  }
+  const grantRights = [
+    rights,
+    ...additionalGrants.map((grant) => grant.rights),
+  ];
+  if (grantRights.some((value) => value)) {
+    const rows = dialog.locator("fieldset section");
+    for (let index = 0; index < grantRights.length; index++) {
+      const selectedRights = grantRights[index];
+      if (!selectedRights) continue;
+      const row = rows.nth(index);
+      const scope = await row.getByLabel("Scope", { exact: true }).inputValue();
+      const labels: Record<string, string> = {
+        admin: scope.startsWith("library:")
+          ? "Administer library"
+          : "Administer server",
+        edit: "Edit library",
+        createSessions: "Create sessions",
+        view: "View",
+        setSong: "Set current song",
+        setSlide: "Set current slide",
+        editPlan: "Edit plan",
+        listParticipants: "List participants",
+        manageRights: "Manage rights",
+        share: "Share links",
+      };
+      for (const shouldBeSelected of [false, true]) {
+        for (const [right, labelText] of Object.entries(labels)) {
+          if (selectedRights.includes(right) !== shouldBeSelected) continue;
+          const checkbox = row.getByLabel(labelText, { exact: true });
+          if (!(await checkbox.count()) || (await checkbox.isDisabled()))
+            continue;
+          if (shouldBeSelected && !(await checkbox.isChecked()))
+            await checkbox.check();
+          else if (!shouldBeSelected && (await checkbox.isChecked()))
+            await checkbox.uncheck();
+        }
+      }
     }
   }
   if (maxUses !== undefined)
@@ -202,8 +277,7 @@ export async function createAccessLink(
     secret?: unknown;
     link?: {
       id?: unknown;
-      scope?: unknown;
-      rights?: unknown;
+      grants?: unknown;
       secret?: unknown;
     };
   };
@@ -213,31 +287,38 @@ export async function createAccessLink(
   const link: CreatedAccessLink = {
     label,
     secret,
-    rights: Array.isArray(result.link?.rights)
-      ? result.link.rights.filter(
-          (right): right is string => typeof right === "string",
+    grants: Array.isArray(result.link?.grants)
+      ? (result.link.grants as Array<{
+          scope: string;
+          rights: string[];
+        }>)
+      : [],
+    rights: Array.isArray(result.link?.grants)
+      ? (result.link.grants as Array<{ rights: string[] }>).flatMap(
+          (grant) => grant.rights,
         )
       : [],
   };
   if (typeof result.link?.id === "string") link.id = result.link.id;
-  await expect(page.locator("li").filter({ hasText: label })).toBeVisible();
+  await expect(
+    page
+      .getByRole("listitem")
+      .filter({ has: page.getByText(label, { exact: true }) }),
+  ).toBeVisible();
+  await returnToOrigin();
   return link;
 }
 
 export async function revokeAccessLink(
   page: Page,
   label: string,
-  removeAccess: boolean,
 ): Promise<void> {
+  const returnToOrigin = await enterAccessManager(page);
   const card = page
     .locator("li")
     .filter({ has: page.getByText(label, { exact: true }) });
   await card.getByRole("button", { name: "Revoke link" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke link" });
-  const remove = dialog.getByLabel("Also remove access granted by this link", {
-    exact: true,
-  });
-  if (removeAccess) await remove.check();
   const [response] = await Promise.all([
     page.waitForResponse(
       (item) =>
@@ -248,6 +329,7 @@ export async function revokeAccessLink(
   ]);
   expect([204, 200]).toContain(response.status());
   await expect(card).toHaveCount(0);
+  await returnToOrigin();
 }
 
 export async function joinSession(

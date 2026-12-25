@@ -148,6 +148,16 @@ async function grantOwner(
   };
 }
 
+function createScopedLink(
+  auth: DeviceAuth,
+  principal: Parameters<DeviceAuth["createLink"]>[0],
+  scope: string,
+  rights: string[],
+  options?: Parameters<DeviceAuth["createLink"]>[2],
+) {
+  return auth.createLink(principal, [{ scope, rights }], options);
+}
+
 describe("device authentication and scoped access", () => {
   it("creates a device and persists only the token hash", async () => {
     const dataDir = await createDataDir();
@@ -220,8 +230,7 @@ describe("device authentication and scoped access", () => {
       method: "POST",
       token: owner.token,
       body: {
-        scope: "session:room",
-        rights: ["view"],
+        grants: [{ scope: "session:room", rights: ["view"] }],
         label: "Follow",
         maxUses: 2,
       },
@@ -277,7 +286,8 @@ describe("device authentication and scoped access", () => {
     const auth = await createAuth(dataDir);
     const { baseUrl } = await listen(auth);
     const owner = await grantOwner(auth, "session:room", ["share", "view"]);
-    const link = await auth.createLink(
+    const link = await createScopedLink(
+      auth,
       owner.principal,
       "session:room",
       ["view"],
@@ -306,7 +316,7 @@ describe("device authentication and scoped access", () => {
     const { baseUrl } = await listen(auth);
     const owner = await grantOwner(auth, "session:room", ["share", "view"]);
     const target = await auth.createDevice("Revoked target");
-    const link = await auth.createLink(owner.principal, "session:room", [
+    const link = await createScopedLink(auth, owner.principal, "session:room", [
       "view",
     ]);
     const server = servers.at(-1)!;
@@ -398,25 +408,30 @@ describe("device authentication and scoped access", () => {
       scope,
       allRights.filter((right) => right !== "manageRights"),
     );
-    const created = await auth.createLink(host.principal, scope, allRights);
+    const created = await createScopedLink(
+      auth,
+      host.principal,
+      scope,
+      allRights,
+    );
 
     const listed = await auth.listLinks(coLeader.principal, scope);
-    expect(listed).toMatchObject([{ id: created.link.id, rights: allRights }]);
+    expect(listed).toMatchObject([
+      { id: created.link.id, grants: [{ scope, rights: allRights }] },
+    ]);
     expect(listed[0]).not.toHaveProperty("secret");
     expect(await auth.listLinks({ kind: "localhost" }, scope)).toMatchObject([
       { id: created.link.id, secret: created.secret },
     ]);
     await expect(
-      auth.revokeLink(coLeader.principal, created.link.id, false),
+      auth.revokeLink(coLeader.principal, created.link.id),
     ).rejects.toMatchObject({ status: 403 });
-    expect(await auth.revokeLink(host.principal, created.link.id, false)).toBe(
-      true,
-    );
+    expect(await auth.revokeLink(host.principal, created.link.id)).toBe(true);
     expect(await auth.listLinks(host.principal, scope)).toEqual([]);
     expect(await auth.listLinks(coLeader.principal, scope)).toEqual([]);
   });
 
-  it("rejects expired and revoked links, with optional grant removal", async () => {
+  it("rejects expired and revoked links without removing granted rights", async () => {
     let now = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const dataDir = await createDataDir();
@@ -434,7 +449,8 @@ describe("device authentication and scoped access", () => {
       "view",
       "setSong",
     ]);
-    const expiring = await auth.createLink(
+    const expiring = await createScopedLink(
+      auth,
       owner.principal,
       "session:room",
       ["view"],
@@ -454,9 +470,12 @@ describe("device authentication and scoped access", () => {
       ).status,
     ).toBe(401);
 
-    const retained = await auth.createLink(owner.principal, "session:room", [
-      "view",
-    ]);
+    const retained = await createScopedLink(
+      auth,
+      owner.principal,
+      "session:room",
+      ["view"],
+    );
     expect(
       (
         await call(baseUrl, "/api/auth/links/redeem", {
@@ -466,16 +485,17 @@ describe("device authentication and scoped access", () => {
         })
       ).status,
     ).toBe(200);
-    expect(
-      await auth.revokeLink(owner.principal, retained.link.id, false),
-    ).toBe(true);
+    expect(await auth.revokeLink(owner.principal, retained.link.id)).toBe(true);
     expect(
       auth.rightsForDevice(follower.device.id, "session:room").has("view"),
     ).toBe(true);
 
-    const removed = await auth.createLink(owner.principal, "session:room", [
-      "setSong",
-    ]);
+    const removed = await createScopedLink(
+      auth,
+      owner.principal,
+      "session:room",
+      ["setSong"],
+    );
     expect(
       (
         await call(baseUrl, "/api/auth/links/redeem", {
@@ -485,11 +505,16 @@ describe("device authentication and scoped access", () => {
         })
       ).status,
     ).toBe(200);
-    await auth.revokeLink(owner.principal, removed.link.id, true);
+    const followerGrantNotifications = changes.filter((change) =>
+      change.startsWith(`${follower.device.id}:`),
+    ).length;
+    await auth.revokeLink(owner.principal, removed.link.id);
     expect(auth.rightsForDevice(follower.device.id, "session:room")).toEqual(
-      new Set(["view"]),
+      new Set(["view", "setSong"]),
     );
-    expect(changes).toContain(`${follower.device.id}:session:room`);
+    expect(
+      changes.filter((change) => change.startsWith(`${follower.device.id}:`)),
+    ).toHaveLength(followerGrantNotifications);
     const newDevice = await register(baseUrl, "New device");
     expect(
       (
@@ -519,7 +544,7 @@ describe("device authentication and scoped access", () => {
     const scope = "session:room";
     const owner = await grantOwner(auth, scope, ["share", "view"]);
     const follower = await register(baseUrl, "Follower");
-    const link = await auth.createLink(owner.principal, scope, ["view"]);
+    const link = await createScopedLink(auth, owner.principal, scope, ["view"]);
     await auth.principalOfToken(follower.token);
     await auth.flush();
 
@@ -545,8 +570,7 @@ describe("device authentication and scoped access", () => {
     });
     expect(retried.status).toBe(200);
     expect(await retried.json()).toMatchObject({
-      scope,
-      rights: ["view"],
+      grants: [{ scope, rights: ["view"] }],
     });
     expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
       new Set(["view"]),
@@ -563,7 +587,7 @@ describe("device authentication and scoped access", () => {
     const scope = "session:room";
     const owner = await grantOwner(auth, scope, ["share", "view"]);
     const follower = await register(baseUrl, "Follower");
-    const link = await auth.createLink(owner.principal, scope, ["view"]);
+    const link = await createScopedLink(auth, owner.principal, scope, ["view"]);
     const grantsPath = join(dataDir, "auth/grants.json");
     await rm(grantsPath);
     await mkdir(grantsPath);
@@ -590,7 +614,7 @@ describe("device authentication and scoped access", () => {
     await auth.grant(owner.device.id, scope, ["share", "view"]);
   });
 
-  it("keeps an expired link listed while its grants can be revoked", async () => {
+  it("keeps an expired link listed while its grants survive link revocation", async () => {
     let now = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const dataDir = await createDataDir();
@@ -602,9 +626,15 @@ describe("device authentication and scoped access", () => {
       "manageRights",
       "view",
     ]);
-    const link = await auth.createLink(owner.principal, scope, ["view"], {
-      expiresInMinutes: 1,
-    });
+    const link = await createScopedLink(
+      auth,
+      owner.principal,
+      scope,
+      ["view"],
+      {
+        expiresInMinutes: 1,
+      },
+    );
     const follower = await register(baseUrl, "Follower");
     expect(
       (
@@ -621,14 +651,14 @@ describe("device authentication and scoped access", () => {
     expect(await auth.listLinks(owner.principal, scope)).toMatchObject([
       { id: link.link.id, expires: link.link.expires },
     ]);
-    expect(await auth.revokeLink(owner.principal, link.link.id, true)).toBe(
-      true,
+    expect(await auth.revokeLink(owner.principal, link.link.id)).toBe(true);
+    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
+      new Set(["view"]),
     );
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
     expect(await auth.listLinks(owner.principal, scope)).toEqual([]);
   });
 
-  it("splits edited rights across their source links", async () => {
+  it("preserves already granted rights when their link is revoked", async () => {
     const dataDir = await createDataDir();
     const auth = await createAuth(dataDir);
     const { baseUrl } = await listen(auth);
@@ -639,8 +669,10 @@ describe("device authentication and scoped access", () => {
       "view",
       "setSlide",
     ]);
-    const viewLink = await auth.createLink(owner.principal, scope, ["view"]);
-    const slideLink = await auth.createLink(owner.principal, scope, [
+    const viewLink = await createScopedLink(auth, owner.principal, scope, [
+      "view",
+    ]);
+    const slideLink = await createScopedLink(auth, owner.principal, scope, [
       "view",
       "setSlide",
     ]);
@@ -661,16 +693,16 @@ describe("device authentication and scoped access", () => {
     expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
       new Set(["view", "setSlide"]),
     );
-    expect(
-      await auth.revokeLink(owner.principal, slideLink.link.id, true),
-    ).toBe(true);
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view"]),
-    );
-    expect(await auth.revokeLink(owner.principal, viewLink.link.id, true)).toBe(
+    expect(await auth.revokeLink(owner.principal, slideLink.link.id)).toBe(
       true,
     );
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
+    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
+      new Set(["view", "setSlide"]),
+    );
+    expect(await auth.revokeLink(owner.principal, viewLink.link.id)).toBe(true);
+    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
+      new Set(["view", "setSlide"]),
+    );
   });
 
   it("checks only changed grant rights and preserves untouched rights", async () => {
@@ -731,7 +763,7 @@ describe("device authentication and scoped access", () => {
     ]);
     const follower = await register(baseUrl, "Follower");
     await auth.grant(follower.device.id, scope, ["view"]);
-    const link = await auth.createLink(owner.principal, scope, ["view"]);
+    const link = await createScopedLink(auth, owner.principal, scope, ["view"]);
     expect(
       (
         await call(baseUrl, "/api/auth/links/redeem", {
@@ -743,9 +775,7 @@ describe("device authentication and scoped access", () => {
     ).toBe(200);
 
     await auth.setGrant(owner.principal, follower.device.id, scope, ["view"]);
-    expect(await auth.revokeLink(owner.principal, link.link.id, true)).toBe(
-      true,
-    );
+    expect(await auth.revokeLink(owner.principal, link.link.id)).toBe(true);
     expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
       new Set(["view"]),
     );
@@ -767,23 +797,17 @@ describe("device authentication and scoped access", () => {
       "view",
       "setSlide",
     ]);
-    const link = await auth.createLink(owner.principal, scope, [
+    const link = await createScopedLink(auth, owner.principal, scope, [
       "view",
       "setSlide",
     ]);
 
     await expect(
-      auth.revokeLink(partialSharer.principal, link.link.id, false),
+      auth.revokeLink(partialSharer.principal, link.link.id),
     ).rejects.toMatchObject({ status: 403 });
-    await expect(
-      auth.revokeLink(partialSharer.principal, link.link.id, true),
-    ).rejects.toMatchObject({ status: 403 });
-    await expect(
-      auth.revokeLink(fullSharer.principal, link.link.id, true),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(
-      await auth.revokeLink(fullSharer.principal, link.link.id, false),
-    ).toBe(true);
+    expect(await auth.revokeLink(fullSharer.principal, link.link.id)).toBe(
+      true,
+    );
 
     const creator = await grantOwner(auth, scope, [
       "share",
@@ -791,7 +815,7 @@ describe("device authentication and scoped access", () => {
       "view",
       "setSlide",
     ]);
-    const creatorLink = await auth.createLink(creator.principal, scope, [
+    const creatorLink = await createScopedLink(auth, creator.principal, scope, [
       "view",
       "setSlide",
     ]);
@@ -800,32 +824,23 @@ describe("device authentication and scoped access", () => {
       "manageRights",
       "view",
     ]);
-    expect(
-      await auth.revokeLink(creator.principal, creatorLink.link.id, false),
-    ).toBe(true);
+    expect(await auth.revokeLink(creator.principal, creatorLink.link.id)).toBe(
+      true,
+    );
 
     const managerWithoutShare = await grantOwner(auth, scope, ["manageRights"]);
-    const managerLink = await auth.createLink(owner.principal, scope, ["view"]);
+    const managerLink = await createScopedLink(auth, owner.principal, scope, [
+      "view",
+    ]);
     await expect(
-      auth.revokeLink(
-        managerWithoutShare.principal,
-        managerLink.link.id,
-        false,
-      ),
+      auth.revokeLink(managerWithoutShare.principal, managerLink.link.id),
     ).rejects.toMatchObject({ status: 403 });
-    expect(
-      await auth.revokeLink(
-        managerWithoutShare.principal,
-        managerLink.link.id,
-        true,
-      ),
-    ).toBe(true);
 
-    const superuserLink = await auth.createLink(owner.principal, scope, [
+    const superuserLink = await createScopedLink(auth, owner.principal, scope, [
       "view",
     ]);
     expect(
-      await auth.revokeLink({ kind: "localhost" }, superuserLink.link.id, true),
+      await auth.revokeLink({ kind: "localhost" }, superuserLink.link.id),
     ).toBe(true);
   });
 
@@ -839,9 +854,15 @@ describe("device authentication and scoped access", () => {
       "manageRights",
       "view",
     ]);
-    const link = await auth.createLink(owner.principal, scope, ["view"], {
-      maxUses: 1,
-    });
+    const link = await createScopedLink(
+      auth,
+      owner.principal,
+      scope,
+      ["view"],
+      {
+        maxUses: 1,
+      },
+    );
     const follower = await register(baseUrl, "Follower");
     const redeem = () =>
       call(baseUrl, "/api/auth/links/redeem", {
@@ -855,8 +876,7 @@ describe("device authentication and scoped access", () => {
     const repeated = await redeem();
     expect(repeated.status).toBe(200);
     expect(await repeated.json()).toMatchObject({
-      scope,
-      rights: [],
+      grants: [],
       alreadyRedeemed: true,
     });
     expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
@@ -875,6 +895,89 @@ describe("device authentication and scoped access", () => {
     expect(listed[0]).toMatchObject({ uses: 1, maxUses: 1 });
   });
 
+  it("keeps multi-scope link rights for current redeemers and rotates secrets", async () => {
+    const dataDir = await createDataDir();
+    const changedScopes: string[] = [];
+    const auth = await createAuth(dataDir, undefined, (scope) =>
+      changedScopes.push(scope),
+    );
+    const { baseUrl } = await listen(auth);
+    const library = "library:choir";
+    const session = "session:room";
+    const ownerDevice = await auth.createDevice("Owner");
+    await auth.grant(ownerDevice.device.id, library, [
+      "share",
+      "manageRights",
+      "view",
+      "edit",
+    ]);
+    await auth.grant(ownerDevice.device.id, session, [
+      "share",
+      "manageRights",
+      "view",
+      "setSlide",
+    ]);
+    const owner = await auth.principalOfToken(ownerDevice.token);
+    const link = await auth.createLink(owner, [
+      { scope: library, rights: ["view"] },
+      { scope: session, rights: ["view"] },
+    ]);
+    const redeem = (token: string, secret: string) =>
+      call(baseUrl, "/api/auth/links/redeem", {
+        method: "POST",
+        token,
+        body: { secret },
+      });
+
+    const first = await auth.createDevice("First");
+    expect((await redeem(first.token, link.secret)).status).toBe(200);
+    await auth.updateLink(owner, link.link.id, {
+      label: "Updated",
+      grants: [
+        { scope: library, rights: ["edit"] },
+        { scope: session, rights: ["view", "setSlide"] },
+      ],
+    });
+    expect(auth.rightsForDevice(first.device.id, library)).toEqual(
+      new Set(["view"]),
+    );
+    expect(auth.rightsForDevice(first.device.id, session)).toEqual(
+      new Set(["view"]),
+    );
+
+    const second = await auth.createDevice("Second");
+    expect((await redeem(second.token, link.secret)).status).toBe(200);
+    expect(auth.rightsForDevice(second.device.id, library)).toEqual(
+      new Set(["edit"]),
+    );
+    expect(auth.rightsForDevice(second.device.id, session)).toEqual(
+      new Set(["view", "setSlide"]),
+    );
+    const partial = await grantOwner(auth, library, ["share"]);
+    expect((await auth.listLinks(partial.principal))[0]).toMatchObject({
+      manageable: false,
+    });
+    expect(
+      (await auth.listLinks(partial.principal))[0]?.secret,
+    ).toBeUndefined();
+
+    const rotated = await auth.rotateLink(owner, link.link.id);
+    const oldSecretDevice = await auth.createDevice("Old secret");
+    expect((await redeem(oldSecretDevice.token, link.secret)).status).toBe(401);
+    const third = await auth.createDevice("Third");
+    expect((await redeem(third.token, rotated!.secret)).status).toBe(200);
+    await auth.revokeLink(owner, link.link.id);
+    const fourth = await auth.createDevice("Fourth");
+    expect((await redeem(fourth.token, rotated!.secret)).status).toBe(401);
+    expect(auth.rightsForDevice(third.device.id, library)).toEqual(
+      new Set(["edit"]),
+    );
+    expect(auth.rightsForDevice(third.device.id, session)).toEqual(
+      new Set(["view", "setSlide"]),
+    );
+    expect(changedScopes).toEqual(expect.arrayContaining([library, session]));
+  });
+
   it("enforces link and grant rights subsets and prevents self-lockout", async () => {
     const dataDir = await createDataDir();
     const auth = await createAuth(dataDir);
@@ -887,7 +990,9 @@ describe("device authentication and scoped access", () => {
     const invalidLink = await call(baseUrl, "/api/auth/links", {
       method: "POST",
       token: owner.token,
-      body: { scope: "session:room", rights: ["view", "setSlide"] },
+      body: {
+        grants: [{ scope: "session:room", rights: ["view", "setSlide"] }],
+      },
     });
     expect(invalidLink.status).toBe(403);
     const invalidEdit = await call(baseUrl, "/api/auth/grants", {
@@ -950,7 +1055,7 @@ describe("device authentication and scoped access", () => {
     const granted = await register(baseUrl, "Granted");
     await auth.grant(granted.device.id, "session:room", ["view"]);
     const owner = await grantOwner(auth, "session:room", ["share", "view"]);
-    const link = await auth.createLink(owner.principal, "session:room", [
+    const link = await createScopedLink(auth, owner.principal, "session:room", [
       "view",
     ]);
     const redeemed = await call(baseUrl, "/api/auth/links/redeem", {
@@ -1019,7 +1124,7 @@ describe("device authentication and scoped access", () => {
     const auth = await createAuth(dataDir);
     const { baseUrl } = await listen(auth);
     const owner = await grantOwner(auth, "session:room", ["share", "view"]);
-    const link = await auth.createLink(owner.principal, "session:room", [
+    const link = await createScopedLink(auth, owner.principal, "session:room", [
       "view",
     ]);
     const follower = await auth.createDevice("Follower");

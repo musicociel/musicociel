@@ -1,0 +1,61 @@
+# Access model
+
+## Subjects
+
+| Subject   | Identity                                | Rights                                        |
+| --------- | --------------------------------------- | --------------------------------------------- |
+| Localhost | Requests from a loopback host           | Superuser; all scope rights                   |
+| Device    | A registered device with a bearer token | Direct grants plus app-defined implied rights |
+| Anonymous | A request without a valid device token  | No rights                                     |
+
+Invalid or revoked device tokens resolve to anonymous. Link redemption requires a registered device.
+
+## Scopes and rights
+
+Rights are stored as direct grants per device and scope. `@musicociel/auth` treats scope names and rights as opaque strings; the Musicociel app provides the rights registry and expansion callback.
+
+| Scope            | Direct rights                                                                          | Implied rights                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `server`         | `admin`, `edit`, `createSessions`                                                      | `admin` implies every right in every scope; `edit` implies `edit` and `view` in every library |
+| `library:<name>` | `view`, `edit`, `admin`                                                                | `admin` implies `edit`; `edit` implies `view`                                                 |
+| `session:<room>` | `view`, `setSong`, `setSlide`, `editPlan`, `listParticipants`, `manageRights`, `share` | Every right implies `view`; `manageRights` implies `listParticipants`                         |
+
+Implications are transitive. They affect authorization checks and API serialization, not the direct grants returned for editing. A server `createSessions` grant implies no other right.
+
+## Operations and preconditions
+
+| Operation              | Preconditions and effect                                                                                                                                                                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read a public library  | No device right required                                                                                                                                                                                                                     |
+| Read a private library | Effective `view`, `edit`, or `admin` in that library; server `edit`/`admin`; or a pinned plan song reachable through a session the device can view                                                                                           |
+| `setGrant`             | Principal must be able to share the target scope and grant every requested right. A non-superuser cannot remove their own effective manage right.                                                                                            |
+| Create a link          | One to sixteen unique, nonempty scopes (at most 200 characters); every grant has at least one valid right. Principal must be able to share and grant every right in every grant.                                                             |
+| List links             | Only non-revoked links the principal can share at least one scope of, optionally filtered to a scope. A secret is included only when the principal can share and grant every listed grant.                                                   |
+| Update a link          | Link must be active and manageable; the replacement grants must pass the create-link authorization rule. Changes affect future redeemers only.                                                                                               |
+| Rotate a link          | Link must be active and manageable. The prior secret is invalidated; rights already granted remain.                                                                                                                                          |
+| Revoke a link          | Link must be active and either manageable, or created by the requesting device with share rights on every scope. Revocation blocks future redemption and leaves existing grants unchanged.                                                   |
+| Redeem a link          | Secret must be active, unexpired, within its use limit, and presented by a registered device. One grant record is created per link scope. Re-redemption returns that device's current grants from the link without restoring removed rights. |
+| Remove a scope         | Grants in that scope are removed. A multi-scope link retains its other scopes; links with no grants left are removed.                                                                                                                        |
+
+Link HTTP endpoints accept bodies up to 8 KB. Other auth endpoints retain the 1 KB body limit. Old single-scope on-disk links are not migrated; invalid link records are dropped by validation.
+
+## Invariants and test references
+
+| ID  | Invariant                                                                                                                           | Coverage                                                                                                                  |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| I1  | A non-superuser operation cannot grant a right outside that principal's effective rights in the scope at the time of the operation. | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` multi-scope lifecycle and grant-subset tests |
+| I2  | Revoked, rotated-away, expired, or exhausted links grant nothing.                                                                   | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` rotation, expiration, and max-use tests      |
+| I3  | Rights are isolated by scope except for the explicit server-admin and server-edit implications.                                     | `packages/auth/test/access-model.test.ts`; `packages/musicociel/test/rights.test.ts`                                      |
+| I4  | A private library is unreadable without a qualifying library/server right or a pinned song in a viewable session.                   | `packages/musicociel/test/server.test.ts` private-library and pinned-plan cases                                           |
+| I5  | A non-superuser cannot remove their own manage right.                                                                               | `packages/auth/test/auth.test.ts`, “enforces link and grant rights subsets and prevents self-lockout”                     |
+| I6  | Link listing never exposes a secret to a principal who could not create that link.                                                  | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` multi-scope listing test                     |
+| I7  | Anonymous principals have no rights, and redemption requires a registered device.                                                   | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` redemption tests                             |
+
+## Formal review findings
+
+- Link revocation previously had a grant-removal option. It was removed: revocation now invalidates only the link, and the lifecycle tests assert existing rights remain.
+- Multi-scope updates notify every old and new scope; link creation, rotation, and revocation notify each associated scope.
+- A removed library/session scope is stripped from links while other grants on the same link remain. This preserves unrelated access and is covered by scope-removal tests.
+- Review found session and library link creation had been moved to the central Access page, losing the originating scope and its default preset. The embedded manager is restored with scope-filtered lists and direct-right preset grants; central Access remains available as a separate entry point.
+- The rights picker keeps implied locked rights display-only; removing a parent grant does not promote those implications into direct grants. The pure rights-helper tests cover this behavior.
+- No unresolved access-model issue was found in this review. Randomized operation sequences exercise the invariants above with a fixed seed for reproducibility.

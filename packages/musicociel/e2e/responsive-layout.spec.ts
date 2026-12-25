@@ -24,7 +24,10 @@ test("phone home and create-link sheet fit a 390px viewport", async ({
   await expectPageFits(page);
   await openSessionPanel(page);
   await page.getByRole("tab", { name: "Share", exact: true }).click();
-  await page.getByRole("button", { name: "Create access link" }).click();
+  await page
+    .getByRole("dialog", { name: "Session", exact: true })
+    .getByRole("button", { name: "Create access link" })
+    .click();
   const dialog = page.getByRole("dialog", { name: "Create access link" });
   await expect(dialog).toBeVisible();
   await expectPageFits(page);
@@ -366,7 +369,10 @@ test("small-phone routes fit at 320px and 360px", async ({
   await openSessionPanel(page);
   await page.getByRole("tab", { name: "Share", exact: true }).click();
   await capture("session-share");
-  await page.getByRole("button", { name: "Create access link" }).click();
+  await page
+    .getByRole("dialog", { name: "Session", exact: true })
+    .getByRole("button", { name: "Create access link" })
+    .click();
   await capture("session-share-dialog");
   await page.keyboard.press("Escape");
   await openSessionPanel(page);

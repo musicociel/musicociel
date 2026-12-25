@@ -34,9 +34,14 @@
         body: JSON.stringify({ secret }),
       });
       if (!response.ok) throw new Error(m.invalidJoinLink());
-      const result = (await response.json()) as { scope: string };
-      if (result.scope.startsWith("session:")) {
-        const room = result.scope.slice("session:".length);
+      const result = (await response.json()) as {
+        grants: { scope: string }[];
+      };
+      const sessionGrant = result.grants.find((grant) =>
+        grant.scope.startsWith("session:"),
+      );
+      if (sessionGrant) {
+        const room = sessionGrant.scope.slice("session:".length);
         targetPath = `/session/${encodeURIComponent(room)}${
           display ? "?display=projector" : ""
         }`;

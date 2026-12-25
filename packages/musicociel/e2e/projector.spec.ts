@@ -619,7 +619,7 @@ test("projector persists the current slide for an offline reload", async ({
   }
 });
 
-test("projector clears cached song content when access is revoked", async ({
+test("projector keeps access already granted by a revoked link", async ({
   browser,
   page,
   server,
@@ -676,21 +676,16 @@ test("projector clears cached song content when access is revoked", async ({
       ),
     ).not.toBeNull();
 
-    await revokeAccessLink(leader, "E2E revoked projector viewer", true);
+    await revokeAccessLink(leader, "E2E revoked projector viewer");
     await expect(
-      projector.getByRole("heading", {
-        name: "You no longer have access to this session.",
-      }),
+      projector.locator(".projector-screen .song-line").first(),
     ).toBeVisible({ timeout: 15_000 });
-    await expect(projector.locator(".projector-screen .song-line")).toHaveCount(
-      0,
-    );
     expect(
       await projector.evaluate(
         (room) => localStorage.getItem(`musicociel.session.${room}`),
         roomId,
       ),
-    ).toBeNull();
+    ).not.toBeNull();
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

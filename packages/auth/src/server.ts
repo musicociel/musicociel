@@ -22,8 +22,7 @@ export interface GrantRecord {
 export interface AccessLink {
   id: string;
   label: string;
-  scope: string;
-  rights: string[];
+  grants: LinkGrant[];
   secret: string;
   created: string;
   createdBy: string;
@@ -34,8 +33,14 @@ export interface AccessLink {
   redeemedBy: string[];
 }
 
+export interface LinkGrant {
+  scope: string;
+  rights: string[];
+}
+
 export type ListedAccessLink = Omit<AccessLink, "secret" | "redeemedBy"> & {
   secret?: string;
+  manageable: boolean;
 };
 
 export interface GrantInfo {
@@ -62,6 +67,7 @@ export interface DeviceAuth {
   principalOfToken(token: string | undefined): Promise<Principal>;
   has(principal: Principal, scope: string, right: string): boolean;
   rightsForDevice(deviceId: string, scope: string): Set<string>;
+  effectiveRightsForDevice(deviceId: string, scope: string): Set<string>;
   grant(
     deviceId: string,
     scope: string,
@@ -77,26 +83,35 @@ export interface DeviceAuth {
   listGrants(principal: Principal, scope: string): GrantInfo[];
   createLink(
     principal: Principal,
-    scope: string,
-    rights: string[],
+    grants: LinkGrant[],
     options?: CreateLinkOptions,
   ): Promise<{ link: AccessLink; secret: string }>;
-  listLinks(principal: Principal, scope: string): Promise<ListedAccessLink[]>;
-  revokeLink(
+  listLinks(principal: Principal, scope?: string): Promise<ListedAccessLink[]>;
+  updateLink(
     principal: Principal,
     id: string,
-    revokeGrants: boolean,
-  ): Promise<boolean>;
+    update: { label?: string; grants?: LinkGrant[] },
+  ): Promise<AccessLink | undefined>;
+  rotateLink(
+    principal: Principal,
+    id: string,
+  ): Promise<{ link: AccessLink; secret: string } | undefined>;
+  revokeLink(principal: Principal, id: string): Promise<boolean>;
   removeScope(scope: string): Promise<void>;
   scopesOf(deviceId: string, prefix: string): string[];
   flush(): Promise<void>;
   handle(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
 }
 
-interface AuthOptions {
+export interface AuthOptions {
   dataDir: string;
   shareRight: (scope: string) => string;
   manageRight: (scope: string) => string;
+  expandRights?: (
+    scope: string,
+    direct: ReadonlySet<string>,
+    directIn: (scope: string) => ReadonlySet<string>,
+  ) => Set<string>;
   onDeviceChanged?: (device: DeviceInfo) => void | Promise<void>;
   onGrantsChanged?: (deviceId: string, scope: string) => void | Promise<void>;
   onLinksChanged?: (scope: string) => void | Promise<void>;
@@ -104,6 +119,7 @@ interface AuthOptions {
 
 const WINDOW_MS = 60_000;
 const BODY_LIMIT = 1024;
+const LINK_BODY_LIMIT = 8 * 1024;
 
 export function sanitizeDeviceName(value: unknown): string {
   if (typeof value !== "string") return "Guest";
@@ -182,15 +198,42 @@ function validGrant(value: unknown): value is GrantRecord {
   );
 }
 
+function validLinkGrant(value: unknown): value is LinkGrant {
+  if (!value || typeof value !== "object") return false;
+  const grant = value as Partial<LinkGrant>;
+  const rights = cleanRights(grant.rights);
+  return (
+    typeof grant.scope === "string" &&
+    grant.scope.length > 0 &&
+    grant.scope.length <= 200 &&
+    rights !== undefined &&
+    Array.isArray(grant.rights) &&
+    rights.length === grant.rights.length &&
+    rights.length > 0 &&
+    rights.length <= 32 &&
+    rights.every((right) => right.length <= 80)
+  );
+}
+
 function validLink(value: unknown): value is AccessLink {
   if (!value || typeof value !== "object") return false;
   const record = value as Partial<AccessLink>;
+  const grants = record.grants;
+  const scopes = Array.isArray(grants)
+    ? grants.map((grant) =>
+        grant && typeof grant === "object"
+          ? (grant as Partial<LinkGrant>).scope
+          : undefined,
+      )
+    : [];
   return (
     typeof record.id === "string" &&
     typeof record.label === "string" &&
-    typeof record.scope === "string" &&
-    Array.isArray(record.rights) &&
-    record.rights.every((right) => typeof right === "string") &&
+    Array.isArray(grants) &&
+    grants.length >= 1 &&
+    grants.length <= 16 &&
+    grants.every(validLinkGrant) &&
+    new Set(scopes).size === scopes.length &&
     typeof record.secret === "string" &&
     typeof record.created === "string" &&
     typeof record.createdBy === "string" &&
@@ -226,6 +269,25 @@ async function loadArray<T>(
   return value;
 }
 
+async function loadLinks(path: string): Promise<AccessLink[]> {
+  let contents: string;
+  try {
+    contents = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`Could not read auth file ${path}`, { cause: error });
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(contents);
+  } catch (error) {
+    throw new Error(`Invalid JSON in auth file ${path}`, { cause: error });
+  }
+  if (!Array.isArray(value))
+    throw new Error(`Invalid data in auth file ${path}`);
+  return value.filter(validLink);
+}
+
 function writeJson(
   res: ServerResponse,
   status: number,
@@ -241,6 +303,7 @@ function writeJson(
 
 async function readBody(
   req: IncomingMessage,
+  limit = BODY_LIMIT,
 ): Promise<Buffer | "too_large" | "aborted"> {
   req.pause();
   const chunks: Buffer[] = [];
@@ -255,7 +318,7 @@ async function readBody(
     const onData = (chunk: Buffer | string) => {
       const bytes = Buffer.from(chunk);
       size += bytes.length;
-      if (size > BODY_LIMIT) {
+      if (size > limit) {
         cleanup();
         resolve("too_large");
         return;
@@ -322,7 +385,7 @@ export async function createDeviceAuth(
   let [devices, grants, links] = await Promise.all([
     loadArray(paths.devices, validDevice),
     loadArray(paths.grants, validGrant),
-    loadArray(paths.links, validLink),
+    loadLinks(paths.links),
   ]);
   let saveQueue: Promise<void> = Promise.resolve();
   const deviceAttempts = new Map<string, number[]>();
@@ -424,6 +487,18 @@ export async function createDeviceAuth(
     return result;
   }
 
+  function effectiveRightsForDevice(
+    deviceId: string,
+    scope: string,
+  ): Set<string> {
+    const direct = rightsForDevice(deviceId, scope);
+    return (
+      options.expandRights?.(scope, direct, (requestedScope) =>
+        rightsForDevice(deviceId, requestedScope),
+      ) ?? direct
+    );
+  }
+
   function deviceForPrincipal(principal: Principal): DeviceRecord | undefined {
     const id =
       principal.kind === "device"
@@ -446,7 +521,9 @@ export async function createDeviceAuth(
   function has(principal: Principal, scope: string, right: string): boolean {
     if (isSuperuser(principal)) return true;
     const device = deviceForPrincipal(principal);
-    return device ? rightsForDevice(device.id, scope).has(right) : false;
+    return device
+      ? effectiveRightsForDevice(device.id, scope).has(right)
+      : false;
   }
 
   async function notifyGrants(deviceId: string, scope: string): Promise<void> {
@@ -705,15 +782,59 @@ export async function createDeviceAuth(
     await notifyGrants(deviceId, scope);
   }
 
+  function normalizedLinkGrants(value: unknown): LinkGrant[] | undefined {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 16)
+      return undefined;
+    const result: LinkGrant[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+      if (!validLinkGrant(item) || seen.has(item.scope)) return undefined;
+      const rights = rightsValidForRequest(item.rights);
+      if (!rights?.length) return undefined;
+      seen.add(item.scope);
+      result.push({ scope: item.scope, rights });
+    }
+    return result;
+  }
+
+  function linkScopes(link: AccessLink): string[] {
+    return link.grants.map(({ scope }) => scope);
+  }
+
+  function canManageGrants(
+    principal: Principal,
+    linkGrants: readonly LinkGrant[],
+  ): boolean {
+    return linkGrants.every(
+      ({ scope, rights }) =>
+        requireShare(principal, scope) && canGrant(principal, scope, rights),
+    );
+  }
+
+  function copyLink(link: AccessLink): AccessLink {
+    return {
+      ...link,
+      grants: link.grants.map(({ scope, rights }) => ({
+        scope,
+        rights: [...rights],
+      })),
+      redeemedBy: [...link.redeemedBy],
+    };
+  }
+
+  async function notifyLinkScopes(scopes: Iterable<string>): Promise<void> {
+    for (const scope of new Set(scopes)) await notifyLinks(scope);
+  }
+
   async function createLink(
     principal: Principal,
-    scope: string,
-    rights: string[],
+    linkGrants: LinkGrant[],
     linkOptions: CreateLinkOptions = {},
   ): Promise<{ link: AccessLink; secret: string }> {
-    if (!scope || scope.length > 200 || !requireShare(principal, scope))
-      throw Object.assign(new Error("forbidden"), { status: 403 });
-    if (!canGrant(principal, scope, rights))
+    const normalized = normalizedLinkGrants(linkGrants);
+    if (!normalized)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    if (!canManageGrants(principal, normalized))
       throw Object.assign(new Error("rights_subset"), { status: 403 });
     const expiresInMinutes = linkOptions.expiresInMinutes;
     const maxUses = linkOptions.maxUses;
@@ -732,8 +853,7 @@ export async function createDeviceAuth(
     const link: AccessLink = {
       id: randomId(),
       label: cleanLabel,
-      scope,
-      rights: [...new Set(rights)],
+      grants: normalized,
       secret,
       created: new Date(createdAt).toISOString(),
       createdBy: device?.id ?? "localhost",
@@ -756,102 +876,151 @@ export async function createDeviceAuth(
       links = links.filter((item) => item !== link);
       throw error;
     }
-    await notifyLinks(scope);
-    return { link: { ...link, rights: [...link.rights] }, secret };
+    await notifyLinkScopes(linkScopes(link));
+    return { link: copyLink(link), secret };
   }
 
   async function listLinks(
     principal: Principal,
-    scope: string,
+    scope?: string,
   ): Promise<ListedAccessLink[]> {
-    if (!requireShare(principal, scope))
-      throw Object.assign(new Error("forbidden"), { status: 403 });
     return links
       .filter(
         (link) =>
-          link.scope === scope &&
+          (scope === undefined ||
+            link.grants.some((grant) => grant.scope === scope)) &&
+          link.grants.some((grant) => requireShare(principal, grant.scope)) &&
           !link.revoked &&
           (!isExpired(link.expires) ||
             grants.some(
-              (item) =>
-                item.link === link.id &&
-                item.scope === scope &&
-                !isExpired(item.expires),
+              (item) => item.link === link.id && !isExpired(item.expires),
             )),
       )
-      .map(({ secret, redeemedBy: _redeemedBy, ...link }) => ({
-        ...link,
-        rights: [...link.rights],
-        ...(canGrant(principal, scope, link.rights) ? { secret } : {}),
-      }));
+      .map((link) => {
+        const { secret, redeemedBy, ...listed } = link;
+        void redeemedBy;
+        const manageable = canManageGrants(principal, link.grants);
+        return {
+          ...listed,
+          grants: link.grants.map(({ scope: grantScope, rights }) => ({
+            scope: grantScope,
+            rights: [...rights],
+          })),
+          ...(manageable ? { secret } : {}),
+          manageable,
+        };
+      });
+  }
+
+  async function updateLink(
+    principal: Principal,
+    id: string,
+    update: { label?: string; grants?: LinkGrant[] },
+  ): Promise<AccessLink | undefined> {
+    const link = links.find((item) => item.id === id && !item.revoked);
+    if (!link) return undefined;
+    if (!canManageGrants(principal, link.grants))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const nextGrants =
+      update.grants === undefined
+        ? link.grants
+        : normalizedLinkGrants(update.grants);
+    if (!nextGrants)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    if (!canManageGrants(principal, nextGrants))
+      throw Object.assign(new Error("rights_subset"), { status: 403 });
+    const updated = {
+      ...link,
+      ...(update.label !== undefined
+        ? { label: sanitizeDeviceName(update.label) }
+        : {}),
+      grants: nextGrants,
+    };
+    const previousLinks = links;
+    links = links.map((item) => (item.id === id ? updated : item));
+    try {
+      await save();
+    } catch (error) {
+      links = previousLinks;
+      throw error;
+    }
+    await notifyLinkScopes([...linkScopes(link), ...linkScopes(updated)]);
+    return copyLink(updated);
+  }
+
+  async function rotateLink(
+    principal: Principal,
+    id: string,
+  ): Promise<{ link: AccessLink; secret: string } | undefined> {
+    const link = links.find((item) => item.id === id && !item.revoked);
+    if (!link) return undefined;
+    if (!canManageGrants(principal, link.grants))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const secret = randomBytes(32).toString("base64url");
+    const rotated = { ...link, secret };
+    const previousLinks = links;
+    links = links.map((item) => (item.id === id ? rotated : item));
+    try {
+      await save();
+    } catch (error) {
+      links = previousLinks;
+      throw error;
+    }
+    await notifyLinkScopes(linkScopes(link));
+    return { link: copyLink(rotated), secret };
   }
 
   async function revokeLink(
     principal: Principal,
     id: string,
-    revokeGrants: boolean,
   ): Promise<boolean> {
-    const link = links.find((item) => item.id === id);
+    const link = links.find((item) => item.id === id && !item.revoked);
     if (!link) return false;
-    if (revokeGrants) {
-      if (!requireManage(principal, link.scope))
-        throw Object.assign(new Error("forbidden"), { status: 403 });
-    } else if (
-      !isSuperuser(principal) &&
-      (!requireShare(principal, link.scope) ||
-        (deviceForPrincipal(principal)?.id !== link.createdBy &&
-          !canGrant(principal, link.scope, link.rights)))
-    ) {
+    const creatorCanRevoke =
+      deviceForPrincipal(principal)?.id === link.createdBy &&
+      link.grants.every(({ scope }) => requireShare(principal, scope));
+    if (!canManageGrants(principal, link.grants) && !creatorCanRevoke)
       throw Object.assign(new Error("forbidden"), { status: 403 });
-    }
     const previousLinks = links;
-    const previousGrants = grants;
     links = links.map((item) =>
       item.id === id ? { ...item, revoked: true } : item,
     );
-    const removed = revokeGrants
-      ? grants.filter((item) => item.link === id)
-      : [];
-    if (revokeGrants) grants = grants.filter((item) => item.link !== id);
     try {
       await save();
     } catch (error) {
       links = previousLinks;
-      grants = previousGrants;
       throw error;
     }
-    for (const deviceId of new Set(removed.map((item) => item.device)))
-      await notifyGrants(deviceId, link.scope);
-    await notifyLinks(link.scope);
+    await notifyLinkScopes(linkScopes(link));
     return true;
   }
 
   async function redeem(
     secret: string,
     deviceId: string,
-  ): Promise<
-    { scope: string; rights: string[]; alreadyRedeemed?: true } | undefined
-  > {
+  ): Promise<{ grants: LinkGrant[]; alreadyRedeemed?: true } | undefined> {
     if (!devices.some((device) => device.id === deviceId)) return undefined;
     const link = links.find((item) => item.secret === secret);
     if (!link || link.revoked || isExpired(link.expires)) return undefined;
     if (link.redeemedBy.includes(deviceId)) {
-      const rights = [
-        ...new Set(
-          grants
-            .filter(
-              (item) =>
-                item.link === link.id &&
-                item.device === deviceId &&
-                item.scope === link.scope &&
-                !isExpired(item.expires),
-            )
-            .flatMap((item) => item.rights),
-        ),
-      ];
+      const currentGrants = link.grants.flatMap(({ scope }) => {
+        const rights = [
+          ...new Set(
+            grants
+              .filter(
+                (item) =>
+                  item.link === link.id &&
+                  item.device === deviceId &&
+                  item.scope === scope &&
+                  !isExpired(item.expires),
+              )
+              .flatMap((item) => item.rights),
+          ),
+        ];
+        return rights.length ? [{ scope, rights }] : [];
+      });
       return {
-        scope: link.scope,
-        rights,
+        grants: currentGrants,
         alreadyRedeemed: true,
       };
     }
@@ -870,14 +1039,14 @@ export async function createDeviceAuth(
     );
     grants = [
       ...grants,
-      {
+      ...link.grants.map(({ scope, rights }) => ({
         id: randomId(),
         device: deviceId,
-        scope: link.scope,
-        rights: [...link.rights],
+        scope,
+        rights: [...rights],
         link: link.id,
         created: new Date().toISOString(),
-      },
+      })),
     ];
     try {
       await save();
@@ -886,17 +1055,24 @@ export async function createDeviceAuth(
       grants = previousGrants;
       throw new Error("Could not persist access");
     }
-    await notifyGrants(deviceId, link.scope);
-    return { scope: link.scope, rights: [...link.rights] };
+    for (const scope of linkScopes(link)) await notifyGrants(deviceId, scope);
+    return {
+      grants: link.grants.map(({ scope, rights }) => ({
+        scope,
+        rights: [...rights],
+      })),
+    };
   }
 
   async function removeScope(scope: string): Promise<void> {
     const previousGrants = grants;
     const previousLinks = links;
     const removed = grants.filter((item) => item.scope === scope);
-    const removedLinks = links.some((item) => item.scope === scope);
     grants = grants.filter((item) => item.scope !== scope);
-    links = links.filter((item) => item.scope !== scope);
+    links = links.flatMap((item) => {
+      const remaining = item.grants.filter((grant) => grant.scope !== scope);
+      return remaining.length ? [{ ...item, grants: remaining }] : [];
+    });
     try {
       await save();
     } catch (error) {
@@ -906,7 +1082,7 @@ export async function createDeviceAuth(
     }
     for (const deviceId of new Set(removed.map((item) => item.device)))
       await notifyGrants(deviceId, scope);
-    if (removedLinks) await notifyLinks(scope);
+    await notifyLinks(scope);
   }
 
   async function revokeDevice(id: string): Promise<boolean> {
@@ -1068,7 +1244,7 @@ export async function createDeviceAuth(
         writeJson(res, 401, { error: "unauthorized" }, true);
         return true;
       }
-      const body = await readBody(req);
+      const body = await readBody(req, LINK_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
         writeJson(res, 413, { error: "body_too_large" }, true);
@@ -1104,18 +1280,17 @@ export async function createDeviceAuth(
     const principal = await principalOf(req);
 
     if (pathname === "/api/auth/links" && method === "POST") {
-      const body = await readBody(req);
+      const body = await readBody(req, LINK_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
         writeJson(res, 413, { error: "body_too_large" }, true);
         return true;
       }
       const payload = parseObject(body);
-      const rights = rightsValidForRequest(payload?.rights);
+      const linkGrants = normalizedLinkGrants(payload?.grants);
       if (
         !payload ||
-        typeof payload.scope !== "string" ||
-        !rights ||
+        !linkGrants ||
         (payload.label !== undefined && typeof payload.label !== "string") ||
         (payload.expiresInMinutes !== undefined &&
           typeof payload.expiresInMinutes !== "number") ||
@@ -1125,7 +1300,7 @@ export async function createDeviceAuth(
         return true;
       }
       try {
-        const result = await createLink(principal, payload.scope, rights, {
+        const result = await createLink(principal, linkGrants, {
           ...(typeof payload.label === "string"
             ? { label: payload.label }
             : {}),
@@ -1158,20 +1333,19 @@ export async function createDeviceAuth(
     }
 
     if (pathname === "/api/auth/links" && method === "GET") {
-      const scope = url.searchParams.get("scope") ?? "";
-      try {
-        writeJson(res, 200, await listLinks(principal, scope), true);
-      } catch {
-        writeJson(res, 403, { error: "forbidden" }, true);
-      }
+      const scope = url.searchParams.get("scope") ?? undefined;
+      writeJson(res, 200, await listLinks(principal, scope), true);
       return true;
     }
 
     const linkPrefix = "/api/auth/links/";
-    if (pathname.startsWith(linkPrefix) && method === "DELETE") {
+    if (pathname.startsWith(linkPrefix)) {
+      const suffix = pathname.slice(linkPrefix.length);
+      const rotating = method === "POST" && suffix.endsWith("/rotate");
+      const rawId = rotating ? suffix.slice(0, -"/rotate".length) : suffix;
       let id = "";
       try {
-        id = decodeURIComponent(pathname.slice(linkPrefix.length));
+        id = decodeURIComponent(rawId);
       } catch {
         writeJson(res, 404, { error: "not_found" }, true);
         return true;
@@ -1180,14 +1354,69 @@ export async function createDeviceAuth(
         writeJson(res, 404, { error: "not_found" }, true);
         return true;
       }
-      try {
+      if (method === "PATCH") {
+        const body = await readBody(req, LINK_BODY_LIMIT);
+        if (body === "aborted") return true;
+        if (body === "too_large") {
+          writeJson(res, 413, { error: "body_too_large" }, true);
+          return true;
+        }
+        const payload = parseObject(body);
+        const linkGrants =
+          payload?.grants === undefined
+            ? undefined
+            : normalizedLinkGrants(payload.grants);
         if (
-          !(await revokeLink(
-            principal,
-            id,
-            url.searchParams.get("revokeGrants") === "1",
-          ))
+          !payload ||
+          (payload.label === undefined && payload.grants === undefined) ||
+          (payload.label !== undefined && typeof payload.label !== "string") ||
+          (payload.grants !== undefined && !linkGrants)
         ) {
+          writeJson(res, 400, { error: "invalid_request" }, true);
+          return true;
+        }
+        try {
+          const link = await updateLink(principal, id, {
+            ...(typeof payload.label === "string"
+              ? { label: payload.label }
+              : {}),
+            ...(linkGrants ? { grants: linkGrants } : {}),
+          });
+          if (!link) {
+            writeJson(res, 404, { error: "not_found" }, true);
+            return true;
+          }
+          writeJson(res, 200, { link }, true);
+        } catch (error) {
+          const status =
+            typeof error === "object" && error && "status" in error
+              ? Number((error as { status: unknown }).status)
+              : 500;
+          writeJson(
+            res,
+            status,
+            { error: status === 500 ? "internal_error" : String(error) },
+            true,
+          );
+        }
+        return true;
+      }
+      if (rotating) {
+        try {
+          const result = await rotateLink(principal, id);
+          if (!result) {
+            writeJson(res, 404, { error: "not_found" }, true);
+            return true;
+          }
+          writeJson(res, 200, result, true);
+        } catch {
+          writeJson(res, 403, { error: "forbidden" }, true);
+        }
+        return true;
+      }
+      if (method !== "DELETE") return false;
+      try {
+        if (!(await revokeLink(principal, id))) {
           writeJson(res, 404, { error: "not_found" }, true);
           return true;
         }
@@ -1300,6 +1529,7 @@ export async function createDeviceAuth(
     principalOfToken,
     has,
     rightsForDevice,
+    effectiveRightsForDevice,
     grant,
     setGrant,
     listGrants(principal, scope) {
@@ -1309,6 +1539,8 @@ export async function createDeviceAuth(
     },
     createLink,
     listLinks,
+    updateLink,
+    rotateLink,
     revokeLink,
     removeScope,
     scopesOf(deviceId, prefix) {

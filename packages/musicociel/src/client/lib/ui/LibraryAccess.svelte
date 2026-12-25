@@ -1,6 +1,9 @@
 <script lang="ts">
   import * as m from "#lib/paraglide/messages.js";
+  import { LIBRARY_RIGHTS } from "../../../protocol/rights.js";
+  import { rightLabel } from "../rights-labels.js";
   import AccessLinks from "./AccessLinks.svelte";
+  import RightsPicker from "./RightsPicker.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
 
   interface GrantInfo {
@@ -13,30 +16,23 @@
     scope: string;
     rights: string[];
     deviceId: string;
-    serverBaseUrl: string;
     canManage: boolean;
-    active?: boolean;
   }
 
-  let {
-    scope,
-    rights,
-    deviceId,
-    serverBaseUrl,
-    canManage,
-    active = true,
-  }: Props = $props();
+  let { scope, rights, deviceId, canManage }: Props = $props();
   let grants = $state<GrantInfo[]>([]);
   let loading = $state(false);
+  let busyDevice = $state("");
   let error = $state("");
+  let status = $state("");
 
-  async function loadGrants(requestScope: string) {
+  async function loadGrants() {
     if (!canManage) return;
     loading = true;
     error = "";
     try {
       const response = await fetch(
-        `/api/auth/grants?scope=${encodeURIComponent(requestScope)}`,
+        `/api/auth/grants?scope=${encodeURIComponent(scope)}`,
         { cache: "no-store" },
       );
       if (!response.ok) throw new Error("Could not load library grants");
@@ -48,52 +44,84 @@
     }
   }
 
-  function rightLabel(right: string): string {
-    if (right === "view") return m.rightView();
-    if (right === "edit") return m.rightEdit();
-    return right;
+  async function updateGrant(grant: GrantInfo, nextRights: string[]) {
+    if (busyDevice || loading) return;
+    busyDevice = grant.device.id;
+    error = "";
+    status = "";
+    try {
+      const response = await fetch("/api/auth/grants", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope,
+          device: grant.device.id,
+          rights: nextRights,
+        }),
+      });
+      if (!response.ok) throw new Error("Could not update library rights");
+      status = m.accessUpdated();
+      await loadGrants();
+    } catch {
+      error = m.error();
+    } finally {
+      busyDevice = "";
+    }
   }
 
   $effect(() => {
-    if (active && canManage) void loadGrants(scope);
+    if (canManage) void loadGrants();
   });
 </script>
 
-<div class="grid min-w-0 gap-5">
-  <AccessLinks
-    {scope}
-    {rights}
-    {deviceId}
-    {serverBaseUrl}
-    {canManage}
-    {active}
-  />
+<div class="grid min-w-0 gap-4">
   <section class="relative grid min-w-0 gap-2">
     <h3 class="text-sm font-semibold">{m.libraryGrants()}</h3>
-    <StatusOverlay {loading} {error} />
+    <StatusOverlay {loading} {status} {error} />
     {#if grants.length}
       <ul class="grid gap-2">
         {#each grants as grant (grant.device.id)}
           <li
-            class="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
+            class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
           >
             <span class="min-w-0 break-words text-sm font-medium">
               {grant.device.name}
             </span>
-            <span class="flex flex-wrap gap-1">
-              {#each grant.rights as right (right)}
-                <span
-                  class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                >
-                  {rightLabel(right)}
-                </span>
-              {/each}
-            </span>
+            {#if canManage}
+              <RightsPicker
+                {scope}
+                available={rights}
+                value={grant.rights}
+                disabled={Boolean(busyDevice)}
+                disabledRights={LIBRARY_RIGHTS.filter(
+                  (right) =>
+                    !rights.includes(right) ||
+                    (grant.device.id === deviceId && right === "admin"),
+                )}
+                onchange={(nextRights) => void updateGrant(grant, nextRights)}
+              />
+            {:else}
+              <span class="flex flex-wrap gap-1">
+                {#each grant.rights as right (right)}
+                  <span
+                    class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                  >
+                    {rightLabel(right, scope)}
+                  </span>
+                {/each}
+              </span>
+            {/if}
           </li>
         {/each}
       </ul>
-    {:else if !loading && !error}
+    {:else}
       <p class="text-sm text-neutral-500">{m.noLibraryGrants()}</p>
     {/if}
   </section>
+  {#if rights.includes("admin")}
+    <section class="grid gap-2">
+      <h3 class="text-sm font-semibold">{m.links()}</h3>
+      <AccessLinks {scope} active={canManage} />
+    </section>
+  {/if}
 </div>

@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { LoaderCircle } from "@lucide/svelte";
   import { SvelteMap } from "svelte/reactivity";
   import * as m from "#lib/paraglide/messages.js";
   import type { LiveParticipant } from "@musicociel/live";
+  import { rightLabel } from "../rights-labels.js";
+  import { SESSION_RIGHTS } from "../../../protocol/rights.js";
+  import RightsPicker from "./RightsPicker.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
 
   interface GrantInfo {
@@ -40,15 +42,6 @@
     refreshVersion = 0,
   }: Props = $props();
 
-  const editableRights = [
-    "view",
-    "setSong",
-    "setSlide",
-    "editPlan",
-    "listParticipants",
-    "manageRights",
-    "share",
-  ];
   let grants = $state<GrantInfo[]>([]);
   let grantsLoadedScope = $state("");
   let loading = $state(false);
@@ -81,27 +74,6 @@
     );
   });
 
-  function rightLabel(right: string): string {
-    switch (right) {
-      case "view":
-        return m.rightView();
-      case "setSong":
-        return m.rightSetSong();
-      case "setSlide":
-        return m.rightSetSlide();
-      case "editPlan":
-        return m.rightEditPlan();
-      case "listParticipants":
-        return m.rightListParticipants();
-      case "manageRights":
-        return m.rightManageRights();
-      case "share":
-        return m.rightShare();
-      default:
-        return right;
-    }
-  }
-
   async function loadGrants(requestScope: string) {
     if (!canManageRights || ended) return;
     const requestGeneration = ++loadGeneration;
@@ -128,7 +100,7 @@
     }
   }
 
-  async function updateRight(person: Person, right: string, checked: boolean) {
+  async function updateRights(person: Person, nextRights: string[]) {
     if (
       ended ||
       !canManageRights ||
@@ -138,9 +110,6 @@
     )
       return;
     const requestScope = scope;
-    const nextRights = checked
-      ? [...new Set([...person.rights, right])]
-      : person.rights.filter((item) => item !== right);
     busyDevice = person.id;
     error = "";
     status = "";
@@ -196,47 +165,28 @@
                 {person.online ? m.connected() : m.disconnected()}
               </p>
             </div>
-            <span
-              class="flex h-4 w-4 shrink-0 items-center justify-center"
-              role={busyDevice === person.id ? "status" : undefined}
-              aria-label={busyDevice === person.id ? m.loading() : undefined}
-            >
-              {#if busyDevice === person.id}
-                <LoaderCircle
-                  size={14}
-                  class="animate-spin"
-                  aria-hidden="true"
-                />
-              {/if}
-            </span>
+            {#if busyDevice === person.id}
+              <span class="text-xs text-neutral-500" role="status">
+                {m.loading()}
+              </span>
+            {/if}
           </div>
           {#if canManageRights}
-            <fieldset class="grid grid-cols-2 gap-x-3 gap-y-1">
-              <legend class="sr-only">{m.rights()}</legend>
-              {#each editableRights as right (right)}
-                <label class="flex min-h-8 items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={person.rights.includes(right)}
-                    disabled={ended ||
-                      grantsLoadedScope !== scope ||
-                      loading ||
-                      !rights.includes(right) ||
-                      busyDevice === person.id ||
-                      (person.id === currentDeviceId &&
-                        right === "manageRights")}
-                    onchange={(event) =>
-                      void updateRight(
-                        person,
-                        right,
-                        event.currentTarget.checked,
-                      )}
-                    class="h-4 w-4 accent-brand-700"
-                  />
-                  <span>{rightLabel(right)}</span>
-                </label>
-              {/each}
-            </fieldset>
+            <RightsPicker
+              {scope}
+              available={rights}
+              value={person.rights}
+              disabled={ended ||
+                grantsLoadedScope !== scope ||
+                loading ||
+                busyDevice === person.id}
+              disabledRights={SESSION_RIGHTS.filter(
+                (right) =>
+                  !rights.includes(right) ||
+                  (person.id === currentDeviceId && right === "manageRights"),
+              )}
+              onchange={(nextRights) => void updateRights(person, nextRights)}
+            />
           {:else if person.rights.length}
             <div class="flex flex-wrap gap-1">
               {#each person.rights as right (right)}

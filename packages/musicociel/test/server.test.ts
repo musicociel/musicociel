@@ -320,7 +320,10 @@ describe("Musicociel server", () => {
     const link = await fetch(`${baseUrl}/api/auth/links`, {
       method: "POST",
       headers: jsonHeaders,
-      body: JSON.stringify({ scope, rights: ["view"], label: "Guest link" }),
+      body: JSON.stringify({
+        grants: [{ scope, rights: ["view"] }],
+        label: "Guest link",
+      }),
     });
     expect(link.status).toBe(201);
 
@@ -900,14 +903,14 @@ describe("Musicociel server", () => {
     const linkState = JSON.parse(
       await readFile(join(dataDir, "auth/links.json"), "utf8"),
     ) as Array<{
-      rights: string[];
+      grants: Array<{ scope: string; rights: string[] }>;
       maxUses: number;
       created: string;
       expires: string;
     }>;
     expect(linkState).toHaveLength(1);
     expect(linkState[0]).toMatchObject({
-      rights: ["edit", "createSessions"],
+      grants: [{ scope: "server", rights: ["edit", "createSessions"] }],
       maxUses: 1,
     });
     expect(
@@ -1262,6 +1265,7 @@ describe("Musicociel server", () => {
     });
     expect(await (await fetch(`${baseUrl}/api/config`)).json()).toMatchObject({
       superuser: true,
+      canShare: true,
       rights: { server: ["admin", "edit", "createSessions"] },
     });
     const listed = (await (
@@ -1607,8 +1611,7 @@ describe("Musicociel server", () => {
       method: "POST",
       headers: { ...authHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({
-        scope: `session:${room}`,
-        rights: ["view"],
+        grants: [{ scope: `session:${room}`, rights: ["view"] }],
         label: "Follow",
       }),
     });
@@ -1636,8 +1639,9 @@ describe("Musicociel server", () => {
       method: "POST",
       headers: { ...authHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({
-        scope: `session:${room}`,
-        rights: ["view", "manageRights"],
+        grants: [
+          { scope: `session:${room}`, rights: ["view", "manageRights"] },
+        ],
         label: "People manager",
       }),
     });
@@ -1709,8 +1713,7 @@ describe("Musicociel server", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        scope: `session:${room}`,
-        rights: ["view"],
+        grants: [{ scope: `session:${room}`, rights: ["view"] }],
         label: "Follow",
       }),
     });
@@ -2643,8 +2646,7 @@ describe("Musicociel server", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        scope: `session:${room}`,
-        rights: ["view", "setSlide"],
+        grants: [{ scope: `session:${room}`, rights: ["view", "setSlide"] }],
         label: "Slides only",
       }),
     });
@@ -3190,6 +3192,7 @@ The water answers in a hush
     const config = await requestWithHost("GET", "/api/config");
     expect(JSON.parse(config.body)).toMatchObject({
       superuser: false,
+      canShare: false,
       rights: { server: [], libraries: { choir: ["view"] } },
     });
     const response = await requestWithHost(

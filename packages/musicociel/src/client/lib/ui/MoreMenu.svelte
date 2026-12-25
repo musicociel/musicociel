@@ -10,7 +10,6 @@
   } from "#lib/api";
   import * as m from "../paraglide/messages.js";
   import { getLocale, setLocale } from "../paraglide/runtime.js";
-  import { isLoopbackHostname } from "../session-links";
   import Button from "./Button.svelte";
   import { dismissDialogOnEscape } from "./dialog-escape.js";
   import IconButton from "./IconButton.svelte";
@@ -29,8 +28,7 @@
     displaySettingsOpen = false,
   }: Props = $props();
   let open = $state(false);
-  let localServer = $state(false);
-  let accessAdmin = $state(false);
+  let canShareAccess = $state(false);
   let deviceName = $state("Guest");
   let nameDraft = $state("");
   let nameDialogOpen = $state(false);
@@ -73,7 +71,6 @@
   }
 
   onMount(() => {
-    localServer = isLoopbackHostname(location.hostname);
     const updateIdentity = (device?: DeviceIdentity) => {
       if (device) deviceName = device.name;
     };
@@ -86,10 +83,10 @@
       .catch(() => {});
     void loadApiConfig()
       .then((config) => {
-        accessAdmin = config.superuser;
+        canShareAccess = config.canShare;
       })
       .catch(() => {
-        accessAdmin = localServer;
+        canShareAccess = false;
       });
     const savedTheme = localStorage.getItem("musicociel.theme");
     if (
@@ -174,7 +171,7 @@
           {deviceName}
         </span>
       </button>
-      {#if accessAdmin || localServer}
+      {#if canShareAccess}
         <a
           href="/devices"
           onclick={() => (open = false)}
