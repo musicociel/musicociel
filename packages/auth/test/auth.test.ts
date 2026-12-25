@@ -1000,6 +1000,13 @@ describe("device authentication and scoped access", () => {
       ],
       alreadyRedeemed: true,
     });
+    await auth.setGrant(owner, first.device.id, library, ["view", "edit"]);
+    const reordered = await redeem(first.token, link.secret);
+    expect(
+      ((await reordered.json()) as { grants: { scope: string }[] }).grants.map(
+        ({ scope }) => scope,
+      ),
+    ).toEqual([library, session]);
     const updated = await auth.updateLink(owner, link.link.id, {
       grants: [
         { scope: library, rights: ["edit"] },

@@ -1024,11 +1024,17 @@ export async function createDeviceAuth(
         for (const right of grant.rights) rights.add(right);
         currentGrants.set(grant.scope, rights);
       }
+      const order = (scope: string) => {
+        const index = link.grants.findIndex((grant) => grant.scope === scope);
+        return index < 0 ? link.grants.length : index;
+      };
       return {
-        grants: [...currentGrants].map(([scope, rights]) => ({
-          scope,
-          rights: [...rights],
-        })),
+        grants: [...currentGrants]
+          .sort(([a], [b]) => order(a) - order(b))
+          .map(([scope, rights]) => ({
+            scope,
+            rights: [...rights],
+          })),
         alreadyRedeemed: true,
       };
     }
