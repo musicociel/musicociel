@@ -480,6 +480,9 @@ describe("device authentication and scoped access", () => {
     const follower = await register(baseUrl, "Follower");
     now += 61_000;
     expect(
+      await auth.rotateLink(owner.principal, expiring.link.id),
+    ).toBeUndefined();
+    expect(
       (
         await call(baseUrl, "/api/auth/links/redeem", {
           method: "POST",

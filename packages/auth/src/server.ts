@@ -952,7 +952,9 @@ export async function createDeviceAuth(
     principal: Principal,
     id: string,
   ): Promise<{ link: AccessLink; secret: string } | undefined> {
-    const link = links.find((item) => item.id === id && !item.revoked);
+    const link = links.find(
+      (item) => item.id === id && !item.revoked && !isExpired(item.expires),
+    );
     if (!link) return undefined;
     if (!canManageGrants(principal, link.grants))
       throw Object.assign(new Error("forbidden"), { status: 403 });

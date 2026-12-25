@@ -515,6 +515,10 @@
     );
   }
 
+  function isExpired(link: AccessLink): boolean {
+    return link.expires !== undefined && Date.parse(link.expires) <= Date.now();
+  }
+
   onMount(() => {
     filterScope = scope;
     if (!serverBaseUrl)
@@ -631,11 +635,13 @@
                 onclick={() => startEdit(link, "duplicate")}
               />
               {#if link.manageable}
-                <IconButton
-                  icon={RotateCw}
-                  label={m.rotateLink()}
-                  onclick={() => void rotateLink(link)}
-                />
+                {#if !isExpired(link)}
+                  <IconButton
+                    icon={RotateCw}
+                    label={m.rotateLink()}
+                    onclick={() => void rotateLink(link)}
+                  />
+                {/if}
                 <IconButton
                   icon={Pencil}
                   label={m.editLink()}
