@@ -88,6 +88,7 @@
 
   async function load() {
     loading = true;
+    sourceFormat = creating ? "chordpro" : undefined;
     try {
       const config = await loadApiConfig();
       canEdit = Boolean(
