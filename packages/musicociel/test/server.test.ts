@@ -2466,6 +2466,106 @@ describe("Musicociel server", () => {
     socket.close();
   });
 
+  it("remaps a non-live slide when the session line limit changes", async () => {
+    const libraryPath = await createLibrary();
+    await writeFile(
+      join(libraryPath, "long.cho"),
+      [
+        "{title: Beacon Road}",
+        '{start_of_verse label="Refrain"}',
+        ...Array.from({ length: 12 }, (_, index) => `Beacon line ${index + 1}`),
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    await writeFile(join(libraryPath, "other.cho"), "{title: Other}\nOther\n");
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-session-non-live-line-limit-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { choir: libraryPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const library = server.libraries.get("choir")!;
+    const owner = await grantServerAccess(
+      server,
+      baseUrl,
+      "Non-live line limit leader",
+    );
+    const socket = await connectBearerSocket(server.port, owner.token);
+    const entryA = {
+      id: "song-a",
+      library: "choir",
+      path: "long.cho",
+      commit: await library.head(),
+    };
+    const entryB = {
+      id: "song-b",
+      library: "choir",
+      path: "other.cho",
+      commit: entryA.commit,
+    };
+    const created = nextSocketMessage(socket, "created");
+    const joined = nextSocketMessage(socket, "joined");
+    socket.send(JSON.stringify({ type: "create", plan: [entryA, entryB] }));
+    const room = String((await created).room);
+    await joined;
+
+    const liveA = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: {
+          entry: entryA.id,
+          slide: { entry: entryA.id, section: 2 },
+        },
+      }),
+    );
+    expect((await liveA).state).toEqual({
+      entry: entryA.id,
+      slide: { entry: entryA.id, section: 2 },
+    });
+
+    const liveB = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({ type: "patchState", room, patch: { entry: entryB.id } }),
+    );
+    expect((await liveB).state).toEqual({
+      entry: entryB.id,
+      slide: { entry: entryA.id, section: 2 },
+    });
+
+    const remappedA = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: { maxSlideLines: 2 },
+      }),
+    );
+    expect((await remappedA).state).toEqual({
+      entry: entryB.id,
+      slide: { entry: entryA.id, section: 4 },
+      maxSlideLines: 2,
+    });
+
+    const returnedToA = nextSocketMessage(socket, "state");
+    socket.send(
+      JSON.stringify({ type: "patchState", room, patch: { entry: entryA.id } }),
+    );
+    expect((await returnedToA).state).toEqual({
+      entry: entryA.id,
+      slide: { entry: entryA.id, section: 4 },
+      maxSlideLines: 2,
+    });
+    socket.close();
+  });
+
   it("requires editPlan to change the session line limit", async () => {
     const libraryPath = await createLibrary();
     await writeFile(join(libraryPath, "song.cho"), "[C]Beacon\n");

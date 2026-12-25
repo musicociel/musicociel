@@ -811,15 +811,16 @@ export async function startServer(
       const previousState = isSessionState(previousValue)
         ? previousValue
         : undefined;
-      if (state.slide && state.slide.entry === state.entry) {
-        const slideEntry = planValue.find((entry) => entry.id === state.entry);
+      if (state.slide) {
+        const slideEntry = planValue.find(
+          (entry) => entry.id === state.slide?.entry,
+        );
         if (slideEntry) {
           const maxLines = sessionMaxSlideLines(state);
           const songSections = await loadSessionSections(slideEntry, maxLines);
           if (!songSections) return state;
           if (
-            previousState?.entry === state.entry &&
-            previousState.slide?.entry === state.entry &&
+            previousState?.slide?.entry === state.slide.entry &&
             state.slide.section === previousState.slide.section &&
             sessionMaxSlideLines(previousState) !== maxLines
           ) {
@@ -839,19 +840,21 @@ export async function startServer(
             if (remappedSection >= 0)
               state.slide = { ...state.slide, section: remappedSection };
           }
-          if (songSections.length === 0) {
-            const current = { ...state };
-            delete current.slide;
-            return current;
+          if (state.slide.entry === state.entry) {
+            if (songSections.length === 0) {
+              const current = { ...state };
+              delete current.slide;
+              return current;
+            }
+            if (state.slide.section >= songSections.length)
+              return {
+                ...state,
+                slide: {
+                  ...state.slide,
+                  section: songSections.length - 1,
+                },
+              };
           }
-          if (state.slide.section >= songSections.length)
-            return {
-              ...state,
-              slide: {
-                ...state.slide,
-                section: songSections.length - 1,
-              },
-            };
         }
       }
       if (
