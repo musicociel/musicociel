@@ -2,7 +2,7 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { parse } from "@musicociel/chordpro";
+import { parse, sections } from "@musicociel/chordpro";
   import { LiveClient } from "@musicociel/live/client";
   import type {
     SocketConstructor,
@@ -16,6 +16,7 @@
   import { deviceToken, ensureDevice } from "#lib/api";
   import {
     applySessionMessage,
+    clampSlideSection,
     clearSessionSnapshot,
     isEndedJoinError,
     isRevokedJoinError,
@@ -54,8 +55,18 @@
     liveEntry ? songContents.get(liveEntry.id) : undefined,
   );
   const currentSong = $derived(currentContent?.song);
+  const sectionList = $derived(
+    currentSong
+      ? sections(currentSong, {
+          maxLines: sessionMaxSlideLines(snapshot.state),
+        })
+      : [],
+  );
   const visibleSection = $derived(
-    sessionSlideSection(snapshot.state, liveEntry?.id ?? ""),
+    clampSlideSection(
+      sessionSlideSection(snapshot.state, liveEntry?.id ?? ""),
+      sectionList.length,
+    ),
   );
 
   function storeFor(library: string) {
