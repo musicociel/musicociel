@@ -445,7 +445,6 @@ test("same-song plan entries keep followers on the live page", async ({
     await expect(leaderPager).toBeVisible();
     await openSessionPanel(page);
     const secondRow = page.locator(".plan-row").nth(1);
-    await secondRow.getByRole("button", { name: "Actions" }).click();
     await secondRow
       .getByRole("button", { name: "Make current", exact: true })
       .click();
