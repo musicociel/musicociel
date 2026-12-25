@@ -28,6 +28,7 @@ import {
 } from "../src/client/lib/session-links.js";
 import {
   directGrantsForRequest,
+  invalidMaxUses,
   rightsForPreset,
   toggleDirectRight,
 } from "../src/client/lib/access-links.js";
@@ -165,6 +166,12 @@ describe("client helpers", () => {
     expect(rightsForPreset("library:private", "edit")).toEqual(["edit"]);
     expect(rightsForPreset("session:room", "slides")).toEqual(["setSlide"]);
     expect(toggleDirectRight(["admin"], "admin", false)).toEqual([]);
+    expect(invalidMaxUses("", false)).toBe(false);
+    expect(invalidMaxUses("", true)).toBe(true);
+    expect(invalidMaxUses(" ", false)).toBe(true);
+    expect(invalidMaxUses("1.5", false)).toBe(true);
+    expect(invalidMaxUses("0", false)).toBe(true);
+    expect(invalidMaxUses("2", false)).toBe(false);
     expect(toggleDirectRight(["admin", "view"], "admin", false)).toEqual([
       "view",
     ]);

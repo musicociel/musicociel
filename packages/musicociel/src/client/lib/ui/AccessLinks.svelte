@@ -13,7 +13,11 @@
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import { rightsForScope } from "../../../protocol/rights.js";
-  import { directGrantsForRequest, rightsForPreset } from "../access-links.js";
+  import {
+    directGrantsForRequest,
+    invalidMaxUses,
+    rightsForPreset,
+  } from "../access-links.js";
   import { buildAccessLinkUrl, preferredServerUrl } from "../session-links.js";
   import { getLocale } from "../paraglide/runtime.js";
   import { rightLabel, scopeLabel } from "../rights-labels.js";
@@ -79,6 +83,7 @@
   let presetByIndex = $state<string[]>([]);
   let expiryMinutes = $state("0");
   let maxUses = $state<number>();
+  let maxUsesInput = $state<HTMLInputElement | null>(null);
   let shownQrId = $state("");
   let qrCode = $state("");
   let qrUrl = $state("");
@@ -309,6 +314,15 @@
 
   async function submitEditor() {
     if (
+      invalidMaxUses(
+        maxUsesInput?.value ?? "",
+        maxUsesInput?.validity.badInput ?? false,
+      )
+    ) {
+      error = m.invalidMaxUses();
+      return;
+    }
+    if (
       busy ||
       !draftLabel.trim() ||
       !draftGrants.length ||
@@ -316,8 +330,7 @@
         (grant) => !grant.rights.length || !optionFor(grant.scope),
       ) ||
       new Set(draftGrants.map((grant) => grant.scope)).size !==
-        draftGrants.length ||
-      (maxUses !== undefined && (!Number.isInteger(maxUses) || maxUses < 1))
+        draftGrants.length
     )
       return;
     busy = true;
@@ -873,6 +886,7 @@
               min="1"
               step="1"
               bind:value={maxUses}
+              bind:this={maxUsesInput}
               placeholder={m.unlimited()}
               class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
             />
@@ -900,9 +914,7 @@
         <Button
           disabled={busy ||
             !draftLabel.trim() ||
-            draftGrants.some((grant) => !grant.rights.length) ||
-            (maxUses !== undefined &&
-              (!Number.isInteger(maxUses) || maxUses < 1))}
+            draftGrants.some((grant) => !grant.rights.length)}
           onclick={() => void submitEditor()}
         >
           {editorMode === "edit" ? m.save() : m.create()}

@@ -30,6 +30,13 @@ export function toggleDirectRight(
   return [...new Set(next)];
 }
 
+export function invalidMaxUses(value: string, badInput: boolean): boolean {
+  if (badInput) return true;
+  if (value === "") return false;
+  const count = Number(value);
+  return !Number.isInteger(count) || count < 1;
+}
+
 export function directGrantsForRequest(
   grants: readonly DirectLinkGrant[],
 ): Array<{ scope: string; rights: string[] }> {

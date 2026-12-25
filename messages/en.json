@@ -259,7 +259,7 @@
   "oneWeek": "1 week",
   "maxUses": "Maximum uses",
   "unlimited": "No limit",
-  "invalidMaxUses": "Maximum uses must be a whole number greater than zero.",
+  "invalidMaxUses": "Enter a whole number of uses, or leave it empty for no limit.",
   "linkUsageLimited": "Used {used}/{max}",
   "linkUsageSingular": "Used 1 time",
   "linkUsagePlural": "Used {count} times",

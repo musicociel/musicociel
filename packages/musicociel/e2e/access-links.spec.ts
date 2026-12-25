@@ -179,6 +179,19 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
   }
 });
 
+test("invalid max-use values cannot become unlimited", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  await page.getByRole("button", { name: "Create access link" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Maximum uses", { exact: true }).fill("1.5");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("whole number");
+  await expect(dialog).toBeVisible();
+});
+
 test("links join the right people and are listed centrally", async ({
   browser,
   page,
