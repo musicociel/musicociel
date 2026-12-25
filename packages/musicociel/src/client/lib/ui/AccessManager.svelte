@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig, type DeviceIdentity } from "#lib/api";
-  import { isLoopbackHostname, usableServerUrls } from "#lib/session-links";
+  import { preferredServerUrl } from "#lib/session-links";
   import AccessLinks from "./AccessLinks.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
 
@@ -72,11 +72,7 @@
         const response = await fetch("/server.json", { cache: "no-store" });
         if (!response.ok) return;
         const info = (await response.json()) as { urls?: unknown };
-        const urls = usableServerUrls(info.urls);
-        serverBaseUrl =
-          urls.find((url) => !isLoopbackHostname(new URL(url).hostname)) ??
-          urls[0] ??
-          location.origin;
+        serverBaseUrl = preferredServerUrl(info.urls, location.origin);
       } catch {
         serverBaseUrl = location.origin;
       }

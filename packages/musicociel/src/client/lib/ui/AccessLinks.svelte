@@ -14,7 +14,7 @@
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import { rightsForScope } from "../../../protocol/rights.js";
   import { directGrantsForRequest, rightsForPreset } from "../access-links.js";
-  import { buildAccessLinkUrl } from "../session-links.js";
+  import { buildAccessLinkUrl, preferredServerUrl } from "../session-links.js";
   import { getLocale } from "../paraglide/runtime.js";
   import { rightLabel, scopeLabel } from "../rights-labels.js";
   import Button from "./Button.svelte";
@@ -65,6 +65,7 @@
   let apiConfig = $state<ApiConfig>();
   let scopeOptions = $state<ScopeOption[]>([]);
   let links = $state<AccessLink[]>([]);
+  let detectedServerBaseUrl = $state("");
   let filterScope = $state("");
   let loading = $state(true);
   let busy = $state(false);
@@ -230,7 +231,7 @@
       secret,
       location.origin,
       location.hostname,
-      serverBaseUrl || location.origin,
+      serverBaseUrl || detectedServerBaseUrl || location.origin,
     );
   }
 
@@ -503,6 +504,19 @@
 
   onMount(() => {
     filterScope = scope;
+    if (!serverBaseUrl)
+      void fetch("/server.json", { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const info = (await response.json()) as { urls?: unknown };
+          detectedServerBaseUrl = preferredServerUrl(
+            info.urls,
+            location.origin,
+          );
+        })
+        .catch(() => {
+          detectedServerBaseUrl = location.origin;
+        });
     void loadApiConfig()
       .then(async (config) => {
         apiConfig = config;

@@ -36,6 +36,15 @@ export function usableServerUrls(value: unknown): string[] {
   return [...urls];
 }
 
+export function preferredServerUrl(value: unknown, locationOrigin: string) {
+  const urls = usableServerUrls(value);
+  return (
+    urls.find((url) => !isLoopbackHostname(new URL(url).hostname)) ??
+    urls[0] ??
+    locationOrigin
+  );
+}
+
 export function onlyLoopbackServerUrls(urls: string[]): boolean {
   return (
     urls.length > 0 &&

@@ -21,6 +21,7 @@ import {
 } from "../src/client/lib/song-editor.js";
 import {
   isLoopbackHostname,
+  preferredServerUrl,
   buildAccessLinkUrl,
   onlyLoopbackServerUrls,
   usableServerUrls,
@@ -580,6 +581,12 @@ describe("client helpers", () => {
     expect(isLoopbackHostname("127.0.0.1")).toBe(true);
     expect(isLoopbackHostname("[::1]")).toBe(true);
     expect(isLoopbackHostname("musicociel.example")).toBe(false);
+    expect(
+      preferredServerUrl(
+        ["http://127.0.0.1:8080/", "http://192.168.1.12:8080/"],
+        "http://localhost:8080",
+      ),
+    ).toBe("http://192.168.1.12:8080");
     expect(
       buildAccessLinkUrl(
         "secret",
