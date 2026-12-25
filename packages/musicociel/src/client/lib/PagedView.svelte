@@ -11,6 +11,7 @@
     onPageCount?: (pageCount: number) => void;
     onPageChange?: (page: number, detail: { byUser: boolean }) => void;
     itemPages?: number[];
+    onItemScales?: (scales: number[]) => void;
     children: Snippet;
     class?: string;
     style?: string;
@@ -21,6 +22,7 @@
     onPageCount,
     onPageChange,
     itemPages = $bindable([]),
+    onItemScales,
     children,
     class: className = "",
     style = "",
@@ -37,6 +39,7 @@
   let layout: Pagination | undefined;
   let elements: HTMLElement[] = [];
   let reportedPageCount: number | undefined;
+  let reportedItemScales: number[] | undefined;
   let measurementFrame = 0;
   let measurementReleaseFrame = 0;
   let transformFrame = 0;
@@ -153,6 +156,15 @@
           })
         : initialLayout;
     itemPages = layout.items.map((item) => item.page);
+    const itemScales = layout.items.map((item) => item.scale);
+    if (
+      !reportedItemScales ||
+      reportedItemScales.length !== itemScales.length ||
+      reportedItemScales.some((scale, index) => scale !== itemScales[index])
+    ) {
+      reportedItemScales = itemScales;
+      onItemScales?.(itemScales);
+    }
     if (layout.pageCount !== pageCount) {
       pageCount = layout.pageCount;
     }

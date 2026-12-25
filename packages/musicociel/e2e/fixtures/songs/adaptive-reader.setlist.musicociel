@@ -1,0 +1,6 @@
+format: musicociel/1
+type: setlist
+title: Adaptive Reader Plan
+entries:
+  - id: quiet-road
+    extends: adaptive-reader.cho

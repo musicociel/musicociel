@@ -371,6 +371,15 @@ test("projector scrolls oversized sections to their last line", async ({
       "long-projector.setlist.musicociel",
       /Long Projector/i,
     );
+    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    const lineLimit = leader.getByRole("group", { name: "Lines per slide" });
+    const decreaseLimit = lineLimit.getByRole("button", {
+      name: "Lines per slide −1",
+      exact: true,
+    });
+    for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
+    await expect(lineLimit.locator("output")).toHaveText("Off");
+    await leader.getByRole("button", { name: "Settings", exact: true }).click();
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
     const projector = await leaderContext.newPage();

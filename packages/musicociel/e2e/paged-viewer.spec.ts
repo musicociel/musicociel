@@ -5,6 +5,7 @@ import {
   joinSession,
   openAccessLinks,
   openSessionPanel,
+  redeemServerLink,
   startSession,
   waitForCurrentSong,
 } from "./helpers.js";
@@ -738,3 +739,149 @@ async function closeSessionPanelForTest(page: import("@playwright/test").Page) {
     await expect(dialog).toHaveCount(0);
   }
 }
+
+test("fragments long passages per viewport and follows every live fragment page", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(`${server.localUrl}/lib/e2e/song/adaptive-reader.cho`);
+    const songReader = page.locator(".paged-view");
+    const desktopPartCount = async () =>
+      Number(
+        await songReader
+          .locator('[data-section-index="0"]')
+          .first()
+          .getAttribute("data-section-fragment-count"),
+      );
+    await expect(songReader).toBeVisible();
+    await expect.poll(desktopPartCount).toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    const desktopParts = await desktopPartCount();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect.poll(desktopPartCount).toBeGreaterThan(desktopParts);
+    await page.waitForTimeout(300);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect.poll(desktopPartCount).toBe(desktopParts);
+
+    await openAccessLinks(page, server);
+    const adminLink = await createAccessLink(page, {
+      label: "E2E adaptive reader admin",
+      rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
+    });
+    await redeemServerLink(page, server, adminLink.secret);
+    const roomId = await startSession(
+      page,
+      server,
+      "Adaptive reader leader",
+      server.localUrl,
+      "adaptive-reader.setlist.musicociel",
+      "Quiet Road",
+    );
+
+    const leaderReader = page.locator(".session-song .paged-view");
+    await expect(leaderReader).toBeVisible();
+    await leaderReader.locator('[data-section-index="0"]').first().click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const leaderLineLimit = page.getByRole("group", {
+      name: "Lines per slide",
+    });
+    const leaderLineValue = leaderLineLimit.locator("output");
+    const decreaseLimit = leaderLineLimit.getByRole("button", {
+      name: "Lines per slide −1",
+      exact: true,
+    });
+    await expect(leaderLineValue).toHaveText("5");
+    for (let step = 0; step < 3; step += 1) await decreaseLimit.click();
+    await expect(leaderLineValue).toHaveText("2");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+
+    const nextSlide = page.getByRole("button", {
+      name: "Next slide",
+      exact: true,
+    });
+    for (let step = 0; step < 5; step += 1) await nextSlide.click();
+    await expect(
+      leaderReader.locator('[data-section-index="5"][aria-current="true"]'),
+    ).toBeVisible();
+    const projector = await page.context().newPage();
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(
+      projector.getByText("The distant hills hold the last morning mist", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      projector.getByText("Morning arrives across the open meadow", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await projector.close();
+
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await leaderLineLimit
+      .getByRole("button", { name: "Reset lines per slide", exact: true })
+      .click();
+    await expect(leaderLineValue).toHaveText("5");
+    for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
+    await expect(leaderLineValue).toHaveText("Off");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+
+    await openSessionPanel(page);
+    await page.getByRole("tab", { name: "Share", exact: true }).click();
+    const followLink = await createAccessLink(page, {
+      label: "E2E adaptive reader follower",
+      preset: "follow",
+    });
+    const followerContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: { width: 320, height: 640 },
+    });
+    contexts.push(followerContext);
+    const follower = await joinSession(
+      followerContext,
+      server,
+      followLink.secret,
+      "Adaptive reader follower",
+      { baseUrl: `http://musicociel-test.localhost:${server.port}` },
+    );
+    await waitForCurrentSong(follower, "Quiet Road");
+
+    const followerReader = follower.locator(".session-song .paged-view");
+    const followerPager = followerReader.locator(".paged-view-pager");
+    const liveFragments = followerReader.locator('[data-section-index="0"]');
+    await expect.poll(async () => liveFragments.count()).toBeGreaterThan(1);
+    await expect(followerPager).toBeVisible();
+    await expect(liveFragments.first().locator("h2")).toHaveCount(1);
+    await expect(liveFragments.nth(1).locator("h2")).toHaveCount(0);
+    const currentPage = (await pageInfo(followerPager)).current;
+    await followerPager
+      .getByRole("button", { name: "Next page", exact: true })
+      .click();
+    await expect
+      .poll(async () => (await pageInfo(followerPager)).current)
+      .toBe(currentPage + 1);
+    await expect
+      .poll(async () =>
+        followerReader
+          .locator(`[data-section-index="0"][data-page-index="${currentPage}"]`)
+          .count(),
+      )
+      .toBeGreaterThan(0);
+    await expect(
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});

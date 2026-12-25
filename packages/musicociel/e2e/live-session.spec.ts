@@ -304,9 +304,17 @@ test("live song and slide controls preserve local browsing", async ({
         .locator(".session-song .song-section[role='button']")
         .first(),
     ).toBeVisible();
-    await expect(
-      follower.locator(".session-song .song-section[aria-current='true']"),
-    ).toHaveCount(1);
+    const liveFragments = follower.locator(
+      ".session-song .song-section[aria-current='true']",
+    );
+    await expect.poll(() => liveFragments.count()).toBeGreaterThan(0);
+    const activeSectionIndexes = await liveFragments.evaluateAll(
+      (sections) =>
+        new Set(
+          sections.map((section) => section.getAttribute("data-section-index")),
+        ).size,
+    );
+    expect(activeSectionIndexes).toBe(1);
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
@@ -646,9 +654,22 @@ test("live song and slide controls preserve local browsing", async ({
           .getAttribute("id"),
       )
       .not.toBe(followerSlideBefore);
-    await expect(
-      follower.locator(".session-song .song-section[aria-current='true']"),
-    ).toHaveCount(1);
+    const liveSections = follower.locator(
+      ".session-song .song-section[aria-current='true']",
+    );
+    await expect.poll(() => liveSections.count()).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        liveSections.evaluateAll(
+          (sections) =>
+            new Set(
+              sections.map((section) =>
+                section.getAttribute("data-section-index"),
+              ),
+            ).size,
+        ),
+      )
+      .toBe(1);
     await expect(
       follower.getByRole("button", {
         name: "Not following — tap to follow",
@@ -665,7 +686,9 @@ test("live song and slide controls preserve local browsing", async ({
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeEnabled();
     await expect(
-      follower.locator(".session-song .song-section[aria-current='true']"),
+      follower
+        .locator(".session-song .song-section[aria-current='true']")
+        .first(),
     ).toBeInViewport();
     await waitForCurrentSong(leader, "Long Paged Reader");
     await leader.evaluate(() =>
@@ -1270,20 +1293,31 @@ test("the current session button returns to the room and clears when it ends", a
 });
 
 async function moveSessionPageAway(page: import("@playwright/test").Page) {
-  const pager = page.locator(".session-song .paged-view [role=group]");
+  const reader = page.locator(".session-song .paged-view");
+  const pager = reader.locator(".paged-view-pager");
   await expect(pager).toBeVisible();
-  const nextPage = page.getByRole("button", {
+  const nextPage = pager.getByRole("button", {
     name: "Next page",
     exact: true,
   });
-  if (await nextPage.isEnabled()) {
+  const liveSection = reader.locator(".song-section[aria-current='true']");
+  const sectionIndex = await liveSection
+    .first()
+    .getAttribute("data-section-index");
+  if (sectionIndex === null) throw new Error("No live section is selected");
+  for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
+    const currentPage = Number(await reader.getAttribute("data-current-page"));
+    const containsLiveSection = await reader
+      .locator(
+        `[data-section-index="${sectionIndex}"][data-page-index="${currentPage}"]`,
+      )
+      .count();
+    if (containsLiveSection === 0) return;
+    if (!(await nextPage.isEnabled())) break;
     await nextPage.click();
-    return;
+    await expect
+      .poll(async () => Number(await reader.getAttribute("data-current-page")))
+      .not.toBe(currentPage);
   }
-  const previousPage = page.getByRole("button", {
-    name: "Previous page",
-    exact: true,
-  });
-  await expect(previousPage).toBeEnabled();
-  await previousPage.click();
+  throw new Error("Could not navigate beyond the live section pages");
 }

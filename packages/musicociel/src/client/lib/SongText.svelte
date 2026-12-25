@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    balancedChunks,
     sectionLines,
     sections,
     transposeGridLine,
@@ -25,6 +26,7 @@
     targetKey?: string;
     displayNotation?: Notation;
     fontSize?: number;
+    maxLines?: number;
     onlySection?: number;
     activeSection?: number;
     onSelectSection?: (section: number) => void;
@@ -35,6 +37,7 @@
     onPageCount?: (pageCount: number) => void;
     onPageChange?: (page: number, detail: { byUser: boolean }) => void;
     itemPages?: number[];
+    sectionPages?: number[][];
   }
 
   let {
@@ -46,6 +49,7 @@
     targetKey,
     displayNotation,
     fontSize = 24,
+    maxLines,
     onlySection,
     activeSection,
     onSelectSection,
@@ -56,12 +60,17 @@
     onPageCount,
     onPageChange,
     itemPages = $bindable([]),
+    sectionPages = $bindable([]),
   }: Props = $props();
+  const MIN_READABLE_SCALE = 0.8;
   let root: HTMLElement | undefined = $state();
   let fitFrame = 0;
+  let fragmentPages = $state<number[]>([]);
+  let sectionPartCounts = $state<number[]>([]);
+  let previousFragmentationSettings: unknown[] | undefined;
   let pointerOrigin: { x: number; y: number } | undefined;
   let pointerDragged = false;
-  const songSections = $derived(sections(song));
+  const songSections = $derived(sections(song, { maxLines }));
   const visibleSections = $derived(
     onlySection === undefined
       ? songSections
@@ -88,6 +97,80 @@
       }),
     })),
   );
+  type RenderedSectionLayout = (typeof visibleSectionLayouts)[number];
+  type RenderedLineLayout = RenderedSectionLayout["lines"][number];
+  interface SectionFragmentLayout {
+    key: string;
+    sectionLayout: RenderedSectionLayout;
+    lines: RenderedLineLayout[];
+    partIndex: number;
+    partCount: number;
+  }
+  const visibleSectionFragments = $derived.by(() => {
+    const fragments: SectionFragmentLayout[] = [];
+    for (const sectionLayout of visibleSectionLayouts) {
+      const lineCount = sectionLayout.lines.length;
+      const requestedCount =
+        sectionPartCounts[sectionLayout.section.index] ?? 1;
+      const partCount = Math.min(lineCount || 1, Math.max(1, requestedCount));
+      const chunkSizes = lineCount ? balancedChunks(lineCount, partCount) : [0];
+      let lineOffset = 0;
+      for (const [partIndex, chunkSize] of chunkSizes.entries()) {
+        fragments.push({
+          key: `${sectionLayout.section.index}-${partIndex}`,
+          sectionLayout,
+          lines: sectionLayout.lines.slice(lineOffset, lineOffset + chunkSize),
+          partIndex,
+          partCount: chunkSizes.length,
+        });
+        lineOffset += chunkSize;
+      }
+    }
+    return fragments;
+  });
+  const sectionPageMapping = $derived.by(() => {
+    const pages: number[][] = [];
+    const firstPages: number[] = [];
+    for (const [fragmentIndex, fragment] of visibleSectionFragments.entries()) {
+      const pageNumber = fragmentPages[fragmentIndex];
+      if (pageNumber === undefined) continue;
+      const sectionIndex = fragment.sectionLayout.section.index;
+      const pagesForSection = (pages[sectionIndex] ??= []);
+      if (!pagesForSection.includes(pageNumber))
+        pagesForSection.push(pageNumber);
+      if (firstPages[sectionIndex] === undefined)
+        firstPages[sectionIndex] = pageNumber;
+    }
+    return { firstPages, pages };
+  });
+  $effect(() => {
+    itemPages = sectionPageMapping.firstPages;
+    sectionPages = sectionPageMapping.pages;
+  });
+
+  function handleItemScales(scales: number[]) {
+    if (!paged) return;
+    const nextPartCounts = [...sectionPartCounts];
+    let changed = false;
+    for (
+      let fragmentIndex = 0;
+      fragmentIndex < Math.min(scales.length, visibleSectionFragments.length);
+      fragmentIndex += 1
+    ) {
+      if (scales[fragmentIndex]! >= MIN_READABLE_SCALE) continue;
+      const fragment = visibleSectionFragments[fragmentIndex]!;
+      const sectionIndex = fragment.sectionLayout.section.index;
+      const lineCount = fragment.sectionLayout.lines.length;
+      const currentCount = Math.min(
+        lineCount,
+        Math.max(1, sectionPartCounts[sectionIndex] ?? 1),
+      );
+      if (currentCount >= lineCount) continue;
+      nextPartCounts[sectionIndex] = currentCount + 1;
+      changed = true;
+    }
+    if (changed) sectionPartCounts = nextPartCounts;
+  }
 
   function accessibleSectionTitle(section: Parameters<typeof sectionLabel>[0]) {
     const title = sectionLabel(section, songSections);
@@ -209,15 +292,59 @@
     onSelectSection?.(sectionIndex);
   }
 
+  $effect(() => {
+    const settings = [
+      song,
+      maxLines,
+      fontSize,
+      showChords,
+      semitones,
+      capo,
+      sourceKey,
+      targetKey,
+      displayNotation,
+      onlySection,
+      autoFit,
+      showCommentSections,
+      paged,
+    ];
+    if (
+      previousFragmentationSettings &&
+      settings.some(
+        (setting, index) =>
+          !Object.is(setting, previousFragmentationSettings![index]),
+      )
+    )
+      sectionPartCounts = [];
+    previousFragmentationSettings = settings;
+  });
+
   onMount(() => {
-    if (!autoFit || !root) return;
-    const observer = new window.ResizeObserver(scheduleFit);
+    if (!root) return;
+    let previousWidth = root.clientWidth;
+    let previousHeight = root.clientHeight;
+    const resetFragments = () => {
+      sectionPartCounts = [];
+      scheduleFit();
+    };
+    const observer = new window.ResizeObserver(() => {
+      if (!root) return;
+      if (
+        root.clientWidth !== previousWidth ||
+        root.clientHeight !== previousHeight
+      ) {
+        previousWidth = root.clientWidth;
+        previousHeight = root.clientHeight;
+        resetFragments();
+      }
+      scheduleFit();
+    });
     observer.observe(root);
-    window.addEventListener("resize", scheduleFit);
+    window.addEventListener("resize", resetFragments);
     scheduleFit();
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", scheduleFit);
+      window.removeEventListener("resize", resetFragments);
       window.cancelAnimationFrame(fitFrame);
     };
   });
@@ -231,30 +358,35 @@
 </script>
 
 {#snippet sectionItems()}
-  {#each visibleSectionLayouts as sectionLayout (sectionLayout.section.index)}
+  {#each visibleSectionFragments as fragmentLayout (fragmentLayout.key)}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <section
       data-page-item
+      data-section-index={fragmentLayout.sectionLayout.section.index}
+      data-section-fragment={fragmentLayout.partIndex}
+      data-section-fragment-count={fragmentLayout.partCount}
       class={{
         "song-section": true,
-        active: activeSection === sectionLayout.section.index,
+        active: activeSection === fragmentLayout.sectionLayout.section.index,
         selectable: Boolean(onSelectSection),
       }}
-      id={`section-${sectionLayout.section.index}`}
+      id={fragmentLayout.partIndex === 0
+        ? `section-${fragmentLayout.sectionLayout.section.index}`
+        : `section-${fragmentLayout.sectionLayout.section.index}-fragment-${fragmentLayout.partIndex}`}
       role={onSelectSection ? "button" : undefined}
       tabindex={onSelectSection ? 0 : undefined}
-      aria-current={activeSection === sectionLayout.section.index
+      aria-current={activeSection === fragmentLayout.sectionLayout.section.index
         ? "true"
         : undefined}
       aria-label={onSelectSection
         ? m.selectSection({
-            title: accessibleSectionTitle(sectionLayout.section),
+            title: accessibleSectionTitle(fragmentLayout.sectionLayout.section),
           })
         : undefined}
       onclick={(event) =>
-        handleSectionClick(event, sectionLayout.section.index)}
+        handleSectionClick(event, fragmentLayout.sectionLayout.section.index)}
       onkeydown={(event) =>
-        handleSectionKeydown(event, sectionLayout.section.index)}
+        handleSectionKeydown(event, fragmentLayout.sectionLayout.section.index)}
       onpointerdown={handlePointerDown}
       onpointermove={handlePointerMove}
       onpointerup={handlePointerUp}
@@ -263,18 +395,22 @@
         pointerDragged = false;
       }}
     >
-      {#if showCommentSections && projectorCommentText(song, sectionLayout.section)}
-        <p class="projector-comment">
-          {projectorCommentText(song, sectionLayout.section)}
-        </p>
-      {:else}
-        {#if sectionLayout.section.label || !sectionLayout.section.continued}
-          <h2>{sectionLabel(sectionLayout.section, songSections)}</h2>
+      {#if fragmentLayout.partIndex === 0}
+        {#if showCommentSections && projectorCommentText(song, fragmentLayout.sectionLayout.section)}
+          <p class="projector-comment">
+            {projectorCommentText(song, fragmentLayout.sectionLayout.section)}
+          </p>
+        {:else}
+          {#if fragmentLayout.sectionLayout.section.label || !fragmentLayout.sectionLayout.section.continued}
+            <h2>
+              {sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
+            </h2>
+          {/if}
         {/if}
       {/if}
-      {#each sectionLayout.lines as lineLayout (`${sectionLayout.section.index}-${lineLayout.lineIndex}`)}
+      {#each fragmentLayout.lines as lineLayout (`${fragmentLayout.sectionLayout.section.index}-${lineLayout.lineIndex}`)}
         {#if lineLayout.line.type === "lyrics"}
-          {#if sectionLayout.section.type === "grid"}
+          {#if fragmentLayout.sectionLayout.section.type === "grid"}
             {#if showChords}
               <div class="song-grid whitespace-pre font-mono">
                 {transposeGrid(lineLayout.line.raw)}
@@ -346,7 +482,13 @@
     class="reader paged-reader"
     style={`--song-size: ${fontSize}px`}
   >
-    <PagedView bind:page bind:itemPages {onPageCount} {onPageChange}>
+    <PagedView
+      bind:page
+      bind:itemPages={fragmentPages}
+      {onPageCount}
+      {onPageChange}
+      onItemScales={handleItemScales}
+    >
       {@render sectionItems()}
     </PagedView>
   </article>
