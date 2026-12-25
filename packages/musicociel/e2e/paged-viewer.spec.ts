@@ -799,6 +799,35 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(leaderLineValue).toHaveText("2");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
 
+    const leaderPager = leaderReader.locator(".paged-view-pager");
+    const sectionZeroFragments = leaderReader.locator(
+      '[data-section-index="0"]',
+    );
+    await expect
+      .poll(async () => sectionZeroFragments.count())
+      .toBeGreaterThan(1);
+    const initialPage = (await pageInfo(leaderPager)).current;
+    await page.locator("body").press("PageDown");
+    await expect
+      .poll(async () => (await pageInfo(leaderPager)).current)
+      .toBe(initialPage + 1);
+    let visiblePage = (await pageInfo(leaderPager)).current - 1;
+    await expect(
+      leaderReader.locator(
+        `[data-section-index="0"][data-page-index="${visiblePage}"]`,
+      ),
+    ).toBeVisible();
+    await page.locator("body").press("PageUp");
+    await expect
+      .poll(async () => (await pageInfo(leaderPager)).current)
+      .toBe(initialPage);
+    visiblePage = (await pageInfo(leaderPager)).current - 1;
+    await expect(
+      leaderReader.locator(
+        `[data-section-index="0"][data-page-index="${visiblePage}"]`,
+      ),
+    ).toBeVisible();
+
     const nextSlide = page.getByRole("button", {
       name: "Next slide",
       exact: true,

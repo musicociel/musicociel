@@ -1520,6 +1520,16 @@
     if (pageDirection === undefined) return;
     if (canSetSlide && isViewingLive) {
       event.preventDefault();
+      const livePages =
+        visibleSection === undefined
+          ? []
+          : (sectionPages[visibleSection] ?? []);
+      const currentPageIndex = livePages.indexOf(songPage);
+      const targetPage = livePages[currentPageIndex + pageDirection];
+      if (currentPageIndex >= 0 && targetPage !== undefined) {
+        songPage = targetPage;
+        return;
+      }
       changeSlide(pageDirection);
       return;
     }
