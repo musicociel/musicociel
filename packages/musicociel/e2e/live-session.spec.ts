@@ -585,6 +585,46 @@ test("live song and slide controls preserve local browsing", async ({
   }
 });
 
+test("external search actions update the offline session snapshot", async ({
+  page,
+  server,
+}) => {
+  const room = await startSession(page, server, "External search snapshot");
+  const initialLiveEntry = await page.evaluate((sessionRoom) => {
+    const stored = localStorage.getItem(`musicociel.session.${sessionRoom}`);
+    return stored
+      ? (JSON.parse(stored) as { state?: { entry?: string } | null }).state
+          ?.entry
+      : undefined;
+  }, room);
+  await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Chord Style");
+  const result = search.locator("li").filter({ hasText: "Chord Style" });
+  await expect(result).toBeVisible();
+  await result.getByRole("button", { name: "Add and make current" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Added to" }),
+  ).toBeVisible();
+
+  const snapshot = await page.evaluate((sessionRoom) => {
+    const stored = localStorage.getItem(`musicociel.session.${sessionRoom}`);
+    return stored
+      ? (JSON.parse(stored) as {
+          plan?: Array<{ id: string }>;
+          state?: { entry?: string } | null;
+        })
+      : null;
+  }, room);
+  expect(snapshot?.state?.entry).not.toBe(initialLiveEntry);
+  expect(
+    snapshot?.plan?.some((entry) => entry.id === snapshot.state?.entry),
+  ).toBe(true);
+});
+
 test("plan row popovers remain hittable on live and last rows", async ({
   page,
   server,

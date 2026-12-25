@@ -4,8 +4,10 @@ import type { SessionPlanEntry } from "../../protocol/index.js";
 import * as m from "./paraglide/messages.js";
 import { authHeaders } from "./api.js";
 import {
+  applySessionMessage,
   appendPlanEntryOnce,
   loadSessionSnapshot,
+  saveSessionSnapshot,
   sessionSongActions,
 } from "./session-state.js";
 
@@ -214,6 +216,41 @@ function isTerminalError(message: SocketMessage): boolean {
   return ["ended", "not_found", "revoked", "access_revoked"].includes(code);
 }
 
+function persistAcknowledgedSnapshot(
+  room: string,
+  plan: SessionPlanEntry[],
+  joinedState: unknown,
+  acknowledgement: SocketMessage,
+  joinedPlanVersion?: number,
+) {
+  const joinedSnapshot = applySessionMessage(
+    { plan: [], state: null },
+    { type: "joined", plan, state: joinedState },
+  );
+  const snapshot = applySessionMessage(
+    joinedSnapshot,
+    acknowledgement as unknown as Record<string, unknown>,
+  );
+  saveSessionSnapshot(room, snapshot);
+
+  const acknowledgedVersion = (acknowledgement as { planVersion?: unknown })
+    .planVersion;
+  const planVersion =
+    typeof acknowledgedVersion === "number"
+      ? acknowledgedVersion
+      : joinedPlanVersion;
+  if (
+    typeof planVersion === "number" &&
+    Number.isSafeInteger(planVersion) &&
+    planVersion >= 0 &&
+    typeof localStorage !== "undefined"
+  )
+    localStorage.setItem(
+      `musicociel.sessionVersion.${room}`,
+      String(planVersion),
+    );
+}
+
 function withJoinedSession<T>(
   room: string,
   onJoined: (
@@ -353,9 +390,14 @@ export async function addToCurrentSession(
         const plan = Array.isArray(message.plan)
           ? (message.plan as SessionPlanEntry[])
           : [];
+        let acknowledgedPlan = plan;
         const liveEntry =
           message.state && typeof message.state === "object"
             ? (message.state as { entry?: unknown }).entry
+            : undefined;
+        const joinedPlanVersion =
+          typeof message.planVersion === "number"
+            ? message.planVersion
             : undefined;
         const actions = sessionSongActions(
           plan,
@@ -386,8 +428,16 @@ export async function addToCurrentSession(
               update.state &&
               typeof update.state === "object" &&
               (update.state as { entry?: unknown }).entry === entryId
-            )
+            ) {
+              persistAcknowledgedSnapshot(
+                current.room,
+                acknowledgedPlan,
+                message.state,
+                update,
+                joinedPlanVersion,
+              );
               finish();
+            }
           });
           client.send({
             type: "patchState",
@@ -421,6 +471,14 @@ export async function addToCurrentSession(
             )
           )
             return;
+          acknowledgedPlan = update.plan as SessionPlanEntry[];
+          persistAcknowledgedSnapshot(
+            current.room,
+            acknowledgedPlan,
+            message.state,
+            update,
+            joinedPlanVersion,
+          );
           if (makeCurrent) {
             selectEntry(newEntry.id);
             return;
@@ -475,6 +533,10 @@ export async function makeCurrentInSession(entryId: string): Promise<void> {
           message.state && typeof message.state === "object"
             ? (message.state as { entry?: unknown })
             : undefined;
+        const joinedPlanVersion =
+          typeof message.planVersion === "number"
+            ? message.planVersion
+            : undefined;
         if (state?.entry === entryId) {
           finish();
           return;
@@ -485,8 +547,16 @@ export async function makeCurrentInSession(entryId: string): Promise<void> {
             update.state &&
             typeof update.state === "object" &&
             (update.state as { entry?: unknown }).entry === entryId
-          )
+          ) {
+            persistAcknowledgedSnapshot(
+              current.room,
+              plan,
+              message.state,
+              update,
+              joinedPlanVersion,
+            );
             finish();
+          }
         });
         client.send({
           type: "patchState",
