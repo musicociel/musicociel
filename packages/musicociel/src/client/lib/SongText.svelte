@@ -284,6 +284,18 @@
                             {segment.lyrics || "\u00a0"}
                           </span>
                         </span>
+                      {:else if showChords && item.segments.some((candidate) => candidate.chord)}
+                        <span
+                          class={{
+                            "chord-segment": true,
+                            "chord-only": !segment.lyrics.trim(),
+                          }}
+                        >
+                          <span class="chord-symbol">&nbsp;</span>
+                          <span class="lyric-segment">
+                            {segment.lyrics || "\u00a0"}
+                          </span>
+                        </span>
                       {:else}
                         <span class="lyric-segment">{segment.lyrics}</span>
                       {/if}
