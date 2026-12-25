@@ -1000,16 +1000,18 @@ describe("device authentication and scoped access", () => {
       ],
       alreadyRedeemed: true,
     });
-    await auth.updateLink(owner, link.link.id, {
+    const updated = await auth.updateLink(owner, link.link.id, {
       grants: [
         { scope: library, rights: ["edit"] },
         { scope: session, rights: ["view", "setSlide"] },
       ],
     });
+    expect(updated).not.toHaveProperty("redeemedBy");
     const partial = await grantOwner(auth, library, ["share"]);
     expect(await auth.listLinks(partial.principal)).toEqual([]);
 
     const rotated = await auth.rotateLink(owner, link.link.id);
+    expect(rotated?.link).not.toHaveProperty("redeemedBy");
     const oldSecretDevice = await auth.createDevice("Old secret");
     expect((await redeem(oldSecretDevice.token, link.secret)).status).toBe(401);
     const third = await auth.createDevice("Third");

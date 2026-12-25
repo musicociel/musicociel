@@ -33,6 +33,8 @@ export interface AccessLink {
   redeemedBy: string[];
 }
 
+export type ManagedAccessLink = Omit<AccessLink, "redeemedBy">;
+
 export interface LinkGrant {
   scope: string;
   rights: string[];
@@ -85,17 +87,17 @@ export interface DeviceAuth {
     principal: Principal,
     grants: LinkGrant[],
     options?: CreateLinkOptions,
-  ): Promise<{ link: AccessLink; secret: string }>;
+  ): Promise<{ link: ManagedAccessLink; secret: string }>;
   listLinks(principal: Principal, scope?: string): Promise<ListedAccessLink[]>;
   updateLink(
     principal: Principal,
     id: string,
     update: { label?: string; grants?: LinkGrant[] },
-  ): Promise<AccessLink | undefined>;
+  ): Promise<ManagedAccessLink | undefined>;
   rotateLink(
     principal: Principal,
     id: string,
-  ): Promise<{ link: AccessLink; secret: string } | undefined>;
+  ): Promise<{ link: ManagedAccessLink; secret: string } | undefined>;
   revokeLink(principal: Principal, id: string): Promise<boolean>;
   removeScope(scope: string): Promise<void>;
   scopesOf(deviceId: string, prefix: string): string[];
@@ -815,14 +817,15 @@ export async function createDeviceAuth(
     );
   }
 
-  function copyLink(link: AccessLink): AccessLink {
+  function copyLink(link: AccessLink): ManagedAccessLink {
+    const { redeemedBy, ...managed } = link;
+    void redeemedBy;
     return {
-      ...link,
+      ...managed,
       grants: link.grants.map(({ scope, rights }) => ({
         scope,
         rights: [...rights],
       })),
-      redeemedBy: [...link.redeemedBy],
     };
   }
 
@@ -834,7 +837,7 @@ export async function createDeviceAuth(
     principal: Principal,
     linkGrants: LinkGrant[],
     linkOptions: CreateLinkOptions = {},
-  ): Promise<{ link: AccessLink; secret: string }> {
+  ): Promise<{ link: ManagedAccessLink; secret: string }> {
     const normalized = normalizedLinkGrants(linkGrants);
     if (!normalized)
       throw Object.assign(new Error("invalid_link"), { status: 400 });
@@ -920,7 +923,7 @@ export async function createDeviceAuth(
     principal: Principal,
     id: string,
     update: { label?: string; grants?: LinkGrant[] },
-  ): Promise<AccessLink | undefined> {
+  ): Promise<ManagedAccessLink | undefined> {
     const link = links.find((item) => item.id === id && !item.revoked);
     if (!link) return undefined;
     if (!canManageGrants(principal, link.grants))
@@ -955,7 +958,7 @@ export async function createDeviceAuth(
   async function rotateLink(
     principal: Principal,
     id: string,
-  ): Promise<{ link: AccessLink; secret: string } | undefined> {
+  ): Promise<{ link: ManagedAccessLink; secret: string } | undefined> {
     const link = links.find(
       (item) => item.id === id && !item.revoked && !isExpired(item.expires),
     );
