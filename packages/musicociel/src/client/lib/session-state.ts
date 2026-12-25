@@ -122,6 +122,21 @@ export function sessionSongActions(
   };
 }
 
+export function sessionPlanRowActions(
+  entry: Pick<SessionPlanEntry, "id">,
+  liveEntryId: string | undefined,
+  rights: readonly string[],
+): SessionSongActions {
+  const makeCurrent = entry.id !== liveEntryId && rights.includes("setSong");
+  return {
+    inPlan: true,
+    addToPlan: false,
+    addAndMakeCurrent: false,
+    makeCurrent,
+    ...(makeCurrent ? { makeCurrentEntryId: entry.id } : {}),
+  };
+}
+
 export function sessionPlanContentKey(
   plan: Pick<SessionPlanEntry, "library" | "path" | "commit">[],
 ): string {

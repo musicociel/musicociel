@@ -114,6 +114,7 @@ import {
   sessionSongContent,
   appendPlanEntryOnce,
   sessionSongActions,
+  sessionPlanRowActions,
   sessionSongKey,
   viewedEntryAfterLiveChange,
 } from "../src/client/lib/session-state.js";
@@ -657,6 +658,21 @@ describe("client helpers", () => {
     expect(
       sessionSongActions(plan, undefined, song, ["editPlan", "setSong"]),
     ).toMatchObject({ makeCurrentEntryId: "live" });
+  });
+
+  it("targets each session plan row's own entry", () => {
+    expect(
+      sessionPlanRowActions({ id: "duplicate" }, "live", ["setSong"]),
+    ).toMatchObject({
+      makeCurrent: true,
+      makeCurrentEntryId: "duplicate",
+    });
+    expect(
+      sessionPlanRowActions({ id: "live" }, "live", ["setSong"]),
+    ).toMatchObject({ makeCurrent: false });
+    expect(
+      sessionPlanRowActions({ id: "duplicate" }, "live", []),
+    ).toMatchObject({ makeCurrent: false });
   });
 
   it("does not append the same pending plan entry after a rejoin", () => {

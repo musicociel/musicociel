@@ -92,6 +92,7 @@
     sessionEntryViewSettingsKey,
     sessionPlanEntryFromSource,
     sessionSongActions,
+    sessionPlanRowActions,
     mergePlanKeyCapoDraft,
     isEndedJoinError,
     sessionEntryTitle,
@@ -1232,12 +1233,7 @@
   }
 
   function planRowActions(entry: SessionPlanEntry) {
-    return sessionSongActions(
-      snapshot.plan,
-      liveEntry?.id,
-      entry,
-      sessionRights,
-    );
+    return sessionPlanRowActions(entry, liveEntry?.id, sessionRights);
   }
 
   function removePlanEntry(id: string) {
