@@ -91,7 +91,8 @@
   let qrRequest = 0;
   let revokeTarget = $state<AccessLink>();
   let manualCopyId = $state("");
-  let manualCopyUrl = $state("");
+  let manualCopySecret = $state("");
+  const manualCopyUrl = $derived(linkUrl(manualCopySecret));
   let manualCopyInput = $state<HTMLInputElement | null>(null);
   let lastRefreshVersion = -1;
 
@@ -408,7 +409,7 @@
             : item,
         );
         manualCopyId = link.id;
-        manualCopyUrl = linkUrl(secret);
+        manualCopySecret = secret;
         if (shownQrId === link.id) {
           qrUrl = "";
           await refreshQr(links.find((item) => item.id === link.id));
@@ -506,7 +507,7 @@
         return;
       }
       manualCopyId = link.id;
-      manualCopyUrl = url;
+      manualCopySecret = link.secret;
       await tick();
       manualCopyInput?.focus();
       manualCopyInput?.select();
