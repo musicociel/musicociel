@@ -51,9 +51,7 @@ async function offPageItemIntersections(reader: Locator) {
   return reader.evaluate((root) => {
     const currentPage = Number(root.dataset.currentPage);
     const bounds = root.getBoundingClientRect();
-    return Array.from(
-      root.querySelectorAll<HTMLElement>("[data-page-item]"),
-    )
+    return Array.from(root.querySelectorAll<HTMLElement>("[data-page-item]"))
       .filter((item) => Number(item.dataset.pageIndex) !== currentPage)
       .filter((item) => {
         const rect = item.getBoundingClientRect();
@@ -77,9 +75,7 @@ async function expectNoOffPageItemIntersections(reader: Locator) {
 }
 
 async function expectNoOffPageItemsAfterTransition(reader: Locator) {
-  await expect
-    .poll(async () => offPageItemIntersections(reader))
-    .toEqual([]);
+  await expect.poll(async () => offPageItemIntersections(reader)).toEqual([]);
 }
 
 test("paginates long songs responsively and preserves chord spacing", async ({
@@ -286,9 +282,9 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   await page.mouse.up();
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
   await expectNoOffPageItemsAfterTransition(reader);
-  const currentItem = reader.locator(
-    '[data-page-item][aria-hidden="false"]',
-  ).first();
+  const currentItem = reader
+    .locator('[data-page-item]:not([aria-hidden="true"])')
+    .first();
   const currentItemLeft = await currentItem.evaluate((item) =>
     Math.round(item.getBoundingClientRect().left),
   );
