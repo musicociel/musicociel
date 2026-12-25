@@ -55,6 +55,7 @@ import {
 } from "../src/client/lib/global-search.js";
 import {
   clearCurrentSession,
+  currentSessionRecordAfterJoin,
   currentSessionStore,
   persistCurrentSessionFollowing,
   readCurrentSession,
@@ -1371,6 +1372,31 @@ describe("client helpers", () => {
       name: update.name,
       rights: update.rights,
     });
+  });
+
+  it("keeps a newer current session when an older room reconnects", () => {
+    const roomA = {
+      room: "room-a",
+      name: "Room A",
+      rights: ["view"],
+    };
+    const roomB = {
+      room: "room-b",
+      name: "Room B",
+      rights: ["admin"],
+    };
+    let joinedSuccessfully = false;
+
+    expect(
+      currentSessionRecordAfterJoin(null, roomA, joinedSuccessfully),
+    ).toEqual(roomA);
+    joinedSuccessfully = true;
+
+    const current = roomB;
+    expect(
+      currentSessionRecordAfterJoin(current, roomA, joinedSuccessfully),
+    ).toBeUndefined();
+    expect(current).toEqual(roomB);
   });
 
   it("republishes current-session storage changes from other tabs", () => {

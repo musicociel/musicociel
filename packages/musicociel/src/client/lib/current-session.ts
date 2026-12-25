@@ -28,6 +28,14 @@ export function refreshCurrentSessionRecord(
   return { ...current, name: update.name, rights: update.rights };
 }
 
+export function currentSessionRecordAfterJoin(
+  current: CurrentSessionRecord | null,
+  update: CurrentSessionRecord,
+  alreadyJoined: boolean,
+): CurrentSessionRecord | undefined {
+  return alreadyJoined ? refreshCurrentSessionRecord(current, update) : update;
+}
+
 export interface CurrentSessionPlan {
   plan: SessionPlanEntry[];
   liveEntryId?: string;

@@ -63,8 +63,10 @@
   } from "#lib/session-links";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
+    currentSessionRecordAfterJoin,
     clearCurrentSession,
     getCurrentSession,
+    readCurrentSession,
     refreshCurrentSessionRecord,
     setCurrentSession,
     type CurrentSessionRecord,
@@ -140,6 +142,7 @@
     page.url.searchParams.get("display") === "projector",
   );
   let activeRoom = $state("");
+  let joinedSuccessfully = false;
   let snapshot = $state({
     plan: [] as SessionPlanEntry[],
     state: null as SessionState | null,
@@ -647,7 +650,15 @@
       if (activeRoom)
         void loadSessionRights(activeRoom).then((record) => {
           if (record === false) clearRevokedSession();
-          else if (record) setCurrentSession(record);
+          else if (record) {
+            const nextRecord = currentSessionRecordAfterJoin(
+              readCurrentSession(),
+              record,
+              joinedSuccessfully,
+            );
+            joinedSuccessfully = true;
+            if (nextRecord) setCurrentSession(nextRecord);
+          }
         });
       if (typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
