@@ -62,7 +62,8 @@ function hasOpenSongRoot(text: string): boolean {
     }
     break;
   }
-  return /^<song(?:\s|>)/u.test(prefix);
+  const root = /^<song\b([^>]*)>/u.exec(prefix);
+  return Boolean(root && !/(?:^|\s)xmlns(?::[\w.-]+)?\s*=/iu.test(root[1] ?? ""));
 }
 
 export function songFormat(

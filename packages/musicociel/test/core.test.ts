@@ -40,6 +40,12 @@ describe("library scanning", () => {
   it("recognizes OpenSong by extension or a bounded XML-root sniff", () => {
     expect(songFormat("quiet.opensong")).toBe("opensong");
     expect(songFormat("quiet.xml", openSongXml)).toBe("opensong");
+    expect(
+      songFormat(
+        "openlyrics.xml",
+        '<song xmlns="http://openlyrics.info/namespace/2009/song"><lyrics /></song>',
+      ),
+    ).toBeUndefined();
     expect(songFormat("quiet", `\uFEFF${openSongXml}`)).toBe("opensong");
     expect(
       songFormat("notes.xml", "<library><title>Notes</title></library>"),
