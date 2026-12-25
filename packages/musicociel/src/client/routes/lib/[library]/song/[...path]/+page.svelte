@@ -233,6 +233,11 @@
       if (generation !== loadGeneration) return;
       if (response) connectivityState.server = "online";
       else connectivityState.server = "offline";
+      canEdit = Boolean(
+        config?.superuser ||
+        config?.rights.server.includes("edit") ||
+        hasLibraryRight(config?.rights.libraries, requestedLibrary, "edit"),
+      );
       baseCommit = response?.headers.get("etag")?.replace(/^"|"$/g, "") ?? "";
       const content = await resolveSongContent(
         response,
@@ -250,11 +255,6 @@
       source = parseSong(requestedPath, content.text);
       songMetadata = metadata(source);
       capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
-      canEdit = Boolean(
-        config?.superuser ||
-        config?.rights.server.includes("edit") ||
-        hasLibraryRight(config?.rights.libraries, requestedLibrary, "edit"),
-      );
       const savedMode = localStorage.getItem("musicociel.songMode");
       showChords = savedMode !== "lyrics";
       semitones = 0;

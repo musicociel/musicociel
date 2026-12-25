@@ -383,13 +383,21 @@ function mimeType(path: string): string {
     ".chopro": "text/plain; charset=utf-8",
     ".chordpro": "text/plain; charset=utf-8",
     ".pro": "text/plain; charset=utf-8",
-    ".opensong": "application/xml; charset=utf-8",
-    ".xml": "application/xml; charset=utf-8",
+    ".opensong": "text/plain; charset=utf-8",
+    ".xml": "text/plain; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".ico": "image/x-icon",
   };
   return types[ext] ?? "application/octet-stream";
+}
+
+function songSectionCount(path: string, text: string): number {
+  try {
+    return sections(parseSong(path, text)).length;
+  } catch {
+    return 0;
+  }
 }
 
 function validRepositoryPath(path: string): boolean {
@@ -444,7 +452,12 @@ async function serveStatic(
     const index = join(root, "index.html");
     try {
       const bytes = await readFile(index);
-      res.writeHead(200, { "Content-Type": mimeType(index) }).end(bytes);
+      res
+        .writeHead(200, {
+          "Content-Type": mimeType(index),
+          "X-Content-Type-Options": "nosniff",
+        })
+        .end(bytes);
     } catch {
       try {
         await stat(root);
@@ -498,7 +511,12 @@ async function serveStatic(
   }
   try {
     const bytes = await readFile(resolved);
-    res.writeHead(200, { "Content-Type": mimeType(resolved) }).end(bytes);
+    res
+      .writeHead(200, {
+        "Content-Type": mimeType(resolved),
+        "X-Content-Type-Options": "nosniff",
+      })
+      .end(bytes);
   } catch {
     if (shouldFallback) {
       await serveAppShell();

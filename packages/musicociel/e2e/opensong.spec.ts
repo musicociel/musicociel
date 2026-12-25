@@ -87,4 +87,12 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   const response = await (await writeRequest).response();
   expect(response?.ok()).toBe(true);
   await expect(page).toHaveURL(/\/song\/opensong\.xml$/u);
+  await expect(page.getByRole("alert")).toBeVisible();
+  const settings = page.locator("#song-settings");
+  if (!(await settings.isVisible()))
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(settings).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Edit", exact: true }),
+  ).toHaveAttribute("href", /\/lib\/e2e\/edit\/opensong\.xml$/u);
 });

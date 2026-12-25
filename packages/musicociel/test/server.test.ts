@@ -983,6 +983,45 @@ describe("Musicociel server", () => {
     expect((await fetch(`${baseUrl}/ws`)).status).toBe(404);
   });
 
+  it("serves OpenSong and XML static files as plain text with nosniff", async () => {
+    const clientRoot = new URL("../build/client/", import.meta.url);
+    const fileNames = [
+      "musicociel-nosniff-test.opensong",
+      "musicociel-nosniff-test.xml",
+    ];
+    await mkdir(clientRoot, { recursive: true });
+    await Promise.all(
+      fileNames.map((name) =>
+        writeFile(new URL(name, clientRoot), "<song>Original test text</song>"),
+      ),
+    );
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-nosniff-"));
+    directories.push(dataDir);
+
+    try {
+      const server = await startServer({
+        dataDir,
+        port: 0,
+        host: "127.0.0.1",
+      });
+      runningServers.push(server);
+      const baseUrl = `http://127.0.0.1:${server.port}`;
+
+      for (const name of fileNames) {
+        const response = await fetch(`${baseUrl}/${name}`);
+        expect(response.headers.get("content-type")).toBe(
+          "text/plain; charset=utf-8",
+        );
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(await response.text()).toBe("<song>Original test text</song>");
+      }
+    } finally {
+      await Promise.all(
+        fileNames.map((name) => rm(new URL(name, clientRoot), { force: true })),
+      );
+    }
+  });
+
   it("falls back to the SPA shell for unsafe paths and rejects traversal", async () => {
     const libraryPath = await createLibrary();
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-static-path-"));
@@ -2713,7 +2752,7 @@ describe("Musicociel server", () => {
     observer.close();
   });
 
-  it("serves OpenSong MIME types and validates section counts through ChordPro", async () => {
+  it("serves OpenSong files as plain text and validates section counts", async () => {
     const libraryPath = await createLibrary();
     const xml = `<song><title>Quiet Beacon</title><author>Rina Vale</author>
 <lyrics>[V1]
@@ -2741,8 +2780,9 @@ The water answers in a hush
         `${baseUrl}/api/libraries/choir/files/${path}`,
       );
       expect(response.headers.get("content-type")).toBe(
-        "application/xml; charset=utf-8",
+        "text/plain; charset=utf-8",
       );
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     }
     expect(
       (await fetch(`${baseUrl}/api/libraries/choir/files/quiet`)).headers.get(
@@ -2819,6 +2859,18 @@ The water answers in a hush
       entry: entry.id,
       slide: { entry: entry.id, section: 1 },
     });
+
+    const malformedState = next("state");
+    const malformedUpdate = await fetch(
+      `${baseUrl}/api/libraries/choir/files/quiet.opensong`,
+      {
+        method: "PUT",
+        headers: { "X-Base-Commit": entry.commit },
+        body: "<song><lyrics>unfinished",
+      },
+    );
+    expect(malformedUpdate.status).toBe(200);
+    expect((await malformedState).state).toEqual({ entry: entry.id });
     socket.close();
   });
 

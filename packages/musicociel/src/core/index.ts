@@ -86,18 +86,24 @@ export function parseSong(path: string, text: string): ChordProSong {
 }
 
 export function extractSongMetadata(path: string, text: string): SongSummary {
-  const metadata = chordProMetadata(parseSong(path, text));
   const name = path.split("/").pop() ?? path;
   const fallback = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
-  return {
-    path,
-    title:
-      typeof metadata.title === "string" && metadata.title.trim()
-        ? metadata.title
-        : fallback,
-    ...(typeof metadata.artist === "string" ? { artist: metadata.artist } : {}),
-    ...(typeof metadata.key === "string" ? { key: metadata.key } : {}),
-  };
+  try {
+    const metadata = chordProMetadata(parseSong(path, text));
+    return {
+      path,
+      title:
+        typeof metadata.title === "string" && metadata.title.trim()
+          ? metadata.title
+          : fallback,
+      ...(typeof metadata.artist === "string"
+        ? { artist: metadata.artist }
+        : {}),
+      ...(typeof metadata.key === "string" ? { key: metadata.key } : {}),
+    };
+  } catch {
+    return { path, title: fallback };
+  }
 }
 
 export async function scanLibrary(

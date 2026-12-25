@@ -171,6 +171,38 @@ describe("git working copies", () => {
     }
   });
 
+  it("serves OpenSong and XML files as plain text with nosniff", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "quiet.opensong"), "<song/>");
+    await writeFile(join(dir, "quiet.xml"), "<song/>");
+    const repo = await openWorkingCopy(dir, { init: true });
+    const { url, close } = await startReadApiServer(
+      createReadApi(new Map([["choir", repo]])),
+    );
+    const head = await repo.head();
+
+    try {
+      for (const path of ["quiet.opensong", "quiet.xml"]) {
+        const current = await fetch(`${url}/api/libraries/choir/files/${path}`);
+        expect(current.headers.get("content-type")).toBe(
+          "text/plain; charset=utf-8",
+        );
+        expect(current.headers.get("x-content-type-options")).toBe("nosniff");
+
+        const pinnedUrl = `${url}/api/libraries/choir/at/${head}/${path}`;
+        const notModified = await fetch(pinnedUrl, {
+          headers: { "If-None-Match": `"${head}"` },
+        });
+        expect(notModified.status).toBe(304);
+        expect(notModified.headers.get("x-content-type-options")).toBe(
+          "nosniff",
+        );
+      }
+    } finally {
+      await close();
+    }
+  });
+
   it("initializes standalone working copies inside parent repositories", async () => {
     const parent = await tempDir();
     await exec("git", ["init", "-b", "main", parent]);

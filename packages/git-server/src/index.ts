@@ -1066,6 +1066,7 @@ export function createReadApi(
           .writeHead(304, {
             ETag: etag,
             "Cache-Control": cacheControl,
+            "X-Content-Type-Options": "nosniff",
           })
           .end();
         return true;
@@ -1074,6 +1075,7 @@ export function createReadApi(
         "Content-Type": contentType(path),
         ETag: etag,
         "Cache-Control": cacheControl,
+        "X-Content-Type-Options": "nosniff",
       });
       res.end(bytes);
       return true;
@@ -1095,8 +1097,8 @@ function contentType(path: string): string {
         ".chordpro": "text/plain; charset=utf-8",
         ".pro": "text/plain; charset=utf-8",
         ".crd": "text/plain; charset=utf-8",
-        ".opensong": "application/xml; charset=utf-8",
-        ".xml": "application/xml; charset=utf-8",
+        ".opensong": "text/plain; charset=utf-8",
+        ".xml": "text/plain; charset=utf-8",
       } as Record<string, string>
     )[ext] ?? (ext ? "application/octet-stream" : "text/plain; charset=utf-8")
   );

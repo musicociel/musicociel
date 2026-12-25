@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseSong, scanLibrary, songFormat } from "../src/core/index.js";
+import {
+  extractSongMetadata,
+  parseSong,
+  scanLibrary,
+  songFormat,
+} from "../src/core/index.js";
 
 const openSongXml = `<?xml version="1.0"?>
 <!-- Original OpenSong test text -->
@@ -73,5 +78,23 @@ describe("library scanning", () => {
     ]);
     expect(reads).not.toContain("readme.txt");
     expect(reads).toContain("notes.xml");
+  });
+
+  it("keeps malformed OpenSong files searchable by filename", async () => {
+    const path = "songs/broken_song.opensong";
+    const content = "<song><lyrics>unfinished";
+    const metadata = extractSongMetadata(path, content);
+
+    expect(metadata).toEqual({
+      path,
+      title: "broken song",
+    });
+    const scan = await scanLibrary({
+      files: [{ path }],
+      async read() {
+        return content;
+      },
+    });
+    expect(scan.songs).toEqual([metadata]);
   });
 });
