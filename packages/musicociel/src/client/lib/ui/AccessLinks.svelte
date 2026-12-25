@@ -13,12 +13,8 @@
   import QRCode from "qrcode";
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
-  import { rightsForScope } from "../../../protocol/rights.js";
-  import {
-    directGrantsForRequest,
-    invalidMaxUses,
-    rightsForPreset,
-  } from "../access-links.js";
+  import { loadScopeOptions, type ScopeOption } from "../access-scopes.js";
+  import { directGrantsForRequest, invalidMaxUses } from "../access-links.js";
   import {
     buildAccessLinkUrl,
     preferredServerUrl,
@@ -28,8 +24,8 @@
   import { rightLabel, scopeLabel } from "../rights-labels.js";
   import Button from "./Button.svelte";
   import { dismissDialogOnEscape } from "./dialog-escape.js";
+  import GrantsEditor from "./GrantsEditor.svelte";
   import IconButton from "./IconButton.svelte";
-  import RightsPicker from "./RightsPicker.svelte";
 
   interface LinkGrant {
     scope: string;
@@ -48,12 +44,6 @@
     maxUses?: number;
     uses: number;
     revoked: boolean;
-  }
-
-  interface ScopeOption {
-    scope: string;
-    label: string;
-    rights: string[];
   }
 
   interface Props {
@@ -85,7 +75,6 @@
   let editingLink = $state<AccessLink>();
   let draftLabel = $state("");
   let draftGrants = $state<LinkGrant[]>([]);
-  let presetByIndex = $state<string[]>([]);
   let expiryMinutes = $state("0");
   let maxUses = $state<number>();
   let maxUsesInput = $state<HTMLInputElement | null>(null);
@@ -109,12 +98,6 @@
       : links,
   );
 
-  function defaultRights(scope: string): string[] {
-    if (scope === "server") return ["edit"];
-    if (scope.startsWith("display:")) return ["use"];
-    return ["view"];
-  }
-
   function defaultLabel(scope: string): string {
     if (scope === "server") return m.access();
     if (scope.startsWith("display:")) return m.rightUseDisplay();
@@ -122,57 +105,8 @@
     return m.followPreset();
   }
 
-  function presetsFor(scope: string): Array<{ value: string; label: string }> {
-    if (scope === "server")
-      return [
-        { value: "custom", label: m.customPreset() },
-        { value: "display", label: m.displayPreset() },
-      ];
-    if (scope.startsWith("library:"))
-      return [
-        { value: "read", label: m.readPreset() },
-        { value: "edit", label: m.editPreset() },
-        { value: "custom", label: m.customPreset() },
-      ];
-    return [
-      { value: "follow", label: m.followPreset() },
-      { value: "projector", label: m.projector() },
-      { value: "slides", label: m.slidesPreset() },
-      { value: "songLeader", label: m.songLeaderPreset() },
-      { value: "coLeader", label: m.coLeaderPreset() },
-      { value: "custom", label: m.customPreset() },
-    ];
-  }
-
   function optionFor(scope: string): ScopeOption | undefined {
     return scopeOptions.find((option) => option.scope === scope);
-  }
-
-  function setGrant(index: number, grant: LinkGrant) {
-    draftGrants = draftGrants.map((current, item) =>
-      item === index ? grant : current,
-    );
-  }
-
-  function setGrantRights(index: number, rights: string[]) {
-    const grant = draftGrants[index];
-    if (grant) setGrant(index, { ...grant, rights });
-  }
-
-  function choosePreset(index: number, preset: string) {
-    const grant = draftGrants[index];
-    if (!grant) return;
-    presetByIndex = presetByIndex.map((current, item) =>
-      item === index ? preset : current,
-    );
-    if (preset === "custom") return;
-    const allowed = new Set(optionFor(grant.scope)?.rights ?? []);
-    setGrant(index, {
-      ...grant,
-      rights: rightsForPreset(grant.scope, preset).filter((right) =>
-        allowed.has(right),
-      ),
-    });
   }
 
   function startCreate() {
@@ -183,17 +117,7 @@
     editorMode = "create";
     editingLink = undefined;
     draftLabel = defaultLabel(selectedScope);
-    const preset = presetsFor(selectedScope)[0]?.value ?? "custom";
-    draftGrants = [
-      {
-        scope: selectedScope,
-        rights:
-          preset === "custom"
-            ? defaultRights(selectedScope)
-            : rightsForPreset(selectedScope, preset),
-      },
-    ];
-    presetByIndex = [preset];
+    draftGrants = [{ scope: selectedScope, rights: [] }];
     expiryMinutes = "0";
     maxUses = undefined;
     error = "";
@@ -215,33 +139,10 @@
           ? rights.filter((right) => optionFor(scope)?.rights.includes(right))
           : [...rights],
     }));
-    presetByIndex = link.grants.map(() => "custom");
     expiryMinutes = "0";
     maxUses = mode === "duplicate" ? link.maxUses : undefined;
     error = "";
     editorOpen = true;
-  }
-
-  function addGrant() {
-    const scope = scopeOptions.find(
-      (option) => !draftGrants.some((grant) => grant.scope === option.scope),
-    )?.scope;
-    if (!scope) return;
-    draftGrants = [...draftGrants, { scope, rights: defaultRights(scope) }];
-    presetByIndex = [...presetByIndex, "custom"];
-  }
-
-  function changeGrantScope(index: number, scope: string) {
-    setGrant(index, { scope, rights: defaultRights(scope) });
-    presetByIndex = presetByIndex.map((preset, item) =>
-      item === index ? "custom" : preset,
-    );
-  }
-
-  function removeGrant(index: number) {
-    if (draftGrants.length <= 1) return;
-    draftGrants = draftGrants.filter((_, item) => item !== index);
-    presetByIndex = presetByIndex.filter((_, item) => item !== index);
   }
 
   function linkUrl(secret: string, display?: LinkDisplayMode): string {
@@ -272,63 +173,6 @@
     );
   }
 
-  async function loadScopeOptions(config?: ApiConfig) {
-    const nextConfig = config ?? (await loadApiConfig());
-    apiConfig = nextConfig;
-    const options: ScopeOption[] = [];
-    if (nextConfig.rights.server.includes("admin"))
-      options.push({
-        scope: "server",
-        label: scopeLabel("server"),
-        rights: nextConfig.rights.server,
-      });
-    for (const [name, rights] of Object.entries(nextConfig.rights.libraries))
-      if (rights.includes("admin"))
-        options.push({
-          scope: `library:${name}`,
-          label: scopeLabel(`library:${name}`),
-          rights,
-        });
-    const sessionsResponse = await fetch("/api/sessions", {
-      cache: "no-store",
-    });
-    if (sessionsResponse.ok) {
-      const sessions = (await sessionsResponse.json()) as Array<{
-        id: string;
-        title: string;
-        rights: string[];
-      }>;
-      for (const session of sessions)
-        if (session.rights.includes("admin"))
-          options.push({
-            scope: `session:${session.id}`,
-            label: scopeLabel(`session:${session.id}`, session.title),
-            rights: session.rights,
-          });
-    }
-    const displaysResponse = await fetch("/api/displays", {
-      cache: "no-store",
-    });
-    if (displaysResponse.ok) {
-      const displays = (await displaysResponse.json()) as Array<{
-        id: string;
-        name: string;
-      }>;
-      for (const display of displays)
-        options.push({
-          scope: `display:${display.id}`,
-          label: scopeLabel(`display:${display.id}`, display.name),
-          rights: ["use"],
-        });
-    }
-    const firstLoad = scopeOptions.length === 0;
-    scopeOptions = options;
-    if (firstLoad)
-      filterScope = options.some((option) => option.scope === scope)
-        ? scope
-        : "";
-  }
-
   async function loadLinks() {
     const query = filterScope
       ? `?scope=${encodeURIComponent(filterScope)}`
@@ -351,7 +195,16 @@
     loading = true;
     error = "";
     try {
-      await Promise.all([loadScopeOptions(apiConfig), loadLinks()]);
+      const firstLoad = scopeOptions.length === 0;
+      const [options] = await Promise.all([
+        loadScopeOptions(apiConfig!),
+        loadLinks(),
+      ]);
+      scopeOptions = options;
+      if (firstLoad)
+        filterScope = options.some((option) => option.scope === scope)
+          ? scope
+          : "";
     } catch {
       error = m.error();
     } finally {
@@ -369,21 +222,22 @@
       error = m.invalidMaxUses();
       return;
     }
+    const availableGrants = draftGrants.filter((grant) =>
+      optionFor(grant.scope),
+    );
     if (
       busy ||
       !draftLabel.trim() ||
-      !draftGrants.length ||
-      draftGrants.some(
-        (grant) => !grant.rights.length || !optionFor(grant.scope),
-      ) ||
-      new Set(draftGrants.map((grant) => grant.scope)).size !==
-        draftGrants.length
+      !availableGrants.length ||
+      availableGrants.some((grant) => !grant.rights.length) ||
+      new Set(availableGrants.map((grant) => grant.scope)).size !==
+        availableGrants.length
     )
       return;
     busy = true;
     error = "";
     status = "";
-    const grants = directGrantsForRequest(draftGrants);
+    const grants = directGrantsForRequest(availableGrants);
     try {
       const editingId = editorMode === "edit" ? editingLink?.id : undefined;
       const updating = editingId !== undefined;
@@ -882,104 +736,15 @@
           class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
         />
       </label>
-      <fieldset
-        class="grid gap-3"
+      <GrantsEditor
+        {scopeOptions}
+        grants={draftGrants}
+        onchange={(next) => (draftGrants = next)}
+        minGrants={1}
+        maxGrants={MAX_LINK_GRANTS}
+        initialPreset={editorMode === "create" ? "first" : "custom"}
         disabled={editingLink !== undefined && isExpired(editingLink)}
-      >
-        <legend
-          class="text-xs font-semibold uppercase tracking-wide text-neutral-500"
-        >
-          {m.grantScopes()}
-        </legend>
-        {#each draftGrants as grant, index (index)}
-          <section
-            class="grid min-w-0 gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
-          >
-            <div class="flex items-end gap-2">
-              <label class="grid min-w-0 flex-1 gap-1 text-sm">
-                <span
-                  class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-                >
-                  {m.scope()}
-                </span>
-                <select
-                  aria-label={m.scope()}
-                  value={grant.scope}
-                  onchange={(event) =>
-                    changeGrantScope(index, event.currentTarget.value)}
-                  class="min-h-10 min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-                >
-                  {#each scopeOptions as option (option.scope)}
-                    <option
-                      value={option.scope}
-                      disabled={draftGrants.some(
-                        (item, itemIndex) =>
-                          itemIndex !== index && item.scope === option.scope,
-                      )}
-                    >
-                      {option.label}
-                    </option>
-                  {/each}
-                </select>
-              </label>
-              {#if draftGrants.length > 1}
-                <IconButton
-                  icon={X}
-                  label={m.removeScopeGrant()}
-                  onclick={() => removeGrant(index)}
-                />
-              {/if}
-            </div>
-            {#if presetsFor(grant.scope).length > 1}
-              <label class="grid gap-1 text-sm">
-                <span
-                  class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-                >
-                  {m.linkPreset()}
-                </span>
-                <select
-                  aria-label={m.linkPreset()}
-                  value={presetByIndex[index] ?? "custom"}
-                  onchange={(event) =>
-                    choosePreset(index, event.currentTarget.value)}
-                  class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-                >
-                  {#each presetsFor(grant.scope) as preset (preset.value)}
-                    <option value={preset.value}>{preset.label}</option>
-                  {/each}
-                </select>
-              </label>
-            {/if}
-            <div class="grid gap-1">
-              <p
-                class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-              >
-                {m.rights()}
-              </p>
-              <RightsPicker
-                scope={grant.scope}
-                available={optionFor(grant.scope)?.rights ?? []}
-                value={grant.rights}
-                disabledRights={rightsForScope(grant.scope).filter(
-                  (right) => !optionFor(grant.scope)?.rights.includes(right),
-                )}
-                onchange={(next) => setGrantRights(index, next)}
-              />
-            </div>
-          </section>
-        {/each}
-        {#if scopeOptions.some((option) => !draftGrants.some((grant) => grant.scope === option.scope))}
-          <Button
-            variant="secondary"
-            icon={Plus}
-            size="sm"
-            disabled={draftGrants.length >= MAX_LINK_GRANTS}
-            onclick={addGrant}
-          >
-            {m.addScopeGrant()}
-          </Button>
-        {/if}
-      </fieldset>
+      />
       {#if editorMode !== "edit"}
         <div class="grid min-w-0 grid-cols-2 gap-3">
           <label class="grid min-w-0 gap-1 text-sm">
@@ -1037,7 +802,10 @@
         <Button
           disabled={busy ||
             !draftLabel.trim() ||
-            draftGrants.some((grant) => !grant.rights.length)}
+            !draftGrants.some((grant) => optionFor(grant.scope)) ||
+            draftGrants.some(
+              (grant) => optionFor(grant.scope) && !grant.rights.length,
+            )}
           onclick={() => void submitEditor()}
         >
           {editorMode === "edit" ? m.save() : m.create()}

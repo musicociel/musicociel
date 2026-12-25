@@ -3,11 +3,12 @@
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig, type DeviceIdentity } from "#lib/api";
   import { preferredServerUrl } from "#lib/session-links";
-  import { impliedRights, rightsForScope } from "../../../protocol/rights.js";
   import { diffRights } from "../access-links.js";
-  import { rightLabel, scopeLabel } from "../rights-labels.js";
+  import { loadScopeOptions, type ScopeOption } from "../access-scopes.js";
+  import { rightLabel } from "../rights-labels.js";
   import AccessLinks from "./AccessLinks.svelte";
-  import RightsPicker from "./RightsPicker.svelte";
+  import Button from "./Button.svelte";
+  import GrantsEditor from "./GrantsEditor.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
 
   interface ManagedGrant {
@@ -21,18 +22,15 @@
     grants: ManagedGrant[];
   }
 
-  interface VisibleDevices {
-    scopes: string[];
-    scopeNames: Record<string, string>;
-    devices: VisibleDevice[];
+  interface GrantDraft {
+    scope: string;
+    rights: string[];
   }
 
   let apiConfig = $state<ApiConfig>();
-  let visibleDevices = $state<VisibleDevices>({
-    scopes: [],
-    scopeNames: {},
-    devices: [],
-  });
+  let visibleDevices = $state<VisibleDevice[]>([]);
+  let scopeOptions = $state<ScopeOption[]>([]);
+  let draftGrants = $state<GrantDraft[]>([]);
   let loading = $state(true);
   let error = $state("");
   let busyId = $state("");
@@ -45,43 +43,43 @@
     Boolean(apiConfig?.superuser || apiConfig?.rights.server.includes("admin")),
   );
 
-  async function loadDevices() {
-    if (!canManage) return;
+  function optionFor(scope: string): ScopeOption | undefined {
+    return scopeOptions.find((option) => option.scope === scope);
+  }
+
+  function deviceGrantDrafts(device: VisibleDevice): GrantDraft[] {
+    return device.grants
+      .filter(
+        (grant) =>
+          grant.rights.length > 0 && optionFor(grant.scope) !== undefined,
+      )
+      .map(({ scope, rights }) => ({ scope, rights: [...rights] }));
+  }
+
+  async function loadDevices(): Promise<boolean> {
+    if (!canManage || !apiConfig) return false;
     loading = true;
     error = "";
     try {
-      const [response, sessionsResponse] = await Promise.all([
+      const [response, nextScopeOptions] = await Promise.all([
         fetch("/api/auth/devices", { cache: "no-store" }),
-        fetch("/api/sessions", { cache: "no-store" }),
+        loadScopeOptions(apiConfig),
       ]);
       if (!response.ok) throw new Error("Could not load devices");
-      const devices = (await response.json()) as Omit<
-        VisibleDevices,
-        "scopeNames"
-      >;
-      const sessions = sessionsResponse.ok
-        ? ((await sessionsResponse.json()) as Array<{
-            id: string;
-            title?: string;
-          }>)
-        : [];
-      const managedScopes = new Set(devices.scopes);
-      const scopeNames = Object.fromEntries(
-        sessions
-          .filter((session) => managedScopes.has(`session:${session.id}`))
-          .map((session) => [
-            `session:${session.id}`,
-            session.title ?? session.id,
-          ]),
-      );
-      visibleDevices = { ...devices, scopeNames };
+      const devices = (await response.json()) as { devices: VisibleDevice[] };
+      scopeOptions = nextScopeOptions;
+      visibleDevices = devices.devices;
       if (
         expandedDeviceId &&
-        !devices.devices.some((device) => device.device.id === expandedDeviceId)
-      )
+        !visibleDevices.some((device) => device.device.id === expandedDeviceId)
+      ) {
         expandedDeviceId = "";
+        draftGrants = [];
+      }
+      return true;
     } catch {
       error = m.error();
+      return false;
     } finally {
       loading = false;
     }
@@ -99,13 +97,10 @@
       );
       if (!response.ok && response.status !== 404)
         throw new Error("Could not revoke device");
-      visibleDevices = {
-        ...visibleDevices,
-        devices: visibleDevices.devices.filter(
-          (item) => item.device.id !== device.id,
-        ),
-      };
-      if (expandedDeviceId === device.id) expandedDeviceId = "";
+      visibleDevices = visibleDevices.filter(
+        (item) => item.device.id !== device.id,
+      );
+      if (expandedDeviceId === device.id) cancelEdit();
     } catch {
       error = m.error();
     } finally {
@@ -113,30 +108,27 @@
     }
   }
 
-  function disabledRights(
-    device: VisibleDevice,
-    grant: ManagedGrant,
-  ): string[] {
-    return rightsForScope(grant.scope).filter(
-      (right) =>
-        (device.device.id === apiConfig?.device?.id && right === "admin") ||
-        (grant.protected && right === "admin" && grant.rights.includes(right)),
-    );
+  function toggleExpanded(device: VisibleDevice) {
+    if (busyId) return;
+    if (expandedDeviceId === device.device.id) {
+      cancelEdit();
+      return;
+    }
+    expandedDeviceId = device.device.id;
+    draftGrants = deviceGrantDrafts(device);
   }
 
-  function canEditGrant(device: VisibleDevice, grant: ManagedGrant): boolean {
-    const locked = disabledRights(device, grant);
-    return rightsForScope(grant.scope).some(
-      (right) =>
-        !locked.includes(right) &&
-        !grant.rights.some((selected) =>
-          impliedRights(grant.scope, selected).includes(right),
-        ),
-    );
+  function cancelEdit() {
+    expandedDeviceId = "";
+    draftGrants = [];
   }
 
-  function canEditDevice(device: VisibleDevice): boolean {
-    return device.grants.some((grant) => canEditGrant(device, grant));
+  function lockedRightsFor(device: VisibleDevice, scope: string): string[] {
+    const grant = device.grants.find((item) => item.scope === scope);
+    return device.device.id === apiConfig?.device?.id ||
+      (grant?.protected && grant.rights.includes("admin"))
+      ? ["admin"]
+      : [];
   }
 
   function primaryRight(grant: ManagedGrant): string | undefined {
@@ -153,38 +145,72 @@
   function deviceSummary(device: VisibleDevice): string {
     return device.grants
       .flatMap((grant) => {
+        const option = optionFor(grant.scope);
         const right = primaryRight(grant);
-        return right
-          ? [
-              `${scopeLabel(grant.scope, visibleDevices.scopeNames[grant.scope])}: ${rightLabel(right, grant.scope)}`,
-            ]
+        return right && option && grant.rights.length
+          ? [`${option.label}: ${rightLabel(right, grant.scope)}`]
           : [];
       })
       .join(" · ");
   }
 
-  async function updateGrant(
-    device: VisibleDevice,
-    grant: ManagedGrant,
-    nextRights: string[],
-  ) {
-    if (busyId) return;
-    const changes = diffRights(grant.rights, nextRights);
-    if (!changes.add.length && !changes.remove.length) return;
-    const key = `${device.device.id}:${grant.scope}`;
-    busyId = key;
+  function hasDraftChanges(device: VisibleDevice): boolean {
+    const original = deviceGrantDrafts(device);
+    const next = draftGrants.filter(
+      (grant) => grant.rights.length > 0 && optionFor(grant.scope),
+    );
+    const scopes = new Set([
+      ...original.map((grant) => grant.scope),
+      ...next.map((grant) => grant.scope),
+    ]);
+    return [...scopes].some((scope) => {
+      const changes = diffRights(
+        original.find((grant) => grant.scope === scope)?.rights ?? [],
+        next.find((grant) => grant.scope === scope)?.rights ?? [],
+      );
+      return changes.add.length > 0 || changes.remove.length > 0;
+    });
+  }
+
+  async function saveGrants(device: VisibleDevice) {
+    if (
+      busyId ||
+      expandedDeviceId !== device.device.id ||
+      !hasDraftChanges(device)
+    )
+      return;
+    const original = deviceGrantDrafts(device);
+    const next = draftGrants.filter(
+      (grant) => grant.rights.length > 0 && optionFor(grant.scope),
+    );
+    const scopes = new Set([
+      ...original.map((grant) => grant.scope),
+      ...next.map((grant) => grant.scope),
+    ]);
+    busyId = device.device.id;
     error = "";
     try {
-      const response = await fetch(
-        `/api/auth/devices/${encodeURIComponent(device.device.id)}/grants`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ scope: grant.scope, ...changes }),
-        },
+      for (const scope of scopes) {
+        const changes = diffRights(
+          original.find((grant) => grant.scope === scope)?.rights ?? [],
+          next.find((grant) => grant.scope === scope)?.rights ?? [],
+        );
+        if (!changes.add.length && !changes.remove.length) continue;
+        const response = await fetch(
+          `/api/auth/devices/${encodeURIComponent(device.device.id)}/grants`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scope, ...changes }),
+          },
+        );
+        if (!response.ok) throw new Error("Could not update device rights");
+      }
+      if (!(await loadDevices())) return;
+      const refreshed = visibleDevices.find(
+        (item) => item.device.id === device.device.id,
       );
-      if (!response.ok) throw new Error("Could not update device rights");
-      await loadDevices();
+      if (refreshed) draftGrants = deviceGrantDrafts(refreshed);
     } catch {
       error = m.error();
     } finally {
@@ -255,7 +281,7 @@
           }`}
           onclick={() => {
             tab = "devices";
-            if (!visibleDevices.devices.length) void loadDevices();
+            if (!visibleDevices.length) void loadDevices();
           }}
         >
           {m.devices()}
@@ -280,26 +306,23 @@
         class="relative"
       >
         <StatusOverlay {loading} {error} />
-        {#if visibleDevices.devices.length}
+        {#if visibleDevices.length}
           <ul class="grid gap-2">
-            {#each visibleDevices.devices as device (device.device.id)}
+            {#each visibleDevices as device (device.device.id)}
               <li
                 class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-neutral-900"
               >
                 <div class="flex min-w-0 items-center gap-2">
-                  {#if canEditDevice(device)}
+                  {#if scopeOptions.length}
                     <button
                       type="button"
                       aria-expanded={expandedDeviceId === device.device.id}
                       aria-controls={expandedDeviceId === device.device.id
                         ? `device-${device.device.id}-grants`
                         : undefined}
+                      disabled={Boolean(busyId)}
                       class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-1 text-left hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-700 dark:hover:bg-neutral-800"
-                      onclick={() =>
-                        (expandedDeviceId =
-                          expandedDeviceId === device.device.id
-                            ? ""
-                            : device.device.id)}
+                      onclick={() => toggleExpanded(device)}
                     >
                       <span class="grid min-w-0 gap-0.5">
                         <span class="flex min-w-0 flex-wrap items-center gap-2">
@@ -361,35 +384,36 @@
                     </button>
                   {/if}
                 </div>
-                {#if expandedDeviceId === device.device.id && canEditDevice(device)}
+                {#if expandedDeviceId === device.device.id}
                   <div
                     id={`device-${device.device.id}-grants`}
                     class="grid gap-2"
                   >
-                    {#each device.grants as grant (grant.scope)}
-                      <section
-                        class="grid min-w-0 gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800"
+                    <GrantsEditor
+                      {scopeOptions}
+                      grants={draftGrants}
+                      onchange={(next) => (draftGrants = next)}
+                      minGrants={0}
+                      lockedRights={(scope) => lockedRightsFor(device, scope)}
+                      disabled={Boolean(busyId)}
+                    />
+                    <div class="flex justify-end gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={Boolean(busyId)}
+                        onclick={cancelEdit}
                       >
-                        <h3
-                          class="text-xs font-semibold text-neutral-600 dark:text-neutral-300"
-                        >
-                          {scopeLabel(
-                            grant.scope,
-                            visibleDevices.scopeNames[grant.scope],
-                          )}
-                        </h3>
-                        <RightsPicker
-                          scope={grant.scope}
-                          available={rightsForScope(grant.scope)}
-                          value={grant.rights}
-                          disabled={busyId ===
-                            `${device.device.id}:${grant.scope}`}
-                          disabledRights={disabledRights(device, grant)}
-                          onchange={(next) =>
-                            void updateGrant(device, grant, next)}
-                        />
-                      </section>
-                    {/each}
+                        {m.cancel()}
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={Boolean(busyId) || !hasDraftChanges(device)}
+                        onclick={() => void saveGrants(device)}
+                      >
+                        {m.save()}
+                      </Button>
+                    </div>
                   </div>
                 {/if}
               </li>
