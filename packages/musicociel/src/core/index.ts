@@ -36,6 +36,11 @@ export interface LibraryScanSource {
   read(path: string): Promise<string>;
 }
 
+export function songTitleFromPath(path: string): string {
+  const name = path.split("/").pop() ?? path;
+  return name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
+}
+
 function isExtensionless(path: string): boolean {
   const name = path.split("/").at(-1) ?? path;
   return !name.includes(".");
@@ -86,8 +91,7 @@ export function parseSong(path: string, text: string): ChordProSong {
 }
 
 export function extractSongMetadata(path: string, text: string): SongSummary {
-  const name = path.split("/").pop() ?? path;
-  const fallback = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
+  const fallback = songTitleFromPath(path);
   try {
     const metadata = chordProMetadata(parseSong(path, text));
     return {

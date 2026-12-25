@@ -2084,6 +2084,20 @@ describe("client helpers", () => {
     expect(sessionSongKey(entry, metadata(parse("{key: D}\n")).key)).toBe("D");
   });
 
+  it("keeps malformed OpenSong setlist entries with the shared filename title", () => {
+    const entry = sessionPlanEntryFromSource(
+      {
+        id: "entry",
+        library: "demo",
+        path: "songs/broken_song.opensong",
+        commit: "a".repeat(40),
+      },
+      "<song><lyrics>unfinished",
+    );
+
+    expect(entry.title).toBe("broken song");
+  });
+
   it("loads added session entries from the current library head", async () => {
     const currentHead = "b".repeat(40);
     const loadSource = vi.fn(async () => "{title: Current song}\n");

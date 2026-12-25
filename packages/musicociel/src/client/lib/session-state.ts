@@ -5,7 +5,7 @@ import {
   type SessionState,
 } from "../../protocol/index.js";
 import type { IndexedDbPublicationStore } from "./storage.js";
-import { parseSong } from "../../core/index.js";
+import { parseSong, songTitleFromPath } from "../../core/index.js";
 
 export interface SessionSnapshot {
   plan: SessionPlanEntry[];
@@ -338,12 +338,18 @@ export function sessionPlanEntryFromSource(
     Pick<SessionPlanEntry, "title" | "artist" | "key" | "capo" | "comment">
   > = {},
 ): SessionPlanEntry {
-  const songMetadata = metadata(parseSong(base.path, source));
+  let songMetadata: ReturnType<typeof metadata> = {};
+  try {
+    songMetadata = metadata(parseSong(base.path, source));
+  } catch {
+    songMetadata = {};
+  }
   const overrideTitle = overrides.title?.trim();
   const fileName = base.path.split("/").at(-1);
   const title =
     (overrideTitle && overrideTitle !== fileName ? overrideTitle : undefined) ||
     songMetadata.title ||
+    songTitleFromPath(base.path) ||
     overrideTitle;
   const artist = overrides.artist?.trim() || songMetadata.artist;
   const key = overrides.key?.trim();
