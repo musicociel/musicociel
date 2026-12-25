@@ -1115,7 +1115,7 @@ test("session people controls keep their positions while rights load", async ({
     expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
 
     const people = panel.locator("#session-people-tab");
-    const rightsControl = people.locator('input[type="checkbox"]').first();
+    const rightsControl = people.getByLabel("Share links", { exact: true });
     await expect(rightsControl).toBeVisible();
     await expect(people.getByRole("status")).toBeVisible();
     const during = await rightsControl.boundingBox();

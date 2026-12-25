@@ -636,7 +636,7 @@
     </p>
   {/if}
   {#if loading}
-    <p class="text-sm text-neutral-500" role="status">{m.loading()}</p>
+    <span class="sr-only" role="status">{m.loading()}</span>
   {/if}
 
   {#if activeSessions.length}
