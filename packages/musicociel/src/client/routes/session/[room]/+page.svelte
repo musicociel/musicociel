@@ -1206,6 +1206,7 @@
       activeEntry.id,
       "transpose",
     );
+    localStorage.setItem("musicociel.transpose", "0");
     transpose = 0;
   }
 

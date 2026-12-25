@@ -741,6 +741,78 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   ).toBeVisible();
 });
 
+test("reset session display key and capo survive song browsing", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E session display reset",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Session display reset");
+  await openSessionPanel(page);
+
+  const row = page
+    .getByRole("dialog", { name: "Session", exact: true })
+    .locator(".plan-row")
+    .first();
+  await row.getByRole("button", { name: "Key & capo…" }).click();
+  const planDialog = page.getByRole("dialog", { name: "Key & capo" });
+  await planDialog
+    .getByRole("combobox", { name: "Key", exact: true })
+    .selectOption({ label: "A (+2)" });
+  await planDialog.getByRole("button", { name: "Save" }).click();
+  await expect(planDialog).toHaveCount(0);
+  await closeSessionPanel(page);
+
+  await page
+    .locator(".session-topbar")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  const key = page.getByRole("combobox", { name: "Key", exact: true });
+  const capo = page.locator('[data-control-value="capo"]');
+  await expect(key).toHaveValue("0");
+  await key.selectOption("2");
+  await page
+    .getByRole("button", { name: "Reset to session key", exact: true })
+    .click();
+  await expect(key).toHaveValue("0");
+  await expect(page.locator('[data-control-value="capo"]')).toHaveText("0");
+  await page.getByRole("button", { name: "Capo +1" }).click();
+  await expect(capo).toHaveText("1");
+  await page
+    .getByRole("button", { name: "Reset to session capo", exact: true })
+    .click();
+  await expect(capo).toHaveText("0");
+  expect(
+    await page.evaluate(() => localStorage.getItem("musicociel.transpose")),
+  ).toBe("0");
+
+  await page
+    .locator(".session-topbar")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Next song", exact: true }).click();
+  await expect(page.locator(".session-topbar h1")).toContainText(
+    "Be Thou My Vision",
+  );
+  await page
+    .getByRole("button", { name: "Previous song", exact: true })
+    .click();
+  await expect(page.locator(".session-topbar h1")).toContainText(
+    "Amazing Grace",
+  );
+  await page
+    .locator(".session-topbar")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  await expect(key).toHaveValue("0");
+  await expect(key.locator("option:checked")).toHaveText("A (original)");
+  await expect(capo).toHaveText("0");
+});
+
 test("Escape closes the access-link dialog without closing the session panel", async ({
   page,
   server,
