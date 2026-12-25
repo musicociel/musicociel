@@ -218,6 +218,29 @@ describe("OpenSong parsing and formatting", () => {
     });
   });
 
+  it("escapes ChordPro markers in OpenSong lyrics without adding chords", () => {
+    const converted = toChordPro(
+      parse(
+        "<song><lyrics>[V]\na\\b [softly]\n#hashtag\n{curly}</lyrics></song>",
+      ),
+    );
+    const lyricLines = converted.lines.filter((line) => line.type === "lyrics");
+
+    expect(lyricLines).toMatchObject([
+      {
+        raw: "a\\\\b \\[softly\\]",
+        segments: [{ lyrics: "a\\b [softly]" }],
+      },
+      { raw: "\\#hashtag", segments: [{ lyrics: "#hashtag" }] },
+      { raw: "\\{curly}", segments: [{ lyrics: "{curly}" }] },
+    ]);
+    expect(
+      lyricLines.every((line) =>
+        line.segments?.every((segment) => segment.chord === undefined),
+      ),
+    ).toBe(true);
+  });
+
   it("rejects invalid XML and roots other than song", () => {
     expect(() => parse("<song><lyrics>unfinished</song>")).toThrow(
       "Invalid OpenSong XML",

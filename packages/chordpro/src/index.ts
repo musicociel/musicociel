@@ -41,7 +41,7 @@ export interface SongSection {
 
 const linePattern = /([^\r\n]*)(\r\n|\n\r|\r|\n|$)/g;
 const directivePattern = /^\s*\{\s*([^\s:{}]+)(?:\s*:\s*|\s+)?(.*?)\s*\}\s*$/i;
-const chordPattern = /(?<!\\)\[([^\]]+)\]/g;
+const escapedChordProCharacters = new Set(["\\", "[", "]", "{", "}", "#"]);
 const sectionShortcuts: Record<string, string> = {
   sov: "start_of_verse",
   soc: "start_of_chorus",
@@ -109,8 +109,79 @@ export function headerComments(song: ChordProSong): string[] {
     .filter(Boolean);
 }
 
-function unescapeLiteralBrackets(value: string): string {
-  return value.replace(/\\(\[|\])/g, "$1");
+function isEscapedChordProCharacter(
+  value: string | undefined,
+): value is string {
+  return value !== undefined && escapedChordProCharacters.has(value);
+}
+
+function unescapeChordProText(value: string): string {
+  let output = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index]!;
+    const next = value[index + 1];
+    if (character === "\\" && isEscapedChordProCharacter(next)) {
+      output += next;
+      index += 1;
+    } else {
+      output += character;
+    }
+  }
+  return output;
+}
+
+interface ChordToken {
+  start: number;
+  end: number;
+  chord: string;
+}
+
+function scanChordProLine(raw: string): ChordToken[] {
+  const chords: ChordToken[] = [];
+  let openBracket: number | undefined;
+  let index = 0;
+  while (index < raw.length) {
+    if (raw[index] === "\\" && isEscapedChordProCharacter(raw[index + 1])) {
+      index += 2;
+      continue;
+    }
+    if (raw[index] !== "[") {
+      index += 1;
+      continue;
+    }
+    if (raw[index] === "[" && openBracket === undefined) {
+      openBracket = index;
+    } else if (raw[index] === "]" && openBracket !== undefined) {
+      if (index > openBracket + 1) {
+        const start = openBracket;
+        const end = index;
+        chords.push({
+          start,
+          end: end + 1,
+          chord: unescapeChordProText(raw.slice(start + 1, end)),
+        });
+      }
+      openBracket = undefined;
+    }
+    index += 1;
+  }
+  return chords;
+}
+
+function rewriteChordProLine(
+  raw: string,
+  rewrite: (chord: string) => string,
+): string {
+  const chords = scanChordProLine(raw);
+  if (chords.length === 0) return raw;
+  let output = "";
+  let index = 0;
+  for (const chord of chords) {
+    output += raw.slice(index, chord.start);
+    output += `[${rewrite(chord.chord)}]`;
+    index = chord.end;
+  }
+  return output + raw.slice(index);
 }
 
 function parseLine(raw: string, ending: string): ChordProLine {
@@ -129,28 +200,28 @@ function parseLine(raw: string, ending: string): ChordProLine {
   const segments: ChordSegment[] = [];
   let index = 0;
   let lastChord: string | undefined;
-  for (const match of raw.matchAll(chordPattern)) {
-    const offset = match.index!;
+  for (const match of scanChordProLine(raw)) {
+    const offset = match.start;
     if (offset > index) {
       segments.push({
         ...(lastChord ? { chord: lastChord } : {}),
-        lyrics: unescapeLiteralBrackets(raw.slice(index, offset)),
+        lyrics: unescapeChordProText(raw.slice(index, offset)),
       });
     } else if (lastChord) {
       segments.push({ chord: lastChord, lyrics: "" });
     }
-    lastChord = match[1]!;
-    index = offset + match[0].length;
+    lastChord = match.chord;
+    index = match.end;
   }
   if (index < raw.length) {
     segments.push({
       ...(lastChord ? { chord: lastChord } : {}),
-      lyrics: unescapeLiteralBrackets(raw.slice(index)),
+      lyrics: unescapeChordProText(raw.slice(index)),
     });
   } else if (lastChord) {
     segments.push({ chord: lastChord, lyrics: "" });
   } else if (segments.length === 0) {
-    segments.push({ lyrics: unescapeLiteralBrackets(raw) });
+    segments.push({ lyrics: unescapeChordProText(raw) });
   }
   return { type: "lyrics", raw, ending, segments };
 }
@@ -638,10 +709,8 @@ export function transpose(
     if (directive === "start_of_grid") inGrid = true;
     if (directive === "end_of_grid") inGrid = false;
     if (line.type === "lyrics") {
-      let raw = line.raw.replace(
-        chordPattern,
-        (_whole, chord: string) =>
-          `[${transposeChord(chord, semitones, options)}]`,
+      let raw = rewriteChordProLine(line.raw, (chord) =>
+        transposeChord(chord, semitones, options),
       );
       if (inGrid)
         raw = transposeGridLine(raw, (token) =>

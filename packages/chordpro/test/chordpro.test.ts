@@ -763,6 +763,29 @@ describe("ChordPro", () => {
     expect(format(transpose(song, 2))).toBe("Say \\[x\\] and [D]stay\n");
   });
 
+  it("unescapes literal characters while transposing only unescaped chords", () => {
+    const source =
+      "a\\\\b \\[x\\] [C]word\n\\#not a comment\n\\{not: directive}";
+    const song = parse(source);
+
+    expect(song.lines[0]).toMatchObject({
+      type: "lyrics",
+      segments: [{ lyrics: "a\\b [x] " }, { chord: "C", lyrics: "word" }],
+    });
+    expect(song.lines[1]).toMatchObject({
+      type: "lyrics",
+      segments: [{ lyrics: "#not a comment" }],
+    });
+    expect(song.lines[2]).toMatchObject({
+      type: "lyrics",
+      segments: [{ lyrics: "{not: directive}" }],
+    });
+    expect(format(song)).toBe(source);
+    expect(format(transpose(song, 2))).toBe(
+      "a\\\\b \\[x\\] [D]word\n\\#not a comment\n\\{not: directive}",
+    );
+  });
+
   it("transposes chords with parenthesized qualities", () => {
     const song = parse("[C(maj7)]Hello [C7(+5)]world\n");
     expect(format(transpose(song, 2))).toBe("[D(maj7)]Hello [D7(+5)]world\n");
