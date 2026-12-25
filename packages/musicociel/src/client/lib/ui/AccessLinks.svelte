@@ -81,7 +81,7 @@
   let maxUses = $state<number>();
   let shownQrId = $state("");
   let qrCode = $state("");
-  let qrUrl = "";
+  let qrUrl = $state("");
   let qrRequest = 0;
   let revokeTarget = $state<AccessLink>();
   let manualCopyId = $state("");
@@ -430,7 +430,6 @@
 
   function refreshQr(link?: AccessLink): Promise<void> {
     const url = link?.secret ? linkUrl(link.secret) : "";
-    if (url === qrUrl) return Promise.resolve();
     qrUrl = url;
     const request = ++qrRequest;
     qrCode = "";
@@ -449,6 +448,7 @@
     if (shownQrId === link.id) {
       shownQrId = "";
       qrCode = "";
+      qrUrl = "";
       return;
     }
     shownQrId = link.id;
@@ -537,6 +537,11 @@
       return;
     lastRefreshVersion = version;
     void refresh();
+  });
+
+  $effect(() => {
+    const link = links.find((item) => item.id === shownQrId);
+    if (link?.secret && linkUrl(link.secret) !== qrUrl) void refreshQr(link);
   });
 </script>
 

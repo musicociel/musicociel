@@ -242,6 +242,9 @@ test("links join the right people and are listed centrally", async ({
     await expect(qrCard).toBeVisible();
     await expect(qrImage).toBeVisible();
     await leaderPage.getByRole("button", { name: "Hide QR" }).click();
+    await qrCard.getByRole("button", { name: "Show QR" }).click();
+    await expect(qrImage).toBeVisible();
+    await leaderPage.getByRole("button", { name: "Hide QR" }).click();
     await revokeAccessLink(leaderPage, "QR address refresh");
     await leaderPage.goto(`${server.localUrl}/session/${roomId}`);
     await openSessionPanel(leaderPage);
