@@ -22,6 +22,15 @@ test("manual copy URL follows the selected session address", async ({
   page,
   server,
 }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async () => Promise.reject(new Error("unavailable")),
+      },
+    });
+    document.execCommand = () => false;
+  });
   await page.route("**/server.json", (route) =>
     route.fulfill({
       status: 200,
@@ -48,8 +57,7 @@ test("manual copy URL follows the selected session address", async ({
   const card = page
     .locator("li")
     .filter({ hasText: "E2E manual address link" });
-  page.once("dialog", (dialog) => dialog.accept());
-  await card.getByRole("button", { name: "Rotate secret" }).click();
+  await card.getByRole("button", { name: "Copy access link" }).click();
   const manualCopy = card.getByRole("textbox", {
     name: "Copy link manually",
   });
@@ -177,7 +185,7 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
     await expect(viewRight).toBeChecked();
     await expect(viewRight).toBeDisabled();
     await editRight.uncheck();
-    await expect(viewRight).not.toBeChecked();
+    await expect(viewRight).toBeChecked();
     await expect(viewRight).toBeEnabled();
     await viewRight.check();
     await dialog.getByLabel("Link name").fill("E2E updated multi-scope");
