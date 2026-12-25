@@ -2,7 +2,7 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-import { parse, sections } from "@musicociel/chordpro";
+  import { parse, sections } from "@musicociel/chordpro";
   import { LiveClient } from "@musicociel/live/client";
   import type {
     SocketConstructor,
