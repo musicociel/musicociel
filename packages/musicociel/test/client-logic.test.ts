@@ -1572,7 +1572,10 @@ describe("client helpers", () => {
       }),
     ).toBe(false);
     expect(
-      sessionSnapshotPlanChanged(current, { ...current, plan: [{ id: "one" }] }),
+      sessionSnapshotPlanChanged(current, {
+        ...current,
+        plan: [{ id: "one" }],
+      }),
     ).toBe(true);
     expect(
       sessionSnapshotPlanChanged(current, {

@@ -35,17 +35,17 @@
   import { labelValue } from "#lib/label-value";
   import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
-import {
-  addToCurrentSession,
-  currentSessionStore,
+  import {
+    addToCurrentSession,
+    currentSessionStore,
     loadCurrentSessionPlan,
     makeCurrentInSession,
-  type CurrentSessionRecord,
-} from "#lib/current-session";
-import {
-  sessionSnapshotUpdatedEvent,
-  sessionSongActions,
-} from "#lib/session-state";
+    type CurrentSessionRecord,
+  } from "#lib/current-session";
+  import {
+    sessionSnapshotUpdatedEvent,
+    sessionSongActions,
+  } from "#lib/session-state";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
@@ -330,19 +330,16 @@ import {
       currentSessionPlan = undefined;
     });
     const refreshCurrentPlan = () => {
-      if (document.visibilityState === "visible")
-        refreshCurrentSessionPlan();
+      if (document.visibilityState === "visible") refreshCurrentSessionPlan();
     };
     const handleSnapshotUpdate = (event: Event) => {
-      const room = (event as CustomEvent<{ room?: string }>).detail?.room;
-      if (room && room === currentSession?.room)
-        refreshCurrentSessionPlan();
+      const room = (event as Event & { detail?: { room?: string } }).detail
+        ?.room;
+      if (room && room === currentSession?.room) refreshCurrentSessionPlan();
     };
-    const handleStorage = (event: StorageEvent) => {
-      if (
-        currentSession &&
-        event.key === `musicociel.session.${currentSession.room}`
-      )
+    const handleStorage = (event: Event) => {
+      const key = (event as Event & { key?: string }).key;
+      if (currentSession && key === `musicociel.session.${currentSession.room}`)
         refreshCurrentSessionPlan();
     };
     window.addEventListener("focus", refreshCurrentPlan);
