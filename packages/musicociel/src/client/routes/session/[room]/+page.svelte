@@ -170,6 +170,7 @@
   let songPageCount = $state(1);
   let itemPages = $state<number[]>([]);
   let pagedEntryId = "";
+  let pagedSongKey = "";
   let serverUrls = $state<string[]>([]);
   let selectedServerUrl = $state("");
   let preloadCompleted = $state(0);
@@ -1617,8 +1618,19 @@
     const entryId = activeEntry?.id ?? "";
     if (entryId === pagedEntryId) return;
     pagedEntryId = entryId;
-    songPage = 0;
-    itemPages = [];
+    const songKey = activeEntry
+      ? `${activeEntry.library}\u0000${activeEntry.path}`
+      : "";
+    if (songKey !== pagedSongKey) {
+      pagedSongKey = songKey;
+      songPage = 0;
+      itemPages = [];
+      return;
+    }
+    if (following && isViewingLive && visibleSection !== undefined) {
+      const livePage = itemPages[visibleSection];
+      if (livePage !== undefined) songPage = livePage;
+    }
   });
 </script>
 

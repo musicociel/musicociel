@@ -372,6 +372,96 @@ test("session pages follow live sections and return after local paging", async (
   }
 });
 
+test("same-song plan entries keep followers on the live page", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openAccessLinks(page, server);
+    const adminLink = await createAccessLink(page, {
+      label: "E2E duplicate paged reader admin",
+      rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
+    });
+    await page.goto(
+      `${server.localUrl}/join#s=${encodeURIComponent(adminLink.secret)}`,
+    );
+    await expect(
+      page.getByRole("heading", { name: "Access granted.", exact: true }),
+    ).toBeVisible();
+    await startSession(
+      page,
+      server,
+      "Duplicate paged reader session",
+      server.localUrl,
+      "paged-reader-duplicates.setlist.musicociel",
+      "Long Paged Reader",
+    );
+
+    const leaderPager = page.locator(
+      ".session-song .paged-view .paged-view-pager",
+    );
+    await expect(leaderPager).toBeVisible();
+    await openSessionPanel(page);
+    const secondRow = page.locator(".plan-row").nth(1);
+    await secondRow.getByRole("button", { name: "Actions" }).click();
+    await secondRow
+      .getByRole("button", { name: "Make current", exact: true })
+      .click();
+    await expect(page.locator(".session-song")).toHaveAttribute(
+      "data-live-entry",
+      "second-reader",
+    );
+    await closeSessionPanelForTest(page);
+
+    await openSessionPanel(page);
+    await page.getByRole("tab", { name: "Share", exact: true }).click();
+    const followLink = await createAccessLink(page, {
+      label: "E2E duplicate paged reader follower",
+      preset: "follow",
+    });
+    const followerContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: { width: 1280, height: 720 },
+    });
+    contexts.push(followerContext);
+    const follower = await joinSession(
+      followerContext,
+      server,
+      followLink.secret,
+      "Duplicate paged reader follower",
+      { baseUrl: `http://musicociel-test.localhost:${server.port}` },
+    );
+    await waitForCurrentSong(follower, "Long Paged Reader");
+    const followerPager = follower.locator(
+      ".session-song .paged-view .paged-view-pager",
+    );
+    await expect(followerPager).toBeVisible();
+    await closeSessionPanelForTest(page);
+
+    const leaderSection = page.locator(
+      ".session-song .song-section[aria-current='true']",
+    );
+    for (let step = 0; step < 64; step += 1) {
+      if ((await pageInfo(leaderPager)).current > 1) break;
+      const previousSection = await leaderSection.getAttribute("id");
+      await page.keyboard.press("PageDown");
+      await expect
+        .poll(async () => leaderSection.getAttribute("id"))
+        .not.toBe(previousSection);
+    }
+    const leaderPage = (await pageInfo(leaderPager)).current;
+    expect(leaderPage).toBeGreaterThan(1);
+    await expect
+      .poll(async () => (await pageInfo(followerPager)).current)
+      .toBe(leaderPage);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 async function closeSessionPanelForTest(page: import("@playwright/test").Page) {
   const dialog = page.getByRole("dialog", { name: "Session", exact: true });
   if (await dialog.count()) {

@@ -1,0 +1,8 @@
+format: musicociel/1
+type: setlist
+title: Duplicate Paged Reader Plan
+entries:
+  - id: first-reader
+    extends: paged-reader.cho
+  - id: second-reader
+    extends: paged-reader.cho
