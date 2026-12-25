@@ -45,6 +45,31 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   await expect(source).toHaveValue(draft);
 });
 
+test("dirty setlist drafts stay open when navigation is cancelled", async ({
+  page,
+  server,
+}) => {
+  await startSession(page, server, "Dirty setlist draft");
+  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await expect(page.getByLabel("File path", { exact: true })).toBeVisible();
+  await selectSong(page, "Amazing Grace");
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const sessionButton = page.getByRole("button", {
+    name: /^Back to session:/u,
+  });
+  await expect(sessionButton).toBeVisible();
+
+  const dialogPromise = page.waitForEvent("dialog");
+  const click = sessionButton.click();
+  const dialog = await dialogPromise;
+  expect(dialog.type()).toBe("confirm");
+  await dialog.dismiss();
+  await click;
+
+  await expect(page).toHaveURL(/\/lib\/e2e\/setlist\/new$/u);
+  await expect(page.getByRole("button", { name: "Add song" })).toBeVisible();
+});
+
 test("song creation keeps edits typed during the first save", async ({
   page,
   server,

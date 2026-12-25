@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { beforeNavigate, goto } from "$app/navigation";
+  import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { ArrowLeft, RefreshCw, Save } from "@lucide/svelte";
   import { metadata, parse } from "@musicociel/chordpro";
@@ -19,6 +19,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import BrandMark from "#lib/BrandMark.svelte";
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
+  import { installUnsavedGuard } from "../../../../unsaved-guard.js";
   import {
     chordNameStyleFromStorage,
     notationForChordNameStyle,
@@ -52,20 +53,11 @@
     { value: "preview", label: m.preview() },
   ];
 
-  beforeNavigate((navigation) => {
-    if (!dirty || navigation.willUnload || saveNavigation) return;
-    if (!window.confirm(m.confirmLeaveEditor())) navigation.cancel();
-  });
-
-  $effect(() => {
-    if (!dirty) return;
-    const beforeUnload = (event: Event) => {
-      event.preventDefault();
-      Reflect.set(event, "returnValue", "");
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  });
+  installUnsavedGuard(
+    () => dirty,
+    m.confirmLeaveEditor(),
+    () => saveNavigation,
+  );
 
   async function load() {
     loading = true;

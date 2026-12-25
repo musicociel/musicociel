@@ -51,6 +51,7 @@
   } from "#lib/setlist";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import { cacheOnlineSetlistContent } from "#lib/setlist-loading";
+  import { installUnsavedGuard } from "../../../../unsaved-guard.js";
 
   const library = $derived(page.params.library ?? "");
   const routePath = $derived(page.params.path ?? "new");
@@ -85,6 +86,7 @@
   let pathError = $state("");
   let loadGeneration = 0;
   let preserveRouteKey = "";
+  let saveNavigation = false;
   const canStartSession = $derived(
     !loading &&
       canCreateSession &&
@@ -106,6 +108,12 @@
       ...(song.artist ? { artist: song.artist } : {}),
       ...(song.key ? { key: song.key } : {}),
     })),
+  );
+
+  installUnsavedGuard(
+    () => dirty,
+    m.confirmLeaveEditor(),
+    () => saveNavigation,
   );
 
   function safeResolve(ref: string): string | undefined {
@@ -479,10 +487,15 @@
       existingLoaded = true;
       existingLoadFailed = false;
       preserveRouteKey = routeKeyFor(library, sentPath);
-      await goto(
-        `/lib/${encodeURIComponent(library)}/setlist/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
-        { replaceState: true },
-      );
+      saveNavigation = true;
+      try {
+        await goto(
+          `/lib/${encodeURIComponent(library)}/setlist/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
+          { replaceState: true },
+        );
+      } finally {
+        saveNavigation = false;
+      }
     }
     if (source !== sentSource || path !== sentPath) {
       dirty = true;
