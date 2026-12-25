@@ -21,16 +21,29 @@ export function normalizeSearch(value: string): string {
     .replace(/ß/gu, "ss");
 }
 
+export function searchTerms(query: string): string[] {
+  return normalizeSearch(query).split(/\s+/u).filter(Boolean);
+}
+
+export function matchesSearchTerms(
+  values: readonly string[],
+  terms: readonly string[],
+): boolean {
+  const normalized = values.map(normalizeSearch);
+  return terms.every((term) =>
+    normalized.some((value) => value.includes(term)),
+  );
+}
+
 export function searchSongs<T extends SearchableSong>(
   songs: T[],
   query: string,
 ): T[] {
-  const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
+  const terms = searchTerms(query);
   if (!terms.length) return songs;
-  return songs.filter((song) => {
-    const normalized = normalizeSearch(`${song.title} ${song.artist ?? ""}`);
-    return terms.every((term) => normalized.includes(term));
-  });
+  return songs.filter((song) =>
+    matchesSearchTerms([song.title, song.artist ?? ""], terms),
+  );
 }
 
 export function searchSongsLimited<T extends SearchableSong>(
