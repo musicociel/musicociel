@@ -74,6 +74,11 @@ type DisplayAssignments = Record<string, string>;
 type DisplayMode = "projector" | "obs";
 type DisplayModes = Record<string, DisplayMode>;
 
+interface DisplaysFile {
+  assignments: DisplayAssignments;
+  modes: DisplayModes;
+}
+
 interface LibraryMetadata {
   source: "cli" | "managed";
   public: boolean;
@@ -243,14 +248,13 @@ async function saveManagedLibraries(
   }
 }
 
-async function loadDisplayAssignments(
-  dataDir: string,
-): Promise<DisplayAssignments> {
+async function loadDisplaysFile(dataDir: string): Promise<DisplaysFile> {
   let contents: string;
   try {
     contents = await readFile(join(dataDir, "displays.json"), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { assignments: {}, modes: {} };
     throw error;
   }
   const value: unknown = JSON.parse(contents);
@@ -263,57 +267,42 @@ async function loadDisplayAssignments(
     Array.isArray(assignments)
   )
     throw new Error("Displays file must contain an assignment object");
-  const result: DisplayAssignments = {};
+  const assignmentsResult: DisplayAssignments = {};
   for (const [device, room] of Object.entries(assignments)) {
     if (!device || typeof room !== "string" || !room)
       throw new Error("Displays file contains an invalid assignment");
-    result[device] = room;
+    assignmentsResult[device] = room;
   }
-  return result;
+  const modes = (value as { modes?: unknown }).modes;
+  const modesResult: DisplayModes = {};
+  if (modes !== undefined) {
+    if (!modes || typeof modes !== "object" || Array.isArray(modes))
+      throw new Error("Displays file must contain a mode object");
+    for (const [device, mode] of Object.entries(modes)) {
+      if (!device || (mode !== "projector" && mode !== "obs"))
+        throw new Error("Displays file contains an invalid mode");
+      modesResult[device] = mode;
+    }
+  }
+  return { assignments: assignmentsResult, modes: modesResult };
 }
 
-async function saveDisplayAssignments(
+async function saveDisplaysFile(
   dataDir: string,
-  assignments: DisplayAssignments,
-  modes: DisplayModes = {},
+  displays: DisplaysFile,
 ): Promise<void> {
   const filePath = join(dataDir, "displays.json");
   const temporaryPath = `${filePath}.${randomBytes(8).toString("hex")}.tmp`;
   try {
-    await writeFile(
-      temporaryPath,
-      `${JSON.stringify({ assignments, modes }, null, 2)}\n`,
-      { mode: 0o600, flag: "wx" },
-    );
+    await writeFile(temporaryPath, `${JSON.stringify(displays, null, 2)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
     await rename(temporaryPath, filePath);
   } catch (error) {
     await rm(temporaryPath, { force: true }).catch(() => undefined);
     throw error;
   }
-}
-
-async function loadDisplayModes(dataDir: string): Promise<DisplayModes> {
-  let contents: string;
-  try {
-    contents = await readFile(join(dataDir, "displays.json"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error;
-  }
-  const value: unknown = JSON.parse(contents);
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Displays file must contain a mode object");
-  const modes = (value as { modes?: unknown }).modes;
-  if (modes === undefined) return {};
-  if (!modes || typeof modes !== "object" || Array.isArray(modes))
-    throw new Error("Displays file must contain a mode object");
-  const result: DisplayModes = {};
-  for (const [device, mode] of Object.entries(modes)) {
-    if (!device || (mode !== "projector" && mode !== "obs"))
-      throw new Error("Displays file contains an invalid mode");
-    result[device] = mode;
-  }
-  return result;
 }
 
 function assertUniqueLibraryNames(libraries: Array<{ name: string }>): void {
@@ -606,22 +595,21 @@ export async function startServer(
   const realDataDir = await realpath(dataDir);
   const cliLibraryConfigs = normalizeCliLibraries(config);
   let managedLibraries = await loadManagedLibraries(realDataDir);
-  let displayAssignments = await loadDisplayAssignments(realDataDir);
-  let displayModes = await loadDisplayModes(realDataDir);
-  let displayAssignmentQueue: Promise<void> = Promise.resolve();
-  async function mutateDisplayAssignments(
-    mutate: (current: DisplayAssignments) => DisplayAssignments,
+  let displays = await loadDisplaysFile(realDataDir);
+  let displayMutationQueue: Promise<void> = Promise.resolve();
+  async function mutateDisplays(
+    mutate: (current: DisplaysFile) => DisplaysFile,
   ): Promise<void> {
-    const previous = displayAssignmentQueue;
+    const previous = displayMutationQueue;
     let release!: () => void;
-    displayAssignmentQueue = new Promise<void>((resolveLock) => {
+    displayMutationQueue = new Promise<void>((resolveLock) => {
       release = resolveLock;
     });
     await previous;
     try {
-      const next = mutate(displayAssignments);
-      await saveDisplayAssignments(realDataDir, next, displayModes);
-      displayAssignments = next;
+      const next = mutate(displays);
+      await saveDisplaysFile(realDataDir, next);
+      displays = next;
     } finally {
       release();
     }
@@ -705,10 +693,10 @@ export async function startServer(
         scope === "server" &&
         !auth.effectiveRightsForDevice(deviceId, "server").has("display")
       )
-        void mutateDisplayAssignments((current) => {
-          const next = { ...current };
-          delete next[deviceId];
-          return next;
+        void mutateDisplays((current) => {
+          const assignments = { ...current.assignments };
+          delete assignments[deviceId];
+          return { ...current, assignments };
         }).catch(() => undefined);
       if (scope.startsWith("session:"))
         void liveServerRef.current?.refreshAccess(
@@ -882,13 +870,14 @@ export async function startServer(
         await auth.grant(deviceId, `session:${roomId}`, [...sessionRights]);
     },
     onEnd: async (_principal, roomId) => {
-      await mutateDisplayAssignments((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(
+      await mutateDisplays((current) => ({
+        ...current,
+        assignments: Object.fromEntries(
+          Object.entries(current.assignments).filter(
             ([, assignedRoom]) => assignedRoom !== roomId,
           ),
         ),
-      );
+      }));
       await auth.removeScope(`session:${roomId}`);
     },
     validatePlan: async (value, context) => {
@@ -1024,7 +1013,7 @@ export async function startServer(
     await live.ready;
     const activeRooms = new Set(live.listRooms().map((room) => room.id));
     const validAssignments = Object.fromEntries(
-      Object.entries(displayAssignments).filter(
+      Object.entries(displays.assignments).filter(
         ([deviceId, roomId]) =>
           activeRooms.has(roomId) &&
           auth.getDevice(deviceId) !== undefined &&
@@ -1033,10 +1022,12 @@ export async function startServer(
     );
     if (
       Object.keys(validAssignments).length !==
-      Object.keys(displayAssignments).length
+      Object.keys(displays.assignments).length
     ) {
-      await saveDisplayAssignments(realDataDir, validAssignments, displayModes);
-      displayAssignments = validAssignments;
+      await mutateDisplays((current) => ({
+        ...current,
+        assignments: validAssignments,
+      }));
     }
   } catch (cause) {
     await live.close().catch(() => undefined);
@@ -1244,7 +1235,7 @@ export async function startServer(
     if (url.pathname === "/api/displays" && req.method === "GET") {
       const principal = await getPrincipal(req, auth, principalResolver);
       const rooms = new Map(live.listRooms().map((room) => [room.id, room]));
-      const displays = auth.listDevices().filter((device) => {
+      const availableDisplays = auth.listDevices().filter((device) => {
         const displayScope = `display:${device.id}`;
         return (
           auth.effectiveRightsForDevice(device.id, "server").has("display") &&
@@ -1254,9 +1245,9 @@ export async function startServer(
       writeJson(
         res,
         200,
-        displays.map((device) => {
-          const roomId = displayAssignments[device.id];
-          const mode = displayModes[device.id] ?? "projector";
+        availableDisplays.map((device) => {
+          const roomId = displays.assignments[device.id];
+          const mode = displays.modes[device.id] ?? "projector";
           if (!roomId) return { id: device.id, name: device.name, mode };
           const room = rooms.get(roomId);
           if (!room || !auth.has(principal, `session:${roomId}`, "view"))
@@ -1293,10 +1284,10 @@ export async function startServer(
         display: isDisplay,
         name: registeredDevice?.name ?? "",
         mode: registeredDevice
-          ? (displayModes[registeredDevice.id] ?? "projector")
+          ? (displays.modes[registeredDevice.id] ?? "projector")
           : "projector",
-        ...(isDisplay && displayAssignments[registeredDevice!.id]
-          ? { room: displayAssignments[registeredDevice!.id] }
+        ...(isDisplay && displays.assignments[registeredDevice!.id]
+          ? { room: displays.assignments[registeredDevice!.id] }
           : {}),
       });
       return;
@@ -1325,23 +1316,10 @@ export async function startServer(
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
-      const previous = displayAssignmentQueue;
-      let release!: () => void;
-      displayAssignmentQueue = new Promise<void>((resolveLock) => {
-        release = resolveLock;
-      });
-      await previous;
-      try {
-        const nextModes = { ...displayModes, [device.id]: mode };
-        await saveDisplayAssignments(
-          realDataDir,
-          displayAssignments,
-          nextModes,
-        );
-        displayModes = nextModes;
-      } finally {
-        release();
-      }
+      await mutateDisplays((current) => ({
+        ...current,
+        modes: { ...current.modes, [device.id]: mode },
+      }));
       writeJson(res, 200, { mode });
       return;
     }
@@ -1382,16 +1360,16 @@ export async function startServer(
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
-      const oldRoom = displayAssignments[deviceId];
+      const oldRoom = displays.assignments[deviceId];
       if (payload.room === null) {
         if (oldRoom && !canAssignDisplayToSession(principal, oldRoom)) {
           writeJson(res, 403, { error: "forbidden" });
           return;
         }
-        await mutateDisplayAssignments((current) => {
-          const next = { ...current };
-          delete next[deviceId];
-          return next;
+        await mutateDisplays((current) => {
+          const assignments = { ...current.assignments };
+          delete assignments[deviceId];
+          return { ...current, assignments };
         });
         writeJson(res, 200, { id: deviceId, room: null });
         return;
@@ -1415,9 +1393,12 @@ export async function startServer(
         return;
       }
       await auth.grant(deviceId, `session:${roomId}`, ["view"]);
-      await mutateDisplayAssignments((current) => ({
+      await mutateDisplays((current) => ({
         ...current,
-        [deviceId]: roomId,
+        assignments: {
+          ...current.assignments,
+          [deviceId]: roomId,
+        },
       }));
       writeJson(res, 200, { id: deviceId, room: roomId });
       return;
