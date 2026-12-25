@@ -135,6 +135,40 @@ test("chord names can be reformatted and persist across reloads", async ({
   }
 });
 
+test("key and capo controls change chords, wrap, and reset to song defaults", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const key = page.getByRole("combobox", { name: "Key", exact: true });
+  const chord = (name: string) =>
+    page.locator(".chord-symbol").filter({ hasText: new RegExp(`^${name}$`) });
+  await expect(chord("G").first()).toBeVisible();
+
+  await key.selectOption({ label: "A (+2)" });
+  await expect(chord("A").first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Reset to song key" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Reset to song key" }).click();
+  await expect(chord("G").first()).toBeVisible();
+
+  await key.selectOption("-5");
+  await page.getByRole("button", { name: "Key −1" }).click();
+  await expect(key).toHaveValue("6");
+  await page.getByRole("button", { name: "Key +1" }).click();
+  await expect(key).toHaveValue("-5");
+  await page.getByRole("button", { name: "Reset to song key" }).click();
+
+  await page.getByRole("button", { name: "Capo +1" }).click();
+  await expect(page.locator('[data-control-value="capo"]')).toHaveText("1");
+  await expect(chord("F#").first()).toBeVisible();
+  await page.getByRole("button", { name: "Reset to song capo" }).click();
+  await expect(page.locator('[data-control-value="capo"]')).toHaveText("0");
+  await expect(chord("G").first()).toBeVisible();
+});
+
 test("negative setlist capos round-trip and song font size reaches 10px", async ({
   page,
   server,

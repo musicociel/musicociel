@@ -119,11 +119,13 @@ import {
   viewedEntryAfterLiveChange,
 } from "../src/client/lib/session-state.js";
 import {
+  clampKeyTranspose,
   chordNameStyleFromStorage,
   compatibleKeyOptions,
   defaultSongFontSize,
   displayedSongKey,
   keyTransposition,
+  keyTransposeOptions,
   layoutChordLine,
   layoutChordWords,
   notationForChordNameStyle,
@@ -1120,6 +1122,45 @@ describe("client helpers", () => {
       "Bb",
       "B",
     ]);
+  });
+
+  it("labels key transpositions in the selected chord-name notation", () => {
+    expect(clampKeyTranspose(-8)).toBe(-5);
+    expect(clampKeyTranspose(9)).toBe(6);
+    expect(clampKeyTranspose(Number.NaN)).toBe(0);
+
+    const major = keyTransposeOptions("F");
+    expect(major).toHaveLength(12);
+    expect(major).toContainEqual({ value: 0, key: "F", displayKey: "F" });
+    expect(major).toContainEqual({ value: 2, key: "G", displayKey: "G" });
+    expect(major).toContainEqual({ value: -1, key: "E", displayKey: "E" });
+
+    const minor = keyTransposeOptions("Am");
+    expect(minor).toContainEqual({
+      value: -1,
+      key: "Abm",
+      displayKey: "Abm",
+    });
+    expect(minor).toContainEqual({
+      value: 2,
+      key: "Bm",
+      displayKey: "Bm",
+    });
+
+    const german = keyTransposeOptions("B", "german");
+    expect(german).toContainEqual({
+      value: 0,
+      key: "B",
+      displayKey: "H",
+    });
+
+    const withoutKey = keyTransposeOptions();
+    expect(withoutKey.map(({ value }) => value)).toEqual([
+      -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6,
+    ]);
+    expect(withoutKey.every(({ key, displayKey }) => !key && !displayKey)).toBe(
+      true,
+    );
   });
 
   it("normalizes accents and case while searching titles and artists", () => {

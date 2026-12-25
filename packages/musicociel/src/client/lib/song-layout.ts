@@ -194,6 +194,45 @@ export function compatibleKeyOptions(sourceKey?: string): string[] {
   return ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 }
 
+export interface KeyTransposeOption {
+  value: number;
+  key?: string;
+  displayKey?: string;
+}
+
+export function clampKeyTranspose(value: number): number {
+  return Number.isFinite(value)
+    ? Math.min(6, Math.max(-5, Math.round(value)))
+    : 0;
+}
+
+export function keyTransposeOptions(
+  sourceKey?: string,
+  display?: Notation,
+): KeyTransposeOption[] {
+  const compatible = compatibleKeyOptions(sourceKey);
+  const keyByShift = new Map(
+    compatible.map((key) => [keyTransposition(sourceKey, key), key]),
+  );
+
+  return Array.from({ length: 12 }, (_, index) => index - 5).map((value) => {
+    const shift = (value + 12) % 12;
+    const key = keyByShift.get(shift);
+    const displayKey =
+      key && sourceKey
+        ? transposeChord(key, 0, {
+            notation: chordNotation(key),
+            outputNotation: display ?? chordNotation(sourceKey),
+          })
+        : undefined;
+    return {
+      value,
+      ...(key ? { key } : {}),
+      ...(displayKey ? { displayKey } : {}),
+    };
+  });
+}
+
 function compatibleKeys(fromKey?: string, toKey?: string) {
   if (!fromKey || !toKey) return undefined;
   const from = parsedKey(fromKey);

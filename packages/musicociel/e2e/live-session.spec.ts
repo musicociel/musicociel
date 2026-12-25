@@ -678,20 +678,22 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   };
 
   const editor = await openEditor();
-  await page
-    .getByRole("combobox", { name: "Key", exact: true })
-    .selectOption("G");
-  await page.getByLabel("Capo", { exact: true }).fill("3");
+  const key = editor.getByRole("combobox", { name: "Key", exact: true });
+  await key.selectOption({ label: "A (+2)" });
+  const capoPlus = editor.getByRole("button", { name: "Capo +1" });
+  for (let step = 0; step < 3; step += 1) await capoPlus.click();
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog", { name: "Key & capo…" })).toHaveCount(
     0,
   );
 
-  await openEditor();
+  const reopenedEditor = await openEditor();
   await expect(
-    page.getByRole("combobox", { name: "Key", exact: true }),
-  ).toHaveValue("G");
-  await expect(page.getByLabel("Capo", { exact: true })).toHaveValue("3");
+    reopenedEditor.getByRole("combobox", { name: "Key", exact: true }),
+  ).toHaveValue("2");
+  await expect(
+    reopenedEditor.locator('[data-control-value="capo"]'),
+  ).toHaveText("3");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Key & capo" })).toHaveCount(0);
   await expect(
@@ -767,36 +769,31 @@ test("minor key options preserve an unset capo override", async ({
   await row.getByRole("button", { name: "Key & capo…" }).click();
   const editor = page.getByRole("dialog", { name: "Key & capo" });
   const key = editor.getByRole("combobox", { name: "Key", exact: true });
-  const capo = editor.getByLabel("Capo", { exact: true });
-  await expect(capo).toHaveValue("");
+  const capo = editor.locator('[data-control-value="capo"]');
+  await expect(capo).toHaveText("2");
   await expect(key.locator("option")).toHaveText([
-    "Original",
-    "Am",
-    "Bbm",
-    "Bm",
-    "Cm",
-    "C#m",
-    "Dm",
-    "Ebm",
-    "Em",
-    "Fm",
-    "F#m",
-    "Gm",
-    "Abm",
+    "Em (−5)",
+    "Fm (−4)",
+    "F#m (−3)",
+    "Gm (−2)",
+    "Abm (−1)",
+    "Am (Original)",
+    "Bbm (+1)",
+    "Bm (+2)",
+    "Cm (+3)",
+    "C#m (+4)",
+    "Dm (+5)",
+    "Ebm (+6)",
   ]);
   const save = editor.getByRole("button", { name: "Save", exact: true });
-  await capo.fill("1.5");
-  await expect(
-    editor.getByText("Capo must be an integer from -11 to 11"),
-  ).toBeVisible();
-  await expect(save).toBeDisabled();
-  await capo.fill("12");
-  await expect(save).toBeDisabled();
-  await capo.fill("");
-  await expect(capo).toHaveValue("");
-  await expect(capo).not.toHaveAttribute("aria-invalid", "true");
-  await expect(save).toBeEnabled();
-  await key.selectOption("Bbm");
+  await editor.getByRole("button", { name: "Capo +1" }).click();
+  await expect(capo).toHaveText("3");
+  await editor.getByRole("button", { name: "Reset to song capo" }).click();
+  await expect(capo).toHaveText("2");
+  await key.selectOption({ label: "Bbm (+1)" });
+  await editor.getByRole("button", { name: "Reset to song key" }).click();
+  await expect(key).toHaveValue("0");
+  await key.selectOption({ label: "Bbm (+1)" });
   await save.click();
   await expect(page.getByText("Capo 2", { exact: true })).toBeVisible();
 

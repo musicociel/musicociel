@@ -19,6 +19,7 @@
   } from "#lib/api";
   import {
     chordNameStyleFromStorage,
+    clampKeyTranspose,
     defaultSongFontSize,
     notationForChordNameStyle,
     songFontSizeFromStorage,
@@ -206,7 +207,9 @@
       );
       const savedMode = localStorage.getItem("musicociel.songMode");
       showChords = savedMode !== "lyrics";
-      semitones = Number(localStorage.getItem("musicociel.transpose") ?? 0);
+      semitones = clampKeyTranspose(
+        Number(localStorage.getItem("musicociel.transpose") ?? 0),
+      );
       const savedFontSize = localStorage.getItem("musicociel.fontSize");
       fontSize = songFontSizeFromStorage(
         savedFontSize,
@@ -238,8 +241,8 @@
   }
 
   function changeTranspose(value: number) {
-    semitones = value;
-    localStorage.setItem("musicociel.transpose", String(value));
+    semitones = clampKeyTranspose(value);
+    localStorage.setItem("musicociel.transpose", String(semitones));
   }
 
   function changeCapo(value: number) {
@@ -441,9 +444,13 @@
       <SongControls
         {showChords}
         {chordNames}
+        sourceKey={songMetadata.key}
         {semitones}
         {capo}
+        defaultCapo={capoFromInput(String(songMetadata.capo ?? 0)) ?? 0}
         {fontSize}
+        keyResetLabel={m.resetSongKey()}
+        capoResetLabel={m.resetSongCapo()}
         editHref={canEdit
           ? `/lib/${encodeURIComponent(library)}/edit/${path.split("/").map(encodeURIComponent).join("/")}`
           : undefined}

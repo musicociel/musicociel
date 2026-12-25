@@ -64,9 +64,12 @@
   import { clearCurrentSession, setCurrentSession } from "#lib/current-session";
   import {
     chordNameStyleFromStorage,
+    clampKeyTranspose,
     compatibleKeyOptions,
     defaultSongFontSize,
     displayedSongKey as displayedKeyForChords,
+    keyTransposeOptions,
+    keyTransposition,
     notationForChordNameStyle,
     songFontSizeFromStorage,
     type ChordNameStyle,
@@ -109,6 +112,8 @@
   import { IndexedDbPublicationStore } from "#lib/storage";
   import AccessLinks from "#lib/ui/AccessLinks.svelte";
   import { dismissDialogOnEscape } from "#lib/ui/dialog-escape.js";
+  import CapoControl from "#lib/CapoControl.svelte";
+  import KeyTransposeControl from "#lib/KeyTransposeControl.svelte";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
   import ProjectorExitControl from "#lib/ui/ProjectorExitControl.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -164,13 +169,7 @@
   let sessionPanelTab = $state<"songs" | "people" | "share">("songs");
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
   let keyDraft = $state("");
-  let capoDraft = $state("");
-  const invalidCapoDraft = $derived(
-    capoDraft !== "" &&
-      (!/^-?\d+$/.test(capoDraft) ||
-        Number(capoDraft) < -11 ||
-        Number(capoDraft) > 11),
-  );
+  let capoDraft = $state<number | undefined>();
   let transpose = $state(0);
   let capo = $state(0);
   let showChords = $state(true);
@@ -203,6 +202,20 @@
       : undefined;
     return compatibleKeyOptions(song ? metadata(song).key : undefined);
   });
+  const keyCapoMetadata = $derived.by(() => {
+    const song = keyCapoEntry
+      ? songContents.get(keyCapoEntry.id)?.song
+      : undefined;
+    return song ? metadata(song) : undefined;
+  });
+  const planKeyValue = $derived.by(() => {
+    if (!keyDraft || !keyCapoMetadata?.key) return undefined;
+    const transposition = keyTransposition(keyCapoMetadata.key, keyDraft);
+    return transposition > 6 ? transposition - 12 : transposition;
+  });
+  const planDefaultCapo = $derived(
+    capoFromInput(String(keyCapoMetadata?.capo ?? 0)) ?? 0,
+  );
   const loadingSessionSongs = new SvelteMap<
     string,
     { sourceKey: string; promise: Promise<void> }
@@ -252,6 +265,20 @@
       capo,
       notationForChordNameStyle(chordNames),
     ),
+  );
+  const sessionDefaultKey = $derived(
+    displayedKeyForChords(
+      currentMetadata?.key,
+      activeEntry?.key,
+      0,
+      0,
+      notationForChordNameStyle(chordNames),
+    ),
+  );
+  const sessionDefaultCapo = $derived(
+    activeEntry?.capo !== undefined
+      ? (capoFromInput(String(activeEntry.capo)) ?? 0)
+      : (capoFromInput(String(currentMetadata?.capo ?? 0)) ?? 0),
   );
   const visibleSection = $derived(
     activeEntry?.id === liveEntry?.id && liveEntry
@@ -715,7 +742,9 @@
       const songMetadata = metadata(song);
       const settings = sessionEntryViewSettings(viewSettingsByEntry, entry.id, {
         capo: entry.capo ?? capoFromInput(String(songMetadata.capo ?? 0)) ?? 0,
-        transpose: Number(localStorage.getItem("musicociel.transpose") ?? 0),
+        transpose: clampKeyTranspose(
+          Number(localStorage.getItem("musicociel.transpose") ?? 0),
+        ),
       });
       viewSettingsKey = key;
       capo = capoFromInput(String(settings.capo)) ?? 0;
@@ -1150,8 +1179,8 @@
   }
 
   function changeTranspose(value: number) {
-    transpose = value;
-    localStorage.setItem("musicociel.transpose", String(value));
+    transpose = clampKeyTranspose(value);
+    localStorage.setItem("musicociel.transpose", String(transpose));
     if (activeEntry)
       rememberSessionEntryViewSettings(viewSettingsByEntry, activeEntry.id, {
         transpose,
@@ -1341,21 +1370,29 @@
     if (!currentEntry) return;
     keyCapoEntry = currentEntry;
     keyDraft = currentEntry.key ?? "";
-    capoDraft =
-      currentEntry.capo === undefined ? "" : String(currentEntry.capo);
+    capoDraft = capoFromInput(String(currentEntry.capo ?? ""));
+  }
+
+  function changePlanKey(value: number) {
+    keyDraft =
+      value === 0
+        ? ""
+        : (keyTransposeOptions(
+            keyCapoMetadata?.key,
+            notationForChordNameStyle(chordNames),
+          ).find((option) => option.value === value)?.key ?? "");
   }
 
   function savePlanKeyCapo() {
     const openedEntry = keyCapoEntry;
-    if (!openedEntry || !canEditPlan || invalidCapoDraft) return;
+    if (!openedEntry || !canEditPlan) return;
     const entryId = openedEntry.id;
-    const capo = capoDraft === "" ? undefined : Number(capoDraft);
     const plan = snapshot.plan.map((entry) => {
       if (entry.id !== entryId) return entry;
       return mergePlanKeyCapoDraft(
         entry,
         { key: openedEntry.key ?? "", capo: openedEntry.capo },
-        { key: keyDraft, capo },
+        { key: keyDraft, capo: capoDraft },
       );
     });
     setPlan(plan);
@@ -1691,9 +1728,13 @@
         <SongControls
           {showChords}
           {chordNames}
+          sourceKey={sessionDefaultKey}
           semitones={transpose}
           {capo}
+          defaultCapo={sessionDefaultCapo}
           {fontSize}
+          keyResetLabel={m.resetSessionKey()}
+          capoResetLabel={m.resetSessionCapo()}
           editHref={canEditSong && activeEntry
             ? `/lib/${encodeURIComponent(activeEntry.library)}/edit/${activeEntry.path.split("/").map(encodeURIComponent).join("/")}`
             : undefined}
@@ -2239,53 +2280,44 @@
       onClose={() => (keyCapoEntry = undefined)}
     >
       <div class="grid gap-4">
-        <label class="grid gap-1 text-sm">
+        <div class="grid gap-1 text-sm">
           <span
             class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
           >
             {m.key()}
           </span>
-          <select
-            bind:value={keyDraft}
-            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+          <KeyTransposeControl
+            label={m.key()}
+            resetLabel={m.resetSongKey()}
+            sourceKey={keyCapoMetadata?.key}
+            value={planKeyValue}
+            defaultValue={0}
+            display={notationForChordNameStyle(chordNames)}
             disabled={planKeyOptions.length === 0}
-          >
-            <option value="">{m.original()}</option>
-            {#each planKeyOptions as key (key)}
-              <option value={key}>{key}</option>
-            {/each}
-          </select>
+            onChange={changePlanKey}
+            onReset={() => (keyDraft = "")}
+          />
           {#if planKeyOptions.length === 0}
             <span class="text-xs text-neutral-500 dark:text-neutral-400">
               {m.keySourceUnavailable()}
             </span>
           {/if}
-        </label>
+        </div>
         <div class="grid gap-1">
-          <label class="grid gap-1 text-sm">
-            <span
-              class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-            >
-              {m.capo()}
-            </span>
-            <input
-              type="text"
-              inputmode="decimal"
-              bind:value={capoDraft}
-              aria-invalid={invalidCapoDraft ? "true" : undefined}
-              aria-describedby={invalidCapoDraft ? "key-capo-error" : undefined}
-              class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-            />
-          </label>
-          {#if invalidCapoDraft}
-            <span
-              id="key-capo-error"
-              class="text-xs text-red-700 dark:text-red-300"
-              role="alert"
-            >
-              {m.invalidCapo()}
-            </span>
-          {/if}
+          <span
+            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+          >
+            {m.capo()}
+          </span>
+          <CapoControl
+            label={m.capo()}
+            resetLabel={m.resetSongCapo()}
+            value={capoDraft}
+            defaultValue={planDefaultCapo}
+            onChange={(value) =>
+              (capoDraft = value === planDefaultCapo ? undefined : value)}
+            onReset={() => (capoDraft = undefined)}
+          />
         </div>
         <div class="flex justify-end gap-2">
           <Button
@@ -2294,7 +2326,7 @@
           >
             {m.cancel()}
           </Button>
-          <Button disabled={invalidCapoDraft} onclick={savePlanKeyCapo}>
+          <Button onclick={savePlanKeyCapo}>
             {m.save()}
           </Button>
         </div>

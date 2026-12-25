@@ -113,7 +113,7 @@ test("small-phone routes fit at 320px and 360px", async ({
     .locator("#header-more-menu")
     .getByRole("button", { name: "Settings", exact: true })
     .click();
-  await capture("song-controls");
+  await capture("song-page-settings");
   await page.setViewportSize({ width: 400, height: sizes[0]!.height });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.setViewportSize(sizes[0]!);
@@ -309,7 +309,7 @@ test("small-phone routes fit at 320px and 360px", async ({
     .click();
   await expect(planMenu).toBeHidden();
   await expect(page.getByRole("dialog", { name: "Key & capo" })).toBeVisible();
-  await capture("session-key-capo");
+  await capture("session-plan-key-capo");
   await page.keyboard.press("Escape");
   await openSessionPanel(page);
   await page.getByRole("tab", { name: "Share", exact: true }).click();

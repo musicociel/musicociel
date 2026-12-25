@@ -1,8 +1,11 @@
 <script lang="ts">
   import {
     chordNameStyleFromStorage,
+    notationForChordNameStyle,
     type ChordNameStyle,
   } from "./song-layout.js";
+  import CapoControl from "./CapoControl.svelte";
+  import KeyTransposeControl from "./KeyTransposeControl.svelte";
   import * as m from "./paraglide/messages.js";
   import SegmentedControl from "./ui/SegmentedControl.svelte";
   import Stepper from "./ui/Stepper.svelte";
@@ -10,9 +13,13 @@
   interface Props {
     showChords: boolean;
     chordNames: ChordNameStyle;
+    sourceKey?: string;
     semitones: number;
     capo: number;
+    defaultCapo: number;
     fontSize: number;
+    keyResetLabel: string;
+    capoResetLabel: string;
     editHref?: string;
     onModeChange: (showChords: boolean) => void;
     onChordNamesChange: (chordNames: ChordNameStyle) => void;
@@ -24,9 +31,13 @@
   let {
     showChords,
     chordNames,
+    sourceKey,
     semitones,
     capo,
+    defaultCapo,
     fontSize,
+    keyResetLabel,
+    capoResetLabel,
     editHref,
     onModeChange,
     onChordNamesChange,
@@ -57,41 +68,38 @@
       </a>
     {/if}
   </div>
-  <div class="grid min-w-0 grid-cols-3 gap-x-0 gap-y-1 sm:contents">
-    <div class="grid min-w-0 gap-0.5 sm:flex sm:items-center sm:gap-2">
+  <div class="grid min-w-0 gap-1 sm:contents">
+    <div class="flex min-w-0 items-center gap-1 sm:gap-2">
       <span
         class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
       >
-        {m.transpose()}
+        {m.key()}
       </span>
-      <Stepper
-        label={m.transpose()}
+      <KeyTransposeControl
+        label={m.key()}
+        resetLabel={keyResetLabel}
+        {sourceKey}
         value={semitones}
-        min={-11}
-        max={11}
-        integer
-        compact
-        format={(value) => (value > 0 ? `+${value}` : String(value))}
+        defaultValue={0}
+        display={notationForChordNameStyle(chordNames)}
         onChange={onTransposeChange}
       />
     </div>
-    <div class="grid min-w-0 gap-0.5 sm:flex sm:items-center sm:gap-2">
+    <div class="flex min-w-0 items-center gap-1 sm:gap-2">
       <span
         class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
       >
         {m.capo()}
       </span>
-      <Stepper
+      <CapoControl
         label={m.capo()}
+        resetLabel={capoResetLabel}
         value={capo}
-        min={-11}
-        max={11}
-        integer
-        compact
+        defaultValue={defaultCapo}
         onChange={onCapoChange}
       />
     </div>
-    <div class="grid min-w-0 gap-0.5 sm:flex sm:items-center sm:gap-2">
+    <div class="flex min-w-0 items-center gap-1 sm:gap-2">
       <span
         class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
       >
