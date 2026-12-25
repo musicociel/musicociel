@@ -177,7 +177,7 @@ export function parseLyrics(lyrics: string): OpenSongLyricsLine[] {
         });
         if (curLyrics.length > lastChordOffset)
           addPart(curLyrics.length - lastChordOffset, false);
-        if (firstCharacter !== " " && parts.length === 0 && firstCharacter)
+        if (firstCharacterIsLyric && parts.length === 0 && firstCharacter)
           parts.push(firstCharacter);
       } else {
         for (const chord of chordLine.chords ?? []) addPart(chord.width);

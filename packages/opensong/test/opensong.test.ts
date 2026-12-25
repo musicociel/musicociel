@@ -282,6 +282,13 @@ describe("OpenSong parsing and formatting", () => {
 });
 
 describe("OpenSong lyric parsing", () => {
+  it("does not parse a bare verse number as lyrics without a chord row", () => {
+    expect(parseLyrics("[V]\n1")).toEqual([
+      { type: "[", name: "V" },
+      { type: ".", lyrics: [{ verse: "1", parts: [] }] },
+    ]);
+  });
+
   it("parses line kinds and compacted verse digits at column zero", () => {
     expect(
       parseLyrics("[V]\n.G | D\n1Line with_under_score\n;note\n\n---\n-!!"),
