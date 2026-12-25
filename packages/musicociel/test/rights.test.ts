@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   expandRights,
+  DISPLAY_ASSIGNMENT_SESSION_RIGHT,
+  hasDisplayAssignmentSessionRight,
   impliedRights,
   LIBRARY_RIGHTS,
   rightsForScope,
@@ -14,6 +16,7 @@ describe("access rights", () => {
     expect(scopeKind("server")).toBe("server");
     expect(scopeKind("library:songs")).toBe("library");
     expect(scopeKind("session:room")).toBe("session");
+    expect(scopeKind("display:device")).toBe("display");
     expect(scopeKind("library:")).toBeUndefined();
     expect(scopeKind("other:scope")).toBeUndefined();
     expect(rightsForScope("server")).toEqual(SERVER_RIGHTS);
@@ -23,6 +26,9 @@ describe("access rights", () => {
   });
 
   it("returns transitive implications within each scope", () => {
+    expect(DISPLAY_ASSIGNMENT_SESSION_RIGHT).toBe("share");
+    expect(hasDisplayAssignmentSessionRight(["view", "share"])).toBe(true);
+    expect(hasDisplayAssignmentSessionRight(["view"])).toBe(false);
     expect(impliedRights("library:songs", "admin")).toEqual(["edit", "view"]);
     expect(impliedRights("session:room", "manageRights")).toEqual([
       "listParticipants",
@@ -32,7 +38,10 @@ describe("access rights", () => {
     expect(impliedRights("server", "admin")).toEqual([
       "edit",
       "createSessions",
+      "display",
     ]);
+    expect(impliedRights("server", "display")).toEqual([]);
+    expect(rightsForScope("display:device-id")).toEqual(["use"]);
   });
 
   it("expands direct and server-level rights without crossing unrelated scopes", () => {
@@ -52,5 +61,8 @@ describe("access rights", () => {
     expect(
       expandRights("session:room", new Set(), () => new Set(["admin"])),
     ).toEqual(new Set(SESSION_RIGHTS));
+    expect(
+      expandRights("display:screen", new Set(), () => new Set(["admin"])),
+    ).toEqual(new Set(["use"]));
   });
 });

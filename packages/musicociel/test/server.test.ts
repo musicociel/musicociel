@@ -232,7 +232,6 @@ describe("Musicociel server", () => {
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
     const jsonHeaders = { "Content-Type": "application/json" };
-
     const forbidden = await fetch(`${baseUrl}/api/libraries`, {
       method: "POST",
       headers: {
@@ -1266,7 +1265,7 @@ describe("Musicociel server", () => {
     expect(await (await fetch(`${baseUrl}/api/config`)).json()).toMatchObject({
       superuser: true,
       canShare: true,
-      rights: { server: ["admin", "edit", "createSessions"] },
+      rights: { server: ["admin", "edit", "createSessions", "display"] },
     });
     const listed = (await (
       await fetch(`${baseUrl}/api/libraries`)
@@ -3306,6 +3305,268 @@ The water answers in a hush
     expect(await readFile(join(folder, "song.cho"), "utf8")).toBe(
       "nested song",
     );
+  });
+
+  it("authorizes named display listing, assignment, takeover, and mode", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-displays-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const jsonHeaders = { "Content-Type": "application/json" };
+    const deviceRequest = (
+      path: string,
+      token: string,
+      method = "GET",
+      payload?: unknown,
+    ) =>
+      requestWithHost(
+        baseUrl,
+        path,
+        {
+          host: "musicociel.test",
+          authorization: `Bearer ${token}`,
+          ...(payload === undefined
+            ? {}
+            : { "Content-Type": "application/json" }),
+        },
+        method,
+        payload === undefined ? undefined : JSON.stringify(payload),
+      );
+    const grant = async (device: string, scope: string, rights: string[]) =>
+      fetch(`${baseUrl}/api/auth/grants`, {
+        method: "PUT",
+        headers: jsonHeaders,
+        body: JSON.stringify({ device, scope, rights }),
+      });
+    const createRoom = async (
+      socket: WebSocket,
+      title: string,
+    ): Promise<string> => {
+      const created = nextSocketMessage(socket, "created");
+      const joined = nextSocketMessage(socket, "joined");
+      socket.send(JSON.stringify({ type: "create", plan: [], title }));
+      const room = String((await created).room);
+      await joined;
+      return room;
+    };
+    const admin = await registerDevice(baseUrl, "Display admin");
+    const adminLinkUrl = new URL(
+      await server.createAccessLink(["admin", "createSessions"]),
+    );
+    const adminSecret = new URLSearchParams(adminLinkUrl.hash.slice(1)).get(
+      "s",
+    );
+    expect(adminSecret).toBeTruthy();
+    expect(
+      (await redeemAccessLink(baseUrl, admin.token, adminSecret!)).status,
+    ).toBe(200);
+    const adminSocket = await connectBearerSocket(server.port, admin.token);
+    const firstRoom = await createRoom(adminSocket, "First room");
+    const secondRoom = await createRoom(adminSocket, "Second room");
+
+    const display = await registerDevice(baseUrl, "Hall display");
+    const displayScope = `display:${display.device.id}`;
+    expect((await grant(display.device.id, "server", ["display"])).status).toBe(
+      204,
+    );
+    expect((await grant(display.device.id, displayScope, ["use"])).status).toBe(
+      204,
+    );
+    const selectedMode = await deviceRequest(
+      "/api/displays/me",
+      display.token,
+      "PATCH",
+      { mode: "obs" },
+    );
+    expect(selectedMode.status).toBe(200);
+
+    const noUse = await registerDevice(baseUrl, "No use");
+    expect(
+      (await grant(noUse.device.id, `session:${firstRoom}`, ["share"])).status,
+    ).toBe(204);
+    const noUseAssignment = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      noUse.token,
+      "PUT",
+      { room: firstRoom },
+    );
+    expect(noUseAssignment.status).toBe(403);
+    expect(
+      await (await deviceRequest("/api/displays", noUse.token)).json(),
+    ).toEqual([]);
+
+    const noShare = await registerDevice(baseUrl, "No share");
+    expect((await grant(noShare.device.id, displayScope, ["use"])).status).toBe(
+      204,
+    );
+    const noShareAssignment = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      noShare.token,
+      "PUT",
+      { room: firstRoom },
+    );
+    expect(noShareAssignment.status).toBe(403);
+
+    const assigner = await registerDevice(baseUrl, "First room sharer");
+    expect(
+      (await grant(assigner.device.id, displayScope, ["use"])).status,
+    ).toBe(204);
+    expect(
+      (await grant(assigner.device.id, `session:${firstRoom}`, ["share"]))
+        .status,
+    ).toBe(204);
+    const firstAssignment = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      assigner.token,
+      "PUT",
+      { room: firstRoom },
+    );
+    expect(firstAssignment.status).toBe(200);
+
+    const secondSharer = await registerDevice(baseUrl, "Second room sharer");
+    expect(
+      (await grant(secondSharer.device.id, displayScope, ["use"])).status,
+    ).toBe(204);
+    expect(
+      (await grant(secondSharer.device.id, `session:${secondRoom}`, ["share"]))
+        .status,
+    ).toBe(204);
+    const deniedDisplayScopeLink = await deviceRequest(
+      "/api/auth/links",
+      secondSharer.token,
+      "POST",
+      {
+        grants: [{ scope: displayScope, rights: ["use"] }],
+        label: "Not an admin",
+      },
+    );
+    expect(deniedDisplayScopeLink.status).toBe(403);
+    const refusedTakeover = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      secondSharer.token,
+      "PUT",
+      { room: secondRoom },
+    );
+    expect(refusedTakeover.status).toBe(403);
+    expect(await refusedTakeover.json()).toEqual({ error: "display_busy" });
+    expect(
+      await (await deviceRequest("/api/displays", secondSharer.token)).json(),
+    ).toEqual([
+      { id: display.device.id, name: "Hall display", mode: "obs", busy: true },
+    ]);
+
+    const adminTakeover = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      admin.token,
+      "PUT",
+      { room: secondRoom },
+    );
+    expect(adminTakeover.status).toBe(200);
+    const displayState = (await (
+      await deviceRequest("/api/displays/me", display.token)
+    ).json()) as { display: boolean; mode: string; room?: string };
+    expect(displayState).toMatchObject({
+      display: true,
+      mode: "obs",
+      room: secondRoom,
+    });
+    const displayGrants = (await (
+      await deviceRequest("/api/auth/device", display.token)
+    ).json()) as { grants: Array<{ scope: string; rights: string[] }> };
+    expect(displayGrants.grants).toContainEqual({
+      scope: `session:${secondRoom}`,
+      rights: ["view"],
+    });
+    const ended = nextSocketMessage(adminSocket, "ended");
+    adminSocket.send(JSON.stringify({ type: "end", room: secondRoom }));
+    await ended;
+    await expect
+      .poll(async () => {
+        const saved = JSON.parse(
+          await readFile(join(dataDir, "displays.json"), "utf8"),
+        ) as { assignments: Record<string, string> };
+        return saved.assignments[display.device.id];
+      })
+      .toBeUndefined();
+
+    const thirdRoom = await createRoom(adminSocket, "Third room");
+    const thirdAssignment = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      admin.token,
+      "PUT",
+      { room: thirdRoom },
+    );
+    expect(thirdAssignment.status).toBe(200);
+    expect(
+      (await grant(secondSharer.device.id, `session:${thirdRoom}`, ["share"]))
+        .status,
+    ).toBe(204);
+    const refusedClear = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      noShare.token,
+      "PUT",
+      { room: null },
+    );
+    expect(refusedClear.status).toBe(403);
+    const clear = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      secondSharer.token,
+      "PUT",
+      { room: null },
+    );
+    expect(clear.status).toBe(200);
+    const reassignedForRevocation = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      admin.token,
+      "PUT",
+      { room: thirdRoom },
+    );
+    expect(reassignedForRevocation.status).toBe(200);
+    expect((await grant(display.device.id, "server", ["edit"])).status).toBe(
+      204,
+    );
+    await expect
+      .poll(async () => {
+        const saved = JSON.parse(
+          await readFile(join(dataDir, "displays.json"), "utf8"),
+        ) as { assignments: Record<string, string> };
+        return saved.assignments[display.device.id];
+      })
+      .toBeUndefined();
+
+    expect((await grant(display.device.id, "server", ["display"])).status).toBe(
+      204,
+    );
+    const fourthRoom = await createRoom(adminSocket, "Fourth room");
+    const fourthAssignment = await deviceRequest(
+      `/api/displays/${encodeURIComponent(display.device.id)}`,
+      admin.token,
+      "PUT",
+      { room: fourthRoom },
+    );
+    expect(fourthAssignment.status).toBe(200);
+    const revokedDisplay = await fetch(
+      `${baseUrl}/api/auth/devices/${encodeURIComponent(display.device.id)}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${admin.token}` },
+      },
+    );
+    expect(revokedDisplay.status).toBe(204);
+    await expect
+      .poll(async () => {
+        const saved = JSON.parse(
+          await readFile(join(dataDir, "displays.json"), "utf8"),
+        ) as { assignments: Record<string, string> };
+        return saved.assignments[display.device.id];
+      })
+      .toBeUndefined();
+    adminSocket.close();
   });
 
   it("closes HTTP after live persistence fails and retries live close", async () => {

@@ -71,6 +71,7 @@ test("manual copy URL follows the selected session address", async ({
     .locator("li")
     .filter({ hasText: "E2E manual address link" });
   await card.getByRole("button", { name: "Copy access link" }).click();
+  await card.getByRole("button", { name: "Copy follow link" }).click();
   const addressSelector = page.getByLabel("Phone-friendly address");
   const addresses = await addressSelector
     .locator("option")
@@ -206,13 +207,9 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
     await expect(editRight).toBeEnabled();
     await expect(viewRight).toBeChecked();
     await expect(viewRight).toBeDisabled();
-    await editRight.check();
-    await expect(viewRight).toBeChecked();
-    await expect(viewRight).toBeDisabled();
     await editRight.uncheck();
     await expect(viewRight).toBeChecked();
     await expect(viewRight).toBeEnabled();
-    await viewRight.check();
     await dialog.getByLabel("Link name").fill("E2E updated multi-scope");
     const [updated] = await Promise.all([
       leader.waitForResponse(

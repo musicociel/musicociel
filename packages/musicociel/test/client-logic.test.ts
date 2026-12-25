@@ -33,6 +33,12 @@ import {
   toggleDirectRight,
 } from "../src/client/lib/access-links.js";
 import { rightLabel } from "../src/client/lib/rights-labels.js";
+import {
+  DEFAULT_OBS_OPTIONS,
+  DEFAULT_PROJECTOR_SETTINGS,
+  parseObsOptions,
+  parseProjectorSettings,
+} from "../src/client/lib/projector-options.js";
 import { isImmersiveRoute } from "../src/client/lib/app-header.js";
 import {
   cacheOnlineSongContent,
@@ -161,9 +167,55 @@ import {
 import { cacheOnlineSetlistContent } from "../src/client/lib/setlist-loading.js";
 
 describe("client helpers", () => {
+  it("validates projector settings from local storage", () => {
+    expect(parseProjectorSettings("{broken")).toEqual(
+      DEFAULT_PROJECTOR_SETTINGS,
+    );
+    expect(
+      parseProjectorSettings({
+        title: "header",
+        background: { kind: "library", library: "choir", path: "wall.svg" },
+        dim: 0.7,
+      }),
+    ).toEqual({
+      title: "header",
+      background: { kind: "library", library: "choir", path: "wall.svg" },
+      dim: 0.7,
+    });
+    expect(
+      parseProjectorSettings({
+        title: "other",
+        background: { kind: "library", library: "", path: "" },
+        dim: 0.9,
+      }),
+    ).toEqual(DEFAULT_PROJECTOR_SETTINGS);
+  });
+
+  it("validates OBS overlay options and applies documented defaults", () => {
+    expect(parseObsOptions("")).toEqual(DEFAULT_OBS_OPTIONS);
+    expect(
+      parseObsOptions(
+        "?layout=full&size=64&align=left&color=%23aabbcc&outline=0&chords=1&status=0",
+      ),
+    ).toEqual({
+      layout: "full",
+      size: 64,
+      align: "left",
+      color: "#aabbcc",
+      outline: false,
+      chords: true,
+      status: false,
+    });
+    expect(parseObsOptions("?size=11&color=red&layout=unknown")).toEqual(
+      DEFAULT_OBS_OPTIONS,
+    );
+  });
+
   it("sends direct preset rights without implied display rights", () => {
     expect(rightsForPreset("library:private", "read")).toEqual(["view"]);
     expect(rightsForPreset("library:private", "edit")).toEqual(["edit"]);
+    expect(rightsForPreset("server", "display")).toEqual(["display"]);
+    expect(rightsForPreset("session:room", "projector")).toEqual(["view"]);
     expect(rightsForPreset("session:room", "slides")).toEqual(["setSlide"]);
     expect(
       toggleDirectRight("library:private", ["admin"], "admin", false),
@@ -621,6 +673,24 @@ describe("client helpers", () => {
         "http://192.168.1.12:8080",
       ),
     ).toBe("https://musicociel.example/join#s=secret");
+    expect(
+      buildAccessLinkUrl(
+        "secret",
+        "https://musicociel.example",
+        "musicociel.example",
+        undefined,
+        "projector",
+      ),
+    ).toBe("https://musicociel.example/join?display=projector#s=secret");
+    expect(
+      buildAccessLinkUrl(
+        "secret",
+        "https://musicociel.example",
+        "musicociel.example",
+        undefined,
+        "obs",
+      ),
+    ).toBe("https://musicociel.example/join?display=obs#s=secret");
     expect(
       buildAccessLinkUrl(
         "secret",
