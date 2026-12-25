@@ -14,6 +14,7 @@ test("phone home and create-link sheet fit a 390px viewport", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Setlists", exact: true }).click();
   await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
   await expectPageFits(page);
 
@@ -109,6 +110,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("home-empty");
 
   await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Setlists", exact: true }).click();
   await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
   await expect(
     page.locator("header").getByRole("button", { name: "Search", exact: true }),
@@ -117,6 +119,7 @@ test("small-phone routes fit at 320px and 360px", async ({
     page.locator("main").getByRole("button", { name: "Search", exact: true }),
   ).toHaveCount(0);
   await capture("home-libraries");
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await page.getByRole("button", { name: "Add a library" }).click();
   await capture("library-add");
   await page.keyboard.press("Escape");
@@ -132,12 +135,16 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(libraryCard).toBeVisible();
   await libraryCard.locator("summary").last().click();
   await libraryCard.getByRole("menuitem", { name: "Access" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Access: small-phone" }),
+  ).toBeVisible();
   await capture("library-access");
   await page.keyboard.press("Escape");
   await libraryCard.locator("summary").last().click();
   await libraryCard.getByRole("menuitem", { name: "Remove library" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Remove library" }),
+  ).toBeVisible();
   await capture("library-remove-confirm");
   await page.keyboard.press("Escape");
 

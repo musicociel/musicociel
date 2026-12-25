@@ -176,7 +176,7 @@ describe("song table", () => {
       page: 1,
       pageCount: 3,
       total: 5,
-      rows: [many[1], many[2]],
+      rows: [many[2], many[3]],
     });
     expect(page(many, { pageSize: 2, page: 9 }).page).toBe(2);
     expect(page(many, { page: -1 }).page).toBe(0);
@@ -206,7 +206,7 @@ describe("song table", () => {
         kind: "setlist",
       }),
     ).toEqual({
-      columns: ["artist", "title"],
+      columns: ["title", "artist"],
       sort: { column: "file", descending: true },
       kind: "setlist",
     });

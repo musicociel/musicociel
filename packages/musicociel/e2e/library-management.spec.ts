@@ -12,6 +12,12 @@ import {
 } from "./helpers.js";
 
 async function openLibraryActions(page: Page, name: string): Promise<void> {
+  const librariesButton = page.getByRole("button", {
+    name: "Libraries",
+    exact: true,
+  });
+  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
+    await librariesButton.click();
   await page
     .locator("summary")
     .filter({ hasText: `Actions for ${name}` })
@@ -19,6 +25,12 @@ async function openLibraryActions(page: Page, name: string): Promise<void> {
 }
 
 async function openNewFileMenu(page: Page): Promise<void> {
+  const librariesButton = page.getByRole("button", {
+    name: "Libraries",
+    exact: true,
+  });
+  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
+    await librariesButton.click();
   await page
     .locator("summary")
     .filter({ hasText: "New song, New setlist" })
@@ -33,14 +45,14 @@ test("private library links, song and setlist deletion, author, and removal", as
   const contexts: BrowserContext[] = [];
   await page.setViewportSize(desktopViewport);
   await page.goto(emptyServer.localUrl);
-  await expect(
-    page.getByRole("button", { name: "Add a library", exact: true }),
-  ).toBeVisible();
-
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: /^Your name/u }).click();
   await setPseudo(page, "E2E Library Author");
 
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Add a library", exact: true }),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Add a library", exact: true })
     .click();
@@ -55,7 +67,10 @@ test("private library links, song and setlist deletion, author, and removal", as
   ).toBeVisible();
 
   await openNewFileMenu(page);
-  await page.getByRole("link", { name: "New song", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Libraries" })
+    .getByRole("link", { name: "New song", exact: true })
+    .click();
   await page.getByLabel("File path", { exact: true }).fill("songs/private.cho");
   await page
     .getByRole("textbox", { name: "Source", exact: true })
@@ -105,6 +120,7 @@ test("private library links, song and setlist deletion, author, and removal", as
     readLink.secret,
     restrictedBaseUrl,
   );
+  await guest.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     guest.getByRole("heading", { name: "private", exact: true }),
   ).toBeVisible();
@@ -123,9 +139,7 @@ test("private library links, song and setlist deletion, author, and removal", as
     .getByRole("button", { name: "Delete", exact: true })
     .click();
   await page.waitForURL((url) => url.pathname === "/");
-  await expect(
-    page.getByText("No songs in this library yet.", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("No songs yet.", { exact: true })).toBeVisible();
   const authorAfterDelete = execFileSync("git", ["log", "-1", "--format=%an"], {
     cwd: libraryPath,
     encoding: "utf8",
@@ -192,9 +206,11 @@ test("captures empty library-management screens", async ({
   ] as const) {
     await page.setViewportSize(size);
     await page.goto(emptyServer.localUrl);
+    await page.getByRole("button", { name: "Libraries", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Add a library", exact: true }),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect
       .poll(() =>
         page.evaluate(
@@ -222,6 +238,7 @@ test("captures library-management sheets and the private plus CLI home", async (
   );
   await page.setViewportSize(phoneViewport);
   await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "e2e", exact: true }),
   ).toBeVisible();

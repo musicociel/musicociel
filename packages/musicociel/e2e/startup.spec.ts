@@ -16,6 +16,7 @@ test("a fresh server without libraries shows the empty admin state", async ({
   await expect(
     page.getByText("No libraries yet.", { exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Add a library", exact: true }),
   ).toBeVisible();

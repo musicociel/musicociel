@@ -9,10 +9,18 @@
     title: string;
     onClose: () => void;
     fullScreen?: boolean;
+    id?: string;
     children: Snippet;
   }
 
-  let { open, title, onClose, fullScreen = false, children }: Props = $props();
+  let {
+    open,
+    title,
+    onClose,
+    fullScreen = false,
+    id,
+    children,
+  }: Props = $props();
   let panel: HTMLElement | undefined = $state();
 
   $effect(() => {
@@ -76,6 +84,7 @@
       onclick={onClose}
     ></button>
     <div
+      {id}
       bind:this={panel}
       class={`absolute z-10 flex min-h-0 flex-col overflow-hidden border border-neutral-200 bg-white shadow-2xl dark:border-neutral-700 dark:bg-neutral-900 ${
         fullScreen
