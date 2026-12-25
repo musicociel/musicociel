@@ -71,7 +71,7 @@ test("manual copy URL follows the selected session address", async ({
     .locator("li")
     .filter({ hasText: "E2E manual address link" });
   await card.getByRole("button", { name: "Copy access link" }).click();
-  const addressSelector = page.getByLabel("Follow address");
+  const addressSelector = page.getByLabel("Phone-friendly address");
   const addresses = await addressSelector
     .locator("option")
     .evaluateAll((options) =>
