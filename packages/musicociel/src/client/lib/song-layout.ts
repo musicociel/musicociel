@@ -233,6 +233,19 @@ export function keyTransposeOptions(
   });
 }
 
+export function keyTransposeOptionLabel(
+  option: KeyTransposeOption,
+  originalLabel: string,
+): string {
+  const shift =
+    option.value === 0
+      ? originalLabel
+      : option.value > 0
+        ? `+${option.value}`
+        : `−${Math.abs(option.value)}`;
+  return option.displayKey ? `${option.displayKey} (${shift})` : shift;
+}
+
 function compatibleKeys(fromKey?: string, toKey?: string) {
   if (!fromKey || !toKey) return undefined;
   const from = parsedKey(fromKey);

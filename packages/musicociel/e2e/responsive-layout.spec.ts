@@ -57,6 +57,44 @@ test("small-phone routes fit at 320px and 360px", async ({
         });
     }
   };
+  const expectStepperGroupsFit = async (settingsSelector: string) => {
+    const groups = await page
+      .locator(settingsSelector)
+      .locator("[data-stepper-group]")
+      .evaluateAll((elements) =>
+        elements.map((element) => {
+          const bounds = element.getBoundingClientRect();
+          return {
+            left: bounds.left,
+            right: bounds.right,
+            top: bounds.top,
+            bottom: bounds.bottom,
+            viewportWidth: window.innerWidth,
+          };
+        }),
+      );
+    expect(groups).toHaveLength(3);
+    for (const group of groups) {
+      expect(group.left).toBeGreaterThanOrEqual(0);
+      expect(group.right).toBeLessThanOrEqual(group.viewportWidth);
+    }
+    for (let first = 0; first < groups.length; first += 1) {
+      for (let second = first + 1; second < groups.length; second += 1) {
+        const a = groups[first]!;
+        const b = groups[second]!;
+        expect(
+          a.left < b.right &&
+            a.right > b.left &&
+            a.top < b.bottom &&
+            a.bottom > b.top,
+        ).toBe(false);
+      }
+    }
+    expect(groups[0]!.bottom).toBeLessThanOrEqual(groups[1]!.top + 1);
+    expect(groups[0]!.bottom).toBeLessThanOrEqual(groups[2]!.top + 1);
+    expect(groups[1]!.top).toBeLessThan(groups[2]!.bottom);
+    expect(groups[2]!.top).toBeLessThan(groups[1]!.bottom);
+  };
 
   await page.goto(emptyServer.localUrl);
   await expect(
@@ -114,6 +152,8 @@ test("small-phone routes fit at 320px and 360px", async ({
     .getByRole("button", { name: "Settings", exact: true })
     .click();
   await capture("song-page-settings");
+  await page.setViewportSize(sizes[0]!);
+  await expectStepperGroupsFit("#song-settings");
   await page.setViewportSize({ width: 400, height: sizes[0]!.height });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.setViewportSize(sizes[0]!);
@@ -244,6 +284,11 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(sessionMenuSettings).toBeVisible();
   await sessionMenuSettings.click();
   await expect(page.locator("#session-settings")).toBeVisible();
+  await expectStepperGroupsFit("#session-settings");
+  if (screenshots)
+    await page.screenshot({
+      path: join(screenshots, "session-view-settings-320x640.png"),
+    });
   await page.setViewportSize({ width: 400, height: sizes[0]!.height });
   await page
     .locator(".session-topbar")

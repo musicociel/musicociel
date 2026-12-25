@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Notation } from "@musicociel/chords";
   import * as m from "./paraglide/messages.js";
-  import { keyTransposeOptions } from "./song-layout.js";
+  import {
+    keyTransposeOptionLabel,
+    keyTransposeOptions,
+  } from "./song-layout.js";
   import StepperControl from "./ui/StepperControl.svelte";
 
   interface Props {
@@ -31,16 +34,6 @@
   const selectedValue = $derived(value ?? defaultValue);
   const options = $derived(keyTransposeOptions(sourceKey, display));
 
-  function optionLabel(option: (typeof options)[number]): string {
-    const shift =
-      option.value === 0
-        ? m.original()
-        : option.value > 0
-          ? `+${option.value}`
-          : `−${Math.abs(option.value)}`;
-    return option.displayKey ? `${option.displayKey} (${shift})` : shift;
-  }
-
   function reset() {
     if (onReset) onReset();
     else onChange(defaultValue);
@@ -64,10 +57,12 @@
     value={selectedValue}
     {disabled}
     onchange={(event) => onChange(Number(event.currentTarget.value))}
-    class="h-8 w-[7.5rem] min-w-0 rounded-md border border-neutral-200 bg-white px-1 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+    class="h-8 w-auto max-w-[8.5rem] min-w-0 rounded-md border border-neutral-200 bg-white px-1 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
   >
     {#each options as option (option.value)}
-      <option value={option.value}>{optionLabel(option)}</option>
+      <option value={option.value}>
+        {keyTransposeOptionLabel(option, m.original().toLowerCase())}
+      </option>
     {/each}
   </select>
 </StepperControl>

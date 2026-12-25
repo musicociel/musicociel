@@ -777,7 +777,7 @@ test("minor key options preserve an unset capo override", async ({
     "F#m (−3)",
     "Gm (−2)",
     "Abm (−1)",
-    "Am (Original)",
+    "Am (original)",
     "Bbm (+1)",
     "Bm (+2)",
     "Cm (+3)",

@@ -34,6 +34,7 @@
   value={selectedValue}
   min={-11}
   max={11}
+  prefix={label}
   resetVisible={value !== undefined && value !== defaultValue}
   {resetLabel}
   {disabled}

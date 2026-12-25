@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { AArrowUp } from "@lucide/svelte";
   import {
     chordNameStyleFromStorage,
     notationForChordNameStyle,
@@ -68,13 +69,8 @@
       </a>
     {/if}
   </div>
-  <div class="grid min-w-0 gap-1 sm:contents">
-    <div class="flex min-w-0 items-center gap-1 sm:gap-2">
-      <span
-        class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
-      >
-        {m.key()}
-      </span>
+  <div class="flex min-w-0 flex-wrap items-center gap-1 sm:contents">
+    <div data-stepper-group="key" class="flex shrink-0 items-center">
       <KeyTransposeControl
         label={m.key()}
         resetLabel={keyResetLabel}
@@ -85,12 +81,7 @@
         onChange={onTransposeChange}
       />
     </div>
-    <div class="flex min-w-0 items-center gap-1 sm:gap-2">
-      <span
-        class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
-      >
-        {m.capo()}
-      </span>
+    <div data-stepper-group="capo" class="flex shrink-0 items-center">
       <CapoControl
         label={m.capo()}
         resetLabel={capoResetLabel}
@@ -99,12 +90,7 @@
         onChange={onCapoChange}
       />
     </div>
-    <div class="flex min-w-0 items-center gap-1 sm:gap-2">
-      <span
-        class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
-      >
-        {m.fontSize()}
-      </span>
+    <div data-stepper-group="font" class="flex shrink-0 items-center">
       <Stepper
         label={m.fontSize()}
         value={fontSize}
@@ -113,11 +99,13 @@
         step={2}
         integer
         compact
+        prefixIcon={AArrowUp}
+        prefixLabel={m.fontSize()}
         onChange={onFontSizeChange}
       />
     </div>
     {#if showChords}
-      <label class="col-span-3 flex min-w-0 items-center gap-2 sm:col-auto">
+      <label class="flex min-w-0 items-center gap-2">
         <span
           class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"
         >
