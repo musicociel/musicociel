@@ -384,3 +384,94 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("session-search");
   await page.keyboard.press("Escape");
 });
+
+test("More menu stays above display settings and closes them on song and session views", async ({
+  page,
+  server,
+}) => {
+  const viewportSizes = [
+    { width: 1280, height: 800 },
+    { width: 320, height: 640 },
+  ];
+
+  async function verifySurface(
+    panelSelector: string,
+    topbarSelector: string,
+    width: number,
+  ) {
+    const panel = page.locator(panelSelector);
+    const topbar = page.locator(topbarSelector);
+    const openSettings = async () => {
+      if (width <= 399) {
+        await page.getByRole("button", { name: "More", exact: true }).click();
+        await page
+          .locator("#header-more-menu")
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
+      } else {
+        await topbar
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
+      }
+      await expect(panel).toBeVisible();
+    };
+
+    await page.setViewportSize(
+      viewportSizes.find((size) => size.width === width)!,
+    );
+    await openSettings();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    const menu = page.locator("#header-more-menu");
+    const receivesHit = await menu.evaluate((element) => {
+      const firstItem = Array.from(element.querySelectorAll("button")).find(
+        (button) => button.getClientRects().length > 0,
+      );
+      if (!firstItem) return false;
+      const bounds = firstItem.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        bounds.left + bounds.width / 2,
+        bounds.top + bounds.height / 2,
+      );
+      return hit !== null && element.contains(hit);
+    });
+    expect(receivesHit).toBe(true);
+    if (width <= 399) {
+      await menu
+        .getByRole("button", {
+          name: "Hide display settings",
+          exact: true,
+        })
+        .click();
+      await expect(panel).toHaveCount(0);
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("musicociel.settingsOpen")),
+        )
+        .toBe("false");
+      await openSettings();
+    } else {
+      await topbar.getByRole("button", { name: "Close", exact: true }).click();
+    }
+    await panel
+      .getByRole("button", { name: "Hide display settings", exact: true })
+      .click();
+    await expect(panel).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page.evaluate(() => localStorage.getItem("musicociel.settingsOpen")),
+      )
+      .toBe("false");
+  }
+
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await expect(
+    page.getByRole("heading", { name: "Amazing Grace", exact: true }),
+  ).toBeVisible();
+  await verifySurface("#song-settings", ".song-topbar", 1280);
+  await verifySurface("#song-settings", ".song-topbar", 320);
+
+  await page.setViewportSize(viewportSizes[0]!);
+  await startSession(page, server, "Display settings leader", server.localUrl);
+  await verifySurface("#session-settings", ".session-topbar", 1280);
+  await verifySurface("#session-settings", ".session-topbar", 320);
+});

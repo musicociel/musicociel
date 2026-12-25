@@ -21,6 +21,7 @@
     SkipForward,
     Trash2,
     Unlink,
+    X,
   } from "@lucide/svelte";
   import {
     headerComments,
@@ -1671,7 +1672,7 @@
   >
     <a class="skip-link" href="#session-song">{m.skipToContent()}</a>
     <header
-      class="song-topbar session-topbar z-10 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+      class="song-topbar session-topbar z-20 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
       data-connected={connected}
     >
       <div class="session-topbar-brand"><BrandMark /></div>
@@ -1731,7 +1732,10 @@
         controls="session-settings"
         onclick={toggleSettings}
       />
-      <MoreMenu onDisplaySettings={toggleSettings} />
+      <MoreMenu
+        onDisplaySettings={toggleSettings}
+        displaySettingsOpen={settingsOpen}
+      />
     </header>
 
     <GlobalSearch
@@ -1774,6 +1778,12 @@
           onCapoChange={changeCapo}
           onCapoReset={resetCapo}
           onFontSizeChange={changeFontSize}
+        />
+        <IconButton
+          icon={X}
+          label={m.hideDisplaySettings()}
+          class="ml-auto h-8 min-h-8 w-8 min-w-8 shrink-0"
+          onclick={toggleSettings}
         />
       </section>
     {/if}

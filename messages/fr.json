@@ -133,6 +133,7 @@
   "nextSectionHint": "Ensuite",
   "displayMode": "Mode d’affichage",
   "settings": "Préférences",
+  "hideDisplaySettings": "Masquer les paramètres d’affichage",
   "reloadConflict": "Recharger le fichier",
   "songSaved": "Chant enregistré",
   "setlistSaved": "Liste enregistrée",

@@ -133,6 +133,7 @@
   "nextSectionHint": "Next",
   "displayMode": "Display mode",
   "settings": "Settings",
+  "hideDisplaySettings": "Hide display settings",
   "reloadConflict": "Reload file",
   "songSaved": "Song saved",
   "setlistSaved": "Setlist saved",

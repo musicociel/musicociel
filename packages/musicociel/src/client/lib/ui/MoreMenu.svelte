@@ -19,9 +19,15 @@
     fileActionLabel?: string;
     onFileAction?: () => void;
     onDisplaySettings?: () => void;
+    displaySettingsOpen?: boolean;
   }
 
-  let { fileActionLabel, onFileAction, onDisplaySettings }: Props = $props();
+  let {
+    fileActionLabel,
+    onFileAction,
+    onDisplaySettings,
+    displaySettingsOpen = false,
+  }: Props = $props();
   let open = $state(false);
   let localServer = $state(false);
   let accessAdmin = $state(false);
@@ -150,7 +156,7 @@
           class="more-menu-display-settings min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
         >
           <Settings2 size={16} aria-hidden="true" />
-          {m.settings()}
+          {displaySettingsOpen ? m.hideDisplaySettings() : m.settings()}
         </button>
       {/if}
       <button

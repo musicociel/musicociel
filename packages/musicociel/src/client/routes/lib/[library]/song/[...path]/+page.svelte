@@ -8,6 +8,7 @@
     ListPlus,
     Search,
     Settings2,
+    X,
   } from "@lucide/svelte";
   import { metadata, parse } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
@@ -376,7 +377,7 @@
 >
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
   <header
-    class="song-topbar z-10 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
+    class="song-topbar z-20 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
   >
     <div class="song-topbar-brand"><BrandMark /></div>
     <IconButton
@@ -468,6 +469,7 @@
       fileActionLabel={canEdit ? m.delete() : undefined}
       onFileAction={canEdit ? requestDeleteSong : undefined}
       onDisplaySettings={toggleSettings}
+      displaySettingsOpen={settingsOpen}
     />
   </header>
 
@@ -497,6 +499,12 @@
         onTransposeChange={changeTranspose}
         onCapoChange={changeCapo}
         onFontSizeChange={changeFontSize}
+      />
+      <IconButton
+        icon={X}
+        label={m.hideDisplaySettings()}
+        class="ml-auto h-8 min-h-8 w-8 min-w-8 shrink-0"
+        onclick={toggleSettings}
       />
     </section>
   {/if}
