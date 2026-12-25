@@ -288,6 +288,61 @@ test("projector displays cached session content before joining while offline", a
   }
 });
 
+test("projector follows local slide changes while disconnected", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E offline slide projector admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(leader, server, "Offline slide leader");
+    const projector = await leaderContext.newPage();
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+
+    const projectorLine = projector
+      .locator(".projector-screen .song-line")
+      .first();
+    await expect(projectorLine).toContainText("Amazing grace");
+
+    await leaderContext.setOffline(true);
+    await expect(leader.locator(".session-topbar")).toHaveAttribute(
+      "data-connected",
+      "false",
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "false",
+    );
+    await leader
+      .getByRole("button", { name: "Next slide", exact: true })
+      .click();
+    await expect(projectorLine).toContainText(/Twas grace/u);
+    await expect(projectorLine).not.toContainText("Amazing grace");
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test("projector scrolls oversized sections to their last line", async ({
   browser,
   page,

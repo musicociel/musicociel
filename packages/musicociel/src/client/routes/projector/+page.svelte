@@ -21,6 +21,7 @@
     loadSessionSnapshot,
     saveSessionSnapshot,
     sessionSlideSection,
+    sessionSnapshotStorageKey,
   } from "#lib/session-state";
   import { clearCurrentSession } from "#lib/current-session";
   import { loadPinnedSongSource } from "#lib/session-loading";
@@ -211,7 +212,21 @@
     const retryWhenVisible = () => {
       if (document.visibilityState === "visible") retryConnection();
     };
+    const syncSnapshotFromStorage = (event: Event) => {
+      const storageKey = (event as Event & { key?: string | null }).key;
+      if (
+        connected ||
+        accessRevoked ||
+        sessionEnded ||
+        !room ||
+        storageKey !== sessionSnapshotStorageKey(room)
+      )
+        return;
+      snapshot = loadSessionSnapshot(room);
+      loadCurrentSong();
+    };
     window.addEventListener("online", retryConnection);
+    window.addEventListener("storage", syncSnapshotFromStorage);
     document.addEventListener("visibilitychange", retryWhenVisible);
 
     if (room) {
@@ -223,6 +238,7 @@
     return () => {
       disposed = true;
       window.removeEventListener("online", retryConnection);
+      window.removeEventListener("storage", syncSnapshotFromStorage);
       document.removeEventListener("visibilitychange", retryWhenVisible);
       clearStartupRetry();
       unsubscribeMessages();

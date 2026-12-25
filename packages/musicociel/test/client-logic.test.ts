@@ -111,6 +111,7 @@ import {
   sessionPlanEntryFromCurrentHead,
   sessionPlanEntryFromSource,
   sessionSnapshotPlanChanged,
+  sessionSnapshotStorageKey,
   shouldIgnoreSessionShortcut,
   sessionSlideSection,
   sessionEntryTitle,
@@ -1631,6 +1632,10 @@ describe("client helpers", () => {
         state: { ...current.state, entry: "two" },
       }),
     ).toBe(true);
+  });
+
+  it("uses the shared storage key for a session snapshot", () => {
+    expect(sessionSnapshotStorageKey("room")).toBe("musicociel.session.room");
   });
 
   it("clears one local session view override without discarding others", () => {

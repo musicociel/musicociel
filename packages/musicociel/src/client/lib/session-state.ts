@@ -14,6 +14,10 @@ export interface SessionSnapshot {
 export const sessionSnapshotUpdatedEvent =
   "musicociel:session-snapshot-updated";
 
+export function sessionSnapshotStorageKey(room: string): string {
+  return `musicociel.session.${room}`;
+}
+
 export function sessionSnapshotPlanChanged(
   previous: SessionSnapshot,
   next: SessionSnapshot,
@@ -432,7 +436,10 @@ export function confirmedPlanEntryId(
 export function saveSessionSnapshot(room: string, snapshot: SessionSnapshot) {
   if (typeof localStorage === "undefined") return;
   const previous = loadSessionSnapshot(room);
-  localStorage.setItem(`musicociel.session.${room}`, JSON.stringify(snapshot));
+  localStorage.setItem(
+    sessionSnapshotStorageKey(room),
+    JSON.stringify(snapshot),
+  );
   if (
     typeof window !== "undefined" &&
     sessionSnapshotPlanChanged(previous, snapshot)
@@ -493,7 +500,7 @@ export function clearSessionSnapshot(
   room: string,
   storage: Pick<Storage, "removeItem">,
 ): void {
-  storage.removeItem(`musicociel.session.${room}`);
+  storage.removeItem(sessionSnapshotStorageKey(room));
   storage.removeItem(`musicociel.sessionVersion.${room}`);
   storage.removeItem(`musicociel.viewed.${room}`);
   clearPendingPlanEdit(room, storage);
@@ -503,7 +510,7 @@ export function loadSessionSnapshot(room: string): SessionSnapshot {
   try {
     if (typeof localStorage === "undefined") return { plan: [], state: null };
     const value = JSON.parse(
-      localStorage.getItem(`musicociel.session.${room}`) ?? "null",
+      localStorage.getItem(sessionSnapshotStorageKey(room)) ?? "null",
     ) as Partial<SessionSnapshot> | null;
     return {
       plan: Array.isArray(value?.plan) ? value.plan : [],
