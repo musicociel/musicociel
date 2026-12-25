@@ -2,6 +2,7 @@
   import { Monitor, MonitorPlay } from "@lucide/svelte";
   import { onMount } from "svelte";
   import * as m from "#lib/paraglide/messages.js";
+  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
   import { hasDisplayAssignmentSessionRight } from "../../../protocol/rights.js";
 
   interface Display {
@@ -107,62 +108,58 @@
   >
     {m.displays()}
   </h2>
-  {#if error}
-    <p role="alert" class="text-sm text-red-700 dark:text-red-300">{error}</p>
-  {/if}
-  {#if loading && !displays.length}
-    <p class="text-sm text-neutral-500 dark:text-neutral-400">
-      {m.loading()}
-    </p>
-  {:else if displays.length}
-    <ul class="grid gap-2">
-      {#each displays as display (display.id)}
-        <li
-          class="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900"
-        >
-          <div class="min-w-0">
-            <p class="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-              {#if display.mode === "obs"}
-                <MonitorPlay size={15} aria-label={m.obs()} />
-              {:else}
-                <Monitor size={15} aria-label={m.projector()} />
+  <div class="relative min-h-8">
+    <StatusOverlay loading={loading && !displays.length} {error} />
+    {#if displays.length}
+      <ul class="grid gap-2">
+        {#each displays as display (display.id)}
+          <li
+            class="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900"
+          >
+            <div class="min-w-0">
+              <p class="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                {#if display.mode === "obs"}
+                  <MonitorPlay size={15} aria-label={m.obs()} />
+                {:else}
+                  <Monitor size={15} aria-label={m.projector()} />
+                {/if}
+                <span class="truncate">{display.name}</span>
+              </p>
+              {#if display.room && display.room !== room}
+                <p
+                  class="truncate text-xs text-neutral-500 dark:text-neutral-400"
+                >
+                  {display.sessionTitle ?? m.anotherSession()}
+                </p>
+              {:else if display.busy}
+                <p class="text-xs text-neutral-500 dark:text-neutral-400">
+                  {m.anotherSession()}
+                </p>
               {/if}
-              <span class="truncate">{display.name}</span>
-            </p>
-            {#if display.room && display.room !== room}
-              <p
-                class="truncate text-xs text-neutral-500 dark:text-neutral-400"
-              >
-                {display.sessionTitle ?? m.anotherSession()}
-              </p>
-            {:else if display.busy}
-              <p class="text-xs text-neutral-500 dark:text-neutral-400">
-                {m.anotherSession()}
-              </p>
-            {/if}
-            {#if !canTakeOver(display) && display.room !== room}
-              <p class="text-xs text-amber-700 dark:text-amber-300">
-                {m.displayBusy()}
-              </p>
-            {/if}
-          </div>
-          <label class="flex shrink-0 items-center gap-2 text-xs">
-            <span>{m.showThisSession()}</span>
-            <input
-              type="checkbox"
-              checked={display.room === room}
-              disabled={!canTakeOver(display) || Boolean(busyDisplay)}
-              aria-label={`${m.showThisSession()}: ${display.name}`}
-              onchange={() => void toggle(display)}
-              class="h-4 w-4 accent-brand-700"
-            />
-          </label>
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="text-sm text-neutral-500 dark:text-neutral-400">
-      {m.noDisplaysAvailable()}
-    </p>
-  {/if}
+              {#if !canTakeOver(display) && display.room !== room}
+                <p class="text-xs text-amber-700 dark:text-amber-300">
+                  {m.displayBusy()}
+                </p>
+              {/if}
+            </div>
+            <label class="flex shrink-0 items-center gap-2 text-xs">
+              <span>{m.showThisSession()}</span>
+              <input
+                type="checkbox"
+                checked={display.room === room}
+                disabled={!canTakeOver(display) || Boolean(busyDisplay)}
+                aria-label={`${m.showThisSession()}: ${display.name}`}
+                onchange={() => void toggle(display)}
+                class="h-4 w-4 accent-brand-700"
+              />
+            </label>
+          </li>
+        {/each}
+      </ul>
+    {:else if !loading && !error}
+      <p class="text-sm text-neutral-500 dark:text-neutral-400">
+        {m.noDisplaysAvailable()}
+      </p>
+    {/if}
+  </div>
 </section>

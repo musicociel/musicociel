@@ -79,40 +79,44 @@
 <div
   class="mx-auto grid min-h-full w-full max-w-md content-center gap-4 px-3 py-6"
 >
-  {#if joinState === "joining"}
-    <p
-      class="text-center text-sm text-neutral-600 dark:text-neutral-300"
-      role="status"
-    >
-      {m.joining()}…
-    </p>
-  {:else if joinState === "success"}
-    <section
-      class="grid justify-items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center dark:border-emerald-900 dark:bg-emerald-950"
-    >
-      <h1 class="text-lg font-semibold text-emerald-950 dark:text-emerald-100">
-        {m.joinSuccess()}
-      </h1>
-      <p class="text-sm text-emerald-900 dark:text-emerald-200" role="status">
+  <div class="grid min-h-40 content-center">
+    {#if joinState === "joining"}
+      <p
+        class="text-center text-sm text-neutral-600 dark:text-neutral-300"
+        role="status"
+      >
         {m.joining()}…
       </p>
-    </section>
-  {:else}
-    <section
-      class="grid justify-items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-center dark:border-red-900 dark:bg-red-950"
-    >
-      <h1 class="text-lg font-semibold text-red-900 dark:text-red-100">
-        {m.joinError()}
-      </h1>
-      <p class="text-sm text-red-800 dark:text-red-200" role="alert">
-        {m.invalidJoinLink()}
-      </p>
-      <a
-        href="/"
-        class="min-h-10 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800"
+    {:else if joinState === "success"}
+      <section
+        class="grid justify-items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center dark:border-emerald-900 dark:bg-emerald-950"
       >
-        {m.goHome()}
-      </a>
-    </section>
-  {/if}
+        <h1
+          class="text-lg font-semibold text-emerald-950 dark:text-emerald-100"
+        >
+          {m.joinSuccess()}
+        </h1>
+        <p class="text-sm text-emerald-900 dark:text-emerald-200" role="status">
+          {m.joining()}…
+        </p>
+      </section>
+    {:else}
+      <section
+        class="grid justify-items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-center dark:border-red-900 dark:bg-red-950"
+      >
+        <h1 class="text-lg font-semibold text-red-900 dark:text-red-100">
+          {m.joinError()}
+        </h1>
+        <p class="text-sm text-red-800 dark:text-red-200" role="alert">
+          {m.invalidJoinLink()}
+        </p>
+        <a
+          href="/"
+          class="min-h-10 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800"
+        >
+          {m.goHome()}
+        </a>
+      </section>
+    {/if}
+  </div>
 </div>

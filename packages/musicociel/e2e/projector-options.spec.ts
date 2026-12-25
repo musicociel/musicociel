@@ -223,6 +223,33 @@ test("projector options and OBS named displays follow live sessions", async ({
     });
     await displayToggle.check();
     await expect(displayToggle).toBeChecked();
+    const displayToggleBox = await displayToggle.boundingBox();
+    let releaseDisplayLoad!: () => void;
+    let displayLoadStarted!: () => void;
+    const displayLoadGate = new Promise<void>((resolve) => {
+      releaseDisplayLoad = resolve;
+    });
+    const displayLoadStartedPromise = new Promise<void>((resolve) => {
+      displayLoadStarted = resolve;
+    });
+    const displayResponse = leader.waitForResponse((response) =>
+      response.url().endsWith("/api/displays"),
+    );
+    await leader.route("**/api/displays", async (route) => {
+      displayLoadStarted();
+      await displayLoadGate;
+      await route.continue();
+    });
+    await leader.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await displayLoadStartedPromise;
+    const displayToggleDuringLoad = await displayToggle.boundingBox();
+    releaseDisplayLoad();
+    await displayResponse;
+    await leader.unroute("**/api/displays");
+    expect(displayToggleDuringLoad).toEqual(displayToggleBox);
+    expect(await displayToggle.boundingBox()).toEqual(displayToggleBox);
     await expect(
       display.locator(".obs-overlay .song-line").first(),
     ).toBeVisible({ timeout: 15_000 });
