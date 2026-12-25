@@ -528,9 +528,7 @@
   ): boolean {
     const key = (grants: typeof a) =>
       JSON.stringify(
-        grants
-          .map(({ scope, rights }) => [scope, [...rights].sort()] as const)
-          .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)),
+        grants.map(({ scope, rights }) => [scope, [...rights].sort()] as const),
       );
     return key(a) === key(b);
   }
