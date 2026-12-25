@@ -219,9 +219,7 @@
       );
       const savedMode = localStorage.getItem("musicociel.songMode");
       showChords = savedMode !== "lyrics";
-      semitones = clampKeyTranspose(
-        Number(localStorage.getItem("musicociel.transpose") ?? 0),
-      );
+      semitones = 0;
       const savedFontSize = localStorage.getItem("musicociel.fontSize");
       fontSize = songFontSizeFromStorage(
         savedFontSize,
@@ -254,7 +252,6 @@
 
   function changeTranspose(value: number) {
     semitones = clampKeyTranspose(value);
-    localStorage.setItem("musicociel.transpose", String(semitones));
   }
 
   function changeCapo(value: number) {

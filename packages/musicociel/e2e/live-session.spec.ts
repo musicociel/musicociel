@@ -40,12 +40,6 @@ test("empty sessions reset key and capo before the first song", async ({
     .getByRole("button", { name: "Reset to session key", exact: true })
     .click();
   await expect(key).toHaveValue("0");
-  await expect
-    .poll(() =>
-      page.evaluate(() => localStorage.getItem("musicociel.transpose")),
-    )
-    .toBe("0");
-
   await page.getByRole("button", { name: "Capo +1", exact: true }).click();
   await expect(capo).toHaveText("1");
   await page
@@ -845,10 +839,6 @@ test("reset session display key and capo survive song browsing", async ({
     .getByRole("button", { name: "Reset to session capo", exact: true })
     .click();
   await expect(capo).toHaveText("0");
-  expect(
-    await page.evaluate(() => localStorage.getItem("musicociel.transpose")),
-  ).toBe("0");
-
   await page
     .locator(".session-topbar")
     .getByRole("button", { name: "Settings", exact: true })
@@ -857,6 +847,16 @@ test("reset session display key and capo survive song browsing", async ({
   await expect(page.locator(".session-topbar h1")).toContainText(
     "Be Thou My Vision",
   );
+  await page
+    .locator(".session-topbar")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Key +1", exact: true }).click();
+  await expect(key).toHaveValue("1");
+  await page
+    .locator(".session-topbar")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Previous song", exact: true })
     .click();

@@ -25,7 +25,7 @@ test("keeps a chord-split word on one line at 320px", async ({
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
 });
 
-test("global search loads the selected song when route parameters change", async ({
+test("searching a new song does not carry the previous key", async ({
   page,
   server,
 }) => {
@@ -33,6 +33,13 @@ test("global search loads the selected song when route parameters change", async
   await expect(
     page.getByRole("heading", { name: "Amazing Grace", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const key = page.getByRole("combobox", { name: "Key", exact: true });
+  await page.getByRole("button", { name: "Key +1", exact: true }).click();
+  await expect(key).toHaveValue("1");
+  await page
+    .getByRole("button", { name: "Hide display settings", exact: true })
+    .click();
   await page.getByRole("button", { name: "Search", exact: true }).click();
 
   const search = page.getByRole("dialog", { name: "Search" });
@@ -45,6 +52,9 @@ test("global search loads the selected song when route parameters change", async
   await expect(
     page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(key).toHaveValue("0");
+  await expect(key.locator("option:checked")).toHaveText("D (original)");
   await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Amazing Grace", exact: true }),
@@ -55,12 +65,12 @@ test("grid chords transpose and disappear in lyrics-only mode", async ({
   page,
   server,
 }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("musicociel.transpose", "2"),
-  );
   await page.goto(`${server.localUrl}/lib/e2e/song/grid-chords.cho`);
   const gridRows = page.locator(".song-grid");
   await expect(gridRows).toHaveCount(2);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Key +1", exact: true }).click();
+  await page.getByRole("button", { name: "Key +1", exact: true }).click();
   await expect(gridRows.nth(0)).toContainText("D");
   await expect(gridRows.nth(0)).toContainText("A");
   await expect(gridRows.nth(1)).toContainText("D7(b9, #11)");
@@ -69,7 +79,6 @@ test("grid chords transpose and disappear in lyrics-only mode", async ({
     await gridRows.first().evaluate((row) => getComputedStyle(row).whiteSpace),
   ).toBe("pre");
 
-  await page.getByRole("button", { name: "Settings" }).click();
   const displayMode = page.getByRole("group", { name: "Display mode" });
   await displayMode
     .getByRole("button", { name: "Lyrics", exact: true })

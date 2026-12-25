@@ -755,9 +755,7 @@
       const songMetadata = metadata(song);
       const settings = sessionEntryViewSettings(viewSettingsByEntry, entry.id, {
         capo: entry.capo ?? capoFromInput(String(songMetadata.capo ?? 0)) ?? 0,
-        transpose: clampKeyTranspose(
-          Number(localStorage.getItem("musicociel.transpose") ?? 0),
-        ),
+        transpose: 0,
       });
       viewSettingsKey = key;
       capo = capoFromInput(String(settings.capo)) ?? 0;
@@ -1193,7 +1191,6 @@
 
   function changeTranspose(value: number) {
     transpose = clampKeyTranspose(value);
-    localStorage.setItem("musicociel.transpose", String(transpose));
     if (activeEntry)
       rememberSessionEntryViewSettings(viewSettingsByEntry, activeEntry.id, {
         transpose,
@@ -1207,7 +1204,6 @@
         activeEntry.id,
         "transpose",
       );
-    localStorage.setItem("musicociel.transpose", "0");
     transpose = 0;
   }
 
@@ -1458,7 +1454,6 @@
     chordNames = chordNameStyleFromStorage(
       localStorage.getItem("musicociel.chordNames"),
     );
-    transpose = Number(localStorage.getItem("musicociel.transpose") ?? 0);
     const savedFontSize = localStorage.getItem("musicociel.fontSize");
     fontSize = songFontSizeFromStorage(
       savedFontSize,
