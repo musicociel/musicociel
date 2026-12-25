@@ -71,11 +71,15 @@
     }, 250);
   }
 
-  function handleClickCapture(event: MouseEvent) {
-    if (!clickSuppressed) return;
+  function clearClickSuppression() {
     clickSuppressed = false;
     window.clearTimeout(clickSuppressionTimer);
     clickSuppressionTimer = 0;
+  }
+
+  function handleClickCapture(event: MouseEvent) {
+    if (!clickSuppressed) return;
+    clearClickSuppression();
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
@@ -225,6 +229,7 @@
   }
 
   function handlePointerDown(event: PointerEvent) {
+    clearClickSuppression();
     if (
       (event.pointerType !== "touch" && event.pointerType !== "pen") ||
       event.button !== 0 ||

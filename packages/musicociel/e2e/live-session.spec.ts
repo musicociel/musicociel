@@ -1031,7 +1031,7 @@ test("the session header sync button follows the live song after browsing", asyn
     .toBe(true);
 });
 
-test("a setSong-only session grant can make a tapped slide live", async ({
+test("a setSong and setSlide grant remains usable immediately after swipes", async ({
   browser,
   page,
   server,
@@ -1055,51 +1055,130 @@ test("a setSong-only session grant can make a tapped slide live", async ({
   await page.getByRole("tab", { name: "Songs", exact: true }).click();
   await addSongToSessionPlan(page, "Swing Low");
   await page.getByRole("tab", { name: "Share", exact: true }).click();
-  const songOnlyLink = await createAccessLink(page, {
-    label: "E2E setSong-only slide control",
-    rights: ["setSong"],
+  const songAndSlideLink = await createAccessLink(page, {
+    label: "E2E song and slide control",
+    rights: ["setSong", "setSlide"],
   });
+  expect(songAndSlideLink.grants).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        scope: `session:${room}`,
+        rights: expect.arrayContaining(["setSong"]),
+      }),
+    ]),
+  );
   const followerContext = await browser.newContext({
     serviceWorkers: "allow",
     viewport: desktopViewport,
+    hasTouch: true,
   });
   contexts.push(followerContext);
   const follower = await joinSession(
     followerContext,
     server,
-    songOnlyLink.secret,
+    songAndSlideLink.secret,
     "SetSong slide tap follower",
     { baseUrl: `http://musicociel-test.localhost:${server.port}` },
+  );
+  const effectiveRights = await follower.evaluate(async (roomId) => {
+    const response = await fetch("/api/sessions", { cache: "no-store" });
+    const sessions = (await response.json()) as Array<{
+      id: string;
+      rights: string[];
+    }>;
+    return sessions.find(({ id }) => id === roomId)?.rights ?? [];
+  }, room);
+  expect(effectiveRights).toEqual(
+    expect.arrayContaining(["setSong", "setSlide"]),
   );
   const liveEntry = await follower
     .locator(".session-song")
     .getAttribute("data-live-entry");
+  const reader = follower.locator(".session-song .paged-view");
   await expect
-    .poll(() =>
-      follower.locator(".session-song .song-section[role='button']").count(),
+    .poll(async () => Number(await reader.getAttribute("data-page-count")))
+    .toBeGreaterThan(1);
+  const horizontalCandidate = reader
+    .locator(
+      '.song-section[role="button"][data-page-index="1"]:not([aria-current="true"])',
     )
-    .toBeGreaterThan(0);
-  await follower.evaluate(() =>
-    (document.activeElement as HTMLElement | null)?.blur(),
+    .first();
+  const horizontalTargetId = await horizontalCandidate.getAttribute("id");
+  if (!horizontalTargetId)
+    throw new Error("Horizontal swipe page has no selectable section");
+  const horizontalTarget = reader.locator(`[id="${horizontalTargetId}"]`);
+  const touchTap = await dispatchSwipeThenTouchTap(
+    follower,
+    "left",
+    horizontalTargetId,
   );
-  await follower.keyboard.press("ArrowDown");
+  expect(touchTap.clickPrevented).toBe(false);
+  expect(touchTap.reachedSection).toBe(true);
+  await expect(reader).toHaveAttribute("data-current-page", "1");
+  await expect(horizontalTarget).toBeVisible();
+  await expect(horizontalTarget).toHaveAttribute("aria-current", "true", {
+    timeout: 1000,
+  });
+
+  const mouseCandidate = reader
+    .locator(
+      '.song-section[role="button"][data-page-index="1"]:not([aria-current="true"])',
+    )
+    .first();
+  const mouseTargetId = await mouseCandidate.getAttribute("id");
+  if (!mouseTargetId)
+    throw new Error("Mouse drag page has no selectable section");
+  const mouseTarget = reader.locator(`[id="${mouseTargetId}"]`);
+  const mouseDragBounds = await horizontalTarget
+    .locator(".song-grid, .song-line")
+    .first()
+    .boundingBox();
+  if (!mouseDragBounds)
+    throw new Error("Mouse drag source has no measurable bounds");
+  const dragStartX = mouseDragBounds.x + 4;
+  const dragEndX = dragStartX + Math.min(40, mouseDragBounds.width - 8);
+  const dragY = mouseDragBounds.y + mouseDragBounds.height / 2;
+  await follower.mouse.move(dragStartX, dragY);
+  await follower.mouse.down();
+  await follower.mouse.move(dragEndX, dragY, { steps: 4 });
+  await follower.mouse.up();
+  await follower.evaluate(() => window.getSelection()?.removeAllRanges());
+  await expect(reader).toHaveAttribute("data-current-page", "1");
+  await mouseTarget.locator(".song-grid, .song-line").first().click();
+  await expect(mouseTarget).toHaveAttribute("aria-current", "true", {
+    timeout: 1000,
+  });
+
+  await dispatchSwipe(follower, "up");
   await expect
     .poll(() =>
       follower.locator(".session-song").getAttribute("data-viewed-entry"),
     )
     .not.toBe(liveEntry);
+  await expect(follower.locator(".session-song")).toHaveAttribute(
+    "data-live-entry",
+    liveEntry ?? "",
+  );
   const viewedEntry = await follower
     .locator(".session-song")
     .getAttribute("data-viewed-entry");
   const section = follower
-    .locator(".session-song .song-section[role='button']")
+    .locator(
+      '.session-song .song-section[role="button"]:not([aria-current="true"])',
+    )
     .first();
-  await section.locator(".song-line").first().click();
+  const verticalTargetId = await section.getAttribute("id");
+  if (!verticalTargetId)
+    throw new Error("Vertical swipe song has no selectable section");
+  const verticalTarget = follower.locator(`[id="${verticalTargetId}"]`);
+  await expect(verticalTarget).toBeVisible();
+  await verticalTarget.locator(".song-grid, .song-line").first().tap();
   await expect
     .poll(() =>
       follower.locator(".session-song").getAttribute("data-live-entry"),
     )
     .toBe(viewedEntry);
+  await expect(verticalTarget).toHaveAttribute("aria-current", "true");
   await expect(
     follower.getByRole("button", { name: "Following", exact: true }),
   ).toBeVisible();
@@ -1687,8 +1766,94 @@ async function dispatchSwipe(
             new MouseEvent("click", { bubbles: true, cancelable: true }),
           );
         }
+
         root.setPointerCapture = originalSetPointerCapture;
       },
       { direction, dispatchSectionClick },
     );
+}
+
+async function dispatchSwipeThenTouchTap(
+  page: Page,
+  direction: "left" | "right",
+  targetId: string,
+) {
+  const swipeStartedAt = Date.now();
+  const tapResult = await page
+    .locator(".session-song .paged-view")
+    .first()
+    .evaluate(
+      async (element, options) => {
+        const root = element as HTMLElement;
+        const originalSetPointerCapture = root.setPointerCapture;
+        root.setPointerCapture = () => {};
+        const bounds = root.getBoundingClientRect();
+        const startX = bounds.left + bounds.width / 2;
+        const startY = bounds.top + bounds.height / 2;
+        const endX = startX + (options.direction === "left" ? -100 : 100);
+        const dispatchPointer = (
+          target: HTMLElement,
+          type: "pointerdown" | "pointermove" | "pointerup",
+          pointerId: number,
+          clientX: number,
+          clientY: number,
+        ) => {
+          target.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              pointerId,
+              pointerType: "touch",
+              isPrimary: true,
+              button: 0,
+              clientX,
+              clientY,
+            }),
+          );
+        };
+        const startedAt = performance.now();
+        dispatchPointer(root, "pointerdown", 55, startX, startY);
+        dispatchPointer(root, "pointermove", 55, endX, startY);
+        dispatchPointer(root, "pointerup", 55, endX, startY);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 190));
+        const section = document.getElementById(options.targetId);
+        if (!section || section.inert)
+          throw new Error("Swipe tap target is not ready");
+        if (performance.now() - startedAt >= 250)
+          throw new Error("Swipe tap was not dispatched within 250ms");
+        const tapBounds = section.getBoundingClientRect();
+        const tapX = tapBounds.left + tapBounds.width / 2;
+        const tapY = tapBounds.top + tapBounds.height / 2;
+        let reachedSection = false;
+        section.addEventListener(
+          "click",
+          () => {
+            reachedSection = true;
+          },
+          { once: true },
+        );
+        dispatchPointer(section, "pointerdown", 56, tapX, tapY);
+        dispatchPointer(section, "pointerup", 56, tapX, tapY);
+        const clickEvent = new PointerEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 56,
+          pointerType: "touch",
+          isPrimary: true,
+          button: 0,
+          clientX: tapX,
+          clientY: tapY,
+        });
+        section.dispatchEvent(clickEvent);
+        root.setPointerCapture = originalSetPointerCapture;
+        return {
+          clickPrevented: clickEvent.defaultPrevented,
+          reachedSection,
+        };
+      },
+      { direction, targetId },
+    );
+  if (Date.now() - swipeStartedAt >= 250)
+    throw new Error("Swipe tap was not dispatched within 250ms");
+  return tapResult;
 }
