@@ -1,5 +1,5 @@
 import { metadata, sectionLines, sections } from "@musicociel/chordpro";
-import { parseSong } from "../../core/index.js";
+import { parseSong, songTitleFromPath } from "../../core/index.js";
 import { normalizeSearch } from "./search.js";
 
 export const GLOBAL_SEARCH_PAGE_SIZE = 50;
@@ -42,30 +42,36 @@ export function extractGlobalSearchSong(
   text: string,
   bytes = new TextEncoder().encode(text),
 ): GlobalSearchSong {
-  const song = parseSong(path, text);
-  const details = metadata(song);
-  const nonLyricLines = new Set(
-    sections(song)
-      .filter((section) => section.type === "grid" || section.type === "tab")
-      .flatMap((section) => sectionLines(song, section)),
-  );
-  const lyricLines = song.lines
-    .filter((line) => line.type === "lyrics" && !nonLyricLines.has(line))
-    .map((line) =>
-      (line.segments ?? [])
-        .map((segment) => segment.lyrics)
-        .join("")
-        .trim(),
-    )
-    .filter(Boolean);
-  const filename = path.split("/").at(-1) ?? path;
+  let details: ReturnType<typeof metadata> = {};
+  let lyricLines: string[] = [];
+  try {
+    const song = parseSong(path, text);
+    details = metadata(song);
+    const nonLyricLines = new Set(
+      sections(song)
+        .filter((section) => section.type === "grid" || section.type === "tab")
+        .flatMap((section) => sectionLines(song, section)),
+    );
+    lyricLines = song.lines
+      .filter((line) => line.type === "lyrics" && !nonLyricLines.has(line))
+      .map((line) =>
+        (line.segments ?? [])
+          .map((segment) => segment.lyrics)
+          .join("")
+          .trim(),
+      )
+      .filter(Boolean);
+  } catch {
+    details = {};
+    lyricLines = [];
+  }
   return {
     library,
     path,
     commit,
     bytes: new Uint8Array(bytes),
     source: text,
-    title: details.title?.trim() || filename,
+    title: details.title?.trim() || songTitleFromPath(path),
     ...(details.artist?.trim() ? { artist: details.artist.trim() } : {}),
     ...(details.key?.trim() ? { key: details.key.trim() } : {}),
     firstLyricLine: lyricLines[0] ?? "",

@@ -1416,6 +1416,22 @@ describe("client helpers", () => {
     ).toEqual([titleMatch, artistMatch, filenameMatch, lyricMatch]);
   });
 
+  it("keeps malformed OpenSong files searchable by filename without lyrics", () => {
+    const malformed = extractGlobalSearchSong(
+      "choir",
+      "songs/broken_song.opensong",
+      "e".repeat(40),
+      "<song><lyrics>unfinished",
+    );
+
+    expect(malformed).toMatchObject({
+      title: "broken song",
+      firstLyricLine: "",
+      lyrics: "",
+    });
+    expect(searchGlobalSongs([malformed], "broken song")).toEqual([malformed]);
+  });
+
   it("excludes grid and tab content from global lyric search", () => {
     const song = extractGlobalSearchSong(
       "choir",
