@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import {
   basename,
+  dirname,
   extname,
   isAbsolute,
   join,
@@ -36,7 +37,7 @@ import {
   openWorkingCopy,
   ProtectedPathError,
 } from "@musicociel/git-server";
-import type { WorkingCopy } from "@musicociel/git-server";
+import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
 import { createLiveServer } from "@musicociel/live/server";
 import type { LiveServer } from "@musicociel/live/server";
 import type { Principal } from "@musicociel/auth";
@@ -102,6 +103,32 @@ export interface ServerConfig {
   host?: string;
 }
 
+export interface ServerLibraryFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface ServerLibrary {
+  readonly dir: string;
+  head(): Promise<string>;
+  listFiles(commit?: string): Promise<ServerLibraryFile[]>;
+  readFile(path: string, commit?: string): Promise<Uint8Array>;
+  commitChanges(
+    changes: Array<{ path: string; content: Uint8Array | string | null }>,
+    options: { message: string; author: { name: string; email: string } },
+    commitOptions?: {
+      baseCommit?: string;
+      beforeCommit?: () => void | Promise<void>;
+    },
+  ): Promise<string>;
+  watch(onChange: (head: string) => void): Promise<() => void>;
+}
+
+interface ServerHandle {
+  address(): { address: string; port: number } | string | null;
+}
+
 const sessionRights = [
   "view",
   "setSong",
@@ -116,23 +143,23 @@ const serverRightsSet = new Set<string>(serverRights);
 const libraryRights = ["view", "edit", "admin"] as const;
 
 export interface RunningServer {
-  readonly server: ReturnType<typeof createHttpServer>;
+  readonly server: ServerHandle;
   readonly port: number;
   readonly host: string;
-  readonly libraries: ReadonlyMap<string, WorkingCopy>;
+  readonly libraries: ReadonlyMap<string, ServerLibrary>;
   createAccessLink(rights?: string[]): Promise<string>;
   close(): Promise<void>;
 }
 
 export async function scanWorkingCopy(
-  library: WorkingCopy,
+  library: ServerLibrary,
   commit?: string,
 ): Promise<LibraryScan> {
   const files = await library.listFiles(commit);
   return scanLibrary({
     files,
     read: async (path) =>
-      (await library.readFile(path, commit)).toString("utf8"),
+      Buffer.from(await library.readFile(path, commit)).toString("utf8"),
   });
 }
 
@@ -386,7 +413,12 @@ async function serveStatic(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
-  const root = fileURLToPath(new URL("../../build/client", import.meta.url));
+  const moduleDirectory = dirname(fileURLToPath(import.meta.url));
+  const packageRoot =
+    basename(moduleDirectory) === "server"
+      ? resolve(moduleDirectory, "../..")
+      : resolve(moduleDirectory, "..");
+  const root = join(packageRoot, "build", "client");
   const url = new URL(req.url ?? "/", "http://localhost");
   const rawPath = (req.url ?? "/").split("?", 1)[0]!;
   let decodedRawPath: string;
@@ -604,7 +636,7 @@ export async function startServer(
       `Device ${device.id.slice(0, 8)}`;
     return { name, email: `${device.id}@musicociel.invalid` };
   }
-  const libraries = new Map<string, WorkingCopy>();
+  const libraries = new Map<string, GitWorkingCopy>();
   for (const library of libraryConfigs) {
     const options =
       libraryMetadata.get(library.name)?.source === "managed"

@@ -11,9 +11,10 @@
   "scripts": {
     "paraglide:compile": "npm --workspace musicociel run paraglide:compile",
     "prebuild": "npm run paraglide:compile",
-    "build": "npm --workspace musicociel run sync && tsc -b && npm --workspace musicociel run build:client",
+    "build": "npm --workspace musicociel run sync && tsc -b && npm --workspace musicociel run build:package && npm --workspace musicociel run build:client",
     "pretest": "npm run paraglide:compile",
     "test": "npm run build && vitest run",
+    "test:package": "node packages/musicociel/test/package-smoke.mjs",
     "test:e2e": "playwright test --config packages/musicociel/playwright.config.ts",
     "lint": "eslint .",
     "typecheck": "npm run paraglide:compile && npm --workspace musicociel run sync && tsc -b --pretty false && tsc -p packages/musicociel/tsconfig.e2e.json --pretty false && npm --workspace musicociel run typecheck:client",

@@ -14,6 +14,7 @@ export default tseslint.config(
   {
     ignores: [
       "**/dist/**",
+      "packages/musicociel/lib/**",
       "node_modules/**",
       "coverage/**",
       "**/.svelte-kit/**",

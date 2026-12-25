@@ -5,6 +5,7 @@ coverage/
 .DS_Store
 **/.svelte-kit/
 packages/musicociel/build/
+packages/musicociel/lib/
 packages/musicociel/src/client/lib/paraglide/
 project.inlang/cache/
 playwright-report/
