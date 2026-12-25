@@ -1,7 +1,7 @@
-import { hasRecognizedSongExtension } from "../../core/index.js";
+import { songFormat } from "../../core/index.js";
 
 export function ensureChordProExtension(path: string): string {
-  return hasRecognizedSongExtension(path) ? path : `${path}.cho`;
+  return songFormat(path) === "chordpro" ? path : `${path}.cho`;
 }
 
 export function isEditorSaveReady(loading: boolean, loaded: boolean): boolean {

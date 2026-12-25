@@ -1,10 +1,10 @@
-import { metadata, parse as parseChordPro } from "@musicociel/chordpro";
+import { metadata } from "@musicociel/chordpro";
 import { parseSetlist } from "@musicociel/format";
 import {
   syncPublication,
   type PublicationStore,
 } from "@musicociel/publication/client";
-import { scanLibrary } from "../../core/index.js";
+import { parseSong, scanLibrary } from "../../core/index.js";
 import type { SongSummary } from "../../core/index.js";
 
 export interface SetlistSummary {
@@ -61,7 +61,7 @@ export async function readLibraryCache(
     const text = contents.get(song.path);
     if (text === undefined) return song;
     try {
-      const title = metadata(parseChordPro(text)).title?.trim();
+      const title = metadata(parseSong(song.path, text)).title?.trim();
       return title ? { ...song, metadataTitle: title } : song;
     } catch {
       return song;

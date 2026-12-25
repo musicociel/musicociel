@@ -24,7 +24,7 @@ import {
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
-import { parse as parseChordPro, sections } from "@musicociel/chordpro";
+import { sections } from "@musicociel/chordpro";
 import { createDeviceAuth, sanitizeDeviceName } from "@musicociel/auth/server";
 import {
   ConflictError,
@@ -49,7 +49,7 @@ import {
   isSessionState,
   sessionMaxSlideLines,
 } from "../protocol/index.js";
-import { scanLibrary } from "../core/index.js";
+import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 
 export interface LibraryConfig {
@@ -383,6 +383,8 @@ function mimeType(path: string): string {
     ".chopro": "text/plain; charset=utf-8",
     ".chordpro": "text/plain; charset=utf-8",
     ".pro": "text/plain; charset=utf-8",
+    ".opensong": "application/xml; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".ico": "image/x-icon",
@@ -687,9 +689,10 @@ export async function startServer(
     if (!library) return undefined;
     try {
       const source = await library.readFile(entry.path, entry.commit);
-      const songSections = sections(parseChordPro(source.toString("utf8")), {
-        maxLines,
-      });
+      const songSections = sections(
+        parseSong(entry.path, source.toString("utf8")),
+        { maxLines },
+      );
       sessionSectionCounts.set(key, songSections.length);
       sessionSectionsCache.set(key, songSections);
       return songSections;

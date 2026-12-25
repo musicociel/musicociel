@@ -1,10 +1,11 @@
-import { metadata, parse } from "@musicociel/chordpro";
+import { metadata } from "@musicociel/chordpro";
 import {
   isSessionState,
   type SessionPlanEntry,
   type SessionState,
 } from "../../protocol/index.js";
 import type { IndexedDbPublicationStore } from "./storage.js";
+import { parseSong } from "../../core/index.js";
 
 export interface SessionSnapshot {
   plan: SessionPlanEntry[];
@@ -337,7 +338,7 @@ export function sessionPlanEntryFromSource(
     Pick<SessionPlanEntry, "title" | "artist" | "key" | "capo" | "comment">
   > = {},
 ): SessionPlanEntry {
-  const songMetadata = metadata(parse(source));
+  const songMetadata = metadata(parseSong(base.path, source));
   const overrideTitle = overrides.title?.trim();
   const fileName = base.path.split("/").at(-1);
   const title =

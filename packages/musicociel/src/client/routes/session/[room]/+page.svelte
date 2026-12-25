@@ -23,12 +23,8 @@
     Unlink,
     X,
   } from "@lucide/svelte";
-  import {
-    headerComments,
-    metadata,
-    parse as parseChordPro,
-    sections,
-  } from "@musicociel/chordpro";
+  import { headerComments, metadata, sections } from "@musicociel/chordpro";
+  import { parseSong } from "../../../../core/index.js";
   import { parseSetlist, resolveReference } from "@musicociel/format";
   import { LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
@@ -217,7 +213,7 @@
     {
       sourceKey: string;
       text: string;
-      song: ReturnType<typeof parseChordPro>;
+      song: ReturnType<typeof parseSong>;
     }
   >();
   const planKeyOptions = $derived.by(() => {
@@ -814,7 +810,7 @@
 
   function restoreViewSettings(
     entry: SessionPlanEntry,
-    song: ReturnType<typeof parseChordPro>,
+    song: ReturnType<typeof parseSong>,
   ) {
     const key = sessionEntryViewSettingsKey(
       entry.id,
@@ -855,7 +851,7 @@
             entry.path,
             entry.commit,
           );
-          const song = parseChordPro(text);
+          const song = parseSong(entry.path, text);
           const currentEntry = snapshot.plan.find(
             (item) => item.id === entry.id,
           );

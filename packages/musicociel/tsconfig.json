@@ -27,6 +27,7 @@
     { "path": "../format" },
     { "path": "../git-server" },
     { "path": "../live" },
+    { "path": "../opensong" },
     { "path": "../plain-yaml" },
     { "path": "../publication" }
   ],

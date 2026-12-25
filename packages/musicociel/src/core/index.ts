@@ -1,17 +1,23 @@
 import {
   parse as parseChordPro,
   metadata as chordProMetadata,
+  type ChordProSong,
 } from "@musicociel/chordpro";
 import { parseSetlist } from "@musicociel/format";
+import { parse as parseOpenSong, toChordPro } from "@musicociel/opensong";
 
-const songExtensions = new Set([
+const chordProExtensions = new Set([
   ".cho",
   ".crd",
   ".chopro",
   ".chordpro",
   ".pro",
 ]);
+const opensongExtension = ".opensong";
+const xmlExtension = ".xml";
 const setlistExtension = ".musicociel";
+
+export type SongFormat = "chordpro" | "opensong";
 
 export interface SongSummary {
   path: string;
@@ -30,13 +36,57 @@ export interface LibraryScanSource {
   read(path: string): Promise<string>;
 }
 
-export function hasRecognizedSongExtension(path: string): boolean {
+function isExtensionless(path: string): boolean {
+  const name = path.split("/").at(-1) ?? path;
+  return !name.includes(".");
+}
+
+function hasOpenSongRoot(text: string): boolean {
+  let prefix = text.slice(0, 2048);
+  prefix = prefix.replace(/^\uFEFF/u, "").trimStart();
+  while (true) {
+    const declaration = /^<\?xml\b[\s\S]*?\?>/iu.exec(prefix);
+    if (declaration) {
+      prefix = prefix.slice(declaration[0].length).trimStart();
+      continue;
+    }
+    const comment = /^<!--[\s\S]*?-->/u.exec(prefix);
+    if (comment) {
+      prefix = prefix.slice(comment[0].length).trimStart();
+      continue;
+    }
+    break;
+  }
+  return /^<song(?:\s|>)/u.test(prefix);
+}
+
+export function songFormat(
+  path: string,
+  text?: string,
+): SongFormat | undefined {
   const lower = path.toLowerCase();
-  return songExtensions.has(lower.slice(lower.lastIndexOf(".")));
+  const dot = lower.lastIndexOf(".");
+  const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
+  if (chordProExtensions.has(extension)) return "chordpro";
+  if (extension === opensongExtension) return "opensong";
+  if (
+    (extension === xmlExtension || isExtensionless(path)) &&
+    text !== undefined &&
+    text.length <= 1024 * 1024 &&
+    hasOpenSongRoot(text)
+  )
+    return "opensong";
+  return undefined;
+}
+
+export function parseSong(path: string, text: string): ChordProSong {
+  return songFormat(path, text) === "opensong"
+    ? toChordPro(parseOpenSong(text))
+    : parseChordPro(text);
 }
 
 export function extractSongMetadata(path: string, text: string): SongSummary {
-  const metadata = chordProMetadata(parseChordPro(text));
+  const metadata = chordProMetadata(parseSong(path, text));
   const name = path.split("/").pop() ?? path;
   const fallback = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
   return {
@@ -58,15 +108,26 @@ export async function scanLibrary(
   for (const file of library.files) {
     const lower = file.path.toLowerCase();
     const extension = lower.slice(lower.lastIndexOf("."));
-    if (hasRecognizedSongExtension(file.path)) {
-      songs.push(extractSongMetadata(file.path, await library.read(file.path)));
-    } else if (extension === setlistExtension) {
+    if (extension === setlistExtension) {
       try {
         parseSetlist(await library.read(file.path));
         setlists.push(file.path);
       } catch {
         continue;
       }
+      continue;
+    }
+    const potentialSong =
+      songFormat(file.path) !== undefined ||
+      extension === xmlExtension ||
+      isExtensionless(file.path);
+    if (!potentialSong) continue;
+    const text = await library.read(file.path);
+    if (!songFormat(file.path, text)) continue;
+    try {
+      songs.push(extractSongMetadata(file.path, text));
+    } catch {
+      continue;
     }
   }
   return { songs, setlists };

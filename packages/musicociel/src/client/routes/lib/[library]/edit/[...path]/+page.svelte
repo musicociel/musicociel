@@ -3,8 +3,9 @@
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { ArrowLeft, RefreshCw, Save } from "@lucide/svelte";
-  import { metadata, parse } from "@musicociel/chordpro";
+  import { metadata, parse as parseChordPro } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
+  import { parseSong } from "../../../../../../core/index.js";
   import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
   import {
     authHeaders,
@@ -52,7 +53,7 @@
   let message = $state("");
   let editorView = $state("source");
   let chordNames = $state<ChordNameStyle>("source");
-  let song = $state<ChordProSong>(parse(initialSource));
+  let song = $state<ChordProSong>(parseChordPro(initialSource));
   let songTitle = $derived(metadata(song).title ?? path);
   const editorViewOptions = [
     { value: "source", label: m.source() },
@@ -64,6 +65,17 @@
     m.confirmLeaveEditor(),
     () => saveNavigation,
   );
+
+  function parsePreview(path: string, text: string): ChordProSong {
+    try {
+      const parsed = parseSong(path, text);
+      if (message === m.error()) message = "";
+      return parsed;
+    } catch {
+      message = m.error();
+      return parseChordPro("");
+    }
+  }
 
   async function load() {
     loading = true;
@@ -90,7 +102,7 @@
         source = await response.text();
         baselineSource = source;
         baselinePath = path;
-        song = parse(source);
+        song = parsePreview(path, source);
       }
       loaded = true;
     } catch {
@@ -102,7 +114,7 @@
 
   function updateSource(value: string) {
     source = value;
-    song = parse(source);
+    song = parsePreview(path, source);
   }
 
   async function reload() {
@@ -111,7 +123,7 @@
       source = reloaded.text;
       baselineSource = source;
       baselinePath = path;
-      song = parse(source);
+      song = parsePreview(path, source);
       baseCommit = reloaded.commit;
       message = "";
     } catch {

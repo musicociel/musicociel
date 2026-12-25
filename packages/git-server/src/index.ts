@@ -1095,7 +1095,9 @@ function contentType(path: string): string {
         ".chordpro": "text/plain; charset=utf-8",
         ".pro": "text/plain; charset=utf-8",
         ".crd": "text/plain; charset=utf-8",
+        ".opensong": "application/xml; charset=utf-8",
+        ".xml": "application/xml; charset=utf-8",
       } as Record<string, string>
-    )[ext] ?? "application/octet-stream"
+    )[ext] ?? (ext ? "application/octet-stream" : "text/plain; charset=utf-8")
   );
 }

@@ -10,8 +10,9 @@
     Settings2,
     X,
   } from "@lucide/svelte";
-  import { metadata, parse } from "@musicociel/chordpro";
+  import { metadata } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
+  import { parseSong } from "../../../../../../core/index.js";
   import {
     authHeaders,
     hasLibraryRight,
@@ -246,7 +247,7 @@
           ),
       );
       if (generation !== loadGeneration) return;
-      source = parse(content.text);
+      source = parseSong(requestedPath, content.text);
       songMetadata = metadata(source);
       capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
       canEdit = Boolean(

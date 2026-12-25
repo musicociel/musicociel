@@ -1,4 +1,5 @@
-import { metadata, parse, sectionLines, sections } from "@musicociel/chordpro";
+import { metadata, sectionLines, sections } from "@musicociel/chordpro";
+import { parseSong } from "../../core/index.js";
 import { normalizeSearch } from "./search.js";
 
 export const GLOBAL_SEARCH_PAGE_SIZE = 50;
@@ -41,7 +42,7 @@ export function extractGlobalSearchSong(
   text: string,
   bytes = new TextEncoder().encode(text),
 ): GlobalSearchSong {
-  const song = parse(text);
+  const song = parseSong(path, text);
   const details = metadata(song);
   const nonLyricLines = new Set(
     sections(song)

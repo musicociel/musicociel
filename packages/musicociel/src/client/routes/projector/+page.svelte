@@ -2,7 +2,8 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { parse, sections } from "@musicociel/chordpro";
+  import { sections } from "@musicociel/chordpro";
+  import { parseSong } from "../../../core/index.js";
   import { LiveClient } from "@musicociel/live/client";
   import type {
     SocketConstructor,
@@ -46,7 +47,7 @@
   const stores = new SvelteMap<string, IndexedDbPublicationStore>();
   const songContents = new SvelteMap<
     string,
-    { sourceKey: string; song: ReturnType<typeof parse> }
+    { sourceKey: string; song: ReturnType<typeof parseSong> }
   >();
   const liveEntry = $derived(
     snapshot.plan.find((entry) => entry.id === snapshot.state?.entry),
@@ -101,7 +102,10 @@
           ? `${currentEntry.id}\0${currentEntry.library}\0${currentEntry.path}\0${currentEntry.commit}`
           : "";
         if (currentSourceKey !== sourceKey) return;
-        songContents.set(entry.id, { sourceKey, song: parse(text) });
+        songContents.set(entry.id, {
+          sourceKey,
+          song: parseSong(entry.path, text),
+        });
         loadedSourceKey = sourceKey;
       })
       .catch((cause: unknown) => {
