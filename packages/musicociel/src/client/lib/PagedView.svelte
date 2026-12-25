@@ -191,6 +191,14 @@
 
   function handlePointerMove(event: PointerEvent) {
     if (!pointer || pointer.id !== event.pointerId) return;
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+      pointer = undefined;
+      dragOffset = 0;
+      dragging = false;
+      applyInert();
+      scheduleTransforms();
+      return;
+    }
     const deltaX = event.clientX - pointer.x;
     const deltaY = event.clientY - pointer.y;
     if (!pointer.horizontal) {

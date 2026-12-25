@@ -285,6 +285,26 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   await page.mouse.move(60, 400, { steps: 5 });
   await page.mouse.up();
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
+  await expectNoOffPageItemsAfterTransition(reader);
+  const currentItem = reader.locator(
+    '[data-page-item][aria-hidden="false"]',
+  ).first();
+  const currentItemLeft = await currentItem.evaluate((item) =>
+    Math.round(item.getBoundingClientRect().left),
+  );
+  await page.mouse.move(160, 300);
+  await page.mouse.down();
+  await page.mouse.move(400, 300);
+  await page.mouse.up();
+  await page.mouse.move(80, 300);
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
+  await expect
+    .poll(async () =>
+      currentItem.evaluate((item) =>
+        Math.round(item.getBoundingClientRect().left),
+      ),
+    )
+    .toBe(currentItemLeft);
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect
