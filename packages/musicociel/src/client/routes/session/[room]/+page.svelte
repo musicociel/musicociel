@@ -61,7 +61,13 @@
     usableServerUrls,
   } from "#lib/session-links";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import { clearCurrentSession, setCurrentSession } from "#lib/current-session";
+  import {
+    clearCurrentSession,
+    getCurrentSession,
+    refreshCurrentSessionRecord,
+    setCurrentSession,
+    type CurrentSessionRecord,
+  } from "#lib/current-session";
   import {
     chordNameStyleFromStorage,
     clampKeyTranspose,
@@ -455,7 +461,9 @@
     return apiConfig;
   }
 
-  async function loadSessionRights(room: string): Promise<boolean | undefined> {
+  async function loadSessionRights(
+    room: string,
+  ): Promise<CurrentSessionRecord | false | undefined> {
     try {
       const response = await fetch("/api/sessions", {
         headers: authHeaders(),
@@ -470,16 +478,23 @@
       }>;
       const session = sessions.find(({ id }) => id === room);
       sessionRights = session?.rights ?? [];
-      if (session && !sessionEnded && !accessRevoked) {
-        setCurrentSession({
-          room,
-          name: session.title ?? m.session(),
-          rights: sessionRights,
-        });
-      } else if (!session) {
+      if (!session) {
         clearCurrentSession(room);
+        return false;
       }
-      return Boolean(session);
+      const record = {
+        room,
+        name: session.title ?? m.session(),
+        rights: sessionRights,
+      };
+      if (!sessionEnded && !accessRevoked) {
+        const refreshed = refreshCurrentSessionRecord(
+          getCurrentSession(),
+          record,
+        );
+        if (refreshed) setCurrentSession(refreshed);
+      }
+      return record;
     } catch {
       return undefined;
     }
@@ -625,8 +640,9 @@
     } else if (payload.type === "joined") {
       joiningSession = false;
       if (activeRoom)
-        void loadSessionRights(activeRoom).then((allowed) => {
-          if (allowed === false) clearRevokedSession();
+        void loadSessionRights(activeRoom).then((record) => {
+          if (record === false) clearRevokedSession();
+          else if (record) setCurrentSession(record);
         });
       if (typeof payload.planVersion === "number")
         planVersion = payload.planVersion;

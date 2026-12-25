@@ -58,6 +58,7 @@ import {
   currentSessionStore,
   persistCurrentSessionFollowing,
   readCurrentSession,
+  refreshCurrentSessionRecord,
   setCurrentSession,
   syncCurrentSessionStorageChange,
 } from "../src/client/lib/current-session.js";
@@ -1335,6 +1336,31 @@ describe("client helpers", () => {
     expect(readCurrentSession(storage)).toEqual(record);
     clearCurrentSession(record.room, storage);
     expect(readCurrentSession(storage)).toBeNull();
+  });
+
+  it("refreshes current-session rights only for the stored room", () => {
+    const current = {
+      room: "current-room",
+      name: "Current name",
+      rights: ["view"],
+    };
+    const update = {
+      room: "older-room",
+      name: "Updated name",
+      rights: ["view", "editPlan"],
+    };
+
+    expect(refreshCurrentSessionRecord(current, update)).toBeUndefined();
+    expect(
+      refreshCurrentSessionRecord(current, {
+        ...update,
+        room: current.room,
+      }),
+    ).toEqual({
+      ...current,
+      name: update.name,
+      rights: update.rights,
+    });
   });
 
   it("republishes current-session storage changes from other tabs", () => {

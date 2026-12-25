@@ -20,6 +20,14 @@ export interface CurrentSessionRecord {
   rights: string[];
 }
 
+export function refreshCurrentSessionRecord(
+  current: CurrentSessionRecord | null,
+  update: CurrentSessionRecord,
+): CurrentSessionRecord | undefined {
+  if (current?.room !== update.room) return undefined;
+  return { ...current, name: update.name, rights: update.rights };
+}
+
 export interface CurrentSessionPlan {
   plan: SessionPlanEntry[];
   liveEntryId?: string;
