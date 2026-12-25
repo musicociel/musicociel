@@ -141,6 +141,26 @@ describe("OpenSong parsing and formatting", () => {
     expect(toChordPro(song).lines).toHaveLength(10_000);
   });
 
+  it("preserves OpenSong slide breaks as unlabeled continuations", () => {
+    const converted = toChordPro(
+      parse(
+        "<song><lyrics>[V]\nFirst part\n---\nSecond part\n-!!\nThird part</lyrics></song>",
+      ),
+    );
+    const convertedSections = sections(converted);
+
+    expect(convertedSections).toMatchObject([
+      { index: 0, type: "verse", label: "V" },
+      { index: 1, type: "verse", continued: true },
+      { index: 2, type: "verse", continued: true },
+    ]);
+    expect(convertedSections.map(({ label }) => label)).toEqual([
+      "V",
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("keeps chord-only rows in ChordPro output with column spacing", () => {
     const instrumental = toChordPro(
       parse("<song><lyrics>[I]\n.G    C    D</lyrics></song>"),

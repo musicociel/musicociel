@@ -510,7 +510,11 @@ function chordProSource(song: OpenSongSong): string {
         }
       } else if (line.type === ";") {
         append(`{comment: ${line.content}}`);
-      } else if (line.type === "") {
+      } else if (
+        line.type === "" ||
+        line.type === "---" ||
+        line.type === "-!!"
+      ) {
         append("");
       }
     }
