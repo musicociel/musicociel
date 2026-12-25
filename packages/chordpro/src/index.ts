@@ -287,6 +287,19 @@ export function sections(song: ChordProSong): SongSection[] {
     );
     pendingComment = undefined;
   };
+  const flushTrailingComment = () => {
+    if (!open?.trailingComment) return;
+    const trailingComment = open.trailingComment;
+    append(
+      open.type,
+      trailingComment.startLine,
+      trailingComment.endLine,
+      trailingComment.label,
+      trailingComment.continued,
+    );
+    open.startLine = trailingComment.endLine + 1;
+    delete open.trailingComment;
+  };
   const finishOpen = (endLine: number) => {
     if (!open) return;
     const commentOnly = commentOnlyLabel(open.startLine, endLine);
@@ -322,6 +335,14 @@ export function sections(song: ChordProSong): SongSection[] {
     const end = name ? endPattern.exec(name) : null;
 
     if (start) {
+      const trailingLabel =
+        open?.trailingComment && !open.hasDisplayableContent
+          ? open.trailingComment.label
+          : undefined;
+      if (trailingLabel) {
+        open!.startLine = i;
+        delete open!.trailingComment;
+      }
       finishOpen(i - 1);
       flushParagraph();
       const labelMatch =
@@ -331,7 +352,7 @@ export function sections(song: ChordProSong): SongSection[] {
         labelMatch?.[2] ??
         labelMatch?.[3] ??
         args.replace(/^\s*label\s*=\s*/, "");
-      const label = directiveLabel || pendingComment?.label;
+      const label = directiveLabel || trailingLabel || pendingComment?.label;
       pendingComment = undefined;
       open = {
         type: start[1]!.replaceAll("_", "-"),
@@ -344,10 +365,46 @@ export function sections(song: ChordProSong): SongSection[] {
       continue;
     }
     if (open) {
+      if (
+        open.hadSplit &&
+        !open.hasDisplayableContent &&
+        line.type === "directive" &&
+        line.name &&
+        commentDirectives.has(line.name) &&
+        args
+      ) {
+        flushTrailingComment();
+        open.startLine = i;
+        open.trailingComment = {
+          startLine: i,
+          endLine: i,
+          label: args,
+          continued: open.continued,
+        };
+        continue;
+      }
       if (end && end[1]!.toLowerCase() === open.type.replaceAll("-", "_")) {
         finishOpen(i);
         continue;
       }
+      if (
+        open.trailingComment &&
+        !open.hasDisplayableContent &&
+        line.type === "lyrics"
+      ) {
+        open.startLine = open.trailingComment.startLine;
+        open.label = open.trailingComment.label;
+        delete open.trailingComment;
+        open.hasDisplayableContent = true;
+        continue;
+      }
+      if (
+        open.trailingComment &&
+        !open.hasDisplayableContent &&
+        line.type !== "empty" &&
+        line.type !== "comment"
+      )
+        flushTrailingComment();
       if (
         line.type === "empty" &&
         open.type !== "grid" &&

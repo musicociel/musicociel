@@ -171,6 +171,48 @@ describe("ChordPro", () => {
     ]);
   });
 
+  it("keeps each closing cue and uses the last cue as the next section label", () => {
+    const cues = sections(
+      parse(
+        [
+          "{start_of_verse}",
+          "[C]Verse text",
+          "",
+          "{c: A}",
+          "",
+          "{c: B}",
+          "",
+          "{c: C}",
+        ].join("\n"),
+      ),
+    );
+    expect(cues).toMatchObject([
+      { type: "verse" },
+      { type: "verse", label: "A", continued: true },
+      { type: "verse", label: "B", continued: true },
+      { type: "verse", label: "C", continued: true },
+    ]);
+
+    const labeledCue = sections(
+      parse(
+        [
+          "{start_of_verse}",
+          "[C]Verse text",
+          "",
+          "{c: Next section}",
+          "",
+          "{start_of_chorus}",
+          "[G]Chorus text",
+          "{end_of_chorus}",
+        ].join("\n"),
+      ),
+    );
+    expect(labeledCue).toMatchObject([
+      { type: "verse" },
+      { type: "chorus", label: "Next section" },
+    ]);
+  });
+
   it("splits empty-line-delimited environments except grids and tabs", () => {
     const song = parse(
       [
