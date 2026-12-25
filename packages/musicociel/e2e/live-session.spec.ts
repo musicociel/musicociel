@@ -11,9 +11,68 @@ import {
   openSessionPanel,
   phoneViewport,
   redeemServerLink,
+  setPseudo,
   startSession,
+  waitForConnection,
   waitForCurrentSong,
 } from "./helpers.js";
+
+test("empty sessions reset key and capo before the first song", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E empty-session reset admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await page.goto(`${server.localUrl}/session/new?library=e2e`);
+  await setPseudo(page, "Empty-session reset leader");
+  await waitForConnection(page, true);
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const key = page.getByRole("combobox", { name: "Key", exact: true });
+  const capo = page.locator('[data-control-value="capo"]');
+  await page.getByRole("button", { name: "Key +1", exact: true }).click();
+  await expect(key).toHaveValue("1");
+  await page
+    .getByRole("button", { name: "Reset to session key", exact: true })
+    .click();
+  await expect(key).toHaveValue("0");
+  await expect
+    .poll(() =>
+      page.evaluate(() => localStorage.getItem("musicociel.transpose")),
+    )
+    .toBe("0");
+
+  await page.getByRole("button", { name: "Capo +1", exact: true }).click();
+  await expect(capo).toHaveText("1");
+  await page
+    .getByRole("button", { name: "Reset to session capo", exact: true })
+    .click();
+  await expect(capo).toHaveText("0");
+
+  await page.getByRole("button", { name: "Hide display settings" }).click();
+  await openSessionPanel(page);
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Amazing Grace");
+  const amazingGrace = search
+    .locator("li")
+    .filter({ hasText: "Amazing Grace" });
+  await expect(amazingGrace).toBeVisible();
+  await amazingGrace
+    .getByRole("button", { name: "Add and make current", exact: true })
+    .click();
+  await waitForCurrentSong(page, "Amazing Grace");
+  await closeSessionPanel(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(key).toHaveValue("0");
+  await expect(capo).toHaveText("0");
+});
 
 test("builds sessions from the pinned setlist revision", async ({
   page,

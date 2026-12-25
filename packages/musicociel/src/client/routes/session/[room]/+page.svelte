@@ -1201,12 +1201,12 @@
   }
 
   function resetTranspose() {
-    if (!activeEntry) return;
-    clearSessionEntryViewSetting(
-      viewSettingsByEntry,
-      activeEntry.id,
-      "transpose",
-    );
+    if (activeEntry)
+      clearSessionEntryViewSetting(
+        viewSettingsByEntry,
+        activeEntry.id,
+        "transpose",
+      );
     localStorage.setItem("musicociel.transpose", "0");
     transpose = 0;
   }
@@ -1220,8 +1220,8 @@
   }
 
   function resetCapo() {
-    if (!activeEntry) return;
-    clearSessionEntryViewSetting(viewSettingsByEntry, activeEntry.id, "capo");
+    if (activeEntry)
+      clearSessionEntryViewSetting(viewSettingsByEntry, activeEntry.id, "capo");
     capo = sessionDefaultCapo;
   }
 
