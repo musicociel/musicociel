@@ -426,6 +426,8 @@ function sectionType(name: string): string {
   }
 }
 
+const MAX_CHORDPRO_LINES = 10_000;
+
 function chordProLine(
   chords: OpenSongChord[] | undefined,
   parts: string[],
@@ -460,6 +462,9 @@ function chordProChordLine(chords: OpenSongChord[] | undefined): string {
 
 function chordProSource(song: OpenSongSong): string {
   const output: string[] = [];
+  const append = (line: string) => {
+    if (output.length < MAX_CHORDPRO_LINES) output.push(line);
+  };
   const metadataFields: Array<[string, string | number | undefined]> = [
     ["title", song.title],
     ["artist", song.author],
@@ -470,7 +475,7 @@ function chordProSource(song: OpenSongSong): string {
     ["subtitle", song.aka],
   ];
   for (const [name, value] of metadataFields)
-    if (value !== undefined) output.push(`{${name}: ${value}}`);
+    if (value !== undefined) append(`{${name}: ${value}}`);
 
   const sections = expandedSections(song);
   const byName = new Map<string, ExpandedSongSection>();
@@ -485,28 +490,32 @@ function chordProSource(song: OpenSongSong): string {
     : sections;
 
   for (const section of orderedSections) {
+    if (output.length >= MAX_CHORDPRO_LINES) break;
     const hasLabel = Boolean(section.name);
     const type = sectionType(section.name);
-    if (hasLabel) output.push(`{start_of_${type}: ${section.name}}`);
+    if (hasLabel) append(`{start_of_${type}: ${section.name}}`);
     for (const line of section.lines) {
+      if (output.length >= MAX_CHORDPRO_LINES) break;
       if (line.type === ".") {
         const lyricLines = line.lyrics ?? [];
         if (lyricLines.length === 0) {
           const chordLine = chordProChordLine(line.chords);
-          if (chordLine) output.push(chordLine);
+          if (chordLine) append(chordLine);
         }
         for (const lyrics of lyricLines) {
+          if (output.length >= MAX_CHORDPRO_LINES) break;
           if (section.verse !== undefined && lyrics.verse !== section.verse)
             continue;
-          output.push(chordProLine(line.chords, lyrics.parts));
+          append(chordProLine(line.chords, lyrics.parts));
         }
       } else if (line.type === ";") {
-        output.push(`{comment: ${line.content}}`);
+        append(`{comment: ${line.content}}`);
       } else if (line.type === "") {
-        output.push("");
+        append("");
       }
     }
-    if (hasLabel) output.push(`{end_of_${type}}`);
+    if (hasLabel && output.length < MAX_CHORDPRO_LINES)
+      append(`{end_of_${type}}`);
   }
   return output.join("\n");
 }

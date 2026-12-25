@@ -130,6 +130,17 @@ describe("OpenSong parsing and formatting", () => {
     }
   });
 
+  it("bounds expanded presentation output", () => {
+    const repeatedPresentation = Array.from({ length: 4_000 }, () => "V").join(
+      ",",
+    );
+    const song = parse(
+      `<song><presentation>${repeatedPresentation}</presentation><lyrics>[V]\nOriginal line</lyrics></song>`,
+    );
+
+    expect(toChordPro(song).lines).toHaveLength(10_000);
+  });
+
   it("keeps chord-only rows in ChordPro output with column spacing", () => {
     const instrumental = toChordPro(
       parse("<song><lyrics>[I]\n.G    C    D</lyrics></song>"),
