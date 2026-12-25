@@ -23,6 +23,28 @@ test("manual copy URL follows the selected session address", async ({
   server,
 }) => {
   await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const requestUrl =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (new URL(requestUrl, location.href).pathname === "/server.json")
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              urls: [
+                "http://follow-a.example.test",
+                "http://follow-b.example.test",
+              ],
+            }),
+            { headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      return nativeFetch(input, init);
+    };
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
