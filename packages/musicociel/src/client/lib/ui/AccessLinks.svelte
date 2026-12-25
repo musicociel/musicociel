@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MAX_LINK_GRANTS } from "@musicociel/auth";
   import { onMount, tick } from "svelte";
   import {
     Copy,
@@ -858,7 +859,13 @@
           </section>
         {/each}
         {#if scopeOptions.some((option) => !draftGrants.some((grant) => grant.scope === option.scope))}
-          <Button variant="secondary" icon={Plus} size="sm" onclick={addGrant}>
+          <Button
+            variant="secondary"
+            icon={Plus}
+            size="sm"
+            disabled={draftGrants.length >= MAX_LINK_GRANTS}
+            onclick={addGrant}
+          >
             {m.addScopeGrant()}
           </Button>
         {/if}

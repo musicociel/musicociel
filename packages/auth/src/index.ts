@@ -5,6 +5,8 @@ export interface DeviceInfo {
   lastSeen: string;
 }
 
+export const MAX_LINK_GRANTS = 16;
+
 export type Principal =
   | { kind: "localhost"; device?: DeviceInfo }
   | { kind: "device"; device: DeviceInfo }

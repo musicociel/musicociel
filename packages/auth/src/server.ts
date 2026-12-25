@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { DeviceInfo, Principal } from "./index.js";
+import { MAX_LINK_GRANTS, type DeviceInfo, type Principal } from "./index.js";
 
 interface DeviceRecord extends DeviceInfo {
   hash: string;
@@ -231,7 +231,7 @@ function validLink(value: unknown): value is AccessLink {
     typeof record.label === "string" &&
     Array.isArray(grants) &&
     grants.length >= 1 &&
-    grants.length <= 16 &&
+    grants.length <= MAX_LINK_GRANTS &&
     grants.every(validLinkGrant) &&
     new Set(scopes).size === scopes.length &&
     typeof record.secret === "string" &&
@@ -783,7 +783,11 @@ export async function createDeviceAuth(
   }
 
   function normalizedLinkGrants(value: unknown): LinkGrant[] | undefined {
-    if (!Array.isArray(value) || value.length < 1 || value.length > 16)
+    if (
+      !Array.isArray(value) ||
+      value.length < 1 ||
+      value.length > MAX_LINK_GRANTS
+    )
       return undefined;
     const result: LinkGrant[] = [];
     const seen = new Set<string>();

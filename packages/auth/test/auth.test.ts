@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_LINK_GRANTS } from "../src/index.js";
 import {
   createDeviceAuth,
   sanitizeDeviceName,
@@ -159,6 +160,18 @@ function createScopedLink(
 }
 
 describe("device authentication and scoped access", () => {
+  it("rejects access links above the shared grant limit", async () => {
+    const auth = await createAuth(await createDataDir());
+    const grants = Array.from({ length: MAX_LINK_GRANTS + 1 }, (_, index) => ({
+      scope: `session:${index}`,
+      rights: ["view"],
+    }));
+
+    await expect(
+      auth.createLink({ kind: "localhost" }, grants),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   it("creates a device and persists only the token hash", async () => {
     const dataDir = await createDataDir();
     const auth = await createAuth(dataDir);
