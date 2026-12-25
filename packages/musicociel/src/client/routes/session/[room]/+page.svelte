@@ -1192,6 +1192,7 @@
       return;
     }
     stopFollowing();
+    if ((sectionPages[next] ?? []).includes(songPage)) return;
     const targetPage = itemPages[next];
     if (targetPage !== undefined) songPage = targetPage;
   }

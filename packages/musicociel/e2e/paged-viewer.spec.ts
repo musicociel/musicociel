@@ -910,6 +910,15 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
+    const selectedFragmentPage = (await pageInfo(followerPager)).current;
+    await followerReader
+      .locator(
+        `[data-section-index="0"][data-page-index="${selectedFragmentPage - 1}"]`,
+      )
+      .click();
+    await expect
+      .poll(async () => (await pageInfo(followerPager)).current)
+      .toBe(selectedFragmentPage);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
