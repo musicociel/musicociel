@@ -125,6 +125,7 @@ import {
   defaultSongFontSize,
   displayedSongKey,
   keyTransposition,
+  keyTransposeOptionLabel,
   keyTransposeOptions,
   layoutChordLine,
   layoutChordWords,
@@ -1153,6 +1154,18 @@ describe("client helpers", () => {
       key: "B",
       displayKey: "H",
     });
+
+    const germanFlat = keyTransposeOptions("Bb", "german");
+    const germanOriginal = germanFlat.find(({ value }) => value === 0)!;
+    const germanTwoSemitonesUp = germanFlat.find(({ value }) => value === 2)!;
+    expect(germanOriginal).toMatchObject({ key: "Bb", displayKey: "B" });
+    expect(keyTransposeOptionLabel(germanOriginal, "original")).toBe(
+      "B (original)",
+    );
+    expect(germanTwoSemitonesUp).toMatchObject({ key: "C", displayKey: "C" });
+    expect(keyTransposeOptionLabel(germanTwoSemitonesUp, "original")).toBe(
+      "C (+2)",
+    );
 
     const withoutKey = keyTransposeOptions();
     expect(withoutKey.map(({ value }) => value)).toEqual([

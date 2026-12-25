@@ -266,15 +266,7 @@
       notationForChordNameStyle(chordNames),
     ),
   );
-  const sessionDefaultKey = $derived(
-    displayedKeyForChords(
-      currentMetadata?.key,
-      activeEntry?.key,
-      0,
-      0,
-      notationForChordNameStyle(chordNames),
-    ),
-  );
+  const sessionDefaultKey = $derived(activeEntry?.key ?? currentMetadata?.key);
   const sessionDefaultCapo = $derived(
     activeEntry?.capo !== undefined
       ? (capoFromInput(String(activeEntry.capo)) ?? 0)
