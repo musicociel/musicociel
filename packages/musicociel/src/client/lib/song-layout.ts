@@ -27,13 +27,13 @@ export interface ChordLineSpacing {
 export function computeChordLineSpacing(
   chords: readonly ChordLineMeasurement[],
   gap: number,
-  lineContentRight: number,
+  lineContentRight?: number,
 ): ChordLineSpacing {
   const segmentPaddings = chords.map(() => 0);
   if (chords.length === 0) return { segmentPaddings, linePaddingEnd: 0 };
 
   let lineShift = 0;
-  let maxChordRight = 0;
+  let maxChordRight = -Infinity;
   for (let index = 0; index < chords.length; index += 1) {
     const current = chords[index]!;
     const currentRight = current.left + lineShift + current.width;
@@ -43,7 +43,7 @@ export function computeChordLineSpacing(
     if (!next) continue;
     if (Math.abs(next.top - current.top) > 2) {
       lineShift = 0;
-      maxChordRight = 0;
+      maxChordRight = -Infinity;
       continue;
     }
     if (!current.chordOnly) {
@@ -55,8 +55,10 @@ export function computeChordLineSpacing(
     }
   }
 
-  const shiftedLineContentRight = lineContentRight + lineShift;
-  const linePaddingEnd = Math.max(0, maxChordRight - shiftedLineContentRight);
+  const linePaddingEnd =
+    lineContentRight !== undefined && Number.isFinite(maxChordRight)
+      ? Math.max(0, maxChordRight - (lineContentRight + lineShift))
+      : 0;
   return {
     segmentPaddings,
     linePaddingEnd: linePaddingEnd > 0.5 ? linePaddingEnd : 0,
