@@ -535,7 +535,10 @@ export function sections(
         lineIndex += 1
       ) {
         const line = song.lines[lineIndex];
-        if (line?.type === "lyrics" && line.raw.trim())
+        if (
+          line?.type === "lyrics" &&
+          line.segments?.some((segment) => segment.lyrics.trim())
+        )
           lyricLines.push(lineIndex);
       }
     }

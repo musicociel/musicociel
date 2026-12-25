@@ -113,6 +113,40 @@ describe("ChordPro", () => {
     expect(sections(song)).toHaveLength(3);
   });
 
+  it("keeps chord-only rows with lyric-bearing split parts", () => {
+    const song = parse(
+      [
+        "{start_of_verse}",
+        "[G]",
+        "[C]",
+        "[D]",
+        "[Em]",
+        "[Am]",
+        "First lyric line",
+        "Second lyric line",
+        "Third lyric line",
+        "Fourth lyric line",
+        "Fifth lyric line",
+        "Sixth lyric line",
+        "{end_of_verse}",
+      ].join("\n"),
+    );
+    const split = sections(song, { maxLines: 5 });
+
+    expect(split).toHaveLength(2);
+    expect(
+      split.map(({ startLine, endLine }) =>
+        song.lines
+          .slice(startLine, endLine + 1)
+          .some(
+            (line) =>
+              line.type === "lyrics" &&
+              line.segments?.some((segment) => segment.lyrics.trim()),
+          ),
+      ),
+    ).toEqual([true, true]);
+  });
+
   it("extracts metadata and stable sections", () => {
     const song = parse("{title: Song}\n{sov}\nlyrics\n{eov}\n{comment: Intro}");
     expect(metadata(song).title).toBe("Song");
