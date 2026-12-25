@@ -23,6 +23,58 @@ test("keeps a chord-split word on one line at 320px", async ({
     parts.map((part) => part.getBoundingClientRect().top),
   );
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+  const avantBoxes = await lyricParts.evaluateAll((parts) =>
+    parts.map((part) => part.getBoundingClientRect()),
+  );
+  expect(avantBoxes[1]!.left - avantBoxes[0]!.right).toBeLessThanOrEqual(1);
+
+  const multiChordLine = page
+    .locator(".song-line")
+    .filter({ hasText: "Sol7sus" });
+  const chordBoxes = await multiChordLine
+    .locator(".chord-symbol:not(.chord-placeholder)")
+    .evaluateAll((symbols) =>
+      symbols.map((symbol) => {
+        const rect = symbol.getBoundingClientRect();
+        return {
+          text: symbol.textContent?.trim() ?? "",
+          left: rect.left,
+          right: rect.right,
+        };
+      }),
+    );
+  expect(chordBoxes.map((box) => box.text)).toEqual([
+    "Sol7sus",
+    "Sol7",
+    "Fa",
+    "Sol",
+  ]);
+  for (let index = 1; index < chordBoxes.length; index += 1) {
+    expect(
+      chordBoxes[index]!.left - chordBoxes[index - 1]!.right,
+    ).toBeGreaterThanOrEqual(4);
+  }
+
+  const overhangLine = page
+    .locator(".song-line")
+    .filter({ hasText: "Laadd2/Mi" });
+  const jeBox = await overhangLine
+    .locator('.song-word[data-lyrics="je"]')
+    .evaluate((el) => el.getBoundingClientRect());
+  const menvoleraiBox = await overhangLine
+    .locator('.song-word[data-lyrics="m’envolerai."]')
+    .evaluate((el) => el.getBoundingClientRect());
+  expect(menvoleraiBox.left - jeBox.right).toBeGreaterThan(0);
+  expect(menvoleraiBox.left - jeBox.right).toBeLessThan(16);
+  const overhangChords = await overhangLine
+    .locator(".chord-symbol:not(.chord-placeholder)")
+    .evaluateAll((symbols) =>
+      symbols.map((symbol) => symbol.getBoundingClientRect()),
+    );
+  expect(overhangChords).toHaveLength(2);
+  expect(
+    overhangChords[1]!.left - overhangChords[0]!.right,
+  ).toBeGreaterThanOrEqual(4);
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);

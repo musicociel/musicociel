@@ -12,6 +12,57 @@ export interface LayoutSegment {
   lyrics: string;
 }
 
+export interface ChordLineMeasurement {
+  left: number;
+  top: number;
+  width: number;
+  chordOnly: boolean;
+}
+
+export interface ChordLineSpacing {
+  segmentPaddings: number[];
+  linePaddingEnd: number;
+}
+
+export function computeChordLineSpacing(
+  chords: readonly ChordLineMeasurement[],
+  gap: number,
+  lineContentRight: number,
+): ChordLineSpacing {
+  const segmentPaddings = chords.map(() => 0);
+  if (chords.length === 0) return { segmentPaddings, linePaddingEnd: 0 };
+
+  let lineShift = 0;
+  let maxChordRight = 0;
+  for (let index = 0; index < chords.length; index += 1) {
+    const current = chords[index]!;
+    const currentRight = current.left + lineShift + current.width;
+    if (currentRight > maxChordRight) maxChordRight = currentRight;
+
+    const next = chords[index + 1];
+    if (!next) continue;
+    if (Math.abs(next.top - current.top) > 2) {
+      lineShift = 0;
+      maxChordRight = 0;
+      continue;
+    }
+    if (!current.chordOnly) {
+      const overlap = current.left + current.width + gap - next.left;
+      if (overlap > 0.5) {
+        segmentPaddings[index] = overlap;
+        lineShift += overlap;
+      }
+    }
+  }
+
+  const shiftedLineContentRight = lineContentRight + lineShift;
+  const linePaddingEnd = Math.max(0, maxChordRight - shiftedLineContentRight);
+  return {
+    segmentPaddings,
+    linePaddingEnd: linePaddingEnd > 0.5 ? linePaddingEnd : 0,
+  };
+}
+
 export type ChordLineItem =
   | { type: "word"; lyrics: string; segments: LayoutSegment[] }
   | { type: "space"; text: string };
