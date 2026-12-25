@@ -2690,7 +2690,27 @@ describe("Musicociel server", () => {
     );
     await planUpdated;
     expect((await stateKept).state).toEqual({ maxSlideLines: 3 });
+
+    const invalidState = nextSocketMessage(
+      socket,
+      "error",
+      (message) => message.code === "invalid_state",
+    );
+    socket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: { entry: entry.id, maxSlideLines: 3 },
+      }),
+    );
+    expect(await invalidState).toMatchObject({ code: "invalid_state" });
+
+    const observer = await connectBearerSocket(server.port, owner.token);
+    const observed = nextSocketMessage(observer, "joined");
+    observer.send(JSON.stringify({ type: "join", room }));
+    expect((await observed).state).toEqual({ maxSlideLines: 3 });
     socket.close();
+    observer.close();
   });
 
   it("clamps a current slide after a live song edit removes sections", async () => {

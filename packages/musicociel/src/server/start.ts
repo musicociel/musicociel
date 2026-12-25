@@ -819,7 +819,10 @@ export async function startServer(
       const previousState = isSessionState(previousValue)
         ? previousValue
         : undefined;
-      if (state.entry && !planValue.some((entry) => entry.id === state.entry))
+      if (
+        state.entry === previousState?.entry &&
+        !planValue.some((entry) => entry.id === state.entry)
+      )
         delete state.entry;
       if (state.slide) {
         const slideEntry = planValue.find(
