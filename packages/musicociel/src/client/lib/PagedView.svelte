@@ -112,6 +112,8 @@
     const width = container.clientWidth;
     const height = container.clientHeight;
     if (width <= 0 || height <= 0) return;
+    const anchorItemIndex =
+      layout?.items.findIndex((item) => item.page === page) ?? -1;
 
     elements = Array.from(
       itemsContainer.querySelectorAll<HTMLElement>("[data-page-item]"),
@@ -158,7 +160,12 @@
       reportedPageCount = pageCount;
       onPageCount?.(pageCount);
     }
-    const boundedPage = Math.max(0, Math.min(pageCount - 1, page));
+    const anchorPage =
+      anchorItemIndex >= 0 ? layout.items[anchorItemIndex]?.page : undefined;
+    const boundedPage = Math.max(
+      0,
+      Math.min(pageCount - 1, anchorPage ?? page),
+    );
     if (boundedPage !== page) {
       userPageChange = undefined;
       page = boundedPage;

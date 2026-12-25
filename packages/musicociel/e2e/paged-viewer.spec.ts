@@ -369,10 +369,27 @@ test("paginates long songs responsively and preserves chord spacing", async ({
     exact: true,
   });
   const pagesBeforeFontIncrease = (await pageInfo(pager)).count;
+  const currentPageIndex = await reader.getAttribute("data-current-page");
+  const firstItem = reader
+    .locator(`[data-page-item][data-page-index="${currentPageIndex}"]`)
+    .first();
+  await expect(firstItem).toBeVisible();
+  const firstItemId = await firstItem.getAttribute("id");
+  if (!firstItemId) throw new Error("Current page has no first item id");
+  const anchorItem = reader.locator(`[id="${firstItemId}"]`);
   for (let step = 0; step < 8; step += 1) await fontSizeIncrease.click();
   await expect
     .poll(async () => (await pageInfo(pager)).count)
     .toBeGreaterThan(pagesBeforeFontIncrease);
+  await expect
+    .poll(async () => {
+      const shownPage = Number(await reader.getAttribute("data-current-page"));
+      const anchorPage = Number(
+        await anchorItem.getAttribute("data-page-index"),
+      );
+      return anchorPage === shownPage;
+    })
+    .toBe(true);
 });
 
 test("paging shortcuts preserve browser defaults and no-op page keys", async ({
