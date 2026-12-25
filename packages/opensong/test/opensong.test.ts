@@ -203,7 +203,11 @@ describe("OpenSong parsing and formatting", () => {
     expect(converted.lines).toContainEqual(
       expect.objectContaining({
         type: "lyrics",
-        raw: "[N.C.]  [G]A quiet line",
+        raw: "[N.C.]A quiet [G]line",
+        segments: [
+          { chord: "N.C.", lyrics: "A quiet " },
+          { chord: "G", lyrics: "line" },
+        ],
       }),
     );
   });
