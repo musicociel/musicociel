@@ -190,7 +190,10 @@ test("projector options and OBS named displays follow live sessions", async ({
     );
     await expect(obs.locator(".obs-overlay")).toContainText(/Amazing grace/iu);
     await capture(obs, "obs-lower-third-transparent-checkerboard.png");
-    await leader.getByRole("button", { name: "Next slide" }).click();
+    await leader.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur(),
+    );
+    await leader.keyboard.press("PageDown");
     await expect(obs.locator(".obs-overlay")).toContainText(/Twas grace/iu);
 
     const displayContext = await browser.newContext({

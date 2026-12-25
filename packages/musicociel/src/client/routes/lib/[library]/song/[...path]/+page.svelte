@@ -2,11 +2,9 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import {
-    ArrowLeft,
     CirclePlay,
     CirclePlus,
     ListPlus,
-    Search,
     Settings2,
     X,
   } from "@lucide/svelte";
@@ -35,7 +33,7 @@
     SongNotFoundError,
   } from "#lib/song-loading";
   import { labelValue } from "#lib/label-value";
-  import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
+  import HeaderStart from "#lib/HeaderStart.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
     addToCurrentSession,
@@ -57,7 +55,6 @@
   import SongText from "#lib/SongText.svelte";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import BrandMark from "#lib/BrandMark.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
@@ -416,21 +413,7 @@
   <header
     class="song-topbar z-20 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
   >
-    <div class="song-topbar-brand"><BrandMark /></div>
-    <IconButton
-      icon={Search}
-      label={m.search()}
-      class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
-      onclick={() => (globalSearchOpen = true)}
-    />
-    <a
-      href="/"
-      aria-label={m.back()}
-      title={m.back()}
-      class="inline-flex h-9 min-h-9 w-9 min-w-9 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
-    >
-      <ArrowLeft size={20} aria-hidden="true" />
-    </a>
+    <HeaderStart />
     <div class="min-w-0 flex-1">
       <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
         {songMetadata.title ?? path.split("/").at(-1) ?? path}
@@ -461,7 +444,6 @@
     >
       <Badge variant="danger">{m.offline()}</Badge>
     </span>
-    <CurrentSessionButton />
     {#if currentSession && currentSessionPlan && currentSessionActions}
       {#if currentSessionActions.inPlan}
         {#if currentSessionActions.makeCurrent && currentSessionActions.makeCurrentEntryId}
@@ -524,33 +506,35 @@
 
   {#if settingsOpen}
     <section
-      class="z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-3 py-0 sm:py-1 dark:border-neutral-800 dark:bg-neutral-900 md:px-4 md:py-2"
+      class="z-10 flex shrink-0 items-start gap-2 border-b border-neutral-200 bg-white px-3 py-0 sm:py-1 dark:border-neutral-800 dark:bg-neutral-900 md:px-4 md:py-2"
       id="song-settings"
       data-song-controls
     >
-      <SongControls
-        {showChords}
-        {chordNames}
-        sourceKey={songMetadata.key}
-        {semitones}
-        {capo}
-        defaultCapo={capoFromInput(String(songMetadata.capo ?? 0)) ?? 0}
-        {fontSize}
-        keyResetLabel={m.resetSongKey()}
-        capoResetLabel={m.resetSongCapo()}
-        editHref={canEdit
-          ? `/lib/${encodeURIComponent(library)}/edit/${path.split("/").map(encodeURIComponent).join("/")}`
-          : undefined}
-        onModeChange={changeMode}
-        onChordNamesChange={changeChordNames}
-        onTransposeChange={changeTranspose}
-        onCapoChange={changeCapo}
-        onFontSizeChange={changeFontSize}
-      />
+      <div class="min-w-0 flex-1">
+        <SongControls
+          {showChords}
+          {chordNames}
+          sourceKey={songMetadata.key}
+          {semitones}
+          {capo}
+          defaultCapo={capoFromInput(String(songMetadata.capo ?? 0)) ?? 0}
+          {fontSize}
+          keyResetLabel={m.resetSongKey()}
+          capoResetLabel={m.resetSongCapo()}
+          editHref={canEdit
+            ? `/lib/${encodeURIComponent(library)}/edit/${path.split("/").map(encodeURIComponent).join("/")}`
+            : undefined}
+          onModeChange={changeMode}
+          onChordNamesChange={changeChordNames}
+          onTransposeChange={changeTranspose}
+          onCapoChange={changeCapo}
+          onFontSizeChange={changeFontSize}
+        />
+      </div>
       <IconButton
         icon={X}
         label={m.hideDisplaySettings()}
-        class="ml-auto h-8 min-h-8 w-8 min-w-8 shrink-0"
+        class="h-8 min-h-8 w-8 min-w-8 shrink-0"
         onclick={toggleSettings}
       />
     </section>

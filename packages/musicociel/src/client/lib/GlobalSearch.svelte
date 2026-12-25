@@ -24,6 +24,7 @@
   import { sessionSongActions } from "#lib/session-state";
   import type { SessionPlanEntry } from "../../protocol/index.js";
   import { globalSearchQuery } from "#lib/global-search-state";
+  import { GLOBAL_SEARCH_OPEN_EVENT } from "#lib/header-search";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
@@ -313,6 +314,8 @@
     const unsubscribeCurrentSession = currentSessionStore.subscribe((value) => {
       currentSession = value;
     });
+    const openFromHeader = () => (open = true);
+    window.addEventListener(GLOBAL_SEARCH_OPEN_EVENT, openFromHeader);
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target;
       const editing =
@@ -336,6 +339,7 @@
     window.addEventListener("keydown", handleShortcut, { capture: true });
     return () => {
       unsubscribeCurrentSession();
+      window.removeEventListener(GLOBAL_SEARCH_OPEN_EVENT, openFromHeader);
       window.removeEventListener("keydown", handleShortcut, { capture: true });
     };
   });

@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { Radio } from "@lucide/svelte";
+  import { Link, Radio, Unlink } from "@lucide/svelte";
   import {
     currentSessionStore,
     validateCurrentSession,
@@ -11,12 +11,40 @@
   import * as m from "./paraglide/messages.js";
   import IconButton from "./ui/IconButton.svelte";
 
+  interface Props {
+    sessionPage?: boolean;
+    following?: boolean;
+    ended?: boolean;
+    onSync?: () => void;
+  }
+
+  let {
+    sessionPage = false,
+    following = false,
+    ended = false,
+    onSync,
+  }: Props = $props();
   let current = $state<CurrentSessionRecord | null>(null);
   const sessionPath = $derived(
     current ? `/session/${encodeURIComponent(current.room)}` : "",
   );
   const onSessionPage = $derived(
     current !== null && page.url.pathname === sessionPath,
+  );
+  const label = $derived(
+    sessionPage
+      ? following
+        ? m.following()
+        : m.notFollowingTapToFollow()
+      : current
+        ? m.backToSession({ name: current.name })
+        : m.appName(),
+  );
+  const icon = $derived(sessionPage ? (following ? Link : Unlink) : Radio);
+  const buttonClass = $derived(
+    sessionPage && following
+      ? "h-9 min-h-9 w-9 min-w-9 text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-950 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
+      : "h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10",
   );
 
   onMount(() => {
@@ -38,16 +66,22 @@
   });
 
   function returnToSession() {
-    if (current) void goto(sessionPath);
+    if (sessionPage) {
+      onSync?.();
+      return;
+    }
+    if (current) void goto(`${sessionPath}?follow=1`);
   }
 </script>
 
-{#if current && !onSessionPage}
+{#if current && (sessionPage || !onSessionPage)}
   <IconButton
-    icon={Radio}
-    label={m.backToSession({ name: current.name })}
-    title={m.backToSession({ name: current.name })}
-    class="h-8 min-h-8 w-8 min-w-8"
+    {icon}
+    {label}
+    title={label}
+    class={buttonClass}
+    pressed={sessionPage ? following : undefined}
+    disabled={sessionPage && ended}
     onclick={returnToSession}
   />
 {/if}

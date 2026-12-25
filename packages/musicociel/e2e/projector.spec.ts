@@ -368,9 +368,10 @@ test("projector follows local slide changes while disconnected", async ({
       "data-connected",
       "false",
     );
-    await leader
-      .getByRole("button", { name: "Next slide", exact: true })
-      .click();
+    await leader.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur(),
+    );
+    await leader.keyboard.press("PageDown");
     await expect(projectorLine).toContainText(/Twas grace/u);
     await expect(projectorLine).not.toContainText("Amazing grace");
   } finally {
@@ -419,12 +420,8 @@ test("projector preserves the live slide when the line limit is removed", async 
     const projectorLines = projector.locator(".projector-screen .song-line");
     const firstLine = projectorLines.first();
     await expect(firstLine).toHaveText("Long projector line 01");
-    const nextSlide = leader.getByRole("button", {
-      name: "Next slide",
-      exact: true,
-    });
     for (let slide = 2; slide <= 7; slide += 1) {
-      await nextSlide.click();
+      await leader.keyboard.press("PageDown");
       const startingLine = String((slide - 1) * 5 + 1).padStart(2, "0");
       await expect(firstLine).toHaveText(`Long projector line ${startingLine}`);
     }

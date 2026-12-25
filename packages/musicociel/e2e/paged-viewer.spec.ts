@@ -20,6 +20,13 @@ async function pageInfo(pager: Locator) {
     : { current: 1, count: 1 };
 }
 
+async function sessionPageInfo(reader: Locator) {
+  return {
+    current: Number(await reader.getAttribute("data-current-page")) + 1,
+    count: Number(await reader.getAttribute("data-page-count")),
+  };
+}
+
 async function expectNoPagerOverlap(reader: Locator) {
   await expect
     .poll(() =>
@@ -507,15 +514,14 @@ test("session pages follow live sections and return after local paging", async (
     );
 
     const leaderView = page.locator(".session-song .paged-view");
-    const leaderPager = leaderView.locator(".paged-view-pager");
-    await expect(leaderPager).toBeVisible();
-    await expectNoPagerOverlap(leaderView);
+    const leaderPager = leaderView;
+    await expect(leaderView.locator(".paged-view-pager")).toHaveCount(0);
     await expectNoOffPageItemIntersections(leaderView);
     const leaderSection = page.locator(
       ".session-song .song-section[aria-current='true']",
     );
 
-    const desktopPages = (await pageInfo(leaderPager)).count;
+    const desktopPages = (await sessionPageInfo(leaderPager)).count;
     if (screenshotDirectory) {
       await page.screenshot({
         path: `${screenshotDirectory}/paged-session-1280x720.png`,
@@ -523,9 +529,8 @@ test("session pages follow live sections and return after local paging", async (
     }
     await page.setViewportSize({ width: 320, height: 640 });
     await expect
-      .poll(async () => (await pageInfo(leaderPager)).count)
+      .poll(async () => (await sessionPageInfo(leaderPager)).count)
       .toBeGreaterThan(desktopPages);
-    await expectNoPagerOverlap(leaderView);
     await expectNoOffPageItemIntersections(leaderView);
     if (screenshotDirectory) {
       await page.screenshot({
@@ -553,21 +558,19 @@ test("session pages follow live sections and return after local paging", async (
       { baseUrl: `http://musicociel-test.localhost:${server.port}` },
     );
     await waitForCurrentSong(follower, "Long Paged Reader");
-    const followerPager = follower.locator(
-      ".session-song .paged-view [role=group]",
-    );
-    await expect(followerPager).toBeVisible();
+    const followerPager = follower.locator(".session-song .paged-view");
+    await expect(followerPager.locator(".paged-view-pager")).toHaveCount(0);
 
     await closeSessionPanelForTest(page);
     for (let step = 0; step < 64; step += 1) {
-      if ((await pageInfo(leaderPager)).current > 1) break;
+      if ((await sessionPageInfo(leaderPager)).current > 1) break;
       const previousSection = await leaderSection.getAttribute("id");
       await page.keyboard.press("PageDown");
       await expect
         .poll(async () => leaderSection.getAttribute("id"))
         .not.toBe(previousSection);
     }
-    const leaderPage = (await pageInfo(leaderPager)).current;
+    const leaderPage = (await sessionPageInfo(leaderPager)).current;
     expect(leaderPage).toBeGreaterThan(1);
     await expectNoOffPageItemsAfterTransition(leaderView);
     const liveSectionBeforeShiftSpace = await leaderSection.getAttribute("id");
@@ -599,10 +602,11 @@ test("session pages follow live sections and return after local paging", async (
       .poll(async () => leaderSection.getAttribute("id"))
       .toBe(liveSectionBeforeShiftSpace);
     await expect
-      .poll(async () => (await pageInfo(followerPager)).current)
+      .poll(async () => (await sessionPageInfo(followerPager)).current)
       .toBe(leaderPage);
 
     await follower
+      .getByRole("navigation", { name: "Session" })
       .getByRole("button", { name: "Next page", exact: true })
       .click();
     const notFollowing = follower.getByRole("button", {
@@ -614,10 +618,11 @@ test("session pages follow live sections and return after local paging", async (
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
     await expect
-      .poll(async () => (await pageInfo(followerPager)).current)
+      .poll(async () => (await sessionPageInfo(followerPager)).current)
       .toBe(leaderPage);
 
     await follower
+      .getByRole("navigation", { name: "Session" })
       .getByRole("button", { name: "Next page", exact: true })
       .click();
     await expect(notFollowing).toBeVisible();
@@ -649,7 +654,7 @@ test("session pages follow live sections and return after local paging", async (
       }),
     ).toBeVisible();
     await expect
-      .poll(async () => (await pageInfo(followerPager)).current)
+      .poll(async () => (await sessionPageInfo(followerPager)).current)
       .toBe(1);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
@@ -684,10 +689,8 @@ test("same-song plan entries keep followers on the live page", async ({
       "Long Paged Reader",
     );
 
-    const leaderPager = page.locator(
-      ".session-song .paged-view .paged-view-pager",
-    );
-    await expect(leaderPager).toBeVisible();
+    const leaderPager = page.locator(".session-song .paged-view");
+    await expect(leaderPager.locator(".paged-view-pager")).toHaveCount(0);
     await openSessionPanel(page);
     const secondRow = page.locator(".plan-row").nth(1);
     await secondRow
@@ -718,27 +721,25 @@ test("same-song plan entries keep followers on the live page", async ({
       { baseUrl: `http://musicociel-test.localhost:${server.port}` },
     );
     await waitForCurrentSong(follower, "Long Paged Reader");
-    const followerPager = follower.locator(
-      ".session-song .paged-view .paged-view-pager",
-    );
-    await expect(followerPager).toBeVisible();
+    const followerPager = follower.locator(".session-song .paged-view");
+    await expect(followerPager.locator(".paged-view-pager")).toHaveCount(0);
     await closeSessionPanelForTest(page);
 
     const leaderSection = page.locator(
       ".session-song .song-section[aria-current='true']",
     );
     for (let step = 0; step < 64; step += 1) {
-      if ((await pageInfo(leaderPager)).current > 1) break;
+      if ((await sessionPageInfo(leaderPager)).current > 1) break;
       const previousSection = await leaderSection.getAttribute("id");
       await page.keyboard.press("PageDown");
       await expect
         .poll(async () => leaderSection.getAttribute("id"))
         .not.toBe(previousSection);
     }
-    const leaderPage = (await pageInfo(leaderPager)).current;
+    const leaderPage = (await sessionPageInfo(leaderPager)).current;
     expect(leaderPage).toBeGreaterThan(1);
     await expect
-      .poll(async () => (await pageInfo(followerPager)).current)
+      .poll(async () => (await sessionPageInfo(followerPager)).current)
       .toBe(leaderPage);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
@@ -812,11 +813,11 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(leaderLineValue).toHaveText("2");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
 
-    const nextSlide = page.getByRole("button", {
-      name: "Next slide",
-      exact: true,
-    });
-    for (let step = 0; step < 5; step += 1) await nextSlide.click();
+    await page.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur(),
+    );
+    for (let step = 0; step < 5; step += 1)
+      await page.keyboard.press("PageDown");
     await expect(
       leaderReader.locator('[data-section-index="5"][aria-current="true"]'),
     ).toBeVisible();
@@ -871,18 +872,19 @@ test("fragments long passages per viewport and follows every live fragment page"
     await waitForCurrentSong(follower, "Quiet Road");
 
     const followerReader = follower.locator(".session-song .paged-view");
-    const followerPager = followerReader.locator(".paged-view-pager");
+    const followerPager = followerReader;
     const liveFragments = followerReader.locator('[data-section-index="0"]');
     await expect.poll(async () => liveFragments.count()).toBeGreaterThan(1);
-    await expect(followerPager).toBeVisible();
+    await expect(followerPager.locator(".paged-view-pager")).toHaveCount(0);
     await expect(liveFragments.first().locator("h2")).toHaveCount(1);
     await expect(liveFragments.nth(1).locator("h2")).toHaveCount(0);
-    const currentPage = (await pageInfo(followerPager)).current;
-    await followerPager
+    const currentPage = (await sessionPageInfo(followerPager)).current;
+    await follower
+      .getByRole("navigation", { name: "Session" })
       .getByRole("button", { name: "Next page", exact: true })
       .click();
     await expect
-      .poll(async () => (await pageInfo(followerPager)).current)
+      .poll(async () => (await sessionPageInfo(followerPager)).current)
       .toBe(currentPage + 1);
     await expect
       .poll(async () =>
@@ -894,14 +896,15 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
-    const selectedFragmentPage = (await pageInfo(followerPager)).current;
+    const selectedFragmentPage =
+      (await sessionPageInfo(followerPager)).current;
     await followerReader
       .locator(
         `[data-section-index="0"][data-page-index="${selectedFragmentPage - 1}"]`,
       )
       .click();
     await expect
-      .poll(async () => (await pageInfo(followerPager)).current)
+      .poll(async () => (await sessionPageInfo(followerPager)).current)
       .toBe(selectedFragmentPage);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

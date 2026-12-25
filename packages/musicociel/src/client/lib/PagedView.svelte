@@ -10,6 +10,8 @@
     page?: number;
     onPageCount?: (pageCount: number) => void;
     onPageChange?: (page: number, detail: { byUser: boolean }) => void;
+    onVerticalSwipe?: (direction: -1 | 1) => void;
+    showPager?: boolean;
     itemPages?: number[];
     onItemScales?: (scales: number[]) => void;
     children: Snippet;
@@ -21,6 +23,8 @@
     page = $bindable(0),
     onPageCount,
     onPageChange,
+    onVerticalSwipe,
+    showPager = true,
     itemPages = $bindable([]),
     onItemScales,
     children,
@@ -48,7 +52,34 @@
   let userPageChange: number | undefined;
   let dragOffset = 0;
   let pointer:
-    { id: number; x: number; y: number; horizontal: boolean } | undefined;
+    | {
+        id: number;
+        x: number;
+        y: number;
+        axis: "horizontal" | "vertical" | undefined;
+      }
+    | undefined;
+  let clickSuppressed = false;
+  let clickSuppressionTimer = 0;
+
+  function suppressNextClick() {
+    clickSuppressed = true;
+    window.clearTimeout(clickSuppressionTimer);
+    clickSuppressionTimer = window.setTimeout(() => {
+      clickSuppressed = false;
+      clickSuppressionTimer = 0;
+    }, 250);
+  }
+
+  function handleClickCapture(event: MouseEvent) {
+    if (!clickSuppressed) return;
+    clickSuppressed = false;
+    window.clearTimeout(clickSuppressionTimer);
+    clickSuppressionTimer = 0;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  }
 
   function scheduleMeasure() {
     if (measurementFrame) return;
@@ -205,7 +236,7 @@
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      horizontal: false,
+      axis: undefined,
     };
   }
 
@@ -221,29 +252,49 @@
     }
     const deltaX = event.clientX - pointer.x;
     const deltaY = event.clientY - pointer.y;
-    if (!pointer.horizontal) {
-      if (Math.abs(deltaY) > 8 && Math.abs(deltaY) >= Math.abs(deltaX)) {
-        pointer = undefined;
-        return;
+    if (!pointer.axis) {
+      const movedX = Math.abs(deltaX);
+      const movedY = Math.abs(deltaY);
+      if (Math.max(movedX, movedY) <= 10) return;
+      if (movedX > movedY) {
+        pointer.axis = "horizontal";
+        suppressNextClick();
+        dragging = true;
+        transitioning = false;
+        window.clearTimeout(transitionTimer);
+        container?.setPointerCapture(event.pointerId);
+      } else {
+        pointer.axis = "vertical";
+        suppressNextClick();
+        if (onVerticalSwipe) {
+          container?.setPointerCapture(event.pointerId);
+          event.preventDefault();
+        }
       }
-      if (Math.abs(deltaX) <= 8 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
-      pointer.horizontal = true;
-      dragging = true;
-      transitioning = false;
-      window.clearTimeout(transitionTimer);
-      container?.setPointerCapture(event.pointerId);
     }
-    dragOffset = deltaX;
-    scheduleTransforms();
+    if (pointer.axis === "horizontal") {
+      dragOffset = deltaX;
+      scheduleTransforms();
+    } else if (onVerticalSwipe) {
+      event.preventDefault();
+    }
   }
 
   function finishPointer(event: PointerEvent) {
     if (!pointer || pointer.id !== event.pointerId) return;
-    const wasDragging = pointer.horizontal;
+    const axis = pointer.axis;
     const deltaX = event.clientX - pointer.x;
     const deltaY = event.clientY - pointer.y;
     pointer = undefined;
-    if (!wasDragging) return;
+    if (!axis) return;
+
+    if (axis === "vertical") {
+      if (Math.abs(deltaY) > 40) {
+        event.preventDefault();
+        onVerticalSwipe?.(deltaY < 0 ? 1 : -1);
+      }
+      return;
+    }
 
     dragging = false;
     dragOffset = 0;
@@ -251,6 +302,7 @@
       Math.abs(deltaX) > 40 && Math.abs(deltaX) > Math.abs(deltaY)
         ? page + (deltaX < 0 ? 1 : -1)
         : page;
+    event.preventDefault();
     if (nextPage === page) startTransition();
     setPage(nextPage, true);
     scheduleTransforms();
@@ -258,9 +310,9 @@
 
   function cancelPointer(event: PointerEvent) {
     if (!pointer || pointer.id !== event.pointerId) return;
-    const wasDragging = pointer.horizontal;
+    const axis = pointer.axis;
     pointer = undefined;
-    if (!wasDragging) return;
+    if (axis !== "horizontal") return;
     dragging = false;
     dragOffset = 0;
     startTransition();
@@ -279,37 +331,42 @@
   });
 
   onMount(() => {
-    if (!container || !itemsContainer) return;
+    const root = container;
+    const items = itemsContainer;
+    if (!root || !items) return;
     const containerObserver = new window.ResizeObserver(scheduleMeasure);
     const itemObserver = new window.ResizeObserver(scheduleMeasure);
     const mutationObserver = new window.MutationObserver(() => {
       itemObserver.disconnect();
       elements = Array.from(
-        itemsContainer!.querySelectorAll<HTMLElement>("[data-page-item]"),
+        items.querySelectorAll<HTMLElement>("[data-page-item]"),
       );
       for (const element of elements) itemObserver.observe(element);
       scheduleMeasure();
     });
-    containerObserver.observe(container);
-    mutationObserver.observe(itemsContainer, {
+    containerObserver.observe(root);
+    mutationObserver.observe(items, {
       childList: true,
       characterData: true,
       subtree: true,
     });
     elements = Array.from(
-      itemsContainer.querySelectorAll<HTMLElement>("[data-page-item]"),
+      items.querySelectorAll<HTMLElement>("[data-page-item]"),
     );
     for (const element of elements) itemObserver.observe(element);
     scheduleMeasure();
+    root.addEventListener("click", handleClickCapture, true);
 
     return () => {
       containerObserver.disconnect();
       itemObserver.disconnect();
       mutationObserver.disconnect();
+      root.removeEventListener("click", handleClickCapture, true);
       window.cancelAnimationFrame(measurementFrame);
       window.cancelAnimationFrame(measurementReleaseFrame);
       window.cancelAnimationFrame(transformFrame);
       window.clearTimeout(transitionTimer);
+      window.clearTimeout(clickSuppressionTimer);
     };
   });
 </script>
@@ -317,7 +374,7 @@
 <div
   bind:this={container}
   role="group"
-  class={`paged-view relative h-full w-full overflow-hidden ${measured ? "" : "paged-view-initial"} ${measuring ? "paged-view-measuring" : ""} ${dragging ? "paged-view-dragging" : ""} ${className}`}
+  class={`paged-view relative h-full w-full overflow-hidden ${measured ? "" : "paged-view-initial"} ${measuring ? "paged-view-measuring" : ""} ${dragging ? "paged-view-dragging" : ""} ${onVerticalSwipe ? "paged-view-vertical-swipe" : ""} ${className}`}
   {style}
   data-page-count={pageCount}
   data-current-page={page}
@@ -329,7 +386,7 @@
   <div bind:this={itemsContainer} class="absolute inset-0">
     {@render children()}
   </div>
-  {#if pageCount > 1}
+  {#if showPager && pageCount > 1}
     <div
       bind:this={pagerElement}
       class="paged-view-pager absolute bottom-2 right-2 z-10 flex items-center gap-0.5 rounded-full border border-neutral-300 bg-white/95 px-0.5 py-0.5 text-xs text-neutral-700 shadow-md dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-200"
@@ -360,6 +417,10 @@
 <style>
   .paged-view {
     touch-action: pan-y pinch-zoom;
+  }
+
+  .paged-view-vertical-swipe {
+    touch-action: pinch-zoom;
   }
 
   .paged-view :global([data-page-item]) {

@@ -73,7 +73,7 @@
       </a>
     {/if}
   </div>
-  <div class="flex min-w-0 flex-wrap items-center gap-1 sm:contents">
+  <div class="flex min-w-0 flex-wrap items-center gap-0.5 sm:gap-1 sm:contents">
     <div data-stepper-group="key" class="flex shrink-0 items-center">
       <KeyTransposeControl
         label={m.key()}

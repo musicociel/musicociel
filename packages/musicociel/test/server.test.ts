@@ -2607,6 +2607,80 @@ describe("Musicociel server", () => {
     socket.close();
   });
 
+  it("allows a setSong-only principal to set the live slide", async () => {
+    const libraryPath = await createLibrary();
+    await writeFile(
+      join(libraryPath, "song.cho"),
+      '{title: Test Song}\n{start_of_verse label="Verse 1"}\n[C]First\n{end_of_verse}\n{start_of_verse label="Verse 2"}\n[G]Second\n{end_of_verse}\n',
+    );
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-session-set-song-slide-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { choir: libraryPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const owner = await grantServerAccess(server, baseUrl, "Song leader owner");
+    const entry = {
+      id: "song",
+      library: "choir",
+      path: "song.cho",
+      commit: await server.libraries.get("choir")!.head(),
+    };
+    const ownerSocket = await connectBearerSocket(server.port, owner.token);
+    const created = nextSocketMessage(ownerSocket, "created");
+    const joined = nextSocketMessage(ownerSocket, "joined");
+    ownerSocket.send(JSON.stringify({ type: "create", plan: [entry] }));
+    const room = String((await created).room);
+    await joined;
+
+    const linkResponse = await fetch(`${baseUrl}/api/auth/links`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        Host: "musicociel.test",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        grants: [{ scope: `session:${room}`, rights: ["setSong"] }],
+        label: "Song leader",
+      }),
+    });
+    expect(linkResponse.status).toBe(201);
+    const { secret } = (await linkResponse.json()) as { secret: string };
+    const follower = await registerDevice(baseUrl, "Song leader");
+    expect(
+      (await redeemAccessLink(baseUrl, follower.token, secret)).status,
+    ).toBe(200);
+    const followerSocket = await connectBearerSocket(
+      server.port,
+      follower.token,
+    );
+    const followerJoined = nextSocketMessage(followerSocket, "joined");
+    followerSocket.send(JSON.stringify({ type: "join", room }));
+    await followerJoined;
+
+    const slideUpdated = nextSocketMessage(followerSocket, "state");
+    followerSocket.send(
+      JSON.stringify({
+        type: "patchState",
+        room,
+        patch: { entry: entry.id, slide: { entry: entry.id, section: 1 } },
+      }),
+    );
+    expect((await slideUpdated).state).toEqual({
+      entry: entry.id,
+      slide: { entry: entry.id, section: 1 },
+    });
+    followerSocket.close();
+    ownerSocket.close();
+  });
+
   it("requires editPlan to change the session line limit", async () => {
     const libraryPath = await createLibrary();
     await writeFile(join(libraryPath, "song.cho"), "[C]Beacon\n");

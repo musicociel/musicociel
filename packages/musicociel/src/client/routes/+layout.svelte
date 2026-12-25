@@ -2,7 +2,6 @@
   import { page } from "$app/state";
   import { onMount, setContext } from "svelte";
   import "../lib/app.css";
-  import { ArrowLeft } from "@lucide/svelte";
   import {
     APP_HEADER_CONTEXT,
     isImmersiveRoute,
@@ -11,8 +10,8 @@
   } from "#lib/app-header";
   import * as m from "#lib/paraglide/messages.js";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import BrandMark from "#lib/BrandMark.svelte";
-  import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
+  import HeaderStart from "#lib/HeaderStart.svelte";
+  import GlobalSearch from "#lib/GlobalSearch.svelte";
   import CurrentSessionToast from "#lib/CurrentSessionToast.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
@@ -20,6 +19,7 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   let { children } = $props();
+  let globalSearchOpen = $state(false);
   let headerTitle = $state<string | undefined>();
   let headerActions = $state<AppHeaderAction[]>([]);
   setContext<AppHeaderContext>(APP_HEADER_CONTEXT, {
@@ -51,6 +51,17 @@
     return m.appName();
   });
   const pageTitle = $derived(headerTitle ?? routeTitle);
+  const ownsGlobalSearch = $derived(
+    isHome ||
+      routeId === "/session/[room]" ||
+      routeId === "/lib/[library]/song/[...path]",
+  );
+  const showLayoutGlobalSearch = $derived(
+    !ownsGlobalSearch &&
+      !projector &&
+      page.url.pathname !== "/obs" &&
+      page.url.pathname !== "/display",
+  );
   onMount(() => {
     if (
       "serviceWorker" in navigator &&
@@ -84,19 +95,9 @@
     class="flex h-dvh flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
   >
     <header
-      class="z-20 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+      class="z-20 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
     >
-      <BrandMark />
-      {#if !isHome}
-        <a
-          href="/"
-          aria-label={m.home()}
-          title={m.home()}
-          class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-        >
-          <ArrowLeft size={20} aria-hidden="true" />
-        </a>
-      {/if}
+      <HeaderStart />
       <h1
         class="min-w-0 flex-1 truncate text-base font-semibold tracking-tight"
       >
@@ -111,6 +112,7 @@
                 label={action.label}
                 disabled={action.disabled}
                 onclick={action.onclick}
+                class="h-9 min-h-9 w-9 min-w-9"
               />
             {:else}
               <Button
@@ -128,7 +130,6 @@
           {/each}
         </div>
       {/if}
-      <CurrentSessionButton />
       <div class="flex h-10 w-8 shrink-0 items-center justify-center sm:w-20">
         {#if connectivityState.server === "offline"}
           <span
@@ -151,4 +152,8 @@
       {@render children()}
     </main>
   </div>
+{/if}
+
+{#if showLayoutGlobalSearch}
+  <GlobalSearch showTrigger={false} bind:open={globalSearchOpen} />
 {/if}

@@ -73,7 +73,7 @@ test("cached sessions reopen offline and reconnect after a server restart", asyn
     await sessionPage.evaluate(() =>
       (document.activeElement as HTMLElement | null)?.blur(),
     );
-    await sessionPage.keyboard.press("ArrowRight");
+    await sessionPage.keyboard.press("ArrowDown");
     await expect(sessionPage.locator(".session-song")).toHaveAttribute(
       "data-live-entry",
       liveEntryDuringOutage ?? "",

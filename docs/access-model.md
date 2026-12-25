@@ -16,12 +16,12 @@ Rights are stored as direct grants per device and scope. `@musicociel/auth` trea
 
 The server `display` right marks a device as a named display. Display scopes may only be shared by a server administrator.
 
-| Scope            | Direct rights                                                                          | Implied rights                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `server`         | `admin`, `edit`, `createSessions`, `display`                                           | `admin` implies every right in every scope; `edit` implies `edit` and `view` in every library |
-| `library:<name>` | `view`, `edit`, `admin`                                                                | `admin` implies `edit`; `edit` implies `view`                                                 |
-| `session:<room>` | `view`, `setSong`, `setSlide`, `editPlan`, `listParticipants`, `manageRights`, `share` | Every right implies `view`; `manageRights` implies `listParticipants`                         |
-| `display:<id>`   | `use`                                                                                  | None                                                                                          |
+| Scope            | Direct rights                                                                          | Implied rights                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `server`         | `admin`, `edit`, `createSessions`, `display`                                           | `admin` implies every right in every scope; `edit` implies `edit` and `view` in every library       |
+| `library:<name>` | `view`, `edit`, `admin`                                                                | `admin` implies `edit`; `edit` implies `view`                                                       |
+| `session:<room>` | `view`, `setSong`, `setSlide`, `editPlan`, `listParticipants`, `manageRights`, `share` | Every right implies `view`; `setSong` implies `setSlide`; `manageRights` implies `listParticipants` |
+| `display:<id>`   | `use`                                                                                  | None                                                                                                |
 
 Implications are transitive. They affect authorization checks and API serialization, not the direct grants returned for editing. A server `createSessions` grant implies no other right.
 

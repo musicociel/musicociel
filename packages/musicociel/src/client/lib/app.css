@@ -412,13 +412,6 @@ a {
   display: none;
 }
 
-@media (max-width: 639px) {
-  .song-topbar-brand,
-  .session-topbar-brand {
-    display: none;
-  }
-}
-
 @media (max-width: 399px) {
   .song-topbar,
   .session-topbar {

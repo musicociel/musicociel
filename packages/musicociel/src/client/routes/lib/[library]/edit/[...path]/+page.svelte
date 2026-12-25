@@ -2,7 +2,7 @@
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
-  import { ArrowLeft, RefreshCw, Save } from "@lucide/svelte";
+  import { RefreshCw, Save, X } from "@lucide/svelte";
   import { metadata, parse as parseChordPro } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
   import {
@@ -10,7 +10,7 @@
     songFormat,
     type SongFormat,
   } from "../../../../../../core/index.js";
-  import CurrentSessionButton from "#lib/CurrentSessionButton.svelte";
+  import HeaderStart from "#lib/HeaderStart.svelte";
   import {
     authHeaders,
     commitFromWriteResponse,
@@ -22,7 +22,6 @@
     type LibraryHead,
   } from "#lib/api";
   import * as m from "#lib/paraglide/messages.js";
-  import BrandMark from "#lib/BrandMark.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
   import { installUnsavedGuard } from "../../../../unsaved-guard.js";
@@ -245,17 +244,7 @@
   <header
     class="z-10 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:gap-2 md:px-4"
   >
-    <BrandMark />
-    <a
-      href={creating
-        ? "/"
-        : `/lib/${encodeURIComponent(library)}/song/${path.split("/").map(encodeURIComponent).join("/")}`}
-      aria-label={m.back()}
-      title={m.back()}
-      class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-    >
-      <ArrowLeft size={20} aria-hidden="true" />
-    </a>
+    <HeaderStart />
     {#if creating}
       <label class="min-w-0 flex-1">
         <span class="sr-only">{m.path()}</span>
@@ -285,7 +274,6 @@
         ></span>
       </span>
     {/if}
-    <CurrentSessionButton />
     <div class="ml-auto flex shrink-0 items-center gap-0.5">
       {#if message === m.conflict()}
         <IconButton
@@ -295,12 +283,14 @@
         />
       {/if}
       <a
-        class="inline-flex min-h-10 shrink-0 items-center rounded-lg px-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        class="inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
         href={creating
           ? "/"
           : `/lib/${encodeURIComponent(library)}/song/${path.split("/").map(encodeURIComponent).join("/")}`}
+        aria-label={m.closeEditor()}
+        title={m.closeEditor()}
       >
-        {m.cancel()}
+        <X size={18} aria-hidden="true" />
       </a>
       <Button
         size="sm"
@@ -310,7 +300,8 @@
           !baseCommit}
         onclick={save}
       >
-        {m.save()}
+        <span class="hidden sm:inline">{m.save()}</span>
+        <span class="sr-only sm:hidden">{m.save()}</span>
       </Button>
       <MoreMenu />
     </div>

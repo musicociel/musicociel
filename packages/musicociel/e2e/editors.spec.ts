@@ -73,6 +73,40 @@ test("a new song path alone prompts before leaving the editor", async ({
   await expect(pathInput).toHaveValue("path-only-draft.cho");
 });
 
+test("the editor close button returns to the song or home", async ({
+  page,
+  server,
+}) => {
+  await page.goto(`${server.localUrl}/lib/e2e/edit/amazing-grace.cho`);
+  const source = page.getByRole("textbox", { name: "Source" });
+  await expect(source).toBeVisible();
+  await expect(source).toHaveValue(/Amazing Grace/u);
+  const original = await source.inputValue();
+  await source.fill(`${original}\nDraft text`);
+
+  const close = page.getByRole("link", {
+    name: "Close editor",
+    exact: true,
+  });
+  const confirm = page.waitForEvent("dialog");
+  const closeClick = close.click();
+  const dialog = await confirm;
+  expect(dialog.type()).toBe("confirm");
+  await dialog.dismiss();
+  await closeClick;
+  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/amazing-grace\.cho$/u);
+  await source.fill(original);
+  await close.click();
+  await expect(page).toHaveURL(
+    `${server.localUrl}/lib/e2e/song/amazing-grace.cho`,
+  );
+
+  await page.goto(`${server.localUrl}/lib/e2e/edit/new`);
+  await expect(source).toBeVisible();
+  await page.getByRole("link", { name: "Close editor", exact: true }).click();
+  await expect(page).toHaveURL(`${server.localUrl}/`);
+});
+
 test("dirty setlist drafts stay open when navigation is cancelled", async ({
   page,
   server,

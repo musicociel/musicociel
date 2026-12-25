@@ -1,4 +1,5 @@
-import type { BrowserContext } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
+import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
 import {
   addSongToSessionPlan,
@@ -185,11 +186,7 @@ test("unlabeled paragraphs use numbered section-title fallbacks", async ({
   const section = page.locator(".session-song .song-section").first();
   await expect(section).toHaveAttribute("aria-label", /Section 1/u);
   await expect(section.locator("h2")).toHaveCount(0);
-  const sessionSong = page
-    .getByRole("navigation", { name: "Live session", exact: true })
-    .getByRole("button", { name: /Section 1/u });
-  await expect(sessionSong).toHaveAttribute("aria-label", /Section 1/u);
-  await expect(sessionSong).toContainText("Section 1");
+  await expect(section).toContainText("This section has no generated heading.");
 });
 
 test("builds sessions from the pinned setlist revision", async ({
@@ -232,7 +229,7 @@ test("builds sessions from the pinned setlist revision", async ({
   expect(mutableSetlistRead).toBe(false);
 });
 
-test("live song and slide controls preserve local browsing", async ({
+test("live song and slide controls update followers", async ({
   browser,
   page,
   server,
@@ -266,18 +263,25 @@ test("live song and slide controls preserve local browsing", async ({
       .evaluateAll((buttons) =>
         buttons.map((button) => button.getAttribute("aria-label")),
       );
-    expect(initialLeaderControls.slice(0, 5)).toEqual([
+    expect(initialLeaderControls.slice(0, 4)).toEqual([
       "Previous song",
       "Next song",
-      "Previous slide",
-      "Next slide",
-      "Following",
+      "Previous page",
+      "Next page",
     ]);
-    expect(initialLeaderControls.at(-1)).toBe("Make current");
+    expect(initialLeaderControls.at(-1)).toContain("Long Paged Reader");
+    await expect(
+      leaderNav.locator("span").filter({ hasText: /^\d+\/\d+$/u }),
+    ).toHaveCount(2);
+    await expect(leaderNav.locator("button").last()).toHaveText("");
+    const leaderSyncButton = leader.locator(
+      ".session-topbar button[aria-pressed]",
+    );
+    await expect(leaderSyncButton).toHaveAttribute("aria-pressed", "true");
     expect(
-      await leaderNav
-        .getByRole("button", { name: "Following", exact: true })
-        .evaluate((button) => getComputedStyle(button).cursor),
+      await leaderSyncButton.evaluate(
+        (button) => getComputedStyle(button).cursor,
+      ),
     ).toBe("pointer");
     expect(["default", "not-allowed"]).toContain(
       await leaderNav
@@ -333,11 +337,15 @@ test("live song and slide controls preserve local browsing", async ({
       .evaluateAll((buttons) =>
         buttons.map((button) => button.getAttribute("aria-label")),
       );
-    expect(followerControls.slice(0, 3)).toEqual([
+    expect(followerControls.slice(0, 4)).toEqual([
       "Previous song",
       "Next song",
-      "Following",
+      "Previous page",
+      "Next page",
     ]);
+    await expect(
+      follower.locator(".session-topbar button[aria-pressed]"),
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
       followerNav.getByRole("button", { name: "Previous slide" }),
     ).toHaveCount(0);
@@ -349,7 +357,7 @@ test("live song and slide controls preserve local browsing", async ({
     ).toHaveCount(0);
     await expect(
       slideController.getByRole("button", { name: "Next slide" }),
-    ).toBeEnabled();
+    ).toHaveCount(0);
     await expect(
       leader.locator(".session-song .song-section[role='button']").first(),
     ).toBeVisible();
@@ -437,14 +445,26 @@ test("live song and slide controls preserve local browsing", async ({
     ).toHaveAttribute("id", sharedSectionId ?? "");
     await closeSessionPanel(slideController);
     await slideController.setViewportSize({ width: 390, height: 420 });
-    await moveSessionPageAway(slideController);
+    await slideController.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur(),
+    );
+    const liveEntryBeforeLocalBrowse = await slideController
+      .locator(".session-song")
+      .getAttribute("data-live-entry");
+    await slideController.keyboard.press("ArrowDown");
+    await expect
+      .poll(() =>
+        slideController
+          .locator(".session-song")
+          .getAttribute("data-viewed-entry"),
+      )
+      .not.toBe(liveEntryBeforeLocalBrowse);
     await expect(
       slideController.getByRole("button", {
         name: "Not following — tap to follow",
         exact: true,
       }),
     ).toBeVisible();
-    await slideController.getByRole("button", { name: "Next slide" }).click();
     const notFollowing = slideController.getByRole("button", {
       name: "Not following — tap to follow",
       exact: true,
@@ -467,19 +487,19 @@ test("live song and slide controls preserve local browsing", async ({
     await leader.evaluate(() =>
       (document.activeElement as HTMLElement | null)?.blur(),
     );
-    await leader.keyboard.press("ArrowRight");
+    await leader.keyboard.press("ArrowDown");
     await expect(
       leader.getByRole("button", {
         name: "Not following — tap to follow",
         exact: true,
       }),
     ).toBeVisible();
+    await expect(leaderNav.locator("button").last()).toContainText(
+      "Long Paged Reader",
+    );
     await expect(
-      leader.getByRole("button", { name: "Make current", exact: true }),
-    ).toBeVisible();
-    await expect(
-      leader.getByRole("button", { name: "Make current", exact: true }),
-    ).toHaveAttribute("title", "Make current");
+      leaderNav.getByRole("button", { name: "Make current", exact: true }),
+    ).toHaveCount(0);
     await expect(leader.getByRole("button", { name: /Now:/ })).toHaveCount(0);
     await leader.setViewportSize({ width: 320, height: 640 });
     await expectPageFits(leader);
@@ -511,7 +531,7 @@ test("live song and slide controls preserve local browsing", async ({
     await follower.evaluate(() =>
       (document.activeElement as HTMLElement | null)?.blur(),
     );
-    await follower.keyboard.press("ArrowRight");
+    await follower.keyboard.press("ArrowDown");
     await expect
       .poll(() =>
         follower.locator(".session-song").getAttribute("data-viewed-entry"),
@@ -627,7 +647,7 @@ test("live song and slide controls preserve local browsing", async ({
     await slideController.evaluate(() =>
       (document.activeElement as HTMLElement | null)?.blur(),
     );
-    await slideController.keyboard.press("ArrowLeft");
+    await slideController.keyboard.press("ArrowUp");
     await expect
       .poll(() =>
         slideController
@@ -693,82 +713,6 @@ test("live song and slide controls preserve local browsing", async ({
       follower.locator(".session-song .song-section[aria-current='true']"),
     ).toHaveAttribute("id", leaderSectionId ?? "");
 
-    await follower.setViewportSize({ width: 390, height: 420 });
-    await moveSessionPageAway(follower);
-    await expect(
-      follower.getByRole("button", {
-        name: "Not following — tap to follow",
-        exact: true,
-      }),
-    ).toBeEnabled();
-    const followerSlideBefore = await follower
-      .locator(".session-song .song-section.active")
-      .first()
-      .getAttribute("id");
-    await slideController.getByRole("button", { name: "Next slide" }).click();
-    await expect
-      .poll(() =>
-        follower
-          .locator(".session-song .song-section.active")
-          .first()
-          .getAttribute("id"),
-      )
-      .not.toBe(followerSlideBefore);
-    const liveSections = follower.locator(
-      ".session-song .song-section[aria-current='true']",
-    );
-    await expect.poll(() => liveSections.count()).toBeGreaterThan(0);
-    await expect
-      .poll(() =>
-        liveSections.evaluateAll(
-          (sections) =>
-            new Set(
-              sections.map((section) =>
-                section.getAttribute("data-section-index"),
-              ),
-            ).size,
-        ),
-      )
-      .toBe(1);
-    await expect(
-      follower.getByRole("button", {
-        name: "Not following — tap to follow",
-        exact: true,
-      }),
-    ).toBeEnabled();
-    await follower
-      .getByRole("button", {
-        name: "Not following — tap to follow",
-        exact: true,
-      })
-      .click();
-    await expect(
-      follower.getByRole("button", { name: "Following", exact: true }),
-    ).toBeEnabled();
-    await expect(
-      follower
-        .locator(".session-song .song-section[aria-current='true']")
-        .first(),
-    ).toBeInViewport();
-    await waitForCurrentSong(leader, "Long Paged Reader");
-    await leader.evaluate(() =>
-      (document.activeElement as HTMLElement | null)?.blur(),
-    );
-    await leader.keyboard.press("ArrowRight");
-    await expect(
-      leader.getByRole("button", { name: "Make current", exact: true }),
-    ).toBeVisible();
-    await leader
-      .getByRole("button", { name: "Make current", exact: true })
-      .click();
-    const sync = leader.getByRole("button", {
-      name: "Following",
-      exact: true,
-    });
-    await expect(sync).toBeVisible();
-    await expect(sync).toBeEnabled();
-    await waitForCurrentSong(leader, /Amazing Grace/i);
-
     await leader.setViewportSize({ width: 390, height: 844 });
     await openSessionPanel(leader);
     const planRow = leader
@@ -829,6 +773,338 @@ test("external search actions update the offline session snapshot", async ({
   expect(
     snapshot?.plan?.some((entry) => entry.id === snapshot.state?.entry),
   ).toBe(true);
+});
+
+test("session navigation uses pages, songs, and live-slide boundaries", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E session navigation admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(
+    page,
+    server,
+    "Session navigation",
+    server.localUrl,
+    "paged-reader.setlist.musicociel",
+    "Long Paged Reader",
+  );
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Songs", exact: true }).click();
+  await addSongToSessionPlan(page, "Swing Low");
+  await closeSessionPanel(page);
+
+  const reader = page.locator(".session-song .paged-view");
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-page-count")))
+    .toBeGreaterThan(1);
+  const nav = page.getByRole("navigation", { name: "Session" });
+  const panelToggle = nav.locator('button[aria-controls="session-panel"]');
+  await expect(
+    nav.getByRole("button", { name: /^(?:Following|Not following)/u }),
+  ).toHaveCount(0);
+  await expect(panelToggle).toHaveAttribute(
+    "aria-label",
+    /Long Paged Reader.*\d+\/\d+/u,
+  );
+  const pageCounter = nav
+    .locator("span")
+    .filter({ hasText: /^\d+\/\d+$/u })
+    .nth(1);
+  const expectVisibleSongAndSynchronizedCounter = async () => {
+    const visibleLyrics = reader.locator(
+      '[data-page-item]:not([aria-hidden="true"]) .song-line:not(.chords-only)',
+    );
+    await expect(visibleLyrics.first()).toBeVisible();
+    const bounds = await visibleLyrics.first().boundingBox();
+    const viewport = page.viewportSize();
+    expect(bounds).not.toBeNull();
+    if (bounds && viewport) {
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.y).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+    }
+    await expect
+      .poll(async () => {
+        const pageCount = Number(await reader.getAttribute("data-page-count"));
+        const currentPage =
+          Number(await reader.getAttribute("data-current-page")) + 1;
+        return (await pageCounter.textContent())?.trim() ===
+          `${currentPage}/${pageCount}`;
+      })
+      .toBe(true);
+  };
+  const initialLiveEntry = await page
+    .locator(".session-song")
+    .getAttribute("data-live-entry");
+  const initialPage = await reader.getAttribute("data-current-page");
+  const screenshotDir = process.env.MUSICOCIEL_NAV_SHOTS;
+  const captureNavigationView = async (view: "live" | "other") => {
+    if (!screenshotDir) return;
+    for (const size of [{ width: 320, height: 640 }, desktopViewport]) {
+      await page.setViewportSize(size);
+      await expectVisibleSongAndSynchronizedCounter();
+      await expectPageFits(page);
+      await page.screenshot({
+        path: join(
+          screenshotDir,
+          `session-nav-${view}-${size.width}x${size.height}.png`,
+        ),
+      });
+    }
+    await page.setViewportSize(desktopViewport);
+  };
+  await expect(reader.locator(".paged-view-pager")).toHaveCount(0);
+  await expectVisibleSongAndSynchronizedCounter();
+  await captureNavigationView("live");
+  await nav.getByRole("button", { name: "Next song", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.locator(".session-song").getAttribute("data-viewed-entry"),
+    )
+    .not.toBe(initialLiveEntry);
+  await expectVisibleSongAndSynchronizedCounter();
+  await nav.getByRole("button", { name: "Previous song", exact: true }).click();
+  await expect(page.locator(".session-song")).toHaveAttribute(
+    "data-viewed-entry",
+    initialLiveEntry ?? "",
+  );
+  await expectVisibleSongAndSynchronizedCounter();
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(() => reader.getAttribute("data-current-page"))
+    .not.toBe(initialPage);
+  await page.keyboard.press("ArrowLeft");
+  await expect(reader).toHaveAttribute("data-current-page", initialPage ?? "0");
+
+  await page.keyboard.press("End");
+  await expect(reader).toHaveAttribute(
+    "data-current-page",
+    String(Number(await reader.getAttribute("data-page-count")) - 1),
+  );
+  await page.keyboard.press("Home");
+  await expect(reader).toHaveAttribute("data-current-page", "0");
+
+  await dispatchSwipe(page, "left", true);
+  await expect(reader).toHaveAttribute("data-current-page", "1");
+  await expect(page.locator(".session-song")).toHaveAttribute(
+    "data-live-entry",
+    initialLiveEntry ?? "",
+  );
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(() => page.locator(".session-song").getAttribute("data-viewed-entry"))
+    .not.toBe(initialLiveEntry);
+  await expect(page.locator(".session-song")).toHaveAttribute(
+    "data-live-entry",
+    initialLiveEntry ?? "",
+  );
+  await expect(panelToggle).toContainText("Long Paged Reader");
+  await expectVisibleSongAndSynchronizedCounter();
+  await captureNavigationView("other");
+  await page.keyboard.press("ArrowUp");
+  await expect(page.locator(".session-song")).toHaveAttribute(
+    "data-viewed-entry",
+    initialLiveEntry ?? "",
+  );
+
+  await dispatchSwipe(page, "up", true);
+  await expect
+    .poll(() => page.locator(".session-song").getAttribute("data-viewed-entry"))
+    .not.toBe(initialLiveEntry);
+  await expectVisibleSongAndSynchronizedCounter();
+  await dispatchSwipe(page, "down", true);
+  await expect(page.locator(".session-song")).toHaveAttribute(
+    "data-viewed-entry",
+    initialLiveEntry ?? "",
+  );
+  await expectVisibleSongAndSynchronizedCounter();
+  await page.keyboard.press("Home");
+  const liveSectionId = await page
+    .locator(".session-song .song-section[aria-current='true']")
+    .first()
+    .getAttribute("id");
+  const pageBeforeSwipeClick = await reader.getAttribute("data-current-page");
+  await dispatchSwipe(page, "left", true);
+  await expect(reader).toHaveAttribute(
+    "data-current-page",
+    String(Number(pageBeforeSwipeClick ?? 0) + 1),
+  );
+  await expect(
+    page.locator(".session-song .song-section[aria-current='true']").first(),
+  ).toHaveAttribute("id", liveSectionId ?? "");
+
+  const liveEntryAtBoundary = await page
+    .locator(".session-song")
+    .getAttribute("data-live-entry");
+  for (let index = 0; index < 100; index += 1) {
+    await page.keyboard.press("PageDown");
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    if (
+      (await page.locator(".session-song").getAttribute("data-live-entry")) !==
+      liveEntryAtBoundary
+    )
+      break;
+  }
+  await expect
+    .poll(() => page.locator(".session-song").getAttribute("data-live-entry"))
+    .not.toBe(liveEntryAtBoundary);
+  await expect(pageCounter).toBeVisible();
+});
+
+test("the session header sync button follows the live song after browsing", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E header sync admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(
+    page,
+    server,
+    "Session header sync",
+    server.localUrl,
+    "paged-reader.setlist.musicociel",
+    "Long Paged Reader",
+  );
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Songs", exact: true }).click();
+  await addSongToSessionPlan(page, "Swing Low");
+  await closeSessionPanel(page);
+
+  const sessionSong = page.locator(".session-song");
+  const liveEntry = await sessionSong.getAttribute("data-live-entry");
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(() => sessionSong.getAttribute("data-viewed-entry"))
+    .not.toBe(liveEntry);
+
+  const syncButton = page.locator(".session-topbar button[aria-pressed]");
+  await expect(syncButton).toHaveAttribute("aria-pressed", "false");
+  await expect(syncButton).toHaveAttribute(
+    "aria-label",
+    "Not following — tap to follow",
+  );
+  await syncButton.click();
+  await expect(syncButton).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() => sessionSong.getAttribute("data-viewed-entry"))
+    .toBe(liveEntry);
+
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await page.keyboard.press("ArrowDown");
+  await expect(syncButton).toHaveAttribute("aria-pressed", "false");
+  await page.goto(server.localUrl);
+  const returnButton = page.getByRole("button", {
+    name: /^Back to session:/u,
+  });
+  await expect(returnButton).toBeVisible();
+  await returnButton.click();
+  const followedButton = page.locator(".session-topbar button[aria-pressed]");
+  await expect(followedButton).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(async () => {
+      const viewed = await sessionSong.getAttribute("data-viewed-entry");
+      const live = await sessionSong.getAttribute("data-live-entry");
+      return viewed === live;
+    })
+    .toBe(true);
+});
+
+test("a setSong-only session grant can make a tapped slide live", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E setSong slide tap admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  const room = await startSession(
+    page,
+    server,
+    "SetSong slide tap leader",
+    server.localUrl,
+    "paged-reader.setlist.musicociel",
+    "Long Paged Reader",
+  );
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Songs", exact: true }).click();
+  await addSongToSessionPlan(page, "Swing Low");
+  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  const songOnlyLink = await createAccessLink(page, {
+    label: "E2E setSong-only slide control",
+    rights: ["setSong"],
+  });
+  const followerContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(followerContext);
+  const follower = await joinSession(
+    followerContext,
+    server,
+    songOnlyLink.secret,
+    "SetSong slide tap follower",
+    { baseUrl: `http://musicociel-test.localhost:${server.port}` },
+  );
+  const liveEntry = await follower
+    .locator(".session-song")
+    .getAttribute("data-live-entry");
+  await expect
+    .poll(() =>
+      follower.locator(".session-song .song-section[role='button']").count(),
+    )
+    .toBeGreaterThan(0);
+  await follower.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await follower.keyboard.press("ArrowDown");
+  await expect
+    .poll(() =>
+      follower.locator(".session-song").getAttribute("data-viewed-entry"),
+    )
+    .not.toBe(liveEntry);
+  const viewedEntry = await follower
+    .locator(".session-song")
+    .getAttribute("data-viewed-entry");
+  const section = follower
+    .locator(".session-song .song-section[role='button']")
+    .first();
+  await section.locator(".song-line").first().click();
+  await expect
+    .poll(() =>
+      follower.locator(".session-song").getAttribute("data-live-entry"),
+    )
+    .toBe(viewedEntry);
+  await expect(
+    follower.getByRole("button", { name: "Following", exact: true }),
+  ).toBeVisible();
+  await Promise.all(contexts.map((context) => context.close()));
+  await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
 });
 
 test("plan row popovers remain hittable on live and last rows", async ({
@@ -1315,7 +1591,7 @@ test("global search does not send slide shortcuts to the session", async ({
   await page.getByRole("button", { name: /^Back to session:/u }).click();
   await expect(
     page.getByRole("button", {
-      name: "Not following — tap to follow",
+      name: "Following",
       exact: true,
     }),
   ).toBeVisible();
@@ -1332,7 +1608,7 @@ test("the current session button returns to the room and clears when it ends", a
   });
   await expect(returnButton).toBeVisible();
   await returnButton.click();
-  await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+  await expect(page).toHaveURL(`${server.localUrl}/session/${room}?follow=1`);
 
   await openSessionPanel(page);
   const panel = page.getByRole("dialog", { name: "Session", exact: true });
@@ -1352,32 +1628,67 @@ test("the current session button returns to the room and clears when it ends", a
   ).toHaveCount(0);
 });
 
-async function moveSessionPageAway(page: import("@playwright/test").Page) {
-  const reader = page.locator(".session-song .paged-view");
-  const pager = reader.locator(".paged-view-pager");
-  await expect(pager).toBeVisible();
-  const nextPage = pager.getByRole("button", {
-    name: "Next page",
-    exact: true,
-  });
-  const liveSection = reader.locator(".song-section[aria-current='true']");
-  const sectionIndex = await liveSection
+async function dispatchSwipe(
+  page: Page,
+  direction: "up" | "down" | "left" | "right",
+  dispatchSectionClick = false,
+) {
+  await page
+    .locator(".session-song .paged-view")
     .first()
-    .getAttribute("data-section-index");
-  if (sectionIndex === null) throw new Error("No live section is selected");
-  for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
-    const currentPage = Number(await reader.getAttribute("data-current-page"));
-    const containsLiveSection = await reader
-      .locator(
-        `[data-section-index="${sectionIndex}"][data-page-index="${currentPage}"]`,
-      )
-      .count();
-    if (containsLiveSection === 0) return;
-    if (!(await nextPage.isEnabled())) break;
-    await nextPage.click();
-    await expect
-      .poll(async () => Number(await reader.getAttribute("data-current-page")))
-      .not.toBe(currentPage);
-  }
-  throw new Error("Could not navigate beyond the live section pages");
+    .evaluate(
+      (element, options) => {
+        const root = element as HTMLElement;
+        const originalSetPointerCapture = root.setPointerCapture;
+        root.setPointerCapture = () => {};
+        const bounds = root.getBoundingClientRect();
+        const startX = bounds.left + bounds.width / 2;
+        const startY = bounds.top + bounds.height / 2;
+        const distance = 100;
+        const endX =
+          startX +
+          (options.direction === "left"
+            ? -distance
+            : options.direction === "right"
+              ? distance
+              : 0);
+        const endY =
+          startY +
+          (options.direction === "up"
+            ? -distance
+            : options.direction === "down"
+              ? distance
+              : 0);
+        const dispatchPointer = (
+          type: "pointerdown" | "pointermove" | "pointerup",
+          clientX: number,
+          clientY: number,
+        ) => {
+          root.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 55,
+              pointerType: "touch",
+              isPrimary: true,
+              clientX,
+              clientY,
+            }),
+          );
+        };
+        dispatchPointer("pointerdown", startX, startY);
+        dispatchPointer("pointermove", endX, endY);
+        dispatchPointer("pointerup", endX, endY);
+        if (options.dispatchSectionClick) {
+          const section = root.querySelector<HTMLElement>(
+            ".song-section[role='button']",
+          );
+          section?.dispatchEvent(
+            new MouseEvent("click", { bubbles: true, cancelable: true }),
+          );
+        }
+        root.setPointerCapture = originalSetPointerCapture;
+      },
+      { direction, dispatchSectionClick },
+    );
 }

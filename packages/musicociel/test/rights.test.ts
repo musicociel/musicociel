@@ -35,6 +35,10 @@ describe("access rights", () => {
       "view",
     ]);
     expect(impliedRights("session:room", "setSlide")).toEqual(["view"]);
+    expect(impliedRights("session:room", "setSong")).toEqual([
+      "setSlide",
+      "view",
+    ]);
     expect(impliedRights("server", "admin")).toEqual([
       "edit",
       "createSessions",
@@ -52,6 +56,9 @@ describe("access rights", () => {
     expect(
       expandRights("session:room", new Set(["manageRights"]), none),
     ).toEqual(new Set(["manageRights", "listParticipants", "view"]));
+    expect(expandRights("session:room", new Set(["setSong"]), none)).toEqual(
+      new Set(["setSong", "setSlide", "view"]),
+    );
     expect(
       expandRights("library:songs", new Set(), () => new Set(["edit"])),
     ).toEqual(new Set(["edit", "view"]));

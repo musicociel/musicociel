@@ -4,11 +4,11 @@
   import { SvelteMap } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
-    ArrowLeft,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     ChevronUp,
     CirclePlay,
-    Link,
     ListMusic,
     Monitor,
     MoreHorizontal,
@@ -17,10 +17,7 @@
     RefreshCw,
     Search,
     Settings2,
-    SkipBack,
-    SkipForward,
     Trash2,
-    Unlink,
     X,
   } from "@lucide/svelte";
   import { headerComments, metadata, sections } from "@musicociel/chordpro";
@@ -55,7 +52,6 @@
   } from "#lib/session-loading";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
-  import { sectionLabel } from "#lib/section-label";
   import {
     isLoopbackHostname,
     onlyLoopbackServerUrls,
@@ -136,7 +132,7 @@
   import SongText from "#lib/SongText.svelte";
   import StepperControl from "#lib/ui/StepperControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
-  import BrandMark from "#lib/BrandMark.svelte";
+  import HeaderStart from "#lib/HeaderStart.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
@@ -173,6 +169,9 @@
   let following = $state(true);
   let songPage = $state(0);
   let songPageCount = $state(1);
+  let browseAnimation = $state<
+    { entryId: string; direction: -1 | 1 } | undefined
+  >();
   let itemPages = $state<number[]>([]);
   let sectionPages = $state<number[][]>([]);
   let pagedEntryId = "";
@@ -281,6 +280,14 @@
           sessionEntryTitle(activeEntry))
       : m.session(),
   );
+  const liveSongTitle = $derived.by(() => {
+    if (!liveEntry) return "";
+    const song = songContents.get(liveEntry.id)?.song;
+    const liveMetadata = song ? metadata(song) : undefined;
+    return (
+      liveEntry.title ?? liveMetadata?.title ?? sessionEntryTitle(liveEntry)
+    );
+  });
   const currentHeaderComments = $derived(
     currentSong ? headerComments(currentSong).join(" · ") : "",
   );
@@ -305,9 +312,6 @@
     activeEntry?.id === liveEntry?.id && liveEntry
       ? sessionSlideSection(snapshot.state, activeEntry?.id ?? "")
       : undefined,
-  );
-  const nextSection = $derived(
-    visibleSection === undefined ? undefined : sectionList[visibleSection + 1],
   );
   const canSetSong = $derived(sessionRights.includes("setSong"));
   const canSetSlide = $derived(sessionRights.includes("setSlide"));
@@ -338,24 +342,6 @@
   );
   const isViewingLive = $derived(
     Boolean(activeEntry && liveEntry && activeEntry.id === liveEntry.id),
-  );
-  const showSectionLabel = $derived(isViewingLive);
-  const syncIcon = $derived(following ? Link : Unlink);
-  const syncLabel = $derived(
-    following ? m.following() : m.notFollowingTapToFollow(),
-  );
-  const syncClass = $derived(
-    `${
-      following
-        ? "text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100"
-        : ""
-    } max-sm:min-h-9 max-sm:min-w-9`,
-  );
-  const sectionTitle = $derived(
-    visibleSection !== undefined && sectionList[visibleSection]
-      ? sectionLabel(sectionList[visibleSection]!, sectionList) ||
-          `${m.section()} ${visibleSection + 1}`
-      : m.noPlan(),
   );
   const songPosition = $derived(
     snapshot.plan.findIndex((entry) => entry.id === activeEntry?.id) + 1,
@@ -435,13 +421,22 @@
   }
 
   function reconcileViewedEntry() {
-    viewedEntryId = viewedEntryAfterLiveChange(
+    const nextEntryId = viewedEntryAfterLiveChange(
       viewedEntryId,
       following,
       snapshot.state?.entry,
       snapshot.plan,
     );
+    if (nextEntryId !== viewedEntryId) resetSongPage();
+    viewedEntryId = nextEntryId;
     persistViewedEntry();
+  }
+
+  function resetSongPage() {
+    songPage = 0;
+    songPageCount = 1;
+    itemPages = [];
+    sectionPages = [];
   }
 
   function handleSessionPageCount(pageCount: number) {
@@ -715,6 +710,7 @@
         });
       if (typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
+      if (page.url.searchParams.get("follow") === "1") following = true;
       snapshot = applySessionMessage(snapshot, payload);
       participants = Array.isArray(payload.participants)
         ? (payload.participants as LiveParticipant[])
@@ -1146,7 +1142,10 @@
   }
 
   function viewEntry(entryId: string) {
-    if (entryId !== viewedEntryId) stopFollowing();
+    if (entryId !== viewedEntryId) {
+      stopFollowing();
+      resetSongPage();
+    }
     viewedEntryId = entryId;
     persistViewedEntry();
     const entry = snapshot.plan.find((item) => item.id === entryId);
@@ -1157,12 +1156,50 @@
     if (!activeEntry) return false;
     const entryId = nextSessionEntryId(snapshot.plan, activeEntry.id, offset);
     if (!entryId) return false;
+    browseAnimation = { entryId, direction: offset > 0 ? 1 : -1 };
+    window.setTimeout(() => {
+      if (browseAnimation?.entryId === entryId) browseAnimation = undefined;
+    }, 180);
     viewEntry(entryId);
     return true;
   }
 
+  async function makeAdjacentSongCurrent(direction: -1 | 1) {
+    if (!canSetSong || sessionEnded || !liveEntry) return;
+    const currentLiveId = liveEntry.id;
+    const liveIndex = snapshot.plan.findIndex(
+      (entry) => entry.id === currentLiveId,
+    );
+    const targetEntry = snapshot.plan[liveIndex + direction];
+    if (!targetEntry) return;
+    await loadSessionSong(targetEntry);
+    if (sessionEnded || !canSetSong || snapshot.state?.entry !== currentLiveId)
+      return;
+    const updatedLiveIndex = snapshot.plan.findIndex(
+      (entry) => entry.id === currentLiveId,
+    );
+    if (snapshot.plan[updatedLiveIndex + direction]?.id !== targetEntry.id)
+      return;
+    const song = songContents.get(targetEntry.id)?.song;
+    const sectionCount = song
+      ? sections(song, {
+          maxLines: sessionMaxSlideLines(snapshot.state),
+        }).length
+      : 0;
+    const section = direction > 0 ? 0 : Math.max(0, sectionCount - 1);
+    following = true;
+    if (viewedEntryId !== targetEntry.id) resetSongPage();
+    viewedEntryId = targetEntry.id;
+    persistViewedEntry();
+    patchState({
+      entry: targetEntry.id,
+      slide: { entry: targetEntry.id, section },
+    });
+  }
+
   function syncToLive() {
     if (sessionEnded || !liveEntry) return;
+    if (viewedEntryId !== liveEntry.id) resetSongPage();
     following = true;
     viewedEntryId = liveEntry.id;
     persistViewedEntry();
@@ -1189,7 +1226,7 @@
       setSlide(next);
       return;
     }
-    if (canSetSong && canSetSlide && activeEntry) {
+    if (canSetSong && activeEntry) {
       following = true;
       persistViewedEntry();
       patchState({
@@ -1506,12 +1543,34 @@
       )
     )
       return;
-    if (event.key === "ArrowLeft") {
+    if (event.key === "ArrowUp") {
       if (browseSong(-1)) event.preventDefault();
       return;
     }
-    if (event.key === "ArrowRight") {
+    if (event.key === "ArrowDown") {
       if (browseSong(1)) event.preventDefault();
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      if (songPage > 0) {
+        event.preventDefault();
+        changeSessionPage(-1);
+      }
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      if (songPage < songPageCount - 1) {
+        event.preventDefault();
+        changeSessionPage(1);
+      }
+      return;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      const targetPage = event.key === "Home" ? 0 : songPageCount - 1;
+      if (targetPage !== songPage) {
+        event.preventDefault();
+        changeSessionPage(targetPage - songPage);
+      }
       return;
     }
     if (
@@ -1524,7 +1583,7 @@
       makeCurrent();
       return;
     }
-    const pageDirection = pageDirectionFromKeyboardEvent(event, true);
+    const pageDirection = pageDirectionFromKeyboardEvent(event);
     if (pageDirection === undefined) return;
     if (canSetSlide && isViewingLive) {
       event.preventDefault();
@@ -1538,12 +1597,16 @@
         songPage = targetPage;
         return;
       }
-      changeSlide(pageDirection);
+      if (visibleSection === undefined) return;
+      const targetSection = visibleSection + pageDirection;
+      if (sectionList[targetSection]) {
+        changeSlide(pageDirection);
+        return;
+      }
+      if (canSetSong) void makeAdjacentSongCurrent(pageDirection);
       return;
     }
-    if (songPageCount <= 1) return;
-    event.preventDefault();
-    changeSessionPage(pageDirection);
+    if (browseSong(pageDirection)) event.preventDefault();
   }
 
   onMount(() => {
@@ -1669,6 +1732,7 @@
     if (songKey !== pagedSongKey) {
       pagedSongKey = songKey;
       songPage = 0;
+      songPageCount = 1;
       itemPages = [];
       sectionPages = [];
       return;
@@ -1736,20 +1800,12 @@
       class="song-topbar session-topbar z-20 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
       data-connected={connected}
     >
-      <div class="session-topbar-brand"><BrandMark /></div>
-      <IconButton
-        icon={Search}
-        label={m.search()}
-        onclick={() => (globalSearchOpen = true)}
+      <HeaderStart
+        sessionPage
+        {following}
+        ended={sessionEnded}
+        onSync={syncToLive}
       />
-      <a
-        class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-        href="/"
-        aria-label={m.back()}
-        title={m.back()}
-      >
-        <ArrowLeft size={20} aria-hidden="true" />
-      </a>
       <div class="song-identity min-w-0 flex-1">
         <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
           {currentSongTitle}
@@ -1814,59 +1870,66 @@
 
     {#if settingsOpen}
       <section
-        class="z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900 md:px-4"
+        class="z-10 flex shrink-0 flex-col gap-2 border-b border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900 md:px-4"
         id="session-settings"
       >
-        <SongControls
-          {showChords}
-          {chordNames}
-          sourceKey={sessionDefaultKey}
-          semitones={transpose}
-          {capo}
-          defaultCapo={sessionDefaultCapo}
-          {fontSize}
-          keyResetLabel={m.resetSessionKey()}
-          capoResetLabel={m.resetSessionCapo()}
-          editHref={canEditSong && activeEntry
-            ? `/lib/${encodeURIComponent(activeEntry.library)}/edit/${activeEntry.path.split("/").map(encodeURIComponent).join("/")}`
-            : undefined}
-          onModeChange={changeMode}
-          onChordNamesChange={changeChordNames}
-          onTransposeChange={changeTranspose}
-          onTransposeReset={resetTranspose}
-          onCapoChange={changeCapo}
-          onCapoReset={resetCapo}
-          onFontSizeChange={changeFontSize}
-        />
-        <IconButton
-          icon={X}
-          label={m.hideDisplaySettings()}
-          class="ml-auto h-8 min-h-8 w-8 min-w-8 shrink-0"
-          onclick={toggleSettings}
-        />
-        <StepperControl
-          label={m.linesPerSlide()}
-          value={sessionMaxSlideLines(snapshot.state)}
-          min={0}
-          max={50}
-          prefix={m.linesPerSlide()}
-          resetVisible={sessionMaxSlideLines(snapshot.state) !==
-            DEFAULT_MAX_SLIDE_LINES}
-          resetLabel={m.resetLinesPerSlide()}
-          disabled={!canEditPlan || sessionEnded}
-          onChange={(value) => patchState({ maxSlideLines: value })}
-          onReset={() => patchState({ maxSlideLines: DEFAULT_MAX_SLIDE_LINES })}
-        >
-          <output
-            aria-label={m.linesPerSlide()}
-            class="min-w-8 px-1 text-center text-sm font-semibold tabular-nums text-neutral-800 dark:text-neutral-100"
-            aria-live="polite"
+        <div class="flex items-start gap-2">
+          <div class="min-w-0 flex-1">
+            <SongControls
+              {showChords}
+              {chordNames}
+              sourceKey={sessionDefaultKey}
+              semitones={transpose}
+              {capo}
+              defaultCapo={sessionDefaultCapo}
+              {fontSize}
+              keyResetLabel={m.resetSessionKey()}
+              capoResetLabel={m.resetSessionCapo()}
+              editHref={canEditSong && activeEntry
+                ? `/lib/${encodeURIComponent(activeEntry.library)}/edit/${activeEntry.path.split("/").map(encodeURIComponent).join("/")}`
+                : undefined}
+              onModeChange={changeMode}
+              onChordNamesChange={changeChordNames}
+              onTransposeChange={changeTranspose}
+              onTransposeReset={resetTranspose}
+              onCapoChange={changeCapo}
+              onCapoReset={resetCapo}
+              onFontSizeChange={changeFontSize}
+            />
+          </div>
+          <IconButton
+            icon={X}
+            label={m.hideDisplaySettings()}
+            class="h-8 min-h-8 w-8 min-w-8 shrink-0"
+            onclick={toggleSettings}
+          />
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <StepperControl
+            label={m.linesPerSlide()}
+            value={sessionMaxSlideLines(snapshot.state)}
+            min={0}
+            max={50}
+            prefix={m.linesPerSlide()}
+            resetVisible={sessionMaxSlideLines(snapshot.state) !==
+              DEFAULT_MAX_SLIDE_LINES}
+            resetLabel={m.resetLinesPerSlide()}
+            disabled={!canEditPlan || sessionEnded}
+            onChange={(value) => patchState({ maxSlideLines: value })}
+            onReset={() =>
+              patchState({ maxSlideLines: DEFAULT_MAX_SLIDE_LINES })}
           >
-            {sessionMaxSlideLines(snapshot.state) === 0
-              ? m.off()
-              : sessionMaxSlideLines(snapshot.state)}
-          </output>
-        </StepperControl>
+            <output
+              aria-label={m.linesPerSlide()}
+              class="min-w-8 px-1 text-center text-sm font-semibold tabular-nums text-neutral-800 dark:text-neutral-100"
+              aria-live="polite"
+            >
+              {sessionMaxSlideLines(snapshot.state) === 0
+                ? m.off()
+                : sessionMaxSlideLines(snapshot.state)}
+            </output>
+          </StepperControl>
+        </div>
       </section>
     {/if}
 
@@ -1898,33 +1961,49 @@
             : `${m.preload()} · ${preloadCompleted}/${preloadTotal}`
           : ""}
       />
-      {#if activeEntry && currentSong}
-        <SongText
-          song={currentSong}
-          maxLines={sessionMaxSlideLines(snapshot.state)}
-          activeSection={visibleSection}
-          onSelectSection={!sessionEnded ? selectSection : undefined}
-          sourceKey={currentMetadata?.key}
-          targetKey={sessionDefaultKey}
-          {showChords}
-          semitones={transpose}
-          {capo}
-          displayNotation={notationForChordNameStyle(chordNames)}
-          {fontSize}
-          paged
-          bind:page={songPage}
-          onPageCount={handleSessionPageCount}
-          onPageChange={handleSessionPageChange}
-          bind:itemPages
-          bind:sectionPages
-        />
-      {:else}
-        <div class="grid h-full place-items-center px-4">
-          <p class="text-sm text-neutral-500 dark:text-neutral-400">
-            {activeEntry ? m.loading() : m.noPlan()}
-          </p>
+      {#key activeEntry?.id ?? ""}
+        <div
+          class={{
+            "h-full min-h-0": true,
+            "session-song-enter-up":
+              browseAnimation?.entryId === activeEntry?.id &&
+              browseAnimation?.direction === 1,
+            "session-song-enter-down":
+              browseAnimation?.entryId === activeEntry?.id &&
+              browseAnimation?.direction === -1,
+          }}
+        >
+          {#if activeEntry && currentSong}
+            <SongText
+              song={currentSong}
+              maxLines={sessionMaxSlideLines(snapshot.state)}
+              activeSection={visibleSection}
+              onSelectSection={!sessionEnded ? selectSection : undefined}
+              onVerticalSwipe={(direction) => browseSong(direction)}
+              showPager={false}
+              sourceKey={currentMetadata?.key}
+              targetKey={sessionDefaultKey}
+              {showChords}
+              semitones={transpose}
+              {capo}
+              displayNotation={notationForChordNameStyle(chordNames)}
+              {fontSize}
+              paged
+              bind:page={songPage}
+              onPageCount={handleSessionPageCount}
+              onPageChange={handleSessionPageChange}
+              bind:itemPages
+              bind:sectionPages
+            />
+          {:else}
+            <div class="grid h-full place-items-center px-4">
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                {activeEntry ? m.loading() : m.noPlan()}
+              </p>
+          </div>
+        {/if}
         </div>
-      {/if}
+      {/key}
     </main>
 
     <nav
@@ -1932,7 +2011,7 @@
       aria-label={m.session()}
     >
       <IconButton
-        icon={SkipBack}
+        icon={ChevronUp}
         label={m.previousSong()}
         class="max-sm:min-h-9 max-sm:min-w-9"
         disabled={sessionEnded ||
@@ -1940,8 +2019,14 @@
           nextSessionEntryId(snapshot.plan, activeEntry.id, -1) === undefined}
         onclick={() => browseSong(-1)}
       />
+      <span
+        class="shrink-0 px-0.5 text-[11px] tabular-nums text-neutral-500 dark:text-neutral-400"
+        aria-hidden="true"
+      >
+        {songPosition}/{snapshot.plan.length}
+      </span>
       <IconButton
-        icon={SkipForward}
+        icon={ChevronDown}
         label={m.nextSong()}
         class="max-sm:min-h-9 max-sm:min-w-9"
         disabled={sessionEnded ||
@@ -1949,40 +2034,31 @@
           nextSessionEntryId(snapshot.plan, activeEntry.id, 1) === undefined}
         onclick={() => browseSong(1)}
       />
-      {#if canSetSlide}
-        <IconButton
-          icon={ChevronUp}
-          label={m.previousSlide()}
-          class="max-sm:min-h-9 max-sm:min-w-9"
-          disabled={sessionEnded ||
-            !isViewingLive ||
-            visibleSection === undefined ||
-            visibleSection <= 0}
-          onclick={() => changeSlide(-1)}
-        />
-        <IconButton
-          icon={ChevronDown}
-          label={m.nextSlide()}
-          class="max-sm:min-h-9 max-sm:min-w-9"
-          disabled={sessionEnded || !isViewingLive || !nextSection}
-          onclick={() => changeSlide(1)}
-        />
-      {/if}
       <IconButton
-        icon={syncIcon}
-        label={syncLabel}
-        class={syncClass}
-        pressed={following}
-        disabled={sessionEnded}
-        onclick={syncToLive}
+        icon={ChevronLeft}
+        label={m.previousPage()}
+        class="max-sm:min-h-9 max-sm:min-w-9"
+        disabled={sessionEnded || songPage <= 0}
+        onclick={() => changeSessionPage(-1)}
+      />
+      <span
+        class="shrink-0 px-0.5 text-[11px] tabular-nums text-neutral-500 dark:text-neutral-400"
+        aria-hidden="true"
+      >
+        {songPage + 1}/{songPageCount}
+      </span>
+      <IconButton
+        icon={ChevronRight}
+        label={m.nextPage()}
+        class="max-sm:min-h-9 max-sm:min-w-9"
+        disabled={sessionEnded || songPage >= songPageCount - 1}
+        onclick={() => changeSessionPage(1)}
       />
       <button
-        class="flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 text-sm font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:bg-neutral-800 sm:gap-2 sm:px-2"
+        class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-1 text-sm font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:bg-neutral-800 sm:gap-2 sm:px-2"
         aria-expanded={sessionPanelOpen}
         aria-controls="session-panel"
-        aria-label={showSectionLabel
-          ? `${currentSongTitle} · ${sectionTitle} · ${songPosition}/${snapshot.plan.length}`
-          : `${currentSongTitle} · ${songPosition}/${snapshot.plan.length}`}
+        aria-label={`${currentSongTitle} · ${songPosition}/${snapshot.plan.length}`}
         title={m.sessionPanel()}
         disabled={sessionEnded}
         onclick={toggleSessionPanel}
@@ -1992,29 +2068,12 @@
           class="shrink-0 text-brand-700 dark:text-brand-300"
           aria-hidden="true"
         />
-        <span class="flex min-w-0 flex-col items-start leading-tight">
-          <span class="w-full truncate">{currentSongTitle}</span>
-          {#if showSectionLabel}
-            <span
-              class="w-full truncate text-[10px] text-neutral-500 dark:text-neutral-400"
-            >
-              {sectionTitle}
-            </span>
-          {/if}
-        </span>
-        <Badge variant="brand">{songPosition}/{snapshot.plan.length}</Badge>
+        {#if !isViewingLive && liveEntry}
+          <span class="min-w-0 truncate text-[11px] leading-tight">
+            {liveSongTitle}
+          </span>
+        {/if}
       </button>
-      {#if canSetSong}
-        <IconButton
-          icon={CirclePlay}
-          label={m.makeCurrent()}
-          class="text-brand-700 hover:bg-brand-50 hover:text-brand-900 dark:text-brand-300 dark:hover:bg-brand-950 dark:hover:text-brand-100 max-sm:min-h-9 max-sm:min-w-9"
-          onclick={() => makeCurrent()}
-          disabled={sessionEnded ||
-            !activeEntry ||
-            activeEntry.id === liveEntry?.id}
-        />
-      {/if}
     </nav>
 
     <Drawer
@@ -2498,5 +2557,44 @@
 <style>
   .plan-actions-popover[popover]:not(:popover-open) {
     display: none;
+  }
+
+  .session-song-enter-up {
+    animation: session-song-enter-up 150ms ease-out both;
+  }
+
+  .session-song-enter-down {
+    animation: session-song-enter-down 150ms ease-out both;
+  }
+
+  @keyframes session-song-enter-up {
+    from {
+      opacity: 0.75;
+      transform: translateY(14px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes session-song-enter-down {
+    from {
+      opacity: 0.75;
+      transform: translateY(-14px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .session-song-enter-up,
+    .session-song-enter-down {
+      animation: none;
+    }
   }
 </style>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
-  import { getContext, onMount } from "svelte";
+  import { onMount } from "svelte";
   import {
     ChevronLeft,
     ChevronRight,
@@ -44,7 +44,6 @@
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
@@ -53,7 +52,6 @@
   import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
 
-  const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
   let libraries = $state<LibraryHead[]>([]);
   const contents = new SvelteMap<string, CachedLibrary>();
   let query = $state("");
@@ -465,19 +463,10 @@
       localStorage.getItem("musicociel.songTable"),
     );
     tableSettingsLoaded = true;
-    appHeader.setActions([
-      {
-        icon: Search,
-        label: m.search(),
-        iconOnly: true,
-        onclick: () => (globalSearchOpen = true),
-      },
-    ]);
     if (window.matchMedia("(min-width: 768px)").matches)
       requestAnimationFrame(() => searchInput?.focus());
     void refresh();
     return () => {
-      appHeader.setActions();
       for (const store of stores.values()) void store.close();
     };
   });

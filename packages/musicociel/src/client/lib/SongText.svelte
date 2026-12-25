@@ -38,6 +38,8 @@
     page?: number;
     onPageCount?: (pageCount: number) => void;
     onPageChange?: (page: number, detail: { byUser: boolean }) => void;
+    onVerticalSwipe?: (direction: -1 | 1) => void;
+    showPager?: boolean;
     itemPages?: number[];
     sectionPages?: number[][];
   }
@@ -61,6 +63,8 @@
     page = $bindable(0),
     onPageCount,
     onPageChange,
+    onVerticalSwipe,
+    showPager = true,
     itemPages = $bindable([]),
     sectionPages = $bindable([]),
   }: Props = $props();
@@ -614,6 +618,8 @@
       bind:itemPages={fragmentPages}
       {onPageCount}
       {onPageChange}
+      {onVerticalSwipe}
+      {showPager}
       onItemScales={handleItemScales}
     >
       {@render sectionItems()}

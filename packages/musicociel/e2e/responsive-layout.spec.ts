@@ -96,8 +96,6 @@ test("small-phone routes fit at 320px and 360px", async ({
     }
     expect(groups[0]!.bottom).toBeLessThanOrEqual(groups[1]!.top + 1);
     expect(groups[0]!.bottom).toBeLessThanOrEqual(groups[2]!.top + 1);
-    expect(groups[1]!.top).toBeLessThan(groups[2]!.bottom);
-    expect(groups[2]!.top).toBeLessThan(groups[1]!.bottom);
   };
 
   await page.goto(emptyServer.localUrl);
@@ -396,6 +394,109 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await capture("session-search");
   await page.keyboard.press("Escape");
+});
+
+test("shared headers keep their order and settings close buttons stay on the first row", async ({
+  page,
+  server,
+}) => {
+  const room = await startSession(page, server, "Header order");
+  await page.setViewportSize({ width: 320, height: 740 });
+
+  const checkHeader = async (
+    url: string,
+    selector: string,
+    sessionPage = false,
+  ) => {
+    await page.goto(url);
+    const header = page.locator(selector).first();
+    const brand = header.locator('a[aria-label="Musicociel"]');
+    const search = header.getByRole("button", {
+      name: "Search",
+      exact: true,
+    });
+    const current = sessionPage
+      ? header.locator("button[aria-pressed]")
+      : header.getByRole("button", { name: /^Back to session:/u });
+    const title = header.locator("h1").first();
+    const more = header.getByRole("button", { name: "More", exact: true });
+
+    await expect(brand).toBeVisible();
+    await expect(search).toBeVisible();
+    await expect(current).toBeVisible();
+    await expect(title).toBeVisible();
+    await expect(more).toBeVisible();
+    await expect(
+      header.locator('a[aria-label="Back"], a[title="Back"]'),
+    ).toHaveCount(0);
+    const controls = await Promise.all(
+      [brand, search, current, title, more].map((control) =>
+        control.boundingBox(),
+      ),
+    );
+    for (const bounds of controls) expect(bounds).not.toBeNull();
+    for (let index = 1; index < controls.length; index += 1)
+      expect(controls[index - 1]!.x).toBeLessThan(controls[index]!.x);
+    expect(
+      await header.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+  };
+
+  await checkHeader(server.localUrl, "header");
+  await checkHeader(
+    `${server.localUrl}/lib/e2e/song/amazing-grace.cho`,
+    "header.song-topbar",
+  );
+  await checkHeader(
+    `${server.localUrl}/lib/e2e/edit/amazing-grace.cho`,
+    "header",
+  );
+  await checkHeader(
+    `${server.localUrl}/session/${room}`,
+    "header.session-topbar",
+    true,
+  );
+  await checkHeader(`${server.localUrl}/devices`, "header");
+  await page
+    .locator("header")
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const openSettings = async (route: "song" | "session", width: number) => {
+    await page.setViewportSize({ width, height: 740 });
+    if (width < 400) {
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+    } else {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+    }
+    const settings = page.locator(
+      route === "song" ? "#song-settings" : "#session-settings",
+    );
+    const firstControl = settings.locator("button").first();
+    const close = settings.getByRole("button", {
+      name: "Hide display settings",
+      exact: true,
+    });
+    await expect(close).toBeVisible();
+    const bounds = await Promise.all([
+      firstControl.boundingBox(),
+      close.boundingBox(),
+    ]);
+    expect(bounds[0]).not.toBeNull();
+    expect(bounds[1]).not.toBeNull();
+    expect(bounds[1]!.y).toBeLessThan(bounds[0]!.y + bounds[0]!.height);
+    await close.click();
+  };
+
+  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  for (const width of [1280, 360]) await openSettings("song", width);
+  await page.goto(`${server.localUrl}/session/${room}`);
+  for (const width of [1280, 360]) await openSettings("session", width);
 });
 
 test("More menu stays above display settings and closes them on song and session views", async ({

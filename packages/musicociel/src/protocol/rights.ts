@@ -56,6 +56,7 @@ export function impliedRights(scope: string, right: string): string[] {
     if (right === "edit") return ["view"];
   }
   if (kind === "session") {
+    if (right === "setSong") return ["setSlide", "view"];
     if (right === "manageRights") return ["listParticipants", "view"];
     if (SESSION_RIGHTS.includes(right as (typeof SESSION_RIGHTS)[number]))
       return right === "view" ? [] : ["view"];

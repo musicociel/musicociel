@@ -395,7 +395,7 @@ test("links join the right people and are listed centrally", async ({
     ).toHaveCount(0);
     await expect(
       slideController.getByRole("button", { name: "Next slide" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
 
     await openSessionPanel(leaderPage);
     await leaderPage.getByRole("tab", { name: "People", exact: true }).click();
@@ -423,7 +423,15 @@ test("links join the right people and are listed centrally", async ({
     await waitForConnection(follower, true);
     await expect(
       follower.getByRole("button", { name: "Next slide" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    const followerSection = follower
+      .locator(".session-song .song-section[role='button']")
+      .nth(1);
+    const followerSectionId = await followerSection.getAttribute("id");
+    await followerSection.locator(".song-line").first().click();
+    await expect(
+      follower.locator(".session-song .song-section[aria-current='true']"),
+    ).toHaveAttribute("id", followerSectionId ?? "");
 
     await leaderPage.getByRole("tab", { name: "Share", exact: true }).click();
     const shareOnlyLink = await createAccessLink(leaderPage, {
