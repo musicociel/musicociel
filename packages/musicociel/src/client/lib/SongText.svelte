@@ -11,6 +11,7 @@
     computeChordLineSpacing,
     layoutChordWords,
     projectorCommentText,
+    segmentLyricText,
     transposeForKeyAndCapo,
     type Notation,
   } from "./song-layout.js";
@@ -277,14 +278,12 @@
 
       let finalLinePaddingEnd = 0;
       for (let pass = 0; pass < MAX_PASSES; pass += 1) {
-        const measurements = symbols.map((symbol, index) => {
+        const measurements = symbols.map((symbol) => {
           const rect = symbol.getBoundingClientRect();
           return {
             left: rect.left / safeScale,
             top: rect.top / safeScale,
             width: rect.width / safeScale,
-            chordOnly:
-              symbolSegments[index]?.classList.contains("chord-only") ?? false,
           };
         });
 
@@ -556,12 +555,7 @@
                   <span class="song-word" data-lyrics={item.lyrics}>
                     {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
                       {#if showChords && segment.chord}
-                        <span
-                          class={{
-                            "chord-segment": true,
-                            "chord-only": !segment.lyrics.trim(),
-                          }}
-                        >
+                        <span class="chord-segment">
                           <span class="chord-symbol">
                             {transposeForKeyAndCapo(
                               segment.chord,
@@ -573,7 +567,11 @@
                             )}
                           </span>
                           <span class="lyric-segment">
-                            {segment.lyrics || "\u00a0"}
+                            {segmentLyricText(
+                              segment,
+                              lineLayout.chordWords,
+                              itemIndex,
+                            )}
                           </span>
                         </span>
                       {:else if showChords && lineLayout.lineHasChords}

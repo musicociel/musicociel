@@ -57,7 +57,8 @@ test("keeps a chord-split word on one line at 320px", async ({
 
   const overhangLine = page
     .locator(".song-line")
-    .filter({ hasText: "Laadd2/Mi" });
+    .filter({ hasText: "Laadd2/Mi" })
+    .first();
   const jeBox = await overhangLine
     .locator('.song-word[data-lyrics="je"]')
     .evaluate((el) => el.getBoundingClientRect());
@@ -75,6 +76,30 @@ test("keeps a chord-split word on one line at 320px", async ({
   expect(
     overhangChords[1]!.left - overhangChords[0]!.right,
   ).toBeGreaterThanOrEqual(4);
+
+  const chordBeforeSpaceSurrounded = page
+    .locator(".song-line")
+    .filter({ hasText: "vais" });
+  const surroundedJeBox = await chordBeforeSpaceSurrounded
+    .locator('.song-word[data-lyrics="je"]')
+    .evaluate((el) => el.getBoundingClientRect());
+  const vaisBox = await chordBeforeSpaceSurrounded
+    .locator('.song-word[data-lyrics="vais"]')
+    .evaluate((el) => el.getBoundingClientRect());
+  expect(vaisBox.left - surroundedJeBox.right).toBeGreaterThan(0);
+  expect(vaisBox.left - surroundedJeBox.right).toBeLessThan(16);
+
+  const chordBeforeSpaceTight = page
+    .locator(".song-line")
+    .filter({ hasText: "puis" });
+  const etBox = await chordBeforeSpaceTight
+    .locator('.song-word[data-lyrics="et"]')
+    .evaluate((el) => el.getBoundingClientRect());
+  const puisBox = await chordBeforeSpaceTight
+    .locator('.song-word[data-lyrics="puis"]')
+    .evaluate((el) => el.getBoundingClientRect());
+  expect(puisBox.left - etBox.right).toBeGreaterThan(0);
+  expect(puisBox.left - etBox.right).toBeLessThan(16);
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);

@@ -139,6 +139,7 @@ import {
   layoutChordLine,
   computeChordLineSpacing,
   layoutChordWords,
+  segmentLyricText,
   notationForChordNameStyle,
   projectorCommentText,
   songFontSizeFromStorage,
@@ -1060,8 +1061,8 @@ describe("client helpers", () => {
     expect(
       computeChordLineSpacing(
         [
-          { left: 0, top: 0, width: 85, chordOnly: false },
-          { left: 130, top: 0, width: 20, chordOnly: false },
+          { left: 0, top: 0, width: 85 },
+          { left: 130, top: 0, width: 20 },
         ],
         7,
         156,
@@ -1071,29 +1072,29 @@ describe("client helpers", () => {
       linePaddingEnd: 0,
     });
 
-    // la [Sol7sus]ter[Sol7]re, [Fa] [Sol] -> Sol7sus collides with Sol7, Sol7 collides with Fa
+    // la [Sol7sus]ter[Sol7]re, [Fa] [Sol] -> all chords separated including chord-only Fa and Sol
     expect(
       computeChordLineSpacing(
         [
-          { left: 20, top: 0, width: 60, chordOnly: false },
-          { left: 48, top: 0, width: 35, chordOnly: false },
-          { left: 86, top: 0, width: 20, chordOnly: true },
-          { left: 113, top: 0, width: 24, chordOnly: true },
+          { left: 20, top: 0, width: 60 },
+          { left: 48, top: 0, width: 35 },
+          { left: 86, top: 0, width: 20 },
+          { left: 86, top: 0, width: 24 },
         ],
         7,
-        137,
+        86,
       ),
     ).toEqual({
-      segmentPaddings: [39, 4, 0, 0],
-      linePaddingEnd: 0,
+      segmentPaddings: [39, 4, 27, 0],
+      linePaddingEnd: 24,
     });
 
     // Wrapped line: chords on different visual lines do not push each other
     expect(
       computeChordLineSpacing(
         [
-          { left: 180, top: 0, width: 80, chordOnly: false },
-          { left: 0, top: 48, width: 30, chordOnly: false },
+          { left: 180, top: 0, width: 80 },
+          { left: 0, top: 48, width: 30 },
         ],
         7,
         120,
@@ -1105,11 +1106,7 @@ describe("client helpers", () => {
 
     // Trailing chord overhanging past the last lyric reserves linePaddingEnd
     expect(
-      computeChordLineSpacing(
-        [{ left: 60, top: 0, width: 85, chordOnly: false }],
-        7,
-        80,
-      ),
+      computeChordLineSpacing([{ left: 60, top: 0, width: 85 }], 7, 80),
     ).toEqual({
       segmentPaddings: [0],
       linePaddingEnd: 65,
@@ -1119,8 +1116,8 @@ describe("client helpers", () => {
     expect(
       computeChordLineSpacing(
         [
-          { left: -700, top: 0, width: 85, chordOnly: false },
-          { left: -570, top: 0, width: 20, chordOnly: false },
+          { left: -700, top: 0, width: 85 },
+          { left: -570, top: 0, width: 20 },
         ],
         7,
         -540,
@@ -1132,15 +1129,46 @@ describe("client helpers", () => {
 
     // Unchorded lyrics wrapped onto a lower row omit lineContentRight -> no trailing line padding
     expect(
-      computeChordLineSpacing(
-        [{ left: 200, top: 0, width: 40, chordOnly: false }],
-        7,
-        undefined,
-      ),
+      computeChordLineSpacing([{ left: 200, top: 0, width: 40 }], 7, undefined),
     ).toEqual({
       segmentPaddings: [0],
       linePaddingEnd: 0,
     });
+  });
+
+  it("uses zero-width or single-space placeholders for whitespace-only chord segments", () => {
+    const surrounded = layoutChordWords(parse("word [G] next").lines[0]!);
+    expect(
+      segmentLyricText(
+        surrounded[2]!.type === "word"
+          ? surrounded[2]!.segments[0]!
+          : { lyrics: "" },
+        surrounded,
+        2,
+      ),
+    ).toBe("\u200b");
+
+    const beforeSpace = layoutChordWords(parse("word[G] next").lines[0]!);
+    expect(
+      segmentLyricText(
+        beforeSpace[1]!.type === "word"
+          ? beforeSpace[1]!.segments[0]!
+          : { lyrics: "" },
+        beforeSpace,
+        1,
+      ),
+    ).toBe("\u00a0");
+
+    const lineStart = layoutChordWords(parse("[G] next").lines[0]!);
+    expect(
+      segmentLyricText(
+        lineStart[0]!.type === "word"
+          ? lineStart[0]!.segments[0]!
+          : { lyrics: "" },
+        lineStart,
+        0,
+      ),
+    ).toBe("\u200b");
   });
 
   it("transposes solfege chords with Latin notation and respects capo", () => {
