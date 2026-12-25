@@ -96,6 +96,24 @@ describe("paginate", () => {
     });
   });
 
+  it("uses the vertical margin as the default bottom margin", () => {
+    const items = [
+      { width: 50, height: 35 },
+      { width: 50, height: 35 },
+    ];
+    const options = {
+      width: 80,
+      height: 100,
+      xMargin: 0,
+      yMargin: 10,
+      xSpace: 20,
+      ySpace: 0,
+    };
+
+    expect(paginate(items, options).pageCount).toBe(1);
+    expect(paginate(items, { ...options, bottomMargin: 30 }).pageCount).toBe(2);
+  });
+
   it("moves a widening column to a new page", () => {
     expect(
       paginate(

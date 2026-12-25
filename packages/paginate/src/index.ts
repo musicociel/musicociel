@@ -8,6 +8,7 @@ export interface PaginateOptions {
   height: number;
   xMargin?: number;
   yMargin?: number;
+  bottomMargin?: number;
   xSpace?: number;
   ySpace?: number;
 }
@@ -70,11 +71,12 @@ export function paginate(
     height,
     xMargin = 10,
     yMargin = 10,
+    bottomMargin = yMargin,
     xSpace = 20,
     ySpace = 0,
   } = options;
   const usableWidth = Math.max(0, width - 2 * xMargin);
-  const usableHeight = Math.max(0, height - 2 * yMargin);
+  const usableHeight = Math.max(0, height - yMargin - bottomMargin);
   if (!items.length) return { pageCount: 1, items: [], minScale: 1 };
 
   const placedItems = items.map((item) =>

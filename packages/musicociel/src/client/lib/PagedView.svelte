@@ -28,6 +28,7 @@
 
   let container: HTMLDivElement | undefined = $state();
   let itemsContainer: HTMLDivElement | undefined = $state();
+  let pagerElement: HTMLDivElement | undefined = $state();
   let pageCount = $state(1);
   let dragging = $state(false);
   let transitioning = $state(false);
@@ -63,6 +64,7 @@
     for (const [index, element] of elements.entries()) {
       const placement = layout.items[index];
       if (!placement) continue;
+      element.dataset.pageIndex = String(placement.page);
       const left =
         (placement.page - page) * width + placement.left + dragOffset;
       element.style.transform = `translate(${left}px, ${placement.top}px) scale(${placement.scale})`;
@@ -116,13 +118,25 @@
       element.style.maxWidth = `${itemMaxWidth}px`;
     }
 
-    layout = paginate(
-      elements.map((element) => ({
-        width: element.offsetWidth,
-        height: element.offsetHeight,
-      })),
-      { width, height, xMargin, yMargin, xSpace, ySpace },
-    );
+    const itemSizes = elements.map((element) => ({
+      width: element.offsetWidth,
+      height: element.offsetHeight,
+    }));
+    const options = { width, height, xMargin, yMargin, xSpace, ySpace };
+    const initialLayout = paginate(itemSizes, options);
+    if (initialLayout.pageCount > 1 && !pagerElement) {
+      pageCount = initialLayout.pageCount;
+      measured = false;
+      scheduleMeasure();
+      return;
+    }
+    layout =
+      initialLayout.pageCount > 1
+        ? paginate(itemSizes, {
+            ...options,
+            bottomMargin: yMargin + pagerElement!.offsetHeight,
+          })
+        : initialLayout;
     itemPages = layout.items.map((item) => item.page);
     if (layout.pageCount !== pageCount) {
       pageCount = layout.pageCount;
@@ -267,6 +281,7 @@
   class={`paged-view relative h-full w-full touch-pan-y overflow-hidden ${measured ? "" : "paged-view-initial"} ${dragging ? "paged-view-dragging" : ""} ${className}`}
   {style}
   data-page-count={pageCount}
+  data-current-page={page}
   onpointerdown={handlePointerDown}
   onpointermove={handlePointerMove}
   onpointerup={finishPointer}
@@ -277,14 +292,15 @@
   </div>
   {#if pageCount > 1}
     <div
-      class="absolute bottom-2 right-2 z-10 flex items-center gap-0.5 rounded-full border border-neutral-300 bg-white/95 px-1 py-1 text-xs text-neutral-700 shadow-md dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-200"
+      bind:this={pagerElement}
+      class="paged-view-pager absolute bottom-2 right-2 z-10 flex items-center gap-0.5 rounded-full border border-neutral-300 bg-white/95 px-0.5 py-0.5 text-xs text-neutral-700 shadow-md dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-200"
       role="group"
       aria-label={`${page + 1} / ${pageCount}`}
     >
       <IconButton
         icon={ChevronLeft}
         label={m.previousPage()}
-        class="h-8 min-h-8 w-8 min-w-8"
+        class="h-6 min-h-6 w-6 min-w-6"
         disabled={page <= 0}
         onclick={() => setPage(page - 1, true)}
       />
@@ -294,7 +310,7 @@
       <IconButton
         icon={ChevronRight}
         label={m.nextPage()}
-        class="h-8 min-h-8 w-8 min-w-8"
+        class="h-6 min-h-6 w-6 min-w-6"
         disabled={page >= pageCount - 1}
         onclick={() => setPage(page + 1, true)}
       />
@@ -314,6 +330,10 @@
   .paged-view-initial :global([data-page-item]),
   .paged-view-dragging :global([data-page-item]) {
     transition: none;
+  }
+
+  .paged-view-initial :global([data-page-item]) {
+    visibility: hidden;
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -19,6 +19,34 @@ async function pageInfo(pager: Locator) {
     : { current: 1, count: 1 };
 }
 
+async function expectNoPagerOverlap(reader: Locator) {
+  await expect
+    .poll(() =>
+      reader.evaluate((root) => {
+        const pager = root.querySelector<HTMLElement>(".paged-view-pager");
+        const currentPage = Number(root.getAttribute("data-current-page"));
+        if (!pager || !Number.isFinite(currentPage)) return false;
+        const pagerRect = pager.getBoundingClientRect();
+        const items = Array.from(
+          root.querySelectorAll<HTMLElement>("[data-page-item]"),
+        ).filter((item) => Number(item.dataset.pageIndex) === currentPage);
+        return (
+          items.length > 0 &&
+          items.every((item) => {
+            const rect = item.getBoundingClientRect();
+            return !(
+              rect.left < pagerRect.right &&
+              rect.right > pagerRect.left &&
+              rect.top < pagerRect.bottom &&
+              rect.bottom > pagerRect.top
+            );
+          })
+        );
+      }),
+    )
+    .toBe(true);
+}
+
 test("paginates long songs responsively and preserves chord spacing", async ({
   page,
   server,
@@ -35,6 +63,7 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   await expect(pager).toBeVisible();
   const desktopPages = (await pageInfo(pager)).count;
   expect(desktopPages).toBeGreaterThan(1);
+  await expectNoPagerOverlap(reader);
   const songContent = page.locator("main#song-content");
   await expect
     .poll(() =>
@@ -113,6 +142,7 @@ test("paginates long songs responsively and preserves chord spacing", async ({
       .click();
   }
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
+  await expectNoPagerOverlap(reader);
   const phonePages = (await pageInfo(pager)).count;
   const phoneSections = reader.locator(
     '[data-page-item]:not([aria-hidden="true"])',
@@ -194,26 +224,31 @@ test("session pages follow live sections and return after local paging", async (
       "Long Paged Reader",
     );
 
-    const leaderPager = page.locator(".session-song .paged-view [role=group]");
+    const leaderView = page.locator(".session-song .paged-view");
+    const leaderPager = leaderView.locator(".paged-view-pager");
     await expect(leaderPager).toBeVisible();
+    await expectNoPagerOverlap(leaderView);
     const leaderSection = page.locator(
       ".session-song .song-section[aria-current='true']",
     );
 
+    const desktopPages = (await pageInfo(leaderPager)).count;
     if (screenshotDirectory) {
       await page.screenshot({
         path: `${screenshotDirectory}/paged-session-1280x720.png`,
       });
-      const desktopPages = (await pageInfo(leaderPager)).count;
-      await page.setViewportSize({ width: 320, height: 640 });
-      await expect
-        .poll(async () => (await pageInfo(leaderPager)).count)
-        .toBeGreaterThan(desktopPages);
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect
+      .poll(async () => (await pageInfo(leaderPager)).count)
+      .toBeGreaterThan(desktopPages);
+    await expectNoPagerOverlap(leaderView);
+    if (screenshotDirectory) {
       await page.screenshot({
         path: `${screenshotDirectory}/paged-session-320x640.png`,
       });
-      await page.setViewportSize({ width: 1280, height: 720 });
     }
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     await openSessionPanel(page);
     await page.getByRole("tab", { name: "Share", exact: true }).click();
