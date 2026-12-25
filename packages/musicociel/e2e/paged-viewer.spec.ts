@@ -78,6 +78,52 @@ async function expectNoOffPageItemsAfterTransition(reader: Locator) {
   await expect.poll(async () => offPageItemIntersections(reader)).toEqual([]);
 }
 
+test("mouse text selection across lyrics does not turn pages", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  const reader = page.locator(".paged-view");
+  const pager = reader.locator(".paged-view-pager");
+  await expect(pager).toBeVisible();
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-page-count")))
+    .toBeGreaterThan(1);
+  const drag = await reader
+    .locator('[data-page-item][data-page-index="0"] .song-line')
+    .evaluateAll((lines) => {
+      for (const line of lines) {
+        const segments = Array.from(
+          line.querySelectorAll<HTMLElement>(".lyric-segment"),
+        ).filter((segment) => segment.textContent?.trim());
+        if (segments.length < 2) continue;
+        const first = segments[0]!.getBoundingClientRect();
+        const last = segments.at(-1)!.getBoundingClientRect();
+        if (last.right - first.left <= 40) continue;
+        return {
+          startX: first.left + 1,
+          startY: first.top + first.height / 2,
+          endX: last.right - 1,
+          endY: last.top + last.height / 2,
+        };
+      }
+      return null;
+    });
+  if (!drag) throw new Error("No lyric line can be selected with a mouse");
+  expect(drag.endX - drag.startX).toBeGreaterThan(40);
+  await page.mouse.move(drag.startX, drag.startY);
+  await page.mouse.down();
+  await page.mouse.move(drag.endX, drag.endY, { steps: 8 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await pageInfo(pager)).current).toBe(1);
+  const selectedText = await page.evaluate(
+    () => window.getSelection()?.toString().trim() ?? "",
+  );
+  expect(selectedText.length).toBeGreaterThan(0);
+});
+
 test("paginates long songs responsively and preserves chord spacing", async ({
   page,
   server,
@@ -276,10 +322,20 @@ test("paginates long songs responsively and preserves chord spacing", async ({
       .click();
   }
 
-  await page.mouse.move(280, 400);
-  await page.mouse.down();
-  await page.mouse.move(60, 400, { steps: 5 });
-  await page.mouse.up();
+  const touchSession = await page.context().newCDPSession(page);
+  await touchSession.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 280, y: 400, id: 1 }],
+  });
+  await touchSession.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: 60, y: 400, id: 1 }],
+  });
+  await touchSession.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await touchSession.detach();
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
   await expectNoOffPageItemsAfterTransition(reader);
   const currentItem = reader

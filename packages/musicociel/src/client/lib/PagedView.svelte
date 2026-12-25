@@ -176,6 +176,7 @@
 
   function handlePointerDown(event: PointerEvent) {
     if (
+      (event.pointerType !== "touch" && event.pointerType !== "pen") ||
       event.button !== 0 ||
       (event.target instanceof Element &&
         event.target.closest("button,a,input,select,textarea"))
