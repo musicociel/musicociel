@@ -812,15 +812,21 @@ test("fragments long passages per viewport and follows every live fragment page"
     for (let step = 0; step < 3; step += 1) await decreaseLimit.click();
     await expect(leaderLineValue).toHaveText("2");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect
+      .poll(() => leaderReader.locator('[data-section-index="5"]').count())
+      .toBeGreaterThan(0);
 
     await page.evaluate(() =>
       (document.activeElement as HTMLElement | null)?.blur(),
     );
-    for (let step = 0; step < 5; step += 1)
+    for (let section = 1; section <= 5; section += 1) {
       await page.keyboard.press("PageDown");
-    await expect(
-      leaderReader.locator('[data-section-index="5"][aria-current="true"]'),
-    ).toBeVisible();
+      await expect(
+        leaderReader.locator(
+          `[data-section-index="${section}"][aria-current="true"]`,
+        ),
+      ).toBeVisible();
+    }
     const projector = await page.context().newPage();
     await projector.goto(
       `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
