@@ -208,6 +208,15 @@ export function compatibleKeyOptions(sourceKey?: string): string[] {
   return ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 }
 
+export function effectiveSourceKey(
+  songKey?: string,
+  planKey?: string,
+): string | undefined {
+  if (!songKey) return planKey;
+  if (!planKey) return songKey;
+  return compatibleKeys(songKey, planKey) ? planKey : songKey;
+}
+
 export interface KeyTransposeOption {
   value: number;
   key?: string;

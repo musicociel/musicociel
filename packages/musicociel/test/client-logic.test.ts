@@ -127,6 +127,7 @@ import {
   compatibleKeyOptions,
   defaultSongFontSize,
   displayedSongKey,
+  effectiveSourceKey,
   keyTransposition,
   keyTransposeOptionLabel,
   keyTransposeOptions,
@@ -1114,6 +1115,12 @@ describe("client helpers", () => {
       transposeSongKey("Am", 2, 1),
     );
     expect(displayedSongKey(undefined, "D", 0, 0)).toBeUndefined();
+  });
+
+  it("uses the song key as the picker source for an incompatible plan key", () => {
+    expect(effectiveSourceKey("Am", "E")).toBe("Am");
+    expect(effectiveSourceKey("Am", "Em")).toBe("Em");
+    expect(effectiveSourceKey("Am")).toBe("Am");
   });
 
   it("distinguishes major and minor key suffixes", () => {

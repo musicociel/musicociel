@@ -73,6 +73,7 @@
     clampKeyTranspose,
     compatibleKeyOptions,
     defaultSongFontSize,
+    effectiveSourceKey,
     displayedSongKey as displayedKeyForChords,
     keyTransposeOptions,
     keyTransposition,
@@ -273,7 +274,9 @@
       notationForChordNameStyle(chordNames),
     ),
   );
-  const sessionDefaultKey = $derived(activeEntry?.key ?? currentMetadata?.key);
+  const sessionDefaultKey = $derived(
+    effectiveSourceKey(currentMetadata?.key, activeEntry?.key),
+  );
   const sessionDefaultCapo = $derived(
     activeEntry?.capo !== undefined
       ? (capoFromInput(String(activeEntry.capo)) ?? 0)
@@ -1821,7 +1824,7 @@
           activeSection={visibleSection}
           onSelectSection={!sessionEnded ? selectSection : undefined}
           sourceKey={currentMetadata?.key}
-          targetKey={activeEntry.key}
+          targetKey={sessionDefaultKey}
           {showChords}
           semitones={transpose}
           {capo}
