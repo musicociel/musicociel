@@ -24,7 +24,7 @@
     X,
   } from "@lucide/svelte";
   import { headerComments, metadata, sections } from "@musicociel/chordpro";
-  import { parseSong } from "../../../../core/index.js";
+  import { parseSong, parseSongOrEmpty } from "../../../../core/index.js";
   import { parseSetlist, resolveReference } from "@musicociel/format";
   import { LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
@@ -851,19 +851,28 @@
             entry.path,
             entry.commit,
           );
-          const song = parseSong(entry.path, text);
           const currentEntry = snapshot.plan.find(
             (item) => item.id === entry.id,
           );
           if (!currentEntry || sessionSongSourceKey(currentEntry) !== sourceKey)
             return;
-          songContents.set(entry.id, { sourceKey, text, song });
+          const parsed = parseSongOrEmpty(entry.path, text);
+          songContents.set(entry.id, {
+            sourceKey,
+            text,
+            song: parsed.song,
+          });
+          if ("error" in parsed) {
+            console.error("Could not parse session song", parsed.error);
+            message = m.offlineSaved();
+            return;
+          }
           const currentActiveEntry = activeEntry;
           if (
             currentActiveEntry?.id === entry.id &&
             sessionSongSourceKey(currentActiveEntry) === sourceKey
           )
-            restoreViewSettings(entry, song);
+            restoreViewSettings(entry, parsed.song);
         } catch (cause) {
           console.error("Could not load session song", cause);
           const currentEntry = snapshot.plan.find(

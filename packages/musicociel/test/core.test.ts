@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   extractSongMetadata,
   parseSong,
+  parseSongOrEmpty,
   scanLibrary,
   songFormat,
 } from "../src/core/index.js";
@@ -99,5 +100,15 @@ describe("library scanning", () => {
       },
     });
     expect(scan.songs).toEqual([metadata]);
+  });
+
+  it("returns an empty song when OpenSong parsing fails", () => {
+    const parsed = parseSongOrEmpty(
+      "songs/broken.opensong",
+      "<song><lyrics>unfinished",
+    );
+
+    expect(parsed.song.lines).toEqual([]);
+    expect("error" in parsed).toBe(true);
   });
 });

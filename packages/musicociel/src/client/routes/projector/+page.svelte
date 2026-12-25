@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { sections } from "@musicociel/chordpro";
-  import { parseSong } from "../../../core/index.js";
+  import { parseSong, parseSongOrEmpty } from "../../../core/index.js";
   import { LiveClient } from "@musicociel/live/client";
   import type {
     SocketConstructor,
@@ -102,9 +102,12 @@
           ? `${currentEntry.id}\0${currentEntry.library}\0${currentEntry.path}\0${currentEntry.commit}`
           : "";
         if (currentSourceKey !== sourceKey) return;
+        const parsed = parseSongOrEmpty(entry.path, text);
+        if ("error" in parsed)
+          console.warn("Could not parse projector song", parsed.error);
         songContents.set(entry.id, {
           sourceKey,
-          song: parseSong(entry.path, text),
+          song: parsed.song,
         });
         loadedSourceKey = sourceKey;
       })

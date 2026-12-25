@@ -94,6 +94,19 @@ export function parseSong(
     : parseChordPro(text);
 }
 
+export function parseSongOrEmpty(
+  path: string,
+  text: string,
+):
+  | { song: ChordProSong; error?: never }
+  | { song: ChordProSong; error: unknown } {
+  try {
+    return { song: parseSong(path, text) };
+  } catch (error) {
+    return { song: parseChordPro(""), error };
+  }
+}
+
 export function extractSongMetadata(path: string, text: string): SongSummary {
   const fallback = songTitleFromPath(path);
   try {
