@@ -110,7 +110,6 @@ test("grid chords transpose and disappear in lyrics-only mode", async ({
     await gridRows.first().evaluate((row) => getComputedStyle(row).whiteSpace),
   ).toBe("pre");
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const displayMode = page.getByRole("group", { name: "Display mode" });
   await displayMode
     .getByRole("button", { name: "Lyrics", exact: true })
