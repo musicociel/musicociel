@@ -17,6 +17,9 @@ export interface AppHeaderContext {
 
 export function isImmersiveRoute(routeId: string | null): boolean {
   return (
+    routeId === "/obs" ||
+    routeId === "/display" ||
+    routeId === "/projector" ||
     routeId === "/session/[room]" ||
     routeId === "/lib/[library]/song/[...path]" ||
     routeId === "/lib/[library]/edit/[...path]"

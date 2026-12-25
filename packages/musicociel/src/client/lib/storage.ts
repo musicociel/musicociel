@@ -212,3 +212,51 @@ export class IndexedDbPublicationStore implements PublicationStore {
     return `${this.library}\0${commit}\0${path}`;
   }
 }
+
+let projectorImageDatabase: Promise<IDBDatabase> | undefined;
+
+function openProjectorImageDatabase(): Promise<IDBDatabase> {
+  projectorImageDatabase ??= new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) {
+      reject(new Error("IndexedDB is unavailable"));
+      return;
+    }
+    const request = indexedDB.open("musicociel-projector-settings", 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("images"))
+        request.result.createObjectStore("images", { keyPath: "key" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error("Could not open projector storage"));
+  });
+  return projectorImageDatabase;
+}
+
+export async function getProjectorImage(): Promise<Blob | undefined> {
+  const database = await openProjectorImageDatabase();
+  const transaction = database.transaction("images", "readonly");
+  const record = await transactionResult(
+    transaction,
+    transaction.objectStore("images").get("local"),
+  );
+  return (record as { key: string; blob: Blob } | undefined)?.blob;
+}
+
+export async function putProjectorImage(blob: Blob): Promise<void> {
+  const database = await openProjectorImageDatabase();
+  const transaction = database.transaction("images", "readwrite");
+  await transactionResult(
+    transaction,
+    transaction.objectStore("images").put({ key: "local", blob }),
+  );
+}
+
+export async function deleteProjectorImage(): Promise<void> {
+  const database = await openProjectorImageDatabase();
+  const transaction = database.transaction("images", "readwrite");
+  await transactionResult(
+    transaction,
+    transaction.objectStore("images").delete("local"),
+  );
+}

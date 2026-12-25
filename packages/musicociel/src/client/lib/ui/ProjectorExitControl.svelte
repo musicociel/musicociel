@@ -1,8 +1,10 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { Settings } from "@lucide/svelte";
   import { onMount } from "svelte";
   import * as m from "#lib/paraglide/messages.js";
 
+  let { onSettings }: { onSettings?: () => void } = $props();
   let visible = $state(false);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -35,11 +37,24 @@
 </script>
 
 {#if visible}
-  <button
-    type="button"
-    class="fixed right-5 top-5 z-20 rounded-md border border-white/10 bg-black/40 px-3 py-2 text-xs text-white/55 shadow-sm backdrop-blur transition-colors hover:bg-black/65 hover:text-white/90 focus-visible:outline-2 focus-visible:outline-brand-400"
-    onclick={() => void goto("/")}
-  >
-    {m.exitProjector()}
-  </button>
+  <div class="fixed right-5 top-5 z-20 flex items-center gap-2">
+    {#if onSettings}
+      <button
+        type="button"
+        class="rounded-md border border-white/10 bg-black/40 p-2 text-white/70 shadow-sm backdrop-blur hover:bg-black/65 hover:text-white focus-visible:outline-2 focus-visible:outline-brand-400"
+        aria-label={m.projectorSettings()}
+        title={m.projectorSettings()}
+        onclick={onSettings}
+      >
+        <Settings size={18} aria-hidden="true" />
+      </button>
+    {/if}
+    <button
+      type="button"
+      class="rounded-md border border-white/10 bg-black/40 px-3 py-2 text-xs text-white/55 shadow-sm backdrop-blur transition-colors hover:bg-black/65 hover:text-white/90 focus-visible:outline-2 focus-visible:outline-brand-400"
+      onclick={() => void goto("/")}
+    >
+      {m.exitProjector()}
+    </button>
+  </div>
 {/if}

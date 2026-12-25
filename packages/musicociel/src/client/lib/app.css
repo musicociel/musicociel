@@ -299,6 +299,7 @@ a {
 }
 
 .projector-screen {
+  position: relative;
   display: flex;
   width: 100%;
   height: 100dvh;
@@ -308,6 +309,49 @@ a {
   overflow: hidden;
   background: #000;
   color: #fff;
+}
+
+.projector-backdrop,
+.projector-dim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.projector-backdrop {
+  background-position: center;
+  background-size: cover;
+}
+
+.projector-dim {
+  z-index: 1;
+  background: #000;
+}
+
+.projector-title {
+  z-index: 2;
+  width: 100%;
+  flex: none;
+  margin: 0;
+  padding: 0.7rem 3rem;
+  color: #fff;
+  font-size: clamp(0.85rem, 2vw, 1.4rem);
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.projector-title[data-title-mode="start"] {
+  position: absolute;
+  top: 0;
+}
+
+.projector-content {
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
 }
 
 .projector-screen .reader {
