@@ -1236,6 +1236,24 @@ describe("client helpers", () => {
     expect(searchSongs(songs, "NEWTON")).toEqual([songs[1]]);
   });
 
+  it.each([
+    { query: "je m'envolerai", title: "Je m’envolerai" },
+    { query: "Je m’envolerai", title: "je m'envolerai" },
+    { query: "coeur", title: "Cœur" },
+    { query: "a-b", title: "a–b" },
+    { query: '"quoted"', title: "«quoted»" },
+    { query: "ae", title: "Æ" },
+    { query: "strasse", title: "Straße" },
+    { query: "wait...", title: "Wait…" },
+    { query: "Jean Luc", title: "Jean\u00a0Luc" },
+    { query: "Jean Luc", title: "Jean\u2009Luc" },
+  ])(
+    "matches normalized query '$query' with title '$title'",
+    ({ query, title }) => {
+      expect(searchSongs([{ title }], query)).toEqual([{ title }]);
+    },
+  );
+
   it("extracts and ranks global song search matches", () => {
     const titleMatch = extractGlobalSearchSong(
       "choir",
