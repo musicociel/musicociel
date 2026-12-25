@@ -168,8 +168,21 @@ test("paginates long songs responsively and preserves chord spacing", async ({
     .first()
     .locator(".song-line")
     .first();
+  await expect(chordLine).toHaveClass(/chords-only/u);
+  await expect(chordLine.locator(".lyric-segment")).toHaveCount(0);
   const chordSymbols = chordLine.locator(".chord-symbol");
   await expect(chordSymbols).toHaveCount(4);
+  const chordLineGeometry = await chordLine.evaluate((line) => {
+    const chord = line.querySelector<HTMLElement>(".chord-symbol");
+    if (!chord) throw new Error("Chord-only line has no chord symbols");
+    return {
+      height: line.getBoundingClientRect().height,
+      chordLineHeight: Number.parseFloat(getComputedStyle(chord).lineHeight),
+    };
+  });
+  expect(chordLineGeometry.height).toBeLessThanOrEqual(
+    chordLineGeometry.chordLineHeight * 1.1 + 0.5,
+  );
   const chordGeometry = await chordSymbols.evaluateAll((symbols) => {
     const boxes = symbols.map((symbol) => symbol.getBoundingClientRect());
     const fontSize = Number.parseFloat(getComputedStyle(symbols[0]!).fontSize);

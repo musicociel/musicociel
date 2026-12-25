@@ -88,6 +88,11 @@
           line,
           lineIndex,
           chordWords,
+          lineHasLyrics: chordWords.some(
+            (item) =>
+              item.type === "word" &&
+              item.segments.some((segment) => Boolean(segment.lyrics.trim())),
+          ),
           lineHasChords: chordWords.some(
             (item) =>
               item.type === "word" &&
@@ -416,7 +421,31 @@
                 {transposeGrid(lineLayout.line.raw)}
               </div>
             {/if}
-          {:else}
+          {:else if
+            showChords &&
+            lineLayout.lineHasChords &&
+            !lineLayout.lineHasLyrics}
+            <div class="song-line chords-only">
+              {#each lineLayout.chordWords as item, itemIndex (`${lineLayout.lineIndex}-${itemIndex}`)}
+                {#if item.type === "word"}
+                  {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
+                    {#if segment.chord}
+                      <span class="chord-symbol">
+                        {transposeForKeyAndCapo(
+                          segment.chord,
+                          sourceKey,
+                          targetKey,
+                          semitones,
+                          capo,
+                          displayNotation,
+                        )}
+                      </span>
+                    {/if}
+                  {/each}
+                {/if}
+              {/each}
+            </div>
+          {:else if lineLayout.lineHasLyrics || showChords}
             <div class="song-line">
               {#each lineLayout.chordWords as item, itemIndex (`${lineLayout.lineIndex}-${itemIndex}`)}
                 {#if item.type === "space"}

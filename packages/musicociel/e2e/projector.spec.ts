@@ -105,6 +105,41 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
   }
 });
 
+test("projector omits chord-only lines when chords are hidden", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E chord-only projector admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  const roomId = await startSession(
+    page,
+    server,
+    "Chord-only projector",
+    server.localUrl,
+    "paged-reader.setlist.musicociel",
+    "Long Paged Reader",
+  );
+  const projector = await page.context().newPage();
+  await projector.goto(
+    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+  );
+  await expect(projector.locator(".projector-screen")).toHaveAttribute(
+    "data-connected",
+    "true",
+    { timeout: 15_000 },
+  );
+  const firstLine = projector.locator(".projector-screen .song-line").first();
+  await expect(firstLine).toContainText("Hello world");
+  await expect(
+    projector.locator(".projector-screen .song-line.chords-only"),
+  ).toHaveCount(0);
+  await projector.close();
+});
+
 test("projector retries device startup after coming online", async ({
   browser,
   page,

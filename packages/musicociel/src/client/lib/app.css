@@ -238,6 +238,17 @@ a {
   white-space: pre-wrap;
 }
 
+.song-line.chords-only {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-height: 0;
+}
+
+.song-line.chords-only .chord-symbol {
+  margin-inline-end: 0.4em;
+}
+
 .song-word {
   display: inline-block;
   white-space: nowrap;
