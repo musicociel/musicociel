@@ -378,6 +378,75 @@ test("projector follows local slide changes while disconnected", async ({
   }
 });
 
+test("projector preserves the live slide when the line limit is removed", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E projector reflow admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  const leaderContext = await browser.newContext({
+    serviceWorkers: "allow",
+    viewport: desktopViewport,
+  });
+  contexts.push(leaderContext);
+
+  try {
+    const leader = await leaderContext.newPage();
+    await redeemServerLink(leader, server, adminLink.secret);
+    const roomId = await startSession(
+      leader,
+      server,
+      "Projector reflow leader",
+      server.localUrl,
+      "long-projector.setlist.musicociel",
+      /Long Projector/i,
+    );
+    const projector = await leaderContext.newPage();
+    await projector.goto(
+      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    );
+    await expect(projector.locator(".projector-screen")).toHaveAttribute(
+      "data-connected",
+      "true",
+      { timeout: 15_000 },
+    );
+
+    const projectorLines = projector.locator(".projector-screen .song-line");
+    const firstLine = projectorLines.first();
+    await expect(firstLine).toHaveText("Long projector line 01");
+    const nextSlide = leader.getByRole("button", {
+      name: "Next slide",
+      exact: true,
+    });
+    for (let slide = 2; slide <= 7; slide += 1) {
+      await nextSlide.click();
+      const startingLine = String((slide - 1) * 5 + 1).padStart(2, "0");
+      await expect(firstLine).toHaveText(`Long projector line ${startingLine}`);
+    }
+
+    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    const lineLimit = leader.getByRole("group", { name: "Lines per slide" });
+    const decreaseLimit = lineLimit.getByRole("button", {
+      name: "Lines per slide −1",
+      exact: true,
+    });
+    for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
+    await expect(lineLimit.locator("output")).toHaveText("Off");
+
+    await expect(
+      projectorLines.filter({ hasText: "Long projector line 31" }),
+    ).toBeVisible();
+    await expect(projectorLines.last()).toHaveText("Long projector final line");
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test("projector scrolls oversized sections to their last line", async ({
   browser,
   page,
