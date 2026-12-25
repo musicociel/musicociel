@@ -751,6 +751,12 @@ describe("ChordPro", () => {
     expect(format(transpose(song, 2))).toBe("[D]Hello [A7]world\n");
   });
 
+  it("preserves escaped characters in chord tokens while transposing", () => {
+    expect(format(transpose(parse("[a\\]b]word [C]x"), 2))).toBe(
+      "[a\\]b]word [D]x",
+    );
+  });
+
   it("treats escaped brackets as literal lyrics when parsing and transposing", () => {
     const source = "Say \\[x\\] and [C]stay\n";
     const song = parse(source);

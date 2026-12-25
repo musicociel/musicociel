@@ -174,10 +174,17 @@ function rewriteChordProLine(
   let index = 0;
   for (const chord of chords) {
     output += raw.slice(index, chord.start);
-    output += `[${rewrite(chord.chord)}]`;
+    output += `[${escapeChordProChord(rewrite(chord.chord))}]`;
     index = chord.end;
   }
   return output + raw.slice(index);
+}
+
+function escapeChordProChord(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]");
 }
 
 function parseLine(raw: string, ending: string): ChordProLine {
