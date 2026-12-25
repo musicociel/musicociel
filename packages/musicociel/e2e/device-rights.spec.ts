@@ -69,6 +69,15 @@ test("admins manage visible device rights without exposing unrelated grants", as
       "Phase 4 A",
       restrictedBaseUrl,
     );
+    const sessionTitle = await aPage.evaluate(async (id) => {
+      const response = await fetch("/api/sessions");
+      const sessions = (await response.json()) as Array<{
+        id: string;
+        title?: string;
+      }>;
+      return sessions.find((session) => session.id === id)?.title ?? id;
+    }, roomId);
+    expect(sessionTitle).not.toBe(roomId);
     await openSessionPanel(aPage);
     const adminLink = await createAccessLink(aPage, {
       label: "Phase 4 scoped admin",
@@ -96,7 +105,27 @@ test("admins manage visible device rights without exposing unrelated grants", as
     const bCard = aPage.locator("#access-devices-tab li").filter({
       hasText: "Phase 4 B",
     });
+    const ownCard = aPage.locator("#access-devices-tab li").filter({
+      hasText: "Phase 4 A",
+    });
     await expect(bCard).toBeVisible();
+    await expect(
+      ownCard.getByText("This device", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      ownCard.getByRole("button", { name: /Phase 4 A/u }),
+    ).toHaveCount(0);
+    const bExpand = bCard.getByRole("button", { name: /Phase 4 B/u });
+    await expect(bExpand).toHaveAttribute("aria-expanded", "false");
+    await expect(
+      aPage.locator("#access-devices-tab li button[aria-expanded]"),
+    ).toHaveCount(1);
+    await expect(
+      aPage.locator('#access-devices-tab li button[aria-expanded="true"]'),
+    ).toHaveCount(0);
+    await expect(bCard).toContainText(`Session: ${sessionTitle}: View`);
+    await bExpand.click();
+    await expect(bExpand).toHaveAttribute("aria-expanded", "true");
     const librarySection = bCard.locator("section").filter({
       hasText: "Private",
     });
@@ -114,12 +143,16 @@ test("admins manage visible device rights without exposing unrelated grants", as
         path: join(screenshotDirectory, "devices-320x640.png"),
         fullPage: true,
       });
+      await bExpand.click();
+      await expect(bExpand).toHaveAttribute("aria-expanded", "false");
       await aPage.setViewportSize({ width: 1280, height: 800 });
       await aPage.screenshot({
         path: join(screenshotDirectory, "devices-1280x800.png"),
         fullPage: true,
       });
+      await bExpand.click();
     }
+    await expect(bExpand).toHaveAttribute("aria-expanded", "true");
 
     await bPage.goto(`${restrictedBaseUrl}/lib/private/song/songs/private.cho`);
     await expect(bPage.getByText("Private lyrics").first()).toBeVisible();
@@ -141,12 +174,7 @@ test("admins manage visible device rights without exposing unrelated grants", as
       hasText: "Phase 4 A",
     });
     await expect(aCard).toBeVisible();
-    await expect(
-      aCard.getByRole("checkbox", {
-        name: "Manage session access",
-        exact: true,
-      }),
-    ).toBeDisabled();
+    await expect(aCard.locator("button[aria-expanded]")).toHaveCount(0);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

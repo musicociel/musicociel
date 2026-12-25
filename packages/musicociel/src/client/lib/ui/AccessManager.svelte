@@ -3,9 +3,9 @@
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig, type DeviceIdentity } from "#lib/api";
   import { preferredServerUrl } from "#lib/session-links";
-  import { rightsForScope } from "../../../protocol/rights.js";
+  import { impliedRights, rightsForScope } from "../../../protocol/rights.js";
   import { diffRights } from "../access-links.js";
-  import { scopeLabel } from "../rights-labels.js";
+  import { rightLabel, scopeLabel } from "../rights-labels.js";
   import AccessLinks from "./AccessLinks.svelte";
   import RightsPicker from "./RightsPicker.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
@@ -23,14 +23,20 @@
 
   interface VisibleDevices {
     scopes: string[];
+    scopeNames: Record<string, string>;
     devices: VisibleDevice[];
   }
 
   let apiConfig = $state<ApiConfig>();
-  let visibleDevices = $state<VisibleDevices>({ scopes: [], devices: [] });
+  let visibleDevices = $state<VisibleDevices>({
+    scopes: [],
+    scopeNames: {},
+    devices: [],
+  });
   let loading = $state(true);
   let error = $state("");
   let busyId = $state("");
+  let expandedDeviceId = $state("");
   let tab = $state<"links" | "devices">("links");
   let serverBaseUrl = $state("");
 
@@ -44,11 +50,36 @@
     loading = true;
     error = "";
     try {
-      const response = await fetch("/api/auth/devices", {
-        cache: "no-store",
-      });
+      const [response, sessionsResponse] = await Promise.all([
+        fetch("/api/auth/devices", { cache: "no-store" }),
+        fetch("/api/sessions", { cache: "no-store" }),
+      ]);
       if (!response.ok) throw new Error("Could not load devices");
-      visibleDevices = (await response.json()) as VisibleDevices;
+      const devices = (await response.json()) as Omit<
+        VisibleDevices,
+        "scopeNames"
+      >;
+      const sessions = sessionsResponse.ok
+        ? ((await sessionsResponse.json()) as Array<{
+            id: string;
+            title?: string;
+          }>)
+        : [];
+      const managedScopes = new Set(devices.scopes);
+      const scopeNames = Object.fromEntries(
+        sessions
+          .filter((session) => managedScopes.has(`session:${session.id}`))
+          .map((session) => [
+            `session:${session.id}`,
+            session.title ?? session.id,
+          ]),
+      );
+      visibleDevices = { ...devices, scopeNames };
+      if (
+        expandedDeviceId &&
+        !devices.devices.some((device) => device.device.id === expandedDeviceId)
+      )
+        expandedDeviceId = "";
     } catch {
       error = m.error();
     } finally {
@@ -74,11 +105,62 @@
           (item) => item.device.id !== device.id,
         ),
       };
+      if (expandedDeviceId === device.id) expandedDeviceId = "";
     } catch {
       error = m.error();
     } finally {
       busyId = "";
     }
+  }
+
+  function disabledRights(
+    device: VisibleDevice,
+    grant: ManagedGrant,
+  ): string[] {
+    return rightsForScope(grant.scope).filter(
+      (right) =>
+        (device.device.id === apiConfig?.device?.id && right === "admin") ||
+        (grant.protected && right === "admin" && grant.rights.includes(right)),
+    );
+  }
+
+  function canEditGrant(device: VisibleDevice, grant: ManagedGrant): boolean {
+    const locked = disabledRights(device, grant);
+    return rightsForScope(grant.scope).some(
+      (right) =>
+        !locked.includes(right) &&
+        !grant.rights.some((selected) =>
+          impliedRights(grant.scope, selected).includes(right),
+        ),
+    );
+  }
+
+  function canEditDevice(device: VisibleDevice): boolean {
+    return device.grants.some((grant) => canEditGrant(device, grant));
+  }
+
+  function primaryRight(grant: ManagedGrant): string | undefined {
+    const priority = grant.scope.startsWith("session:")
+      ? ["admin", "setSong", "setSlide", "editPlan", "listParticipants", "view"]
+      : grant.scope.startsWith("library:")
+        ? ["admin", "edit", "view"]
+        : grant.scope.startsWith("display:")
+          ? ["use"]
+          : ["admin", "edit", "createSessions", "display"];
+    return priority.find((right) => grant.rights.includes(right));
+  }
+
+  function deviceSummary(device: VisibleDevice): string {
+    return device.grants
+      .flatMap((grant) => {
+        const right = primaryRight(grant);
+        return right
+          ? [
+              `${scopeLabel(grant.scope, visibleDevices.scopeNames[grant.scope])}: ${rightLabel(right, grant.scope)}`,
+            ]
+          : [];
+      })
+      .join(" · ");
   }
 
   async function updateGrant(
@@ -202,20 +284,72 @@
           <ul class="grid gap-2">
             {#each visibleDevices.devices as device (device.device.id)}
               <li
-                class="grid min-w-0 gap-3 rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900"
+                class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-neutral-900"
               >
-                <div class="flex min-w-0 items-center justify-between gap-3">
-                  <div class="min-w-0">
-                    <p class="break-words text-sm font-semibold">
-                      {device.device.name}
-                    </p>
-                    <p class="text-xs text-neutral-500 dark:text-neutral-400">
-                      {new Intl.DateTimeFormat(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }).format(new Date(device.device.created))}
-                    </p>
-                  </div>
+                <div class="flex min-w-0 items-center gap-2">
+                  {#if canEditDevice(device)}
+                    <button
+                      type="button"
+                      aria-expanded={expandedDeviceId === device.device.id}
+                      aria-controls={expandedDeviceId === device.device.id
+                        ? `device-${device.device.id}-grants`
+                        : undefined}
+                      class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-1 text-left hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-700 dark:hover:bg-neutral-800"
+                      onclick={() =>
+                        (expandedDeviceId =
+                          expandedDeviceId === device.device.id
+                            ? ""
+                            : device.device.id)}
+                    >
+                      <span class="grid min-w-0 gap-0.5">
+                        <span class="flex min-w-0 flex-wrap items-center gap-2">
+                          <span class="break-words text-sm font-semibold">
+                            {device.device.name}
+                          </span>
+                          {#if device.device.id === apiConfig?.device?.id}
+                            <span
+                              class="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                            >
+                              {m.thisDevice()}
+                            </span>
+                          {/if}
+                        </span>
+                        <span
+                          title={deviceSummary(device)}
+                          class="block min-w-0 truncate text-xs text-neutral-600 dark:text-neutral-300"
+                        >
+                          {deviceSummary(device)}
+                        </span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        class="shrink-0 text-sm font-semibold text-neutral-500"
+                      >
+                        {expandedDeviceId === device.device.id ? "−" : "+"}
+                      </span>
+                    </button>
+                  {:else}
+                    <div class="grid min-h-12 min-w-0 flex-1 gap-0.5 px-1">
+                      <span class="flex min-w-0 flex-wrap items-center gap-2">
+                        <span class="break-words text-sm font-semibold">
+                          {device.device.name}
+                        </span>
+                        {#if device.device.id === apiConfig?.device?.id}
+                          <span
+                            class="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                          >
+                            {m.thisDevice()}
+                          </span>
+                        {/if}
+                      </span>
+                      <span
+                        title={deviceSummary(device)}
+                        class="block min-w-0 truncate text-xs text-neutral-600 dark:text-neutral-300"
+                      >
+                        {deviceSummary(device)}
+                      </span>
+                    </div>
+                  {/if}
                   {#if canRevoke}
                     <button
                       type="button"
@@ -227,32 +361,37 @@
                     </button>
                   {/if}
                 </div>
-                {#each device.grants as grant (grant.scope)}
-                  <section
-                    class="grid min-w-0 gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800"
+                {#if expandedDeviceId === device.device.id && canEditDevice(device)}
+                  <div
+                    id={`device-${device.device.id}-grants`}
+                    class="grid gap-2"
                   >
-                    <h3
-                      class="text-xs font-semibold text-neutral-600 dark:text-neutral-300"
-                    >
-                      {scopeLabel(grant.scope)}
-                    </h3>
-                    <RightsPicker
-                      scope={grant.scope}
-                      available={rightsForScope(grant.scope)}
-                      value={grant.rights}
-                      disabled={busyId === `${device.device.id}:${grant.scope}`}
-                      disabledRights={rightsForScope(grant.scope).filter(
-                        (right) =>
-                          (device.device.id === apiConfig?.device?.id &&
-                            right === "admin") ||
-                          (grant.protected &&
-                            right === "admin" &&
-                            grant.rights.includes(right)),
-                      )}
-                      onchange={(next) => void updateGrant(device, grant, next)}
-                    />
-                  </section>
-                {/each}
+                    {#each device.grants as grant (grant.scope)}
+                      <section
+                        class="grid min-w-0 gap-1 border-t border-neutral-200 pt-2 dark:border-neutral-800"
+                      >
+                        <h3
+                          class="text-xs font-semibold text-neutral-600 dark:text-neutral-300"
+                        >
+                          {scopeLabel(
+                            grant.scope,
+                            visibleDevices.scopeNames[grant.scope],
+                          )}
+                        </h3>
+                        <RightsPicker
+                          scope={grant.scope}
+                          available={rightsForScope(grant.scope)}
+                          value={grant.rights}
+                          disabled={busyId ===
+                            `${device.device.id}:${grant.scope}`}
+                          disabledRights={disabledRights(device, grant)}
+                          onchange={(next) =>
+                            void updateGrant(device, grant, next)}
+                        />
+                      </section>
+                    {/each}
+                  </div>
+                {/if}
               </li>
             {/each}
           </ul>

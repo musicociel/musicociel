@@ -248,7 +248,7 @@ export async function createAccessLink(
         editPlan: "Edit plan",
         listParticipants: "List participants",
         admin: scope.startsWith("session:")
-          ? "Manage session access"
+          ? "Administer session"
           : scope.startsWith("library:")
             ? "Administer library"
             : "Administer server",

@@ -317,7 +317,7 @@
   "rightUseDisplay": "Use display",
   "rightAdmin": "Administer server",
   "rightAdminLibrary": "Administer library",
-  "rightAdminSession": "Manage session access",
+  "rightAdminSession": "Administer session",
   "accessUpdated": "Access updated.",
   "retry": "Retry",
   "setlistLoadFailed": "Could not load this setlist from the server. Retry before saving.",
@@ -327,5 +327,6 @@
   "sessionCreationDenied": "You do not have permission to create sessions.",
   "sessionAccessDenied": "You no longer have access to this session.",
   "accessLocalOnly": "Access management is not available to this device.",
-  "noDevices": "No devices have been registered yet."
+  "noDevices": "No devices have been registered yet.",
+  "thisDevice": "This device"
 }

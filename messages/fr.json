@@ -317,7 +317,7 @@
   "rightUseDisplay": "Utiliser l’écran",
   "rightAdmin": "Administrer le serveur",
   "rightAdminLibrary": "Administrer la bibliothèque",
-  "rightAdminSession": "Gérer l’accès à la session",
+  "rightAdminSession": "Administrer la session",
   "accessUpdated": "Autorisations mises à jour.",
   "retry": "Réessayer",
   "setlistLoadFailed": "Impossible de charger cette liste depuis le serveur. Réessayez avant de l’enregistrer.",
@@ -327,5 +327,6 @@
   "sessionCreationDenied": "Vous n’avez pas l’autorisation de créer des sessions.",
   "sessionAccessDenied": "Vous n’avez plus accès à cette session.",
   "accessLocalOnly": "La gestion des accès n’est pas disponible pour cet appareil.",
-  "noDevices": "Aucun appareil n’a encore été enregistré."
+  "noDevices": "Aucun appareil n’a encore été enregistré.",
+  "thisDevice": "Cet appareil"
 }

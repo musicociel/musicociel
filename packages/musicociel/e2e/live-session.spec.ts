@@ -1477,7 +1477,7 @@ test("session people controls keep their positions while rights load", async ({
     expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
 
     const people = panel.locator("#session-people-tab");
-    const rightsControl = people.getByLabel("Manage session access", {
+    const rightsControl = people.getByLabel("Administer session", {
       exact: true,
     });
     await expect(rightsControl).toBeVisible();
