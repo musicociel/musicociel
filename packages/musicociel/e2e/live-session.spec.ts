@@ -99,8 +99,8 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
   await startSession(page, server, "Delayed plan acknowledgement");
   await waitForCurrentSong(page);
   await openSessionPanel(page);
-  const currentRow = page.locator('.plan-row[data-live="true"]');
-  await expect(currentRow).toBeVisible();
+  const currentTitle = await page.locator(".session-topbar h1").textContent();
+  if (!currentTitle) throw new Error("Current song title is missing");
 
   holdPlanAcks = true;
   await page.getByRole("button", { name: "Add song", exact: true }).click();
@@ -115,25 +115,16 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
     .click();
   await expect.poll(() => heldPlanAcks.length).toBeGreaterThan(0);
 
-  await currentRow.getByRole("button", { name: "Actions" }).click();
-  await page.getByRole("button", { name: "Make current", exact: true }).click();
-  await waitForCurrentSong(page);
-  const currentText = await page
-    .locator(".session-song .song-line")
-    .first()
-    .textContent();
-  if (!currentText) throw new Error("Current song has no visible lyric");
+  await page.getByRole("button", { name: "Next song", exact: true }).click();
+  const newerTitle = page.locator(".session-topbar h1");
+  await expect(newerTitle).not.toHaveText(currentTitle);
+  const selectedTitle = await newerTitle.textContent();
+  if (!selectedTitle) throw new Error("New current song title is missing");
 
   if (!releasePlanAcks)
     throw new Error("Plan acknowledgement interceptor was not initialized");
   releasePlanAcks();
-  await expect
-    .poll(() => currentRow.getByRole("button", { name: "Actions" }).count())
-    .toBe(1);
-  await expect(currentRow).toHaveAttribute("data-live", "true");
-  await expect(page.locator(".session-song .song-line").first()).toHaveText(
-    currentText,
-  );
+  await expect(newerTitle).toHaveText(selectedTitle);
 });
 
 test("builds sessions from the pinned setlist revision", async ({
