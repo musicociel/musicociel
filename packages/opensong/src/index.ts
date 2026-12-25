@@ -447,7 +447,7 @@ function escapeChordProLyrics(value: string, atLineStart: boolean): string {
     .replace(/\\/g, "\\\\")
     .replace(/\[/g, "\\[")
     .replace(/\]/g, "\\]");
-  return atLineStart ? escaped.replace(/^(\s*)([#\{])/, "$1\\$2") : escaped;
+  return atLineStart ? escaped.replace(/^(\s*)([#{])/, "$1\\$2") : escaped;
 }
 
 function chordProChordLine(chords: OpenSongChord[] | undefined): string {

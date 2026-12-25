@@ -145,10 +145,6 @@ function scanChordProLine(raw: string): ChordToken[] {
       index += 2;
       continue;
     }
-    if (raw[index] !== "[") {
-      index += 1;
-      continue;
-    }
     if (raw[index] === "[" && openBracket === undefined) {
       openBracket = index;
     } else if (raw[index] === "]" && openBracket !== undefined) {
