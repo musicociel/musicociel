@@ -1675,7 +1675,7 @@
       {canSetSong}
       plan={snapshot.plan}
       liveEntryId={liveEntry?.id}
-      rights={sessionRights}
+      rights={sessionEnded ? [] : sessionRights}
       makeCurrentDisabled={!connected}
       onAddToPlan={(song) => addSearchSongToPlan(song)}
       onAddAndMakeCurrent={(song) => addSearchSongToPlan(song, true)}
