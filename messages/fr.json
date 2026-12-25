@@ -285,6 +285,7 @@
   "rightManageRights": "Gérer les autorisations",
   "rightShare": "Partager des liens",
   "rightEdit": "Modifier la bibliothèque",
+  "rightEditAllLibraries": "Modifier toutes les bibliothèques",
   "rightCreateSessions": "Créer des sessions",
   "rightAdmin": "Administrer le serveur",
   "rightAdminLibrary": "Administrer la bibliothèque",

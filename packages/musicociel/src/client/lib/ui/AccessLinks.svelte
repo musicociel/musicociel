@@ -1,6 +1,14 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { Copy, Pencil, Plus, QrCode, RotateCw, X } from "@lucide/svelte";
+  import {
+    Copy,
+    CopyPlus,
+    Pencil,
+    Plus,
+    QrCode,
+    RotateCw,
+    X,
+  } from "@lucide/svelte";
   import QRCode from "qrcode";
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
@@ -566,116 +574,99 @@
     <ul class="grid gap-2">
       {#each visibleLinks as link (link.id)}
         <li
-          class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900"
+          class="grid min-w-0 gap-1 rounded-lg border border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-neutral-900"
         >
-          <div class="flex min-w-0 items-start justify-between gap-3">
-            <div class="min-w-0">
-              <p class="break-words text-sm font-semibold">{link.label}</p>
-              {#each link.grants as grant (grant.scope)}
-                <div class="mt-2">
-                  <p
+          <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <p class="min-w-[8rem] flex-1 break-words text-sm font-semibold">
+              {link.label}
+            </p>
+            <div class="ml-auto flex shrink-0 flex-nowrap items-center gap-0.5">
+              {#if link.secret}
+                <IconButton
+                  icon={Copy}
+                  label={m.copyAccessLink()}
+                  onclick={() => void copyLink(link)}
+                />
+                <IconButton
+                  icon={QrCode}
+                  label={shownQrId === link.id ? m.hideQr() : m.showQr()}
+                  onclick={() => void toggleQr(link)}
+                />
+              {/if}
+              <IconButton
+                icon={CopyPlus}
+                label={m.duplicateLink()}
+                onclick={() => startEdit(link, "duplicate")}
+              />
+              {#if link.manageable}
+                <IconButton
+                  icon={RotateCw}
+                  label={m.rotateLink()}
+                  onclick={() => void rotateLink(link)}
+                />
+                <IconButton
+                  icon={Pencil}
+                  label={m.editLink()}
+                  onclick={() => startEdit(link, "edit")}
+                />
+              {/if}
+              {#if canRevoke(link)}
+                <IconButton
+                  icon={X}
+                  label={m.revokeAccessLink()}
+                  onclick={() => (revokeTarget = link)}
+                />
+              {/if}
+            </div>
+          </div>
+          <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            {#each link.grants as grant (grant.scope)}
+              <div
+                class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
+              >
+                {#if !scope || grant.scope !== scope}
+                  <span
                     class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
                   >
                     {optionFor(grant.scope)?.label ?? scopeLabel(grant.scope)}
-                  </p>
-                  <div class="mt-1 flex flex-wrap gap-1">
-                    {#each grant.rights as right (right)}
-                      <span
-                        class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                      >
-                        {rightLabel(right, grant.scope)}
-                      </span>
-                    {/each}
-                  </div>
+                  </span>
+                {/if}
+                <div class="flex flex-wrap gap-1">
+                  {#each grant.rights as right (right)}
+                    <span
+                      class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                    >
+                      {rightLabel(right, grant.scope)}
+                    </span>
+                  {/each}
                 </div>
-              {/each}
-              <p class="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-                {#if link.maxUses !== undefined}
-                  {m.linkUsageLimited({ used: link.uses, max: link.maxUses })}
-                {:else if link.uses === 1}
-                  {m.linkUsageSingular()} · {m.unlimited()}
-                {:else}
-                  {m.linkUsagePlural({ count: link.uses })} · {m.unlimited()}
-                {/if}
-                {#if link.expires}
-                  · {m.linkExpires({
-                    date: new Intl.DateTimeFormat(getLocale(), {
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                    }).format(new Date(link.expires)),
-                  })}
-                {/if}
-              </p>
-              {#if !link.manageable}
-                <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  {m.linkNotManageable()}
-                </p>
-              {/if}
-            </div>
-            {#if link.manageable || canRevoke(link)}
-              <div class="flex shrink-0 gap-1">
-                {#if link.manageable}
-                  <IconButton
-                    icon={Pencil}
-                    label={m.editLink()}
-                    onclick={() => startEdit(link, "edit")}
-                  />
-                {/if}
-                {#if canRevoke(link)}
-                  <IconButton
-                    icon={X}
-                    label={m.revokeAccessLink()}
-                    onclick={() => (revokeTarget = link)}
-                  />
-                {/if}
               </div>
-            {/if}
+            {/each}
+            <p class="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {#if link.maxUses !== undefined}
+                {m.linkUsageLimited({ used: link.uses, max: link.maxUses })}
+              {:else if link.uses === 1}
+                {m.linkUsageSingular()} · {m.unlimited()}
+              {:else}
+                {m.linkUsagePlural({ count: link.uses })} · {m.unlimited()}
+              {/if}
+              {#if link.expires}
+                · {m.linkExpires({
+                  date: new Intl.DateTimeFormat(getLocale(), {
+                    month: "short",
+                    day: "numeric",
+                    hour: "numeric",
+                    minute: "2-digit",
+                  }).format(new Date(link.expires)),
+                })}
+              {/if}
+            </p>
           </div>
-          <div class="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={Copy}
-              ariaLabel={m.duplicateLink()}
-              onclick={() => startEdit(link, "duplicate")}
-            >
-              {m.duplicateLink()}
-            </Button>
-            {#if link.manageable}
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={RotateCw}
-                ariaLabel={m.rotateLink()}
-                onclick={() => void rotateLink(link)}
-              >
-                {m.rotateLink()}
-              </Button>
-            {/if}
-            {#if link.secret}
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={QrCode}
-                ariaLabel={shownQrId === link.id ? m.hideQr() : m.showQr()}
-                onclick={() => void toggleQr(link)}
-              >
-                {shownQrId === link.id ? m.hideQr() : m.showQr()}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={Copy}
-                ariaLabel={m.copyAccessLink()}
-                title={m.copyAccessLink()}
-                onclick={() => void copyLink(link)}
-              >
-                {m.copy()}
-              </Button>
-            {/if}
-          </div>
+          {#if !link.manageable}
+            <p class="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {m.linkNotManageable()}
+            </p>
+          {/if}
           {#if manualCopyId === link.id}
             <label class="grid min-w-0 gap-1">
               <span class="text-xs text-neutral-600 dark:text-neutral-300">

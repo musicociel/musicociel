@@ -30,6 +30,7 @@ import {
   rightsForPreset,
   toggleDirectRight,
 } from "../src/client/lib/access-links.js";
+import { rightLabel } from "../src/client/lib/rights-labels.js";
 import { isImmersiveRoute } from "../src/client/lib/app-header.js";
 import {
   cacheOnlineSongContent,
@@ -177,6 +178,64 @@ describe("client helpers", () => {
       { scope: "session:room", rights: ["setSlide"] },
       { scope: "library:other", rights: ["admin", "view"] },
     ]);
+  });
+
+  it("labels rights by scope in English and French", () => {
+    const labels = [
+      [
+        "edit",
+        "server",
+        "Edit all libraries",
+        "Modifier toutes les bibliothèques",
+      ],
+      ["admin", "server", "Administer server", "Administrer le serveur"],
+      ["createSessions", "server", "Create sessions", "Créer des sessions"],
+      [
+        "admin",
+        "library:private",
+        "Administer library",
+        "Administrer la bibliothèque",
+      ],
+      ["edit", "library:private", "Edit library", "Modifier la bibliothèque"],
+      ["view", "library:private", "View", "Consulter"],
+      [
+        "setSong",
+        "session:room",
+        "Set current song",
+        "Définir le chant actuel",
+      ],
+      [
+        "setSlide",
+        "session:room",
+        "Set current slide",
+        "Définir la section actuelle",
+      ],
+      ["editPlan", "session:room", "Edit plan", "Modifier le programme"],
+      [
+        "listParticipants",
+        "session:room",
+        "List participants",
+        "Voir les participants",
+      ],
+      [
+        "manageRights",
+        "session:room",
+        "Manage rights",
+        "Gérer les autorisations",
+      ],
+      ["share", "session:room", "Share links", "Partager des liens"],
+    ] as const;
+    const storedLocale = getLocale();
+    try {
+      overwriteGetLocale(() => "en");
+      for (const [right, scope, english] of labels)
+        expect(rightLabel(right, scope)).toBe(english);
+      overwriteGetLocale(() => "fr");
+      for (const [right, scope, , french] of labels)
+        expect(rightLabel(right, scope)).toBe(french);
+    } finally {
+      overwriteGetLocale(() => storedLocale);
+    }
   });
 
   it("keeps downloaded lyrics when caching the pinned snapshot fails", async () => {

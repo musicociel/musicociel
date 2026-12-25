@@ -49,6 +49,10 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
       label: "E2E embedded session",
       preset: "follow",
     });
+    const embeddedCard = leader.getByRole("listitem").filter({
+      has: leader.getByText("E2E embedded session", { exact: true }),
+    });
+    await expect(embeddedCard.getByText(/^Session:/u)).toHaveCount(0);
     expect(embeddedLink.grants).toEqual([
       { scope: `session:${roomId}`, rights: ["view"] },
     ]);
@@ -80,16 +84,31 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
     if (screenshots) {
       await leader.setViewportSize({ width: 1280, height: 800 });
       await leader.screenshot({ path: `${screenshots}/access-1280x800.png` });
-      await leader.setViewportSize({ width: 320, height: 640 });
-      await leader.screenshot({ path: `${screenshots}/access-320x640.png` });
     }
+    await leader.setViewportSize({ width: 320, height: 640 });
+    const actionNames = [
+      "Copy access link",
+      "Show QR",
+      "Duplicate link",
+      "Rotate secret",
+      "Edit link",
+      "Revoke link",
+    ];
+    const actionBoxes = await Promise.all(
+      actionNames.map((name) =>
+        card.getByRole("button", { name }).boundingBox(),
+      ),
+    );
+    const actionTops = actionBoxes.map((box) => {
+      expect(box).not.toBeNull();
+      return box!.y;
+    });
+    expect(Math.max(...actionTops) - Math.min(...actionTops)).toBeLessThan(1);
+    if (screenshots)
+      await leader.screenshot({ path: `${screenshots}/access-320x640.png` });
     await card.getByRole("button", { name: "Edit link" }).click();
     const dialog = leader.getByRole("dialog", { name: "Create access link" });
     await expect(dialog.getByText(/join afterwards/i)).toBeVisible();
-    if (screenshots)
-      await leader.screenshot({
-        path: `${screenshots}/library-admin-dialog-320x640.png`,
-      });
     const libraryGrant = dialog.locator("fieldset section").nth(1);
     const adminRight = libraryGrant.getByLabel("Administer library", {
       exact: true,
@@ -101,6 +120,12 @@ test("multi-scope links are editable and rotation invalidates old secrets", asyn
     await expect(editRight).toBeDisabled();
     await expect(viewRight).toBeChecked();
     await expect(viewRight).toBeDisabled();
+    if (screenshots) {
+      await libraryGrant.scrollIntoViewIfNeeded();
+      await leader.screenshot({
+        path: `${screenshots}/library-admin-dialog-320x640.png`,
+      });
+    }
     await adminRight.uncheck();
     await expect(editRight).not.toBeChecked();
     await expect(editRight).toBeEnabled();

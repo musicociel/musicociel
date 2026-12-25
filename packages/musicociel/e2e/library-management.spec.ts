@@ -99,6 +99,10 @@ test("private library links, song and setlist deletion, author, and removal", as
     label: "Private library read",
     preset: "read",
   });
+  const readCard = page
+    .getByRole("listitem")
+    .filter({ has: page.getByText("Private library read", { exact: true }) });
+  await expect(readCard.getByText(/^Library:/u)).toHaveCount(0);
   expect(readLink.rights).toEqual(["view"]);
 
   const guestContext = await browser.newContext({

@@ -17,7 +17,7 @@ export function rightLabel(right: string, scope = ""): string {
     case "share":
       return m.rightShare();
     case "edit":
-      return m.rightEdit();
+      return scope === "server" ? m.rightEditAllLibraries() : m.rightEdit();
     case "createSessions":
       return m.rightCreateSessions();
     case "admin":
