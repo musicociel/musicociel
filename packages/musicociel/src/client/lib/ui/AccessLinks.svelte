@@ -204,7 +204,7 @@
     }));
     presetByIndex = link.grants.map(() => "custom");
     expiryMinutes = "0";
-    maxUses = undefined;
+    maxUses = mode === "duplicate" ? link.maxUses : undefined;
     error = "";
     editorOpen = true;
   }

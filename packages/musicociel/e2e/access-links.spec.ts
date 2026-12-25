@@ -192,6 +192,26 @@ test("invalid max-use values cannot become unlimited", async ({
   await expect(dialog).toBeVisible();
 });
 
+test("duplicating an access link preserves its max-use limit", async ({
+  page,
+  server,
+}) => {
+  await openAccessLinks(page, server);
+  await page.getByRole("button", { name: "Create access link" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Link name").fill("Limited link");
+  await dialog.getByLabel("Maximum uses", { exact: true }).fill("7");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+
+  const card = page.getByRole("listitem").filter({ hasText: "Limited link" });
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Duplicate link" }).click();
+  const duplicateDialog = page.getByRole("dialog");
+  await expect(
+    duplicateDialog.getByLabel("Maximum uses", { exact: true }),
+  ).toHaveValue("7");
+});
+
 test("links join the right people and are listed centrally", async ({
   browser,
   page,
