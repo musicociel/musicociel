@@ -682,7 +682,13 @@
     } else if (payload.type === "plan" || payload.type === "state") {
       if (payload.type === "plan" && typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
+      const previousEntryId = snapshot.state?.entry;
       snapshot = applySessionMessage(snapshot, payload);
+      if (
+        payload.type === "state" &&
+        snapshot.state?.entry !== previousEntryId
+      )
+        makeCurrentAfterPlanEditEntryId = undefined;
       reconcileViewedEntry();
       if (!snapshot.plan.length) {
         clearSessionContent();
@@ -1028,6 +1034,11 @@
       ("slide" in patch && !canSetSlide)
     )
       return;
+    if (
+      "entry" in patch &&
+      patch.entry !== makeCurrentAfterPlanEditEntryId
+    )
+      makeCurrentAfterPlanEditEntryId = undefined;
     const currentState =
       snapshot.state ?? (liveEntry ? { entry: liveEntry.id } : undefined);
     if (!currentState && !("entry" in patch)) return;

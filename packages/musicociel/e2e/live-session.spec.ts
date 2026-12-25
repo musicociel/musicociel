@@ -68,6 +68,76 @@ test("empty sessions reset key and capo before the first song", async ({
   await expect(capo).toHaveText("0");
 });
 
+test("a newer current-song choice wins over a delayed plan acknowledgement", async ({
+  page,
+  server,
+}) => {
+  let holdPlanAcks = false;
+  const heldPlanAcks: string[] = [];
+  let releasePlanAcks: (() => void) | undefined;
+  await page.routeWebSocket("**/ws", (route) => {
+    const serverSocket = route.connectToServer();
+    serverSocket.onMessage((message) => {
+      const parsed = JSON.parse(String(message)) as { type?: string };
+      if (holdPlanAcks && parsed.type === "plan") {
+        heldPlanAcks.push(String(message));
+        return;
+      }
+      route.send(message);
+    });
+    releasePlanAcks = () => {
+      for (const message of heldPlanAcks.splice(0)) route.send(message);
+    };
+  });
+
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E delayed plan acknowledgement admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
+  await redeemServerLink(page, server, adminLink.secret);
+  await startSession(page, server, "Delayed plan acknowledgement");
+  await waitForCurrentSong(page);
+  await openSessionPanel(page);
+  const currentRow = page.locator('.plan-row[data-live="true"]');
+  await expect(currentRow).toBeVisible();
+
+  holdPlanAcks = true;
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Chord Style");
+  const addedSong = search.locator("li").filter({ hasText: "Chord Style" });
+  await expect(addedSong).toBeVisible();
+  await addedSong
+    .getByRole("button", { name: "Add and make current", exact: true })
+    .click();
+  await expect.poll(() => heldPlanAcks.length).toBeGreaterThan(0);
+
+  await currentRow.getByRole("button", { name: "Actions" }).click();
+  await page.getByRole("button", { name: "Make current", exact: true }).click();
+  await waitForCurrentSong(page);
+  const currentText = await page
+    .locator(".session-song .song-line")
+    .first()
+    .textContent();
+  if (!currentText) throw new Error("Current song has no visible lyric");
+
+  if (!releasePlanAcks)
+    throw new Error("Plan acknowledgement interceptor was not initialized");
+  releasePlanAcks();
+  await expect
+    .poll(() =>
+      currentRow.getByRole("button", { name: "Actions" }).count(),
+    )
+    .toBe(1);
+  await expect(currentRow).toHaveAttribute("data-live", "true");
+  await expect(page.locator(".session-song .song-line").first()).toHaveText(
+    currentText,
+  );
+});
+
 test("builds sessions from the pinned setlist revision", async ({
   page,
   server,
