@@ -116,16 +116,19 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
     .click();
   await expect.poll(() => heldPlanAcks.length).toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: "Next song", exact: true }).click();
   const newerTitle = page.locator(".session-topbar h1");
-  await expect(newerTitle).not.toHaveText(currentTitle);
-  const selectedTitle = await newerTitle.textContent();
-  if (!selectedTitle) throw new Error("New current song title is missing");
+  const newerRow = page
+    .locator(".plan-row")
+    .filter({ hasText: "Be Thou My Vision" });
+  await expect(newerRow).toBeVisible();
+  await newerRow.getByRole("button", { name: "Actions" }).click();
+  await page.getByRole("button", { name: "Make current", exact: true }).click();
+  await expect(newerTitle).toHaveText("Be Thou My Vision");
 
   if (!releasePlanAcks)
     throw new Error("Plan acknowledgement interceptor was not initialized");
   releasePlanAcks();
-  await expect(newerTitle).toHaveText(selectedTitle);
+  await expect(newerTitle).toHaveText("Be Thou My Vision");
 });
 
 test("builds sessions from the pinned setlist revision", async ({
