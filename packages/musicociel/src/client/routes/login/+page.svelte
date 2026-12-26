@@ -2,7 +2,12 @@
   import { page } from "$app/state";
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
-  import { loadApiConfig, logoutAccount, type ApiConfig } from "#lib/api";
+  import {
+    loadApiConfig,
+    logoutAccount,
+    notifyAuthChanged,
+    type ApiConfig,
+  } from "#lib/api";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
 
@@ -34,7 +39,7 @@
   let patExpiresDays = $state("90");
   let createdPatToken = $state("");
 
-  const returnTo = $derived(page.url.searchParams.get("returnTo") || "/");
+  const returnTo = $derived(page.url.searchParams.get("returnTo"));
 
   async function refresh() {
     loading = true;
@@ -90,6 +95,7 @@
         }
       }
       await refresh();
+      notifyAuthChanged();
     } finally {
       submitting = false;
     }
@@ -97,6 +103,7 @@
 
   async function signOut() {
     await logoutAccount();
+    notifyAuthChanged();
     pats = [];
     createdPatToken = "";
     await refresh();
@@ -123,6 +130,7 @@
     localPassword = "";
     notice = "Local login updated.";
     await refresh();
+    notifyAuthChanged();
   }
 
   async function unlinkOidc(provider: string, subject: string) {
@@ -139,6 +147,7 @@
     }
     notice = "Identity unlinked.";
     await refresh();
+    notifyAuthChanged();
   }
 
   async function createPat(event: Event) {
@@ -229,7 +238,7 @@
           {#each config.oidcProviders as provider (provider.id)}
             <a
               class="oidc-link"
-              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(returnTo)}`}
+              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(returnTo ?? "/")}`}
             >
               Continue with {provider.name}
             </a>

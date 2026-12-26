@@ -183,6 +183,7 @@ function createServer(
 export const test = base.extend<{
   server: E2EServer;
   emptyServer: E2EServer;
+  anonymousServer: E2EServer;
 }>({
   server: async ({ context }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-"));
@@ -212,7 +213,7 @@ export const test = base.extend<{
         stdio: "pipe",
       });
 
-      const server = createServer(tempDir, testInfo.workerIndex * 2);
+      const server = createServer(tempDir, testInfo.workerIndex * 3);
       try {
         await server.start();
         await server.authenticateContext(context);
@@ -226,10 +227,22 @@ export const test = base.extend<{
   },
   emptyServer: async ({ context }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-empty-e2e-"));
-    const server = createServer(tempDir, testInfo.workerIndex * 2 + 1, false);
+    const server = createServer(tempDir, testInfo.workerIndex * 3 + 1, false);
     try {
       await server.start();
       await server.authenticateContext(context);
+      await use(server);
+    } finally {
+      await server.stop();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+  anonymousServer: async ({ context }, use, testInfo) => {
+    const tempDir = await mkdtemp(join(tmpdir(), "musicociel-anonymous-e2e-"));
+    const server = createServer(tempDir, testInfo.workerIndex * 3 + 2, false);
+    try {
+      await server.start();
+      await context.clearCookies();
       await use(server);
     } finally {
       await server.stop();

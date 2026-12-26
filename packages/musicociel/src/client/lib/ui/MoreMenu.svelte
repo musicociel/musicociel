@@ -7,9 +7,11 @@
     Trash2,
   } from "@lucide/svelte";
   import {
+    AUTH_CHANGED_EVENT,
     deviceNameKey,
     leaveGuestPass,
     loadApiConfig,
+    notifyAuthChanged,
     logoutAccount,
     renameDevice,
     type ApiConfig,
@@ -81,9 +83,24 @@
     }
   }
 
+  async function reloadConfig() {
+    const localDeviceName = localStorage.getItem(deviceNameKey) || "Guest";
+    try {
+      const config = await loadApiConfig();
+      apiConfig = config;
+      canManageAccess = config.canManageAccess;
+      deviceName = config.user?.name || localDeviceName;
+    } catch {
+      apiConfig = undefined;
+      canManageAccess = false;
+      deviceName = localDeviceName;
+    }
+  }
+
   async function handleSignOut() {
     open = false;
     await logoutAccount();
+    notifyAuthChanged();
     window.location.reload();
   }
 
@@ -94,16 +111,11 @@
   }
 
   onMount(() => {
-    deviceName = localStorage.getItem(deviceNameKey) || "Guest";
-    void loadApiConfig()
-      .then((config) => {
-        apiConfig = config;
-        canManageAccess = config.canManageAccess;
-        if (config.user?.name) deviceName = config.user.name;
-      })
-      .catch(() => {
-        canManageAccess = false;
-      });
+    const handleAuthChanged = () => {
+      void reloadConfig();
+    };
+    window.addEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);
+    void reloadConfig();
     const savedTheme = localStorage.getItem("musicociel.theme");
     if (
       savedTheme === "system" ||
@@ -120,6 +132,7 @@
     media.addEventListener("change", updateSystemTheme);
 
     return () => {
+      window.removeEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);
       media.removeEventListener("change", updateSystemTheme);
     };
   });
