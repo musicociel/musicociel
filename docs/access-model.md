@@ -6,10 +6,10 @@ Local accounts, OIDC providers (e.g. Authelia), temporary Guest Passes, paired D
 
 Set `trustProxy: true` in `config.yml`, pass `--trust-proxy`, or set
 `MUSICOCIEL_TRUST_PROXY=1` when the server is behind a trusted reverse proxy.
-This defaults to false. When enabled, authentication throttling uses the last
-address in `X-Forwarded-For`; only enable it when the proxy controls that
-header. Direct requests without that header are also eligible for per-address
-throttling.
+This defaults to false. Without it, requests forwarded by the proxy share the
+proxy's per-address authentication throttle. When enabled, throttling uses the
+last address in `X-Forwarded-For`; only enable it when the proxy controls that
+header. Direct requests without that header use the socket address.
 
 ---
 

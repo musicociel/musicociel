@@ -429,7 +429,7 @@ describe("Musicociel server", () => {
     expect(signupA.status).toBe(429);
   });
 
-  it("does not aggregate forwarded addresses when trustProxy is disabled", async () => {
+  it("ignores spoofed forwarded addresses when trustProxy is disabled", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-untrusted-"));
     directories.push(dataDir);
     const server = await startServer({
@@ -441,11 +441,18 @@ describe("Musicociel server", () => {
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
-    for (let attempt = 0; attempt < 61; attempt += 1) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
       expect(
-        await postLoginAttempt(baseUrl, `untrusted-${attempt}`, "1.2.3.4"),
+        await postLoginAttempt(
+          baseUrl,
+          `untrusted-${attempt}`,
+          `198.51.100.${attempt + 1}`,
+        ),
       ).toBe(401);
     }
+    expect(
+      await postLoginAttempt(baseUrl, "untrusted-over", "203.0.113.90"),
+    ).toBe(429);
   });
 
   it("applies separate aggregate limits to trusted forwarded login and signup addresses", async () => {

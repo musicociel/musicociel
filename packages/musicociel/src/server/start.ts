@@ -898,7 +898,6 @@ export async function startServer(
     accounts,
     oidc,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
-    trustProxy: config.trustProxy ?? false,
     clientAddress,
     adminIdentities,
     onSessionChange: () => {
