@@ -312,14 +312,16 @@
       ? sessionSlideSection(snapshot.state, activeEntry?.id ?? "")
       : undefined,
   );
-  const canSetSong = $derived(sessionRights.includes("setSong"));
-  const canSetSlide = $derived(sessionRights.includes("setSlide"));
-  const canEditPlan = $derived(sessionRights.includes("editPlan"));
-  const canListParticipants = $derived(
-    sessionRights.includes("listParticipants"),
+  const canSetSong = $derived(
+    sessionRights.includes("operator") || sessionRights.includes("host"),
   );
-  const canManageRights = $derived(sessionRights.includes("admin"));
-  const canShare = $derived(sessionRights.includes("admin"));
+  const canSetSlide = $derived(
+    sessionRights.includes("operator") || sessionRights.includes("host"),
+  );
+  const canEditPlan = $derived(sessionRights.includes("host"));
+  const canListParticipants = $derived(sessionRights.includes("host"));
+  const canManageRights = $derived(sessionRights.includes("host"));
+  const canShare = $derived(sessionRights.includes("host"));
   const canEditSong = $derived(
     Boolean(
       activeEntry &&
@@ -510,8 +512,15 @@
   async function refreshApiConfig(): Promise<ApiConfig> {
     apiConfig = await loadApiConfig();
     currentDeviceId =
-      apiConfig.device?.id ?? deviceIdentity()?.id ?? currentDeviceId;
-    deviceName = apiConfig.device?.name ?? deviceIdentity()?.name ?? deviceName;
+      apiConfig.user?.id ??
+      apiConfig.client?.id ??
+      deviceIdentity()?.id ??
+      currentDeviceId;
+    deviceName =
+      apiConfig.user?.name ??
+      apiConfig.client?.label ??
+      deviceIdentity()?.name ??
+      deviceName;
     return apiConfig;
   }
 
@@ -528,10 +537,11 @@
       const sessions = (await response.json()) as Array<{
         id: string;
         title?: string;
+        roles?: string[];
         rights?: string[];
       }>;
       const session = sessions.find(({ id }) => id === room);
-      sessionRights = session?.rights ?? [];
+      sessionRights = session?.roles ?? session?.rights ?? [];
       if (!session) {
         clearCurrentSession(room);
         return false;
@@ -1010,8 +1020,13 @@
     try {
       await refreshApiConfig();
       const device = await ensureDevice();
-      deviceName = apiConfig?.device?.name ?? device?.name ?? "Guest";
-      currentDeviceId = apiConfig?.device?.id ?? device?.id ?? "";
+      deviceName =
+        apiConfig?.user?.name ??
+        apiConfig?.client?.label ??
+        device?.name ??
+        "Guest";
+      currentDeviceId =
+        apiConfig?.user?.id ?? apiConfig?.client?.id ?? device?.id ?? "";
     } catch (cause) {
       console.error("Could not load device identity", cause);
       message = m.error();

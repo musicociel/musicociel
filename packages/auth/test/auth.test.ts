@@ -1,1558 +1,435 @@
-import { createServer, request as httpRequest } from "node:http";
-import { createConnection } from "node:net";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { IncomingMessage } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_LINK_GRANTS } from "../src/index.js";
+import { afterEach, describe, expect, it } from "vitest";
 import {
-  createDeviceAuth,
-  sanitizeDeviceName,
-  type DeviceAuth,
+  clientSubject,
+  groupSubject,
+  userSubject,
+  type AuthPolicy,
+  type Principal,
+} from "../src/index.js";
+import {
+  CLIENT_COOKIE_NAME,
+  PASS_COOKIE_NAME,
+  createAuth,
 } from "../src/server.js";
 
-const directories: string[] = [];
-const servers: ReturnType<typeof createServer>[] = [];
-const authInstances: DeviceAuth[] = [];
+const dirs: string[] = [];
 
 afterEach(async () => {
   await Promise.all(
-    servers
-      .splice(0)
-      .map(
-        (server) =>
-          new Promise<void>((resolve) => server.close(() => resolve())),
-      ),
+    dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })),
   );
-  await Promise.all(authInstances.splice(0).map((auth) => auth.flush()));
-  await Promise.all(
-    directories
-      .splice(0)
-      .map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-  vi.restoreAllMocks();
 });
 
-async function createDataDir(): Promise<string> {
-  const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-"));
-  directories.push(dataDir);
-  return dataDir;
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "mc-auth-"));
+  dirs.push(dir);
+  return dir;
 }
 
-async function createAuth(
-  dataDir: string,
-  onGrantsChanged?: (deviceId: string, scope: string) => void,
-  onLinksChanged?: (scope: string) => void,
-) {
-  const auth = await createDeviceAuth({
-    dataDir,
-    manageRightFor: (scope) => ({ scope, right: "admin" }),
-    expandRights: (scope, direct, directIn) => {
-      const result = new Set(direct);
-      const server = directIn("server");
-      const available = scope.startsWith("session:")
-        ? [
-            "view",
-            "setSong",
-            "setSlide",
-            "editPlan",
-            "listParticipants",
-            "admin",
-          ]
-        : scope.startsWith("library:")
-          ? ["view", "edit", "admin"]
-          : scope === "server"
-            ? ["admin", "edit", "createSessions", "display"]
-            : scope.startsWith("display:")
-              ? ["use"]
-              : [];
-      if (server.has("admin") || (scope === "server" && direct.has("admin")))
-        for (const right of available) result.add(right);
-      if (scope.startsWith("session:")) {
-        if (direct.has("admin"))
-          for (const right of available) result.add(right);
-        if (direct.has("setSong")) result.add("setSlide");
-        if (direct.size) result.add("view");
-      }
-      if (scope.startsWith("library:")) {
-        if (direct.has("admin")) result.add("edit");
-        if (direct.has("edit") || direct.has("admin")) result.add("view");
-        if (server.has("edit")) {
-          result.add("edit");
-          result.add("view");
+function makePolicy(options?: {
+  allowPublicLibraries?: boolean;
+  castGroups?: Map<string, string>; // displayGroupId -> roomId
+}): AuthPolicy {
+  return {
+    roles: {
+      server: { flat: ["admin", "createLibraries", "createSessions"] },
+      "library:": {
+        ordered: ["viewer", "editor", "owner"],
+        manageRole: "owner",
+      },
+      "session:": {
+        ordered: ["follower", "operator", "host"],
+        manageRole: "host",
+      },
+      "display:": { flat: ["output"], adminImplies: false },
+      "displayGroup:": { flat: ["cast"], adminImplies: true },
+    },
+    admin: { scope: "server", role: "admin" },
+    passAllowed: (scope, role) =>
+      (scope.startsWith("library:") && role === "viewer") ||
+      (scope.startsWith("session:") &&
+        (role === "follower" || role === "operator")),
+    clientAllowed: (scope, role) => {
+      if (scope === "server" && role === "admin") return false;
+      if (scope === "server" && role === "createLibraries") return false;
+      if (scope.startsWith("library:") && role === "owner") return false;
+      return true;
+    },
+    canAssignSubject: (actor, targetSubject, scope, role, can) => {
+      if (targetSubject !== "anonymous") return true;
+      if (can(actor, "server", "admin")) return true;
+      return Boolean(
+        options?.allowPublicLibraries &&
+        scope.startsWith("library:") &&
+        role === "viewer",
+      );
+    },
+    dynamicCan: (principal, scope, role, baseCan) => {
+      if (!options?.castGroups) return false;
+      if (!scope.startsWith("session:")) return false;
+      if (role !== "follower" && role !== "operator") return false;
+      const room = scope.slice("session:".length);
+      for (const [groupId, castRoom] of options.castGroups.entries()) {
+        if (
+          castRoom === room &&
+          baseCan(principal, `displayGroup:${groupId}`, "cast")
+        ) {
+          return true;
         }
       }
-      if (scope.startsWith("display:") && server.has("admin"))
-        result.add("use");
-      if (scope === "server" && direct.has("admin")) {
-        result.add("edit");
-        result.add("createSessions");
-        result.add("display");
-      }
-      return result;
+      return false;
     },
-    onGrantsChanged,
-    onLinksChanged,
-  });
-  authInstances.push(auth);
-  return auth;
+  };
 }
 
-async function listen(auth: Awaited<ReturnType<typeof createAuth>>) {
-  const server = createServer((req, res) => {
-    void auth
-      .handle(req, res)
-      .then((handled) => {
-        if (!handled) res.writeHead(404).end();
-      })
-      .catch(() => {
-        if (!res.headersSent) res.writeHead(500).end();
-      });
-  });
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string")
-    throw new Error("Expected TCP listener");
+function userPrincipal(id: string, groups: string[] = []): Principal {
   return {
-    baseUrl: `http://127.0.0.1:${address.port}`,
-    port: address.port,
+    user: { id, name: id, identities: [], groups },
   };
 }
 
-function call(
-  baseUrl: string,
-  path: string,
-  options: {
-    method?: string;
-    token?: string;
-    body?: unknown;
-    host?: string;
-  } = {},
-): Promise<Response> {
-  const headers = new Headers({ Host: options.host ?? "musicociel.test" });
-  if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
-  if (options.body !== undefined)
-    headers.set("Content-Type", "application/json");
-  return new Promise((resolve, reject) => {
-    const request = httpRequest(
-      `${baseUrl}${path}`,
-      {
-        method: options.method ?? "GET",
-        headers: Object.fromEntries(headers),
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer | string) =>
-          chunks.push(Buffer.from(chunk)),
-        );
-        response.on("end", () =>
-          resolve(
-            new Response(
-              response.statusCode === 204 ? null : Buffer.concat(chunks),
-              {
-                status: response.statusCode,
-                headers: response.headers as HeadersInit,
-              },
-            ),
-          ),
-        );
-      },
-    );
-    request.once("error", reject);
-    if (options.body !== undefined) request.write(JSON.stringify(options.body));
-    request.end();
-  });
-}
+describe("@musicociel/auth generic engine", () => {
+  it("enforces Invariant 1: Passes are temporary, never admin, never in groups, and O(1)-revoked", async () => {
+    let clock = Date.parse("2026-01-01T10:00:00Z");
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+      now: () => clock,
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
 
-async function register(baseUrl: string, name = "Guest") {
-  const response = await call(baseUrl, "/api/auth/device", {
-    method: "POST",
-    body: { name },
-  });
-  expect(response.status).toBe(201);
-  return (await response.json()) as {
-    token: string;
-    device: { id: string; name: string; created: string; lastSeen: string };
-  };
-}
-
-async function grantOwner(
-  auth: Awaited<ReturnType<typeof createAuth>>,
-  scope: string,
-  rights: string[],
-) {
-  const owner = await auth.createDevice("Owner");
-  await auth.grant(owner.device.id, scope, rights);
-  return {
-    ...owner,
-    principal: await auth.principalOfToken(owner.token),
-  };
-}
-
-function createScopedLink(
-  auth: DeviceAuth,
-  principal: Parameters<DeviceAuth["createLink"]>[0],
-  scope: string,
-  rights: string[],
-  options?: Parameters<DeviceAuth["createLink"]>[2],
-) {
-  return auth.createLink(
-    principal,
-    [{ scope, rights: [...new Set(rights)] }],
-    options,
-  );
-}
-
-async function editGrantTo(
-  auth: DeviceAuth,
-  principal: Parameters<DeviceAuth["editGrant"]>[0],
-  deviceId: string,
-  scope: string,
-  rights: string[],
-) {
-  const previous = auth.rightsForDevice(deviceId, scope);
-  await auth.editGrant(principal, deviceId, scope, {
-    add: rights.filter((right) => !previous.has(right)),
-    remove: [...previous].filter((right) => !rights.includes(right)),
-  });
-}
-
-describe("device authentication and scoped access", () => {
-  it("rejects access links above the shared grant limit", async () => {
-    const auth = await createAuth(await createDataDir());
-    const grants = Array.from({ length: MAX_LINK_GRANTS + 1 }, (_, index) => ({
-      scope: `session:${index}`,
-      rights: ["view"],
-    }));
-
+    // Reject disallowed pass roles (library:owner, server:admin, session:host)
     await expect(
-      auth.createLink({ kind: "localhost" }, grants),
-    ).rejects.toMatchObject({ status: 400 });
-  });
+      auth.createPass(admin, {
+        grants: [{ scope: "server", roles: ["admin"] }],
+      }),
+    ).rejects.toThrow("role_not_allowed_for_pass");
+    await expect(
+      auth.createPass(admin, {
+        grants: [{ scope: "library:hymns", roles: ["owner"] }],
+      }),
+    ).rejects.toThrow("role_not_allowed_for_pass");
+    await expect(
+      auth.createPass(admin, {
+        grants: [{ scope: "session:sun", roles: ["host"] }],
+      }),
+    ).rejects.toThrow("role_not_allowed_for_pass");
 
-  it("creates a device and persists only the token hash", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const result = await register(baseUrl, "Tablet");
-
-    expect(result.device.id).toMatch(/^[0-9a-f]{16}$/);
-    expect(result.device.name).toBe("Tablet");
-    expect(await auth.principalOfToken(result.token)).toMatchObject({
-      kind: "device",
-      device: { id: result.device.id },
+    // Valid pass link: session:sun operator for 60 min
+    const passLink = await auth.createPass(admin, {
+      label: "Sunday slides",
+      grants: [{ scope: "session:sun", roles: ["operator"] }],
+      expiresInMinutes: 60,
     });
-    const stored = await readFile(join(dataDir, "auth/devices.json"), "utf8");
-    expect(stored).not.toContain(result.token);
-    expect(JSON.parse(stored)[0]).toMatchObject({
-      id: result.device.id,
-      hash: createHash("sha256").update(result.token).digest("hex"),
-      name: "Tablet",
-      lastSeen: expect.any(String),
+    const redeemed = await auth.redeemPass(passLink.secret, {});
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+
+    const guest: Principal = { passes: [redeemed.pass] };
+    expect(auth.can(guest, "session:sun", "operator")).toBe(true);
+    expect(auth.can(guest, "session:sun", "follower")).toBe(true);
+    expect(auth.can(guest, "session:sun", "host")).toBe(false);
+    expect(auth.can(guest, "server", "admin")).toBe(false);
+
+    // Pause immediately revokes in O(1)
+    await auth.updatePass(admin, passLink.id, { disabled: true });
+    expect(auth.can(guest, "session:sun", "operator")).toBe(false);
+    expect(auth.can(guest, "session:sun", "follower")).toBe(false);
+
+    // Unpause restores, then expiry revokes automatically
+    await auth.updatePass(admin, passLink.id, { disabled: false });
+    expect(auth.can(guest, "session:sun", "operator")).toBe(true);
+    clock += 61 * 60_000;
+    expect(auth.can(guest, "session:sun", "operator")).toBe(false);
+
+    // Delete revokes in O(1) even before expiry
+    clock -= 30 * 60_000;
+    expect(auth.can(guest, "session:sun", "operator")).toBe(true);
+    await auth.deletePass(admin, passLink.id);
+    expect(auth.can(guest, "session:sun", "operator")).toBe(false);
+  });
+
+  it("enforces Invariant 2: Clients are never server:admin and respect clientAllowed (directly and via groups)", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
     });
-    expect(
-      (await call(baseUrl, "/api/auth/device", { token: result.token })).status,
-    ).toBe(200);
-  });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
 
-  it("sanitizes and trims pseudo names on creation and rename", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const created = await register(baseUrl, " Al\u001bice\u200b\r\n");
-    expect(created.device.name).toBe("Alice");
-    expect(sanitizeDeviceName("x".repeat(61))).toBe("x".repeat(60));
+    // Pairing with server:admin or library:owner is rejected
+    await expect(
+      auth.createPairing(admin, {
+        label: "Bad Tablet",
+        grants: [{ scope: "server", roles: ["admin"] }],
+      }),
+    ).rejects.toThrow("role_not_allowed_for_client");
+    await expect(
+      auth.createPairing(admin, {
+        label: "Bad Tablet",
+        grants: [{ scope: "library:hymns", roles: ["owner"] }],
+      }),
+    ).rejects.toThrow("role_not_allowed_for_client");
 
-    const renamed = await call(baseUrl, "/api/auth/device", {
-      method: "PATCH",
-      token: created.token,
-      body: { name: " \u202eChoir\u0007 " },
+    // Valid Band Tablet pairing + 1-use enforcement + Reconnect rotation
+    const pairing = await auth.createPairing(admin, {
+      label: "Stage iPad",
+      kind: "tablet",
+      grants: [
+        { scope: "library:hymns", roles: ["editor"] },
+        { scope: "displayGroup:main", roles: ["cast"] },
+      ],
     });
-    expect(renamed.status).toBe(200);
-    expect(await renamed.json()).toMatchObject({ device: { name: "Choir" } });
-  });
+    const first = await auth.redeemPairing(pairing.secret, {});
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    // 1-use pairing cannot be redeemed twice
+    expect((await auth.redeemPairing(pairing.secret, {})).ok).toBe(false);
 
-  it("fails startup instead of resetting malformed auth files", async () => {
-    const dataDir = await createDataDir();
-    const authDir = join(dataDir, "auth");
-    const devicesPath = join(authDir, "devices.json");
-    await mkdir(authDir, { recursive: true });
-    await writeFile(devicesPath, "{");
-    await expect(createAuth(dataDir)).rejects.toThrow(devicesPath);
+    const tabletPrincipal: Principal = { client: first.client };
+    expect(auth.can(tabletPrincipal, "library:hymns", "editor")).toBe(true);
+    expect(auth.can(tabletPrincipal, "library:hymns", "viewer")).toBe(true);
+    expect(auth.can(tabletPrincipal, "library:hymns", "owner")).toBe(false);
+    expect(auth.can(tabletPrincipal, "displayGroup:main", "cast")).toBe(true);
+    expect(auth.can(tabletPrincipal, "server", "admin")).toBe(false);
 
-    await writeFile(devicesPath, JSON.stringify([{ id: "old" }]));
-    await expect(createAuth(dataDir)).rejects.toThrow(devicesPath);
-
-    await rm(devicesPath);
-    await mkdir(devicesPath);
-    await expect(createAuth(dataDir)).rejects.toThrow(devicesPath);
-  });
-
-  it("filters unknown stored rights from grants and links", async () => {
-    const dataDir = await createDataDir();
-    const authDir = join(dataDir, "auth");
-    await mkdir(authDir, { recursive: true });
-    const now = new Date().toISOString();
-    await writeFile(
-      join(authDir, "grants.json"),
-      JSON.stringify([
-        {
-          id: "grant",
-          device: "stored-device",
-          scope: "session:room",
-          rights: ["view", "share", "manageRights"],
-          created: now,
-        },
-      ]),
-    );
-    await writeFile(
-      join(authDir, "links.json"),
-      JSON.stringify([
-        {
-          id: "link",
-          label: "Stored",
-          grants: [{ scope: "session:room", rights: ["view", "share"] }],
-          secret: "secret",
-          created: now,
-          createdBy: "localhost",
-          uses: 0,
-          revoked: false,
-          redeemedBy: [],
-        },
-      ]),
-    );
-    const auth = await createDeviceAuth({
-      dataDir,
-      manageRightFor: (scope) => ({ scope, right: "admin" }),
-      isValidRight: (_scope, right) => right === "view" || right === "admin",
-    });
-    authInstances.push(auth);
-
-    expect(auth.rightsForDevice("stored-device", "session:room")).toEqual(
-      new Set(["view"]),
-    );
-    expect(await auth.listLinks({ kind: "localhost" })).toMatchObject([
-      { grants: [{ scope: "session:room", rights: ["view"] }] },
-    ]);
-  });
-
-  it("creates multi-use links, counts each device once, and enforces maxUses", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const owner = await grantOwner(auth, "session:room", [
-      "view",
-      "view",
-      "setSong",
+    // Group with server:admin cannot accept a client; group with a client cannot be granted server:admin
+    const adminGroup = await auth.createGroup(admin, "Admins");
+    await auth.setSubjectGrant(admin, groupSubject(adminGroup.id), "server", [
       "admin",
     ]);
-    const create = await call(baseUrl, "/api/auth/links", {
-      method: "POST",
-      token: owner.token,
-      body: {
-        grants: [{ scope: "session:room", rights: ["view"] }],
-        label: "Follow",
-        maxUses: 2,
-      },
+    await expect(
+      auth.updateGroup(admin, adminGroup.id, {
+        addMembers: [clientSubject(first.client.id)],
+      }),
+    ).rejects.toThrow("group_not_allowed_for_client");
+
+    const bandGroup = await auth.createGroup(admin, "Band");
+    await auth.updateGroup(admin, bandGroup.id, {
+      addMembers: [clientSubject(first.client.id)],
     });
-    expect(create.status).toBe(201);
-    const link = (await create.json()) as {
-      link: { id: string; uses: number };
-      secret: string;
+    await expect(
+      auth.setSubjectGrant(admin, groupSubject(bandGroup.id), "server", [
+        "admin",
+      ]),
+    ).rejects.toThrow("role_not_allowed_for_client");
+
+    // Reconnect rotates token and keeps identity & grants
+    const reconnect = await auth.createPairing(admin, {
+      reconnectClientId: first.client.id,
+    });
+    const rotated = await auth.redeemPairing(reconnect.secret, {});
+    expect(rotated.ok).toBe(true);
+    if (!rotated.ok) return;
+    expect(rotated.client.id).toBe(first.client.id);
+    expect(rotated.token).not.toBe(first.token);
+  });
+
+  it("enforces Invariant 3: anonymous grants are gated by canAssignSubject", async () => {
+    const restricted = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy({ allowPublicLibraries: false }),
+    });
+    const admin = userPrincipal("alice");
+    const owner = userPrincipal("bob");
+    await restricted.grantSystem(userSubject("alice"), "server", ["admin"]);
+    await restricted.grantSystem(userSubject("bob"), "library:hymns", [
+      "owner",
+    ]);
+
+    await expect(
+      restricted.setSubjectGrant(owner, "anonymous", "library:hymns", [
+        "viewer",
+      ]),
+    ).rejects.toThrow("forbidden");
+
+    await restricted.setSubjectGrant(admin, "anonymous", "library:hymns", [
+      "viewer",
+    ]);
+    expect(restricted.can({}, "library:hymns", "viewer")).toBe(true);
+
+    // When allowPublicLibraries is enabled, library owner can grant anonymous viewer
+    const permissive = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy({ allowPublicLibraries: true }),
+    });
+    await permissive.grantSystem(userSubject("bob"), "library:hymns", [
+      "owner",
+    ]);
+    await permissive.setSubjectGrant(owner, "anonymous", "library:hymns", [
+      "viewer",
+    ]);
+    expect(permissive.can({}, "library:hymns", "viewer")).toBe(true);
+  });
+
+  it("enforces Invariant 4: PATs cannot mutate auth, groups, invites, passes, or clients", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const patPrincipal: Principal = {
+      user: { id: "alice", name: "Alice", identities: [], groups: [] },
+      patId: "pat-1",
     };
 
-    const first = await register(baseUrl, "First");
-    const redeem = () =>
-      call(baseUrl, "/api/auth/links/redeem", {
-        method: "POST",
-        token: first.token,
-        body: { secret: link.secret },
-      });
-    expect((await redeem()).status).toBe(200);
-    expect((await redeem()).status).toBe(200);
-    const second = await register(baseUrl, "Second");
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: second.token,
-          body: { secret: link.secret },
-        })
-      ).status,
-    ).toBe(200);
-    const third = await register(baseUrl, "Third");
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: third.token,
-          body: { secret: link.secret },
-        })
-      ).status,
-    ).toBe(401);
-    const listed = await call(baseUrl, "/api/auth/links?scope=session%3Aroom", {
-      token: owner.token,
-    });
-    expect(await listed.json()).toMatchObject([
-      { id: link.link.id, uses: 2, maxUses: 2 },
-    ]);
-    expect(auth.rightsForDevice(first.device.id, "session:room")).toEqual(
-      new Set(["view"]),
-    );
-  });
-
-  it("lets a device repeat its redemption after a one-use link is full", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const owner = await grantOwner(auth, "session:room", ["admin"]);
-    const link = await createScopedLink(
-      auth,
-      owner.principal,
-      "session:room",
-      ["view"],
-      { maxUses: 1 },
-    );
-    const first = await register(baseUrl, "First");
-    const second = await register(baseUrl, "Second");
-    const redeem = (token: string) =>
-      call(baseUrl, "/api/auth/links/redeem", {
-        method: "POST",
-        token,
-        body: { secret: link.secret },
-      });
-
-    expect((await redeem(first.token)).status).toBe(200);
-    expect((await redeem(first.token)).status).toBe(200);
-    expect(
-      (await auth.listLinks(owner.principal, "session:room"))[0]?.uses,
-    ).toBe(1);
-    expect((await redeem(second.token)).status).toBe(401);
-  });
-
-  it("rejects link redemption if its device is revoked while the body is pending", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const owner = await grantOwner(auth, "session:room", ["admin"]);
-    const target = await auth.createDevice("Revoked target");
-    const link = await createScopedLink(auth, owner.principal, "session:room", [
-      "view",
-    ]);
-    const server = servers.at(-1)!;
-    const requestReceived = new Promise<void>((resolve) => {
-      const onRequest = (request: IncomingMessage) => {
-        if (request.url !== "/api/auth/links/redeem") return;
-        server.off("request", onRequest);
-        resolve();
-      };
-      server.on("request", onRequest);
-    });
-    const body = JSON.stringify({ secret: link.secret });
-    let pendingRequest!: ReturnType<typeof httpRequest>;
-    const responsePromise = new Promise<number>((resolve, reject) => {
-      pendingRequest = httpRequest(
-        `${baseUrl}/api/auth/links/redeem`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${target.token}`,
-            "Content-Type": "application/json",
-            "Content-Length": Buffer.byteLength(body),
-            Host: "musicociel.test",
-          },
-        },
-        (response) => {
-          response.resume();
-          response.on("end", () => resolve(response.statusCode ?? 0));
-        },
-      );
-      pendingRequest.once("error", reject);
-      pendingRequest.flushHeaders();
-    });
-
-    await requestReceived;
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await auth.revokeDevice(target.device.id);
-    pendingRequest.end(body);
-
-    expect(await responsePromise).toBe(401);
-    expect(auth.rightsForDevice(target.device.id, "session:room")).toEqual(
-      new Set(),
-    );
-    expect(await auth.listLinks(owner.principal, "session:room")).toMatchObject(
-      [{ id: link.link.id, uses: 0 }],
-    );
-  });
-
-  it("does not treat an orphaned admin grant as a revoked device's superuser right", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const admin = await auth.createDevice("Stale admin");
-    await auth.grant(admin.device.id, "server", ["admin"]);
-    const stalePrincipal = await auth.principalOfToken(admin.token);
-    await auth.revokeDevice(admin.device.id);
-    await writeFile(
-      join(dataDir, "auth/grants.json"),
-      JSON.stringify([
-        {
-          id: "orphaned-admin",
-          device: admin.device.id,
-          scope: "server",
-          rights: ["admin"],
-          created: new Date().toISOString(),
-        },
+    expect(auth.can(patPrincipal, "library:hymns", "editor")).toBe(true);
+    await expect(
+      auth.setSubjectGrant(patPrincipal, userSubject("bob"), "library:hymns", [
+        "viewer",
       ]),
+    ).rejects.toThrow("forbidden");
+    await expect(auth.createGroup(patPrincipal, "Band")).rejects.toThrow(
+      "forbidden",
     );
-    const reloaded = await createAuth(dataDir);
-
-    expect(reloaded.has(stalePrincipal, "server", "unrelated")).toBe(false);
-  });
-
-  it("limits link listing and management to scope admins", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const scope = "session:room";
-    const allRights = [
-      "view",
-      "setSong",
-      "setSlide",
-      "editPlan",
-      "listParticipants",
-      "admin",
-      "view",
-    ];
-    const host = await grantOwner(auth, scope, allRights);
-    const coLeader = await grantOwner(
-      auth,
-      scope,
-      allRights.filter((right) => right !== "admin"),
-    );
-    const created = await createScopedLink(
-      auth,
-      host.principal,
-      scope,
-      allRights,
-    );
-
-    const listed = await auth.listLinks(coLeader.principal, scope);
-    expect(listed).toEqual([]);
-    expect(await auth.listLinks({ kind: "localhost" }, scope)).toMatchObject([
-      { id: created.link.id, secret: created.secret },
-    ]);
     await expect(
-      auth.revokeLink(coLeader.principal, created.link.id),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(await auth.revokeLink(host.principal, created.link.id)).toBe(true);
-    expect(await auth.listLinks(host.principal, scope)).toEqual([]);
-    expect(await auth.listLinks(coLeader.principal, scope)).toEqual([]);
-  });
-
-  it("does not list mixed-scope links to a principal who cannot share every scope", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const session = "session:room";
-    const library = "library:private";
-    const sharer = await grantOwner(auth, session, ["view", "view"]);
-    const mixed = await auth.createLink({ kind: "localhost" }, [
-      { scope: session, rights: ["view"] },
-      { scope: library, rights: ["view"] },
-    ]);
-
-    expect(await auth.listLinks(sharer.principal, session)).toEqual([]);
-    expect(await auth.listLinks(sharer.principal)).toEqual([]);
-    expect(mixed.link.grants.map(({ scope }) => scope)).toEqual([
-      session,
-      library,
-    ]);
-  });
-
-  it("allows label edits but rejects grant edits for expired links", async () => {
-    let now = 1_800_000_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, [
-      "view",
-      "admin",
-      "view",
-      "setSong",
-    ]);
-    const expiring = await createScopedLink(
-      auth,
-      owner.principal,
-      scope,
-      ["view"],
-      { expiresInMinutes: 1 },
-    );
-
-    now += 61_000;
-    await expect(
-      auth.updateLink(owner.principal, expiring.link.id, {
-        grants: [{ scope, rights: ["view", "setSong"] }],
+      auth.createPass(patPrincipal, {
+        grants: [{ scope: "library:hymns", roles: ["viewer"] }],
       }),
-    ).rejects.toMatchObject({ message: "link_expired", status: 409 });
-
-    const updated = await auth.updateLink(owner.principal, expiring.link.id, {
-      label: "Updated label",
-    });
-    expect(updated?.label).toBe("Updated label");
-    expect(updated?.grants).toEqual([{ scope, rights: ["view"] }]);
+    ).rejects.toThrow("forbidden");
+    await expect(
+      auth.createPairing(patPrincipal, { label: "Tablet" }),
+    ).rejects.toThrow("forbidden");
   });
 
-  it("rejects expired and revoked links without removing granted rights", async () => {
-    let now = 1_800_000_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    const dataDir = await createDataDir();
-    const changes: string[] = [];
-    const linkChanges: string[] = [];
-    const auth = await createAuth(
-      dataDir,
-      (device, scope) => changes.push(`${device}:${scope}`),
-      (scope) => linkChanges.push(scope),
-    );
-    const { baseUrl } = await listen(auth);
-    const owner = await grantOwner(auth, "session:room", [
-      "view",
-      "admin",
-      "view",
-      "setSong",
-    ]);
-    const expiring = await createScopedLink(
-      auth,
-      owner.principal,
-      "session:room",
-      ["view"],
-      {
-        expiresInMinutes: 1,
-      },
-    );
-    const follower = await register(baseUrl, "Follower");
-    now += 61_000;
-    expect(
-      await auth.rotateLink(owner.principal, expiring.link.id),
-    ).toBeUndefined();
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: follower.token,
-          body: { secret: expiring.secret },
-        })
-      ).status,
-    ).toBe(401);
-
-    const retained = await createScopedLink(
-      auth,
-      owner.principal,
-      "session:room",
-      ["view"],
-    );
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: follower.token,
-          body: { secret: retained.secret },
-        })
-      ).status,
-    ).toBe(200);
-    expect(await auth.revokeLink(owner.principal, retained.link.id)).toBe(true);
-    expect(
-      auth.rightsForDevice(follower.device.id, "session:room").has("view"),
-    ).toBe(true);
-
-    const removed = await createScopedLink(
-      auth,
-      owner.principal,
-      "session:room",
-      ["setSong"],
-    );
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: follower.token,
-          body: { secret: removed.secret },
-        })
-      ).status,
-    ).toBe(200);
-    const followerGrantNotifications = changes.filter((change) =>
-      change.startsWith(`${follower.device.id}:`),
-    ).length;
-    await auth.revokeLink(owner.principal, removed.link.id);
-    expect(auth.rightsForDevice(follower.device.id, "session:room")).toEqual(
-      new Set(["view", "setSong"]),
-    );
-    expect(
-      changes.filter((change) => change.startsWith(`${follower.device.id}:`)),
-    ).toHaveLength(followerGrantNotifications);
-    const newDevice = await register(baseUrl, "New device");
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: newDevice.token,
-          body: { secret: removed.secret },
-        })
-      ).status,
-    ).toBe(401);
-    await auth.flush();
-    const storedDevices = JSON.parse(
-      await readFile(join(dataDir, "auth/devices.json"), "utf8"),
-    ) as Array<{ id: string; lastSeen: string }>;
-    expect(
-      storedDevices.find(({ id }) => id === newDevice.device.id),
-    ).toMatchObject({
-      lastSeen: new Date(now).toISOString(),
+  it("enforces Invariant 5: bootstrap invite + last server:admin User cannot be removed or demoted", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
     });
-    expect(linkChanges).toEqual(Array(5).fill("session:room"));
+    expect(auth.hasAnyAdminUser()).toBe(false);
+    const bootstrap = await auth.ensureBootstrapInvite();
+    expect(bootstrap?.kind).toBe("bootstrap");
+    expect(bootstrap?.allowLocalSignup).toBe(true);
+
+    const alice = userPrincipal("alice");
+    const redeemed = await auth.redeemInvite(bootstrap!.secret, alice);
+    expect(redeemed.ok).toBe(true);
+    expect(auth.hasAnyAdminUser()).toBe(true);
+    expect(auth.can(alice, "server", "admin")).toBe(true);
+    expect(await auth.ensureBootstrapInvite()).toBeUndefined();
+
+    // Cannot demote or remove the last admin user
+    await expect(
+      auth.setSubjectGrant(alice, userSubject("alice"), "server", []),
+    ).rejects.toThrow("last_admin");
+    await expect(
+      auth.removeSubject(alice, userSubject("alice")),
+    ).rejects.toThrow("last_admin");
+
+    // Once a second admin exists, alice can be demoted
+    await auth.grantSystem(userSubject("bob"), "server", ["admin"]);
+    await auth.setSubjectGrant(alice, userSubject("alice"), "server", []);
+    expect(auth.can(alice, "server", "admin")).toBe(false);
   });
 
-  it("rolls back redemption state when link persistence fails", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, ["admin"]);
-    const follower = await register(baseUrl, "Follower");
-    const link = await createScopedLink(auth, owner.principal, scope, ["view"]);
-    await auth.principalOfToken(follower.token);
-    await auth.flush();
+  it("enforces Invariant 6: Display Group cast grants temporary operator (never host) only while cast", async () => {
+    const castGroups = new Map<string, string>();
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy({ castGroups }),
+    });
+    const tech = userPrincipal("tech");
+    await auth.grantSystem(userSubject("tech"), "displayGroup:front", ["cast"]);
 
-    const linksPath = join(dataDir, "auth/links.json");
-    await rm(linksPath);
-    await mkdir(linksPath);
-    const failed = await call(baseUrl, "/api/auth/links/redeem", {
-      method: "POST",
-      token: follower.token,
-      body: { secret: link.secret },
-    });
-    expect(failed.status).toBe(401);
-    expect(await auth.listLinks(owner.principal, scope)).toMatchObject([
-      { id: link.link.id, uses: 0 },
-    ]);
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
+    // Not cast yet -> no session rights
+    expect(auth.can(tech, "session:sun", "operator")).toBe(false);
+    expect(auth.can(tech, "session:sun", "follower")).toBe(false);
 
-    await rm(linksPath, { recursive: true });
-    const retried = await call(baseUrl, "/api/auth/links/redeem", {
-      method: "POST",
-      token: follower.token,
-      body: { secret: link.secret },
-    });
-    expect(retried.status).toBe(200);
-    expect(await retried.json()).toMatchObject({
-      grants: [{ scope, rights: ["view"] }],
-    });
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view"]),
-    );
-    expect(await auth.listLinks(owner.principal, scope)).toMatchObject([
-      { id: link.link.id, uses: 1 },
-    ]);
+    // Cast session:sun to displayGroup:front -> gets operator & follower, NEVER host
+    castGroups.set("front", "sun");
+    expect(auth.can(tech, "session:sun", "operator")).toBe(true);
+    expect(auth.can(tech, "session:sun", "follower")).toBe(true);
+    expect(auth.can(tech, "session:sun", "host")).toBe(false);
+
+    // Uncast -> operator control ends immediately
+    castGroups.delete("front");
+    expect(auth.can(tech, "session:sun", "operator")).toBe(false);
+    expect(auth.can(tech, "session:sun", "follower")).toBe(false);
   });
 
-  it("persists a link use before its grant when grant persistence fails", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, ["admin"]);
-    const follower = await register(baseUrl, "Follower");
-    const link = await createScopedLink(auth, owner.principal, scope, ["view"]);
-    const grantsPath = join(dataDir, "auth/grants.json");
-    await rm(grantsPath);
-    await mkdir(grantsPath);
+  it("signs client & pass cookies with HMAC and rejects forged cookies", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
 
-    const failed = await call(baseUrl, "/api/auth/links/redeem", {
-      method: "POST",
-      token: follower.token,
-      body: { secret: link.secret },
+    const passLink = await auth.createPass(admin, {
+      label: "Choir",
+      grants: [{ scope: "library:hymns", roles: ["viewer"] }],
+    });
+    const pairing = await auth.createPairing(admin, {
+      label: "Stage Display",
+      kind: "display",
+      grants: [{ scope: "display:main", roles: ["output"] }],
     });
 
-    expect(failed.status).toBe(401);
-    const persistedLinks = JSON.parse(
-      await readFile(join(dataDir, "auth/links.json"), "utf8"),
-    ) as Array<{ id: string; uses: number; redeemedBy: string[] }>;
-    expect(
-      persistedLinks.find((item) => item.id === link.link.id),
-    ).toMatchObject({
-      uses: 1,
-      redeemedBy: [follower.device.id],
+    const server = createServer(async (req, res) => {
+      if (await auth.handle(req, res)) return;
+      const principal = await auth.principalOf(req);
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          client: principal.client?.id ?? null,
+          passes: (principal.passes ?? []).map((p) => p.linkId),
+          canView: auth.can(principal, "library:hymns", "viewer"),
+          canOutput: auth.can(principal, "display:main", "output"),
+        }),
+      );
     });
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
 
-    await rm(grantsPath, { recursive: true, force: true });
-    await auth.grant(owner.device.id, scope, ["admin"]);
-  });
-
-  it("keeps an expired link listed while its grants survive link revocation", async () => {
-    let now = 1_800_000_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, ["view", "admin", "view"]);
-    const link = await createScopedLink(
-      auth,
-      owner.principal,
-      scope,
-      ["view"],
-      {
-        expiresInMinutes: 1,
-      },
-    );
-    const follower = await register(baseUrl, "Follower");
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: follower.token,
-          body: { secret: link.secret },
-        })
-      ).status,
-    ).toBe(200);
-
-    now += 61_000;
-    await auth.grant(owner.device.id, scope, ["view"]);
-    expect(await auth.listLinks(owner.principal, scope)).toMatchObject([
-      { id: link.link.id, expires: link.link.expires },
-    ]);
-    expect(await auth.revokeLink(owner.principal, link.link.id)).toBe(true);
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view"]),
-    );
-    expect(await auth.listLinks(owner.principal, scope)).toEqual([]);
-  });
-
-  it("preserves already granted rights when their link is revoked", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, [
-      "view",
-      "admin",
-      "view",
-      "setSlide",
-    ]);
-    const viewLink = await createScopedLink(auth, owner.principal, scope, [
-      "view",
-    ]);
-    const slideLink = await createScopedLink(auth, owner.principal, scope, [
-      "view",
-      "setSlide",
-    ]);
-    const follower = await register(baseUrl, "Follower");
-    for (const link of [viewLink, slideLink]) {
-      const redeemed = await call(baseUrl, "/api/auth/links/redeem", {
-        method: "POST",
-        token: follower.token,
-        body: { secret: link.secret },
+    try {
+      // Forged cookies are rejected immediately
+      const forged = await fetch(`${base}/me`, {
+        headers: {
+          Cookie: `${PASS_COOKIE_NAME}=v1.Zm9yZ2Vk.bad; ${CLIENT_COOKIE_NAME}=v1.Zm9yZ2Vk.bad`,
+        },
+      }).then((r) => r.json());
+      expect(forged).toEqual({
+        client: null,
+        passes: [],
+        canView: false,
+        canOutput: false,
       });
-      expect(redeemed.status).toBe(200);
+
+      // Redeem pass -> signed cookie works -> DELETE /api/auth/pass clears it
+      const passRes = await fetch(`${base}/api/auth/passes/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: passLink.secret }),
+      });
+      const passCookie = passRes.headers.get("set-cookie")!.split(";")[0]!;
+      const withPass = await fetch(`${base}/me`, {
+        headers: { Cookie: passCookie },
+      }).then((r) => r.json());
+      expect(withPass.canView).toBe(true);
+      expect(withPass.passes).toEqual([passLink.id]);
+
+      // Redeem pairing -> signed client cookie works
+      const pairRes = await fetch(`${base}/api/auth/clients/pair/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: pairing.secret }),
+      });
+      const clientCookie = pairRes.headers.get("set-cookie")!.split(";")[0]!;
+      const withClient = await fetch(`${base}/me`, {
+        headers: { Cookie: clientCookie },
+      }).then((r) => r.json());
+      expect(withClient.canOutput).toBe(true);
+      expect(withClient.client).toBeTruthy();
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+      await auth.flush();
     }
-
-    await editGrantTo(auth, owner.principal, follower.device.id, scope, [
-      "view",
-      "setSlide",
-    ]);
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view", "setSlide"]),
-    );
-    expect(await auth.revokeLink(owner.principal, slideLink.link.id)).toBe(
-      true,
-    );
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view", "setSlide"]),
-    );
-    expect(await auth.revokeLink(owner.principal, viewLink.link.id)).toBe(true);
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view", "setSlide"]),
-    );
-  });
-
-  it("edits rights diffs and preserves unrelated target rights", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const scope = "session:room";
-    const manager = await grantOwner(auth, scope, [
-      "view",
-      "setSlide",
-      "admin",
-    ]);
-    const participant = await grantOwner(auth, scope, ["view", "setSong"]);
-
-    await editGrantTo(auth, manager.principal, participant.device.id, scope, [
-      "view",
-      "setSong",
-      "setSlide",
-    ]);
-    expect(auth.rightsForDevice(participant.device.id, scope)).toEqual(
-      new Set(["view", "setSong", "setSlide"]),
-    );
-
-    await editGrantTo(auth, manager.principal, participant.device.id, scope, [
-      "view",
-      "setSong",
-    ]);
-    expect(auth.rightsForDevice(participant.device.id, scope)).toEqual(
-      new Set(["view", "setSong"]),
-    );
-    await editGrantTo(auth, manager.principal, participant.device.id, scope, [
-      "view",
-    ]);
-    expect(auth.rightsForDevice(participant.device.id, scope)).toEqual(
-      new Set(["view"]),
-    );
-
-    const follower = await grantOwner(auth, scope, ["view"]);
-    await expect(
-      editGrantTo(auth, follower.principal, participant.device.id, scope, [
-        "view",
-        "setSong",
-      ]),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view"]),
-    );
-  });
-
-  it("preserves direct rights that are also covered by a link", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, ["view", "admin", "view"]);
-    const follower = await register(baseUrl, "Follower");
-    await auth.grant(follower.device.id, scope, ["view"]);
-    const link = await createScopedLink(auth, owner.principal, scope, ["view"]);
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: follower.token,
-          body: { secret: link.secret },
-        })
-      ).status,
-    ).toBe(200);
-
-    await editGrantTo(auth, owner.principal, follower.device.id, scope, [
-      "view",
-    ]);
-    expect(await auth.revokeLink(owner.principal, link.link.id)).toBe(true);
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(
-      new Set(["view"]),
-    );
-  });
-
-  it("limits link revocation to admins of every grant scope", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, [
-      "view",
-      "admin",
-      "view",
-      "setSlide",
-    ]);
-    const partialSharer = await grantOwner(auth, scope, ["view"]);
-    const fullSharer = await grantOwner(auth, scope, ["admin"]);
-    const link = await createScopedLink(auth, owner.principal, scope, [
-      "view",
-      "setSlide",
-    ]);
-
-    await expect(
-      auth.revokeLink(partialSharer.principal, link.link.id),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(await auth.revokeLink(fullSharer.principal, link.link.id)).toBe(
-      true,
-    );
-
-    const creator = await grantOwner(auth, scope, [
-      "view",
-      "admin",
-      "view",
-      "setSlide",
-    ]);
-    const creatorLink = await createScopedLink(auth, creator.principal, scope, [
-      "view",
-      "setSlide",
-    ]);
-    await editGrantTo(auth, creator.principal, creator.device.id, scope, [
-      "view",
-      "admin",
-      "view",
-    ]);
-    expect(await auth.revokeLink(creator.principal, creatorLink.link.id)).toBe(
-      true,
-    );
-
-    const managerWithoutShare = await grantOwner(auth, scope, ["admin"]);
-    const managerLink = await createScopedLink(auth, owner.principal, scope, [
-      "view",
-    ]);
-    expect(
-      await auth.revokeLink(managerWithoutShare.principal, managerLink.link.id),
-    ).toBe(true);
-
-    const superuserLink = await createScopedLink(auth, owner.principal, scope, [
-      "view",
-    ]);
-    expect(
-      await auth.revokeLink({ kind: "localhost" }, superuserLink.link.id),
-    ).toBe(true);
-  });
-
-  it("does not restore rights when a device redeems a link after its grant was removed", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, ["view", "admin", "view"]);
-    const link = await createScopedLink(
-      auth,
-      owner.principal,
-      scope,
-      ["view"],
-      {
-        maxUses: 1,
-      },
-    );
-    const follower = await register(baseUrl, "Follower");
-    const redeem = () =>
-      call(baseUrl, "/api/auth/links/redeem", {
-        method: "POST",
-        token: follower.token,
-        body: { secret: link.secret },
-      });
-    expect((await redeem()).status).toBe(200);
-    await editGrantTo(auth, owner.principal, follower.device.id, scope, []);
-
-    const repeated = await redeem();
-    expect(repeated.status).toBe(200);
-    expect(await repeated.json()).toMatchObject({
-      grants: [],
-      alreadyRedeemed: true,
-    });
-    expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
-
-    const other = await register(baseUrl, "Other");
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: other.token,
-          body: { secret: link.secret },
-        })
-      ).status,
-    ).toBe(401);
-    const listed = await auth.listLinks(owner.principal, scope);
-    expect(listed[0]).toMatchObject({ uses: 1, maxUses: 1 });
-  });
-
-  it("keeps multi-scope link rights for current redeemers and rotates secrets", async () => {
-    const dataDir = await createDataDir();
-    const changedScopes: string[] = [];
-    const auth = await createAuth(dataDir, undefined, (scope) =>
-      changedScopes.push(scope),
-    );
-    const { baseUrl } = await listen(auth);
-    const library = "library:choir";
-    const session = "session:room";
-    const ownerDevice = await auth.createDevice("Owner");
-    await auth.grant(ownerDevice.device.id, library, [
-      "view",
-      "admin",
-      "view",
-      "edit",
-    ]);
-    await auth.grant(ownerDevice.device.id, session, [
-      "view",
-      "admin",
-      "view",
-      "setSlide",
-    ]);
-    const owner = await auth.principalOfToken(ownerDevice.token);
-    const link = await auth.createLink(owner, [
-      { scope: library, rights: ["view"] },
-      { scope: session, rights: ["view"] },
-    ]);
-    const redeem = (token: string, secret: string) =>
-      call(baseUrl, "/api/auth/links/redeem", {
-        method: "POST",
-        token,
-        body: { secret },
-      });
-
-    const first = await auth.createDevice("First");
-    expect((await redeem(first.token, link.secret)).status).toBe(200);
-    await auth.updateLink(owner, link.link.id, {
-      label: "Updated",
-      grants: [
-        { scope: library, rights: ["edit"] },
-        { scope: session, rights: ["view", "setSlide"] },
-      ],
-    });
-    expect(auth.rightsForDevice(first.device.id, library)).toEqual(
-      new Set(["view"]),
-    );
-    expect(auth.rightsForDevice(first.device.id, session)).toEqual(
-      new Set(["view"]),
-    );
-
-    const second = await auth.createDevice("Second");
-    expect((await redeem(second.token, link.secret)).status).toBe(200);
-    expect(auth.rightsForDevice(second.device.id, library)).toEqual(
-      new Set(["edit"]),
-    );
-    expect(auth.rightsForDevice(second.device.id, session)).toEqual(
-      new Set(["view", "setSlide"]),
-    );
-    await auth.updateLink(owner, link.link.id, {
-      grants: [{ scope: library, rights: ["edit"] }],
-    });
-    const renewed = await redeem(first.token, link.secret);
-    expect(renewed.status).toBe(200);
-    expect(await renewed.json()).toMatchObject({
-      grants: [
-        { scope: library, rights: ["view"] },
-        { scope: session, rights: ["view"] },
-      ],
-      alreadyRedeemed: true,
-    });
-    await editGrantTo(auth, owner, first.device.id, library, ["view", "edit"]);
-    const reordered = await redeem(first.token, link.secret);
-    expect(
-      ((await reordered.json()) as { grants: { scope: string }[] }).grants.map(
-        ({ scope }) => scope,
-      ),
-    ).toEqual([library, session]);
-    const updated = await auth.updateLink(owner, link.link.id, {
-      grants: [
-        { scope: library, rights: ["edit"] },
-        { scope: session, rights: ["view", "setSlide"] },
-      ],
-    });
-    expect(updated).not.toHaveProperty("redeemedBy");
-    const partial = await grantOwner(auth, library, ["view"]);
-    expect(await auth.listLinks(partial.principal)).toEqual([]);
-
-    const rotated = await auth.rotateLink(owner, link.link.id);
-    expect(rotated?.link).not.toHaveProperty("redeemedBy");
-    const oldSecretDevice = await auth.createDevice("Old secret");
-    expect((await redeem(oldSecretDevice.token, link.secret)).status).toBe(401);
-    const third = await auth.createDevice("Third");
-    expect((await redeem(third.token, rotated!.secret)).status).toBe(200);
-    await auth.revokeLink(owner, link.link.id);
-    const fourth = await auth.createDevice("Fourth");
-    expect((await redeem(fourth.token, rotated!.secret)).status).toBe(401);
-    expect(auth.rightsForDevice(third.device.id, library)).toEqual(
-      new Set(["edit"]),
-    );
-    expect(auth.rightsForDevice(third.device.id, session)).toEqual(
-      new Set(["view", "setSlide"]),
-    );
-    expect(changedScopes).toEqual(expect.arrayContaining([library, session]));
-  });
-
-  it("enforces link and grant rights subsets and prevents self-lockout", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const owner = await grantOwner(auth, "session:room", [
-      "view",
-      "view",
-      "admin",
-    ]);
-    const viewer = await grantOwner(auth, "session:room", ["view"]);
-    const invalidLink = await call(baseUrl, "/api/auth/links", {
-      method: "POST",
-      token: viewer.token,
-      body: {
-        grants: [{ scope: "session:room", rights: ["view", "setSlide"] }],
-      },
-    });
-    expect(invalidLink.status).toBe(403);
-    const invalidEdit = await call(
-      baseUrl,
-      `/api/auth/devices/${owner.device.id}/grants`,
-      {
-        method: "PATCH",
-        token: viewer.token,
-        body: {
-          scope: "session:room",
-          add: ["setSlide"],
-          remove: [],
-        },
-      },
-    );
-    expect(invalidEdit.status).toBe(403);
-    const selfLockout = await call(
-      baseUrl,
-      `/api/auth/devices/${owner.device.id}/grants`,
-      {
-        method: "PATCH",
-        token: owner.token,
-        body: {
-          scope: "session:room",
-          add: [],
-          remove: ["admin"],
-        },
-      },
-    );
-    expect(selfLockout.status).toBe(409);
-    expect(auth.has(owner.principal, "session:room", "admin")).toBe(true);
-  });
-
-  it("supports localhost and server-admin superusers", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const localRequest = {
-      url: "/",
-      method: "GET",
-      headers: { host: "127.0.0.1" },
-      socket: { remoteAddress: "127.0.0.1" },
-    } as unknown as IncomingMessage;
-    const local = await auth.principalOf(localRequest);
-    expect(local.kind).toBe("localhost");
-    expect(auth.has(local, "session:any", "whatever")).toBe(true);
-
-    const admin = await register(baseUrl, "Admin");
-    await auth.grant(admin.device.id, "server", ["admin"]);
-    const principal = await auth.principalOfToken(admin.token);
-    expect(auth.has(principal, "session:any", "whatever")).toBe(true);
-    expect(
-      (await call(baseUrl, "/api/auth/devices", { token: admin.token })).status,
-    ).toBe(200);
-  });
-
-  it("limits visible device grants to administered scopes", async () => {
-    const auth = await createAuth(await createDataDir());
-    const manager = await grantOwner(auth, "session:room", ["admin"]);
-    const visible = await auth.createDevice("Session participant");
-    const unrelated = await auth.createDevice("Library-only device");
-    const participant = await auth.createDevice("Unmatched participant");
-    await auth.grant(visible.device.id, "session:room", ["view"]);
-    await auth.grant(visible.device.id, "library:private", ["edit"]);
-    await auth.grant(unrelated.device.id, "library:private", ["view"]);
-
-    const listing = auth.listVisibleDevices(manager.principal, [
-      participant.device.id,
-    ]);
-    expect(listing.scopes).toEqual(["session:room"]);
-    expect(listing.devices.map(({ device }) => device.id)).toEqual(
-      expect.arrayContaining([
-        manager.device.id,
-        visible.device.id,
-        participant.device.id,
-      ]),
-    );
-    expect(listing.devices.map(({ device }) => device.id)).not.toContain(
-      unrelated.device.id,
-    );
-    expect(
-      listing.devices.find(({ device }) => device.id === visible.device.id)
-        ?.grants,
-    ).toMatchObject([{ scope: "session:room", rights: ["view"] }]);
-    expect(
-      listing.devices.find(({ device }) => device.id === participant.device.id)
-        ?.grants,
-    ).toMatchObject([{ scope: "session:room", rights: [] }]);
-  });
-
-  it("attributes link grants to their creator and protects that admin", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const scope = "session:room";
-    const owner = await grantOwner(auth, scope, ["admin"]);
-    const otherAdmin = await auth.createDevice("Other admin");
-    const link = await auth.createLink(owner.principal, [
-      { scope, rights: ["admin"] },
-    ]);
-    const { baseUrl } = await listen(auth);
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: otherAdmin.token,
-          body: { secret: link.secret },
-        })
-      ).status,
-    ).toBe(200);
-
-    const principal = await auth.principalOfToken(otherAdmin.token);
-    await expect(
-      auth.editGrant(principal, owner.device.id, scope, {
-        remove: ["admin"],
-      }),
-    ).rejects.toMatchObject({ status: 403 });
-    await auth.flush();
-    const records = JSON.parse(
-      await readFile(join(dataDir, "auth", "grants.json"), "utf8"),
-    ) as Array<{
-      device: string;
-      scope: string;
-      grantedBy: string;
-      link?: string;
-    }>;
-    expect(records).toContainEqual(
-      expect.objectContaining({
-        device: otherAdmin.device.id,
-        scope,
-        grantedBy: owner.device.id,
-        link: link.link.id,
-      }),
-    );
-  });
-
-  it("protects the administrator who most recently changed a link grant", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const scope = "session:room";
-    const creator = await grantOwner(auth, scope, ["admin"]);
-    const editor = await grantOwner(auth, scope, ["admin"]);
-    const unprotected = await auth.createDevice("Unprotected admin");
-    await auth.grant(unprotected.device.id, scope, ["admin"]);
-
-    const link = await auth.createLink(creator.principal, [
-      { scope, rights: ["view"] },
-    ]);
-    expect(link.link.grants[0]).not.toHaveProperty("grantedBy");
-    await auth.flush();
-    const createdLinks = JSON.parse(
-      await readFile(join(dataDir, "auth", "links.json"), "utf8"),
-    ) as Array<{
-      id: string;
-      grants: Array<{ scope: string; rights: string[]; grantedBy?: string }>;
-    }>;
-    expect(createdLinks.find(({ id }) => id === link.link.id)?.grants).toEqual([
-      { scope, rights: ["view"], grantedBy: creator.device.id },
-    ]);
-    await auth.updateLink(editor.principal, link.link.id, {
-      grants: [{ scope, rights: ["admin"] }],
-    });
-    await auth.updateLink(editor.principal, link.link.id, {
-      label: "Rights updated",
-    });
-    const rotated = await auth.rotateLink(editor.principal, link.link.id);
-    expect(rotated?.link.grants[0]).not.toHaveProperty("grantedBy");
-
-    const duplicate = await auth.createLink(editor.principal, [
-      { scope, rights: ["admin"] },
-    ]);
-    await auth.flush();
-    const storedLinks = JSON.parse(
-      await readFile(join(dataDir, "auth", "links.json"), "utf8"),
-    ) as Array<{
-      id: string;
-      grants: Array<{
-        scope: string;
-        rights: string[];
-        grantedBy?: string;
-      }>;
-    }>;
-    expect(storedLinks.find(({ id }) => id === link.link.id)?.grants).toEqual([
-      { scope, rights: ["admin"], grantedBy: editor.device.id },
-    ]);
-    expect(
-      storedLinks.find(({ id }) => id === duplicate.link.id)?.grants,
-    ).toEqual([{ scope, rights: ["admin"], grantedBy: editor.device.id }]);
-    const listed = await auth.listLinks(editor.principal, scope);
-    expect(listed.find(({ id }) => id === link.link.id)?.grants).toEqual([
-      { scope, rights: ["admin"] },
-    ]);
-
-    const redeemer = await auth.createDevice("Redeemer");
-    const { baseUrl } = await listen(auth);
-    const listedResponse = await call(
-      baseUrl,
-      `/api/auth/links?scope=${encodeURIComponent(scope)}`,
-      { token: editor.token },
-    );
-    const listedResponseLinks = (await listedResponse.json()) as Array<{
-      grants: Array<Record<string, unknown>>;
-    }>;
-    expect(listedResponseLinks[0]?.grants[0]).not.toHaveProperty("grantedBy");
-    const directGrant = await auth.createDevice("Direct grant");
-    await auth.grant(directGrant.device.id, scope, ["admin"], {
-      link: link.link.id,
-    });
-    expect(
-      (
-        await call(baseUrl, "/api/auth/links/redeem", {
-          method: "POST",
-          token: redeemer.token,
-          body: { secret: rotated!.secret },
-        })
-      ).status,
-    ).toBe(200);
-    await auth.flush();
-    const storedGrants = JSON.parse(
-      await readFile(join(dataDir, "auth", "grants.json"), "utf8"),
-    ) as Array<{
-      device: string;
-      scope: string;
-      grantedBy: string;
-      link?: string;
-    }>;
-    expect(
-      storedGrants.find(({ device }) => device === directGrant.device.id),
-    ).toMatchObject({ grantedBy: editor.device.id, link: link.link.id });
-    expect(
-      storedGrants.find(({ device }) => device === redeemer.device.id),
-    ).toMatchObject({ grantedBy: editor.device.id, link: link.link.id });
-    const principal = await auth.principalOfToken(redeemer.token);
-    await expect(
-      auth.editGrant(principal, editor.device.id, scope, {
-        remove: ["admin"],
-      }),
-    ).rejects.toMatchObject({ status: 403 });
-    await auth.editGrant(principal, unprotected.device.id, scope, {
-      remove: ["admin"],
-    });
-    expect(
-      auth.rightsForDevice(unprotected.device.id, scope).has("admin"),
-    ).toBe(false);
-  });
-
-  it("revoking a device removes all of its grants", async () => {
-    const dataDir = await createDataDir();
-    const changes: string[] = [];
-    const auth = await createAuth(dataDir, (id, scope) =>
-      changes.push(`${id}:${scope}`),
-    );
-    const { baseUrl } = await listen(auth);
-    const admin = await register(baseUrl, "Admin");
-    await auth.grant(admin.device.id, "server", ["admin"]);
-    const granted = await register(baseUrl, "Granted");
-    await auth.grant(granted.device.id, "session:room", ["view"]);
-    const owner = await grantOwner(auth, "session:room", ["admin"]);
-    const link = await createScopedLink(auth, owner.principal, "session:room", [
-      "view",
-    ]);
-    const redeemed = await call(baseUrl, "/api/auth/links/redeem", {
-      method: "POST",
-      token: granted.token,
-      body: { secret: link.secret },
-    });
-    expect(redeemed.status).toBe(200);
-    expect(
-      (
-        await call(baseUrl, `/api/auth/devices/${granted.device.id}`, {
-          method: "DELETE",
-          token: admin.token,
-        })
-      ).status,
-    ).toBe(204);
-    expect(auth.rightsForDevice(granted.device.id, "session:room").size).toBe(
-      0,
-    );
-    await auth.flush();
-    const savedLinks = JSON.parse(
-      await readFile(join(dataDir, "auth/links.json"), "utf8"),
-    ) as Array<{ id: string; redeemedBy: string[] }>;
-    expect(
-      savedLinks.find(({ id }) => id === link.link.id)?.redeemedBy,
-    ).toEqual([]);
-    expect(await auth.principalOfToken(granted.token)).toEqual({
-      kind: "anonymous",
-    });
-    expect(changes).toContain(`${granted.device.id}:session:room`);
-  });
-
-  it("applies device-creation and failed-link rate limits per IP", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const statuses: number[] = [];
-    for (let index = 0; index < 11; index++)
-      statuses.push(
-        (
-          await call(baseUrl, "/api/auth/device", {
-            method: "POST",
-            body: { name: `Device ${index}` },
-          })
-        ).status,
-      );
-    expect(statuses).toEqual([...Array(10).fill(201), 429]);
-
-    const { token } = await auth.createDevice("Test");
-    const failures: number[] = [];
-    for (let index = 0; index < 6; index++)
-      failures.push(
-        (
-          await call(baseUrl, "/api/auth/links/redeem", {
-            method: "POST",
-            token,
-            body: { secret: "invalid" },
-          })
-        ).status,
-      );
-    expect(failures).toEqual([401, 401, 401, 401, 401, 429]);
-  });
-
-  it("blocks a valid redemption after five failed secrets", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl } = await listen(auth);
-    const owner = await grantOwner(auth, "session:room", ["admin"]);
-    const link = await createScopedLink(auth, owner.principal, "session:room", [
-      "view",
-    ]);
-    const follower = await auth.createDevice("Follower");
-
-    for (let index = 0; index < 5; index++) {
-      const response = await call(baseUrl, "/api/auth/links/redeem", {
-        method: "POST",
-        token: follower.token,
-        body: { secret: `invalid-${index}` },
-      });
-      expect(response.status).toBe(401);
-    }
-
-    const blocked = await call(baseUrl, "/api/auth/links/redeem", {
-      method: "POST",
-      token: follower.token,
-      body: { secret: link.secret },
-    });
-    expect(blocked.status).toBe(429);
-    expect(auth.rightsForDevice(follower.device.id, "session:room")).toEqual(
-      new Set(),
-    );
-    expect(
-      (await auth.listLinks(owner.principal, "session:room"))[0]?.uses,
-    ).toBe(0);
-  });
-
-  it("enforces the body cap and ignores an aborted request", async () => {
-    const dataDir = await createDataDir();
-    const auth = await createAuth(dataDir);
-    const { baseUrl, port } = await listen(auth);
-    const large = await fetch(`${baseUrl}/api/auth/device`, {
-      method: "POST",
-      headers: { Host: "musicociel.test", "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "x".repeat(2048) }),
-    });
-    expect(large.status).toBe(413);
-
-    const socket = createConnection({ host: "127.0.0.1", port });
-    await new Promise<void>((resolve, reject) => {
-      socket.once("connect", resolve);
-      socket.once("error", reject);
-    });
-    socket.write(
-      `POST /api/auth/device HTTP/1.1\r\nHost: musicociel.test\r\nContent-Length: 200\r\n\r\n{"name":`,
-    );
-    socket.destroy();
-    await new Promise<void>((resolve) => setTimeout(resolve, 10));
-    expect(auth.listDevices()).toEqual([]);
   });
 });

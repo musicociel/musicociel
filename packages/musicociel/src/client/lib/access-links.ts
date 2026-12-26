@@ -1,8 +1,20 @@
-import { impliedRights } from "../../protocol/rights.js";
+import { LIBRARY_ROLES, SESSION_ROLES } from "../../protocol/rights.js";
 
 export interface DirectLinkGrant {
   scope: string;
-  rights: readonly string[];
+  roles: readonly string[];
+}
+
+export function impliedRoles(scope: string, role: string): string[] {
+  if (scope.startsWith("library:")) {
+    const idx = LIBRARY_ROLES.indexOf(role as (typeof LIBRARY_ROLES)[number]);
+    return idx >= 0 ? [...LIBRARY_ROLES.slice(0, idx + 1)] : [role];
+  }
+  if (scope.startsWith("session:")) {
+    const idx = SESSION_ROLES.indexOf(role as (typeof SESSION_ROLES)[number]);
+    return idx >= 0 ? [...SESSION_ROLES.slice(0, idx + 1)] : [role];
+  }
+  return [role];
 }
 
 export function diffRights(
@@ -17,58 +29,24 @@ export function diffRights(
   };
 }
 
-export function rightsForPreset(scope: string, preset: string): string[] {
-  if (preset === "custom") return [];
-  if (scope === "server") return preset === "display" ? ["display"] : ["edit"];
-  if (scope.startsWith("library:"))
-    return preset === "edit" ? ["edit"] : ["view"];
-  const presets: Record<string, string[]> = {
-    follow: ["view"],
-    projector: ["view"],
-    slides: ["setSlide"],
-    songLeader: ["setSong", "setSlide"],
-    coLeader: ["admin"],
-  };
-  return presets[preset] ?? ["view"];
-}
-
 export function toggleDirectRight(
   scope: string,
   selected: readonly string[],
-  right: string,
+  role: string,
   checked: boolean,
 ): string[] {
-  if (checked) return [...new Set([...selected, right])];
-  const remaining = selected.filter((item) => item !== right);
-  const kept = new Set(
-    remaining.flatMap((item) => [item, ...impliedRights(scope, item)]),
-  );
-  const lost = impliedRights(scope, right).filter(
-    (implied) => implied !== right && !kept.has(implied),
+  if (checked) return [...new Set([...selected, role])];
+  const remaining = selected.filter((item) => item !== role);
+  const kept = new Set(remaining.flatMap((item) => impliedRoles(scope, item)));
+  const lost = impliedRoles(scope, role).filter(
+    (implied) => implied !== role && !kept.has(implied),
   );
   const highest = lost.filter(
     (candidate) =>
       !lost.some(
         (other) =>
-          other !== candidate &&
-          impliedRights(scope, other).includes(candidate),
+          other !== candidate && impliedRoles(scope, other).includes(candidate),
       ),
   );
   return [...new Set([...remaining, ...highest])];
-}
-
-export function invalidMaxUses(value: string, badInput: boolean): boolean {
-  if (badInput) return true;
-  if (value === "") return false;
-  const count = Number(value);
-  return !Number.isInteger(count) || count < 1;
-}
-
-export function directGrantsForRequest(
-  grants: readonly DirectLinkGrant[],
-): Array<{ scope: string; rights: string[] }> {
-  return grants.map(({ scope, rights }) => ({
-    scope,
-    rights: [...new Set(rights)],
-  }));
 }

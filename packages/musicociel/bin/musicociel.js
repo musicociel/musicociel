@@ -1,8 +1,16 @@
 #!/usr/bin/env node
-import { cliUsageText, runCli } from "../lib/server.js";
+import {
+  cliUsageText,
+  defaultDataDir,
+  runCli,
+  runUsersCli,
+} from "../lib/server.js";
 
 const args = process.argv.slice(2);
-if (args.includes("-h") || args.includes("--help")) {
+if (args[0] === "users") {
+  const code = await runUsersCli(args.slice(1), defaultDataDir());
+  process.exit(code);
+} else if (args.includes("-h") || args.includes("--help")) {
   console.log(cliUsageText());
 } else {
   const server = await runCli(args);

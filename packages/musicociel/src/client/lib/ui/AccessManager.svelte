@@ -1,434 +1,830 @@
 <script lang="ts">
+  import QRCode from "qrcode";
   import { onMount } from "svelte";
-  import * as m from "#lib/paraglide/messages.js";
-  import { loadApiConfig, type ApiConfig, type DeviceIdentity } from "#lib/api";
-  import { preferredServerUrl } from "#lib/session-links";
-  import { diffRights } from "../access-links.js";
+  import { loadApiConfig, type ApiConfig } from "#lib/api";
   import { loadScopeOptions, type ScopeOption } from "../access-scopes.js";
-  import { rightLabel } from "../rights-labels.js";
-  import AccessLinks from "./AccessLinks.svelte";
+  import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
   import GrantsEditor from "./GrantsEditor.svelte";
-  import StatusOverlay from "./StatusOverlay.svelte";
+  import SegmentedControl from "./SegmentedControl.svelte";
 
-  interface ManagedGrant {
-    scope: string;
-    rights: string[];
-    protected: boolean;
+  interface UserRow {
+    id: string;
+    name: string;
+    localUsername?: string;
+    disabled?: boolean;
+    identities: Array<{ provider: string; subject: string; username?: string }>;
   }
 
-  interface VisibleDevice {
-    device: DeviceIdentity;
-    grants: ManagedGrant[];
+  interface GroupRow {
+    id: string;
+    name: string;
+    members: string[];
   }
 
-  interface GrantDraft {
-    scope: string;
-    rights: string[];
+  interface InviteRow {
+    id: string;
+    label?: string;
+    allowLocalSignup?: boolean;
+    groups?: string[];
+    expiresAt: string;
   }
 
-  let apiConfig = $state<ApiConfig>();
-  let visibleDevices = $state<VisibleDevice[]>([]);
+  interface ClientRow {
+    id: string;
+    code: string;
+    label: string;
+    kind?: "display" | "tablet";
+    lastSeen?: string;
+  }
+
+  interface DisplayGroupRow {
+    id: string;
+    name: string;
+    displayClientIds: string[];
+    castRoom?: string;
+  }
+
+  let section = $state<"people" | "devices">("people");
+  let config = $state<ApiConfig | undefined>(undefined);
   let scopeOptions = $state<ScopeOption[]>([]);
-  let draftGrants = $state<GrantDraft[]>([]);
   let loading = $state(true);
   let error = $state("");
-  let busyId = $state("");
-  let expandedDeviceId = $state("");
-  let tab = $state<"links" | "devices">("links");
-  let serverBaseUrl = $state("");
 
-  const canManage = $derived(Boolean(apiConfig?.canManageAccess));
-  const canRevoke = $derived(
-    Boolean(apiConfig?.superuser || apiConfig?.rights.server.includes("admin")),
-  );
+  // People & Groups data
+  let users = $state<UserRow[]>([]);
+  let groups = $state<GroupRow[]>([]);
+  let invites = $state<InviteRow[]>([]);
+  let expandedSubject = $state<string | undefined>(undefined);
+  let subjectGrants = $state<Record<string, Record<string, string[]>>>({});
 
-  function optionFor(scope: string): ScopeOption | undefined {
-    return scopeOptions.find((option) => option.scope === scope);
+  // Create user form
+  let newUsername = $state("");
+  let newDisplayName = $state("");
+  let newPassword = $state("");
+
+  // Create group form
+  let newGroupName = $state("");
+  let groupMemberInput = $state<Record<string, string>>({});
+
+  // Create invite form
+  let inviteLabel = $state("");
+  let inviteAllowSignup = $state(true);
+  let inviteGroupId = $state("");
+  let inviteUrl = $state("");
+  let inviteQr = $state("");
+
+  // Devices data
+  let displayGroups = $state<DisplayGroupRow[]>([]);
+  let clients = $state<ClientRow[]>([]);
+  let newDgName = $state("");
+  let dgCastSubject = $state<Record<string, string>>({});
+  let pairLabel = $state("");
+  let pairKind = $state<"display" | "tablet">("display");
+  let pairUrl = $state("");
+  let pairQr = $state("");
+
+  async function renderQr(url: string): Promise<string> {
+    try {
+      return await QRCode.toDataURL(url, { width: 200, margin: 1 });
+    } catch {
+      return "";
+    }
   }
 
-  function deviceGrantDrafts(device: VisibleDevice): GrantDraft[] {
-    return device.grants
-      .filter(
-        (grant) =>
-          grant.rights.length > 0 && optionFor(grant.scope) !== undefined,
-      )
-      .map(({ scope, rights }) => ({ scope, rights: [...rights] }));
-  }
-
-  async function loadDevices(): Promise<boolean> {
-    if (!canManage || !apiConfig) return false;
+  async function refresh() {
     loading = true;
     error = "";
     try {
-      const [response, nextScopeOptions] = await Promise.all([
-        fetch("/api/auth/devices", { cache: "no-store" }),
-        loadScopeOptions(apiConfig),
-      ]);
-      if (!response.ok) throw new Error("Could not load devices");
-      const devices = (await response.json()) as { devices: VisibleDevice[] };
-      scopeOptions = nextScopeOptions;
-      visibleDevices = devices.devices;
-      if (
-        expandedDeviceId &&
-        !visibleDevices.some((device) => device.device.id === expandedDeviceId)
-      ) {
-        expandedDeviceId = "";
-        draftGrants = [];
+      config = await loadApiConfig();
+      if (!config.isAdmin) {
+        loading = false;
+        return;
       }
-      return true;
+      scopeOptions = await loadScopeOptions(config);
+      const [uRes, gRes, iRes, cRes, dgRes] = await Promise.all([
+        fetch("/api/auth/users", { cache: "no-store" }),
+        fetch("/api/auth/groups", { cache: "no-store" }),
+        fetch("/api/auth/invites", { cache: "no-store" }),
+        fetch("/api/auth/clients", { cache: "no-store" }),
+        fetch("/api/display-groups", { cache: "no-store" }),
+      ]);
+      if (uRes.ok) {
+        const data = (await uRes.json()) as { users: UserRow[] };
+        users = data.users ?? [];
+      }
+      if (gRes.ok) {
+        const data = (await gRes.json()) as { groups: GroupRow[] };
+        groups = data.groups ?? [];
+      }
+      if (iRes.ok) {
+        const data = (await iRes.json()) as { invites: InviteRow[] };
+        invites = data.invites ?? [];
+      }
+      if (cRes.ok) {
+        const data = (await cRes.json()) as { clients: ClientRow[] };
+        clients = data.clients ?? [];
+      }
+      if (dgRes.ok) {
+        const data = (await dgRes.json()) as {
+          displayGroups: DisplayGroupRow[];
+        };
+        displayGroups = data.displayGroups ?? [];
+      }
     } catch {
-      error = m.error();
-      return false;
+      error = "Could not load access management data.";
     } finally {
       loading = false;
     }
   }
 
-  async function revoke({ device }: VisibleDevice) {
-    if (!canRevoke || busyId) return;
-    if (!window.confirm(m.confirmRevokeDevice({ name: device.name }))) return;
-    busyId = device.id;
-    error = "";
-    try {
-      const response = await fetch(
-        `/api/auth/devices/${encodeURIComponent(device.id)}`,
-        { method: "DELETE" },
-      );
-      if (!response.ok && response.status !== 404)
-        throw new Error("Could not revoke device");
-      visibleDevices = visibleDevices.filter(
-        (item) => item.device.id !== device.id,
-      );
-      if (expandedDeviceId === device.id) cancelEdit();
-    } catch {
-      error = m.error();
-    } finally {
-      busyId = "";
-    }
-  }
-
-  function toggleExpanded(device: VisibleDevice) {
-    if (busyId) return;
-    if (expandedDeviceId === device.device.id) {
-      cancelEdit();
+  async function toggleExpand(subject: string) {
+    if (expandedSubject === subject) {
+      expandedSubject = undefined;
       return;
     }
-    expandedDeviceId = device.device.id;
-    draftGrants = deviceGrantDrafts(device);
-  }
-
-  function cancelEdit() {
-    expandedDeviceId = "";
-    draftGrants = [];
-  }
-
-  function lockedRightsFor(device: VisibleDevice, scope: string): string[] {
-    const grant = device.grants.find((item) => item.scope === scope);
-    return device.device.id === apiConfig?.device?.id ||
-      (grant?.protected && grant.rights.includes("admin"))
-      ? ["admin"]
-      : [];
-  }
-
-  function primaryRight(grant: ManagedGrant): string | undefined {
-    const priority = grant.scope.startsWith("session:")
-      ? ["admin", "setSong", "setSlide", "editPlan", "listParticipants", "view"]
-      : grant.scope.startsWith("library:")
-        ? ["admin", "edit", "view"]
-        : grant.scope.startsWith("display:")
-          ? ["use"]
-          : ["admin", "edit", "createSessions", "display"];
-    return priority.find((right) => grant.rights.includes(right));
-  }
-
-  function deviceSummary(device: VisibleDevice): string {
-    return device.grants
-      .flatMap((grant) => {
-        const option = optionFor(grant.scope);
-        const right = primaryRight(grant);
-        return right && option && grant.rights.length
-          ? [`${option.label}: ${rightLabel(right, grant.scope)}`]
-          : [];
-      })
-      .join(" · ");
-  }
-
-  function hasDraftChanges(device: VisibleDevice): boolean {
-    const original = deviceGrantDrafts(device);
-    const next = draftGrants.filter(
-      (grant) => grant.rights.length > 0 && optionFor(grant.scope),
+    expandedSubject = subject;
+    const res = await fetch(
+      `/api/auth/grants?subject=${encodeURIComponent(subject)}`,
+      { cache: "no-store" },
     );
-    const scopes = new Set([
-      ...original.map((grant) => grant.scope),
-      ...next.map((grant) => grant.scope),
-    ]);
-    return [...scopes].some((scope) => {
-      const changes = diffRights(
-        original.find((grant) => grant.scope === scope)?.rights ?? [],
-        next.find((grant) => grant.scope === scope)?.rights ?? [],
-      );
-      return changes.add.length > 0 || changes.remove.length > 0;
+    if (res.ok) {
+      const data = (await res.json()) as {
+        grants: Array<{ scope: string; roles: string[] }>;
+      };
+      const map: Record<string, string[]> = {};
+      for (const g of data.grants ?? []) map[g.scope] = g.roles;
+      subjectGrants = { ...subjectGrants, [subject]: map };
+    }
+  }
+
+  async function saveSubjectRoles(
+    subject: string,
+    scope: string,
+    roles: string[],
+  ) {
+    error = "";
+    const res = await fetch("/api/auth/grants", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject, scope, roles }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error = data.error || "Could not update roles.";
+      return;
+    }
+    await toggleExpand(subject);
+    await toggleExpand(subject);
   }
 
-  async function saveGrants(device: VisibleDevice) {
-    if (
-      busyId ||
-      expandedDeviceId !== device.device.id ||
-      !hasDraftChanges(device)
-    )
-      return;
-    const original = deviceGrantDrafts(device);
-    const next = draftGrants.filter(
-      (grant) => grant.rights.length > 0 && optionFor(grant.scope),
-    );
-    const scopes = new Set([
-      ...original.map((grant) => grant.scope),
-      ...next.map((grant) => grant.scope),
-    ]);
-    busyId = device.device.id;
+  async function createUser(event: Event) {
+    event.preventDefault();
     error = "";
-    try {
-      for (const scope of scopes) {
-        const changes = diffRights(
-          original.find((grant) => grant.scope === scope)?.rights ?? [],
-          next.find((grant) => grant.scope === scope)?.rights ?? [],
-        );
-        if (!changes.add.length && !changes.remove.length) continue;
-        const response = await fetch(
-          `/api/auth/devices/${encodeURIComponent(device.device.id)}/grants`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ scope, ...changes }),
-          },
-        );
-        if (!response.ok) throw new Error("Could not update device rights");
-      }
-      if (!(await loadDevices())) return;
-      const refreshed = visibleDevices.find(
-        (item) => item.device.id === device.device.id,
-      );
-      if (refreshed) draftGrants = deviceGrantDrafts(refreshed);
-    } catch {
-      error = m.error();
-    } finally {
-      busyId = "";
+    const res = await fetch("/api/auth/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: newUsername.trim(),
+        name: newDisplayName.trim() || newUsername.trim(),
+        password: newPassword,
+      }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error = data.error || "Could not create user.";
+      return;
     }
+    newUsername = "";
+    newDisplayName = "";
+    newPassword = "";
+    await refresh();
+  }
+
+  async function toggleUserDisabled(user: UserRow) {
+    error = "";
+    const res = await fetch(`/api/auth/users/${encodeURIComponent(user.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ disabled: !user.disabled }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error = data.error || "Cannot disable the last admin user.";
+      return;
+    }
+    await refresh();
+  }
+
+  async function deleteUser(user: UserRow) {
+    error = "";
+    const res = await fetch(`/api/auth/users/${encodeURIComponent(user.id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error = data.error || "Cannot delete the last admin user.";
+      return;
+    }
+    await refresh();
+  }
+
+  async function createGroup(event: Event) {
+    event.preventDefault();
+    error = "";
+    const res = await fetch("/api/auth/groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newGroupName.trim() }),
+    });
+    if (!res.ok) {
+      error = "Could not create group.";
+      return;
+    }
+    newGroupName = "";
+    await refresh();
+  }
+
+  async function addGroupMember(group: GroupRow) {
+    const member = (groupMemberInput[group.id] ?? "").trim();
+    if (!member) return;
+    const next = [...new Set([...group.members, member])];
+    await fetch(`/api/auth/groups/${encodeURIComponent(group.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ members: next }),
+    });
+    groupMemberInput = { ...groupMemberInput, [group.id]: "" };
+    await refresh();
+  }
+
+  async function removeGroupMember(group: GroupRow, member: string) {
+    const next = group.members.filter((m) => m !== member);
+    await fetch(`/api/auth/groups/${encodeURIComponent(group.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ members: next }),
+    });
+    await refresh();
+  }
+
+  async function deleteGroup(id: string) {
+    await fetch(`/api/auth/groups/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    await refresh();
+  }
+
+  async function createInvite(event: Event) {
+    event.preventDefault();
+    error = "";
+    const res = await fetch("/api/auth/invites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: inviteLabel.trim() || "Account invite",
+        allowLocalSignup: inviteAllowSignup,
+        groups: inviteGroupId ? [inviteGroupId] : [],
+        expiresInMinutes: 60 * 24 * 7,
+      }),
+    });
+    if (!res.ok) {
+      error = "Could not create invite.";
+      return;
+    }
+    const data = (await res.json()) as { invite: { secret: string } };
+    inviteLabel = "";
+    inviteUrl = `${window.location.origin}/join#i=${encodeURIComponent(data.invite.secret)}`;
+    inviteQr = await renderQr(inviteUrl);
+    await refresh();
+  }
+
+  async function deleteInvite(id: string) {
+    await fetch(`/api/auth/invites/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    await refresh();
+  }
+
+  async function createDisplayGroup(event: Event) {
+    event.preventDefault();
+    error = "";
+    const res = await fetch("/api/display-groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newDgName.trim() }),
+    });
+    if (!res.ok) {
+      error = "Could not create display group.";
+      return;
+    }
+    newDgName = "";
+    await refresh();
+  }
+
+  async function toggleDisplayInGroup(dg: DisplayGroupRow, clientId: string) {
+    const has = dg.displayClientIds.includes(clientId);
+    const next = has
+      ? dg.displayClientIds.filter((id) => id !== clientId)
+      : [...dg.displayClientIds, clientId];
+    await fetch(`/api/display-groups/${encodeURIComponent(dg.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayClientIds: next }),
+    });
+    await refresh();
+  }
+
+  async function grantDisplayGroupCast(dg: DisplayGroupRow) {
+    const subject = (dgCastSubject[dg.id] ?? "").trim();
+    if (!subject) return;
+    await saveSubjectRoles(subject, `displayGroup:${dg.id}`, ["cast"]);
+    dgCastSubject = { ...dgCastSubject, [dg.id]: "" };
+  }
+
+  async function deleteDisplayGroup(id: string) {
+    await fetch(`/api/display-groups/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    await refresh();
+  }
+
+  async function createPairing(reconnectClientId?: string) {
+    error = "";
+    const res = await fetch("/api/auth/clients/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        reconnectClientId
+          ? { reconnectClientId }
+          : {
+              label:
+                pairLabel.trim() ||
+                (pairKind === "display" ? "Projector" : "Band Tablet"),
+              kind: pairKind,
+            },
+      ),
+    });
+    if (!res.ok) {
+      error = "Could not create pairing link.";
+      return;
+    }
+    const data = (await res.json()) as { pairing: { secret: string } };
+    if (!reconnectClientId) pairLabel = "";
+    pairUrl = `${window.location.origin}/join#c=${encodeURIComponent(data.pairing.secret)}`;
+    pairQr = await renderQr(pairUrl);
+  }
+
+  async function revokeClient(id: string) {
+    await fetch(`/api/auth/clients/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    await refresh();
   }
 
   onMount(() => {
-    void (async () => {
-      loading = true;
-      try {
-        apiConfig = await loadApiConfig();
-        if (apiConfig.canManageAccess) await loadDevices();
-      } catch {
-        error = m.error();
-      } finally {
-        loading = false;
-      }
-      try {
-        const response = await fetch("/server.json", { cache: "no-store" });
-        if (!response.ok) return;
-        const info = (await response.json()) as { urls?: unknown };
-        serverBaseUrl = preferredServerUrl(info.urls, location.origin);
-      } catch {
-        serverBaseUrl = location.origin;
-      }
-    })();
+    void refresh();
   });
 </script>
 
-<div
-  class="mx-auto grid min-h-full w-full max-w-3xl content-start gap-4 px-3 py-3 md:px-4 md:py-4"
->
-  {#if canManage}
-    <div
-      class="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900"
-      role="tablist"
-      aria-label={m.access()}
+<main class="mx-auto grid max-w-4xl gap-5 p-4 pb-16">
+  {#if loading}
+    <p class="text-sm text-neutral-500">Loading access settings…</p>
+  {:else if !config?.isAdmin}
+    <section
+      class="rounded-xl border border-neutral-200 p-6 text-sm dark:border-neutral-700"
     >
-      {#if canManage}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "links"}
-          id="access-links-button"
-          aria-controls="access-links-tab"
-          class={`min-h-10 cursor-pointer rounded-md px-3 text-sm font-medium ${
-            tab === "links"
-              ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
-              : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
-          }`}
-          onclick={() => (tab = "links")}
-        >
-          {m.links()}
-        </button>
-      {/if}
-      {#if canManage}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "devices"}
-          id="access-devices-button"
-          aria-controls="access-devices-tab"
-          class={`min-h-10 cursor-pointer rounded-md px-3 text-sm font-medium ${
-            tab === "devices"
-              ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
-              : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
-          }`}
-          onclick={() => {
-            tab = "devices";
-            if (!visibleDevices.length) void loadDevices();
-          }}
-        >
-          {m.devices()}
-        </button>
-      {/if}
-    </div>
-    {#if tab === "links" && canManage}
-      <div
-        id="access-links-tab"
-        role="tabpanel"
-        aria-labelledby="access-links-button"
-        class="relative"
+      <p>Server admin rights are required to manage People & Devices.</p>
+      <a class="mt-2 inline-block underline" href="/login">Sign in</a>
+    </section>
+  {:else}
+    {#if error}
+      <p
+        class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        role="alert"
       >
-        <StatusOverlay {error} />
-        <AccessLinks {serverBaseUrl} />
-      </div>
-    {:else if tab === "devices" && canManage}
-      <div
-        id="access-devices-tab"
-        role="tabpanel"
-        aria-labelledby="access-devices-button"
-        class="relative"
+        {error}
+      </p>
+    {/if}
+
+    <SegmentedControl
+      ariaLabel="Access section"
+      options={[
+        { value: "people", label: "People & Groups" },
+        { value: "devices", label: "Devices" },
+      ]}
+      value={section}
+      onChange={(next) => (section = next as "people" | "devices")}
+    />
+
+    {#if section === "people"}
+      <section
+        class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
       >
-        <StatusOverlay {loading} {error} />
-        {#if visibleDevices.length}
-          <ul class="grid gap-2">
-            {#each visibleDevices as device (device.device.id)}
-              <li
-                class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-neutral-900"
-              >
-                <div class="flex min-w-0 items-center gap-2">
-                  {#if scopeOptions.length}
-                    <button
-                      type="button"
-                      aria-expanded={expandedDeviceId === device.device.id}
-                      aria-controls={expandedDeviceId === device.device.id
-                        ? `device-${device.device.id}-grants`
-                        : undefined}
-                      disabled={Boolean(busyId)}
-                      class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-1 text-left hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-700 dark:hover:bg-neutral-800"
-                      onclick={() => toggleExpanded(device)}
-                    >
-                      <span class="grid min-w-0 gap-0.5">
-                        <span class="flex min-w-0 flex-wrap items-center gap-2">
-                          <span class="break-words text-sm font-semibold">
-                            {device.device.name}
-                          </span>
-                          {#if device.device.id === apiConfig?.device?.id}
-                            <span
-                              class="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                            >
-                              {m.thisDevice()}
-                            </span>
-                          {/if}
-                        </span>
-                        <span
-                          title={deviceSummary(device)}
-                          class="block min-w-0 truncate text-xs text-neutral-600 dark:text-neutral-300"
-                        >
-                          {deviceSummary(device)}
-                        </span>
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        class="shrink-0 text-sm font-semibold text-neutral-500"
-                      >
-                        {expandedDeviceId === device.device.id ? "−" : "+"}
-                      </span>
-                    </button>
-                  {:else}
-                    <div class="grid min-h-12 min-w-0 flex-1 gap-0.5 px-1">
-                      <span class="flex min-w-0 flex-wrap items-center gap-2">
-                        <span class="break-words text-sm font-semibold">
-                          {device.device.name}
-                        </span>
-                        {#if device.device.id === apiConfig?.device?.id}
-                          <span
-                            class="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                          >
-                            {m.thisDevice()}
-                          </span>
-                        {/if}
-                      </span>
-                      <span
-                        title={deviceSummary(device)}
-                        class="block min-w-0 truncate text-xs text-neutral-600 dark:text-neutral-300"
-                      >
-                        {deviceSummary(device)}
-                      </span>
-                    </div>
+        <h2 class="text-base font-semibold">Users ({users.length})</h2>
+        <form class="flex flex-wrap gap-2" onsubmit={createUser}>
+          <input
+            type="text"
+            placeholder="Username"
+            bind:value={newUsername}
+            class="min-h-9 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            required
+          />
+          <input
+            type="text"
+            placeholder="Display name"
+            bind:value={newDisplayName}
+            class="min-h-9 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          />
+          <input
+            type="password"
+            placeholder="Password (min 8 chars)"
+            minlength="8"
+            bind:value={newPassword}
+            class="min-h-9 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            required
+          />
+          <Button type="submit" size="sm" variant="primary">Add user</Button>
+        </form>
+
+        <ul class="grid gap-2">
+          {#each users as user (user.id)}
+            <li
+              class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="font-medium">{user.name}</span>
+                  {#if user.localUsername}
+                    <code class="ml-1.5 text-xs text-neutral-500">
+                      local:{user.localUsername}
+                    </code>
                   {/if}
-                  {#if canRevoke}
-                    <button
-                      type="button"
-                      class="min-h-10 shrink-0 cursor-pointer rounded-lg border border-red-300 px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
-                      disabled={busyId === device.device.id}
-                      onclick={() => void revoke(device)}
-                    >
-                      {m.revoke()}
-                    </button>
+                  {#each user.identities as id (`${id.provider}:${id.subject}`)}
+                    <Badge>{id.provider}:{id.username || id.subject}</Badge>
+                  {/each}
+                  {#if user.disabled}
+                    <Badge>Disabled</Badge>
                   {/if}
                 </div>
-                {#if expandedDeviceId === device.device.id}
-                  <div
-                    id={`device-${device.device.id}-grants`}
-                    class="grid gap-2"
+                <div class="flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    onclick={() => toggleExpand(`user:${user.id}`)}
                   >
-                    <GrantsEditor
-                      {scopeOptions}
-                      grants={draftGrants}
-                      onchange={(next) => (draftGrants = next)}
-                      minGrants={0}
-                      lockedRights={(scope) => lockedRightsFor(device, scope)}
-                      disabled={Boolean(busyId)}
-                    />
-                    <div class="flex justify-end gap-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={Boolean(busyId)}
-                        onclick={cancelEdit}
-                      >
-                        {m.cancel()}
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={Boolean(busyId) || !hasDraftChanges(device)}
-                        onclick={() => void saveGrants(device)}
-                      >
-                        {m.save()}
-                      </Button>
-                    </div>
-                  </div>
-                {/if}
-              </li>
+                    Roles
+                  </Button>
+                  <Button size="sm" onclick={() => toggleUserDisabled(user)}>
+                    {user.disabled ? "Enable" : "Disable"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onclick={() => deleteUser(user)}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              </div>
+              {#if expandedSubject === `user:${user.id}`}
+                <GrantsEditor
+                  subject={`user:${user.id}`}
+                  {scopeOptions}
+                  grantsByScope={subjectGrants[`user:${user.id}`] ?? {}}
+                  onSave={(scope, roles) =>
+                    saveSubjectRoles(`user:${user.id}`, scope, roles)}
+                />
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+
+      <section
+        class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+      >
+        <h2 class="text-base font-semibold">Groups ({groups.length})</h2>
+        <form class="flex flex-wrap gap-2" onsubmit={createGroup}>
+          <input
+            type="text"
+            placeholder="Group name (e.g. Worship Team)"
+            bind:value={newGroupName}
+            class="min-h-9 flex-1 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            required
+          />
+          <Button type="submit" size="sm" variant="primary">
+            Create group
+          </Button>
+        </form>
+
+        <ul class="grid gap-2">
+          {#each groups as group (group.id)}
+            <li
+              class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="font-medium">{group.name}</span>
+                  <code class="ml-1.5 text-xs text-neutral-500">
+                    group:{group.id}
+                  </code>
+                </div>
+                <div class="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    onclick={() => toggleExpand(`group:${group.id}`)}
+                  >
+                    Roles
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onclick={() => deleteGroup(group.id)}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                {#each group.members as member (member)}
+                  <button
+                    type="button"
+                    class="rounded-full border border-neutral-200 px-2.5 py-0.5 text-xs hover:bg-red-50 dark:border-neutral-700"
+                    onclick={() => removeGroupMember(group, member)}
+                    title="Remove member"
+                  >
+                    {member} ×
+                  </button>
+                {/each}
+                <input
+                  type="text"
+                  placeholder="Add user:<id> or client:<id>"
+                  value={groupMemberInput[group.id] ?? ""}
+                  oninput={(e) =>
+                    (groupMemberInput = {
+                      ...groupMemberInput,
+                      [group.id]: e.currentTarget.value,
+                    })}
+                  class="min-h-8 rounded border border-neutral-200 px-2 text-xs dark:border-neutral-700 dark:bg-neutral-900"
+                />
+                <Button size="sm" onclick={() => addGroupMember(group)}>
+                  Add
+                </Button>
+              </div>
+              {#if expandedSubject === `group:${group.id}`}
+                <GrantsEditor
+                  subject={`group:${group.id}`}
+                  {scopeOptions}
+                  grantsByScope={subjectGrants[`group:${group.id}`] ?? {}}
+                  onSave={(scope, roles) =>
+                    saveSubjectRoles(`group:${group.id}`, scope, roles)}
+                />
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+
+      <section
+        class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+      >
+        <h2 class="text-base font-semibold">
+          Account Invites ({invites.length})
+        </h2>
+        <form class="flex flex-wrap items-center gap-2" onsubmit={createInvite}>
+          <input
+            type="text"
+            placeholder="Invite label"
+            bind:value={inviteLabel}
+            class="min-h-9 flex-1 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          />
+          <select
+            bind:value={inviteGroupId}
+            class="min-h-9 rounded-lg border border-neutral-200 px-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          >
+            <option value="">No group</option>
+            {#each groups as g (g.id)}
+              <option value={g.id}>{g.name}</option>
             {/each}
-          </ul>
-        {:else if !loading && !error}
-          <p class="text-sm text-neutral-600 dark:text-neutral-300">
-            {m.noDevices()}
-          </p>
+          </select>
+          <label class="inline-flex items-center gap-1.5 text-xs">
+            <input type="checkbox" bind:checked={inviteAllowSignup} />
+            Allow local signup
+          </label>
+          <Button type="submit" size="sm" variant="primary">
+            Create invite
+          </Button>
+        </form>
+
+        {#if inviteUrl}
+          <div
+            class="grid justify-items-center gap-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-800"
+          >
+            {#if inviteQr}
+              <img src={inviteQr} alt="Account invite QR" class="h-44 w-44" />
+            {/if}
+            <code class="break-all text-xs">{inviteUrl}</code>
+          </div>
         {/if}
-      </div>
+
+        <ul class="grid gap-2">
+          {#each invites as inv (inv.id)}
+            <li
+              class="flex items-center justify-between rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700"
+            >
+              <div>
+                <span class="font-medium">{inv.label || "Account invite"}</span>
+                <span class="ml-2 text-xs text-neutral-500">
+                  expires {new Date(inv.expiresAt).toLocaleString()}
+                </span>
+              </div>
+              <Button
+                size="sm"
+                variant="danger"
+                onclick={() => deleteInvite(inv.id)}
+              >
+                Delete
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {:else}
+      <section
+        class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+      >
+        <div>
+          <h2 class="text-base font-semibold">
+            Displays & Display Groups ({displayGroups.length})
+          </h2>
+          <p class="text-xs text-neutral-500">
+            Group paired displays (Projector, Confidence Monitor, OBS) so
+            casting switches all screens together while keeping independent
+            layouts.
+          </p>
+        </div>
+
+        <form class="flex flex-wrap gap-2" onsubmit={createDisplayGroup}>
+          <input
+            type="text"
+            placeholder="Display Group name (e.g. Sanctuary)"
+            bind:value={newDgName}
+            class="min-h-9 flex-1 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            required
+          />
+          <Button type="submit" size="sm" variant="primary">
+            Create Display Group
+          </Button>
+        </form>
+
+        <ul class="grid gap-3">
+          {#each displayGroups as dg (dg.id)}
+            <li
+              class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <span class="font-medium">{dg.name}</span>
+                  <code class="ml-1.5 text-xs text-neutral-500">
+                    displayGroup:{dg.id}
+                  </code>
+                </div>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onclick={() => deleteDisplayGroup(dg.id)}
+                >
+                  Delete
+                </Button>
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                {#each clients.filter((c) => c.kind === "display") as disp (disp.id)}
+                  <label
+                    class="inline-flex items-center gap-1.5 rounded border border-neutral-200 px-2 py-1 text-xs dark:border-neutral-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={dg.displayClientIds.includes(disp.id)}
+                      onchange={() => toggleDisplayInGroup(dg, disp.id)}
+                    />
+                    {disp.label} ({disp.code})
+                  </label>
+                {/each}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Grant cast to user:<id>, group:<id>, or client:<id>"
+                  value={dgCastSubject[dg.id] ?? ""}
+                  oninput={(e) =>
+                    (dgCastSubject = {
+                      ...dgCastSubject,
+                      [dg.id]: e.currentTarget.value,
+                    })}
+                  class="min-h-8 flex-1 rounded border border-neutral-200 px-2 text-xs dark:border-neutral-700 dark:bg-neutral-900"
+                />
+                <Button size="sm" onclick={() => grantDisplayGroupCast(dg)}>
+                  Grant cast
+                </Button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+
+      <section
+        class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+      >
+        <div>
+          <h2 class="text-base font-semibold">
+            Paired Displays & Band Tablets ({clients.length})
+          </h2>
+          <p class="text-xs text-neutral-500">
+            Admin-paired devices with trusted labels and verification codes.
+            Clients can never hold server admin rights.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            placeholder="Trusted label (e.g. Front Projector, Keys iPad)"
+            bind:value={pairLabel}
+            class="min-h-9 flex-1 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          />
+          <select
+            bind:value={pairKind}
+            class="min-h-9 rounded-lg border border-neutral-200 px-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          >
+            <option value="display">Display</option>
+            <option value="tablet">Band Tablet</option>
+          </select>
+          <Button size="sm" variant="primary" onclick={() => createPairing()}>
+            Pair device (10m)
+          </Button>
+        </div>
+
+        {#if pairUrl}
+          <div
+            class="grid justify-items-center gap-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-800"
+          >
+            {#if pairQr}
+              <img src={pairQr} alt="Device pairing QR" class="h-44 w-44" />
+            {/if}
+            <code class="break-all text-xs">{pairUrl}</code>
+          </div>
+        {/if}
+
+        <ul class="grid gap-2">
+          {#each clients as client (client.id)}
+            <li
+              class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="font-medium">{client.label}</span>
+                  <Badge>{client.code}</Badge>
+                  {#if client.kind}
+                    <Badge>{client.kind}</Badge>
+                  {/if}
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    onclick={() => toggleExpand(`client:${client.id}`)}
+                  >
+                    Roles
+                  </Button>
+                  <Button size="sm" onclick={() => createPairing(client.id)}>
+                    Reconnect
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onclick={() => revokeClient(client.id)}
+                  >
+                    Revoke
+                  </Button>
+                </div>
+              </div>
+              {#if expandedSubject === `client:${client.id}`}
+                <GrantsEditor
+                  subject={`client:${client.id}`}
+                  {scopeOptions}
+                  grantsByScope={subjectGrants[`client:${client.id}`] ?? {}}
+                  disabledRolesByScope={{
+                    server: ["admin", "createLibraries"],
+                  }}
+                  onSave={(scope, roles) =>
+                    saveSubjectRoles(`client:${client.id}`, scope, roles)}
+                />
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
-  {:else}
-    <p class="text-sm text-neutral-600 dark:text-neutral-300">
-      {m.accessLocalOnly()}
-    </p>
   {/if}
-</div>
+</main>

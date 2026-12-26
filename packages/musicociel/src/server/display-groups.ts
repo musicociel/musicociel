@@ -1,0 +1,219 @@
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export interface DisplayGroupRecord {
+  id: string;
+  name: string;
+  displayClientIds: string[];
+  created: string;
+}
+
+export interface DisplayGroupStore {
+  list(): DisplayGroupRecord[];
+  get(id: string): DisplayGroupRecord | undefined;
+  groupOfDisplay(clientId: string): DisplayGroupRecord | undefined;
+  create(
+    name: string,
+    displayClientIds?: string[],
+  ): Promise<DisplayGroupRecord>;
+  update(
+    id: string,
+    patch: { name?: string; displayClientIds?: string[] },
+  ): Promise<DisplayGroupRecord | undefined>;
+  assignDisplay(groupId: string, clientId: string): Promise<void>;
+  removeDisplay(clientId: string): Promise<void>;
+  remove(id: string): Promise<boolean>;
+  // Runtime casting state (displayGroupId -> session room)
+  getCastRoom(groupId: string): string | undefined;
+  getCastRoomForDisplay(clientId: string): string | undefined;
+  getGroupsForRoom(room: string): string[];
+  setCastRoom(
+    groupId: string,
+    room: string | undefined,
+  ): {
+    previousRoom: string | undefined;
+    displayClientIds: string[];
+  };
+  clearRoom(room: string): string[];
+}
+
+function randomId(): string {
+  return randomBytes(8).toString("base64url");
+}
+
+function sanitizeName(raw: string, fallback: string): string {
+  const cleaned = raw.trim().replace(/\s+/gu, " ").slice(0, 80);
+  return cleaned || fallback;
+}
+
+async function atomicWrite(filePath: string, data: unknown): Promise<void> {
+  const tmp = `${filePath}.${randomId()}.tmp`;
+  try {
+    await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(tmp, filePath);
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function createDisplayGroupStore(
+  dataDir: string,
+): Promise<DisplayGroupStore> {
+  const authDir = join(dataDir, "auth");
+  await mkdir(authDir, { recursive: true, mode: 0o700 });
+  const filePath = join(authDir, "display-groups.json");
+
+  let groups: DisplayGroupRecord[] = [];
+  try {
+    const raw = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) groups = parsed as DisplayGroupRecord[];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  const castByGroup = new Map<string, string>();
+
+  async function save(): Promise<void> {
+    await mkdir(authDir, { recursive: true, mode: 0o700 });
+    await atomicWrite(filePath, groups);
+  }
+
+  return {
+    list() {
+      return groups.map((g) => ({
+        ...g,
+        displayClientIds: [...g.displayClientIds],
+      }));
+    },
+    get(id) {
+      const found = groups.find((g) => g.id === id);
+      return found
+        ? { ...found, displayClientIds: [...found.displayClientIds] }
+        : undefined;
+    },
+    groupOfDisplay(clientId) {
+      const found = groups.find((g) => g.displayClientIds.includes(clientId));
+      return found
+        ? { ...found, displayClientIds: [...found.displayClientIds] }
+        : undefined;
+    },
+    async create(name, displayClientIds = []) {
+      const cleanedIds = [...new Set(displayClientIds)];
+      // Each display belongs to at most one Display Group.
+      groups = groups.map((g) => ({
+        ...g,
+        displayClientIds: g.displayClientIds.filter(
+          (id) => !cleanedIds.includes(id),
+        ),
+      }));
+      const record: DisplayGroupRecord = {
+        id: randomId(),
+        name: sanitizeName(name, "Display Group"),
+        displayClientIds: cleanedIds,
+        created: new Date().toISOString(),
+      };
+      groups = [...groups, record];
+      await save();
+      return { ...record, displayClientIds: [...record.displayClientIds] };
+    },
+    async update(id, patch) {
+      const existing = groups.find((g) => g.id === id);
+      if (!existing) return undefined;
+      const nextIds =
+        patch.displayClientIds !== undefined
+          ? [...new Set(patch.displayClientIds)]
+          : existing.displayClientIds;
+      const updated: DisplayGroupRecord = {
+        ...existing,
+        name:
+          patch.name !== undefined
+            ? sanitizeName(patch.name, existing.name)
+            : existing.name,
+        displayClientIds: nextIds,
+      };
+      groups = groups.map((g) => {
+        if (g.id === id) return updated;
+        return {
+          ...g,
+          displayClientIds: g.displayClientIds.filter(
+            (cid) => !nextIds.includes(cid),
+          ),
+        };
+      });
+      await save();
+      return { ...updated, displayClientIds: [...updated.displayClientIds] };
+    },
+    async assignDisplay(groupId, clientId) {
+      const target = groups.find((g) => g.id === groupId);
+      if (!target) return;
+      groups = groups.map((g) => {
+        const filtered = g.displayClientIds.filter((id) => id !== clientId);
+        if (g.id === groupId) {
+          return { ...g, displayClientIds: [...filtered, clientId] };
+        }
+        return { ...g, displayClientIds: filtered };
+      });
+      await save();
+    },
+    async removeDisplay(clientId) {
+      let changed = false;
+      groups = groups.map((g) => {
+        if (!g.displayClientIds.includes(clientId)) return g;
+        changed = true;
+        return {
+          ...g,
+          displayClientIds: g.displayClientIds.filter((id) => id !== clientId),
+        };
+      });
+      if (changed) await save();
+    },
+    async remove(id) {
+      const before = groups.length;
+      groups = groups.filter((g) => g.id !== id);
+      castByGroup.delete(id);
+      if (groups.length === before) return false;
+      await save();
+      return true;
+    },
+    getCastRoom(groupId) {
+      return castByGroup.get(groupId);
+    },
+    getCastRoomForDisplay(clientId) {
+      const group = groups.find((g) => g.displayClientIds.includes(clientId));
+      return group ? castByGroup.get(group.id) : undefined;
+    },
+    getGroupsForRoom(room) {
+      const out: string[] = [];
+      for (const [groupId, castRoom] of castByGroup.entries()) {
+        if (castRoom === room) out.push(groupId);
+      }
+      return out;
+    },
+    setCastRoom(groupId, room) {
+      const previousRoom = castByGroup.get(groupId);
+      if (room) castByGroup.set(groupId, room);
+      else castByGroup.delete(groupId);
+      const group = groups.find((g) => g.id === groupId);
+      return {
+        previousRoom,
+        displayClientIds: group ? [...group.displayClientIds] : [],
+      };
+    },
+    clearRoom(room) {
+      const affectedDisplays: string[] = [];
+      for (const [groupId, castRoom] of [...castByGroup.entries()]) {
+        if (castRoom !== room) continue;
+        castByGroup.delete(groupId);
+        const group = groups.find((g) => g.id === groupId);
+        if (group) affectedDisplays.push(...group.displayClientIds);
+      }
+      return affectedDisplays;
+    },
+  };
+}

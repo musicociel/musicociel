@@ -1,34 +1,27 @@
 <script lang="ts">
-  import { SvelteMap } from "svelte/reactivity";
-  import * as m from "#lib/paraglide/messages.js";
-  import type { LiveParticipant } from "@musicociel/live";
-  import { rightLabel } from "../rights-labels.js";
-  import { diffRights } from "../access-links.js";
-  import { SESSION_RIGHTS } from "../../../protocol/rights.js";
+  import { onMount } from "svelte";
+  import { SESSION_ROLES } from "../../../protocol/rights.js";
+  import Button from "./Button.svelte";
   import RightsPicker from "./RightsPicker.svelte";
-  import StatusOverlay from "./StatusOverlay.svelte";
 
-  interface GrantInfo {
-    device: { id: string; name: string };
-    rights: string[];
-    links: string[];
-    protected: boolean;
-  }
-
-  interface Person {
+  interface Participant {
     id: string;
     name: string;
-    online: boolean;
-    rights: string[];
-    protected: boolean;
+    role?: string;
+    rights?: string[];
+  }
+
+  interface GrantRow {
+    subject: string;
+    roles: string[];
   }
 
   interface Props {
     scope: string;
-    rights: string[];
-    participants: LiveParticipant[];
-    currentDeviceId: string;
-    canManageRights: boolean;
+    rights?: string[];
+    participants?: Participant[];
+    currentDeviceId?: string;
+    canManageRights?: boolean;
     active?: boolean;
     ended?: boolean;
     refreshVersion?: number;
@@ -36,181 +29,135 @@
 
   let {
     scope,
-    rights,
-    participants,
-    currentDeviceId,
-    canManageRights,
+    participants = [],
+    canManageRights = false,
     active = true,
     ended = false,
     refreshVersion = 0,
   }: Props = $props();
 
-  let grants = $state<GrantInfo[]>([]);
-  let grantsLoadedScope = $state("");
-  let loading = $state(false);
-  let busyDevice = $state("");
+  let grants = $state<GrantRow[]>([]);
+  let newSubject = $state("");
+  let newRoles = $state<string[]>(["operator"]);
   let error = $state("");
-  let status = $state("");
-  let loadGeneration = 0;
 
-  const people = $derived.by(() => {
-    const values = new SvelteMap<string, Person>();
-    for (const grant of grants) {
-      values.set(grant.device.id, {
-        id: grant.device.id,
-        name: grant.device.name,
-        online: participants.some(({ id }) => id === grant.device.id),
-        rights: grant.rights,
-        protected: grant.protected,
-      });
-    }
-    for (const participant of participants) {
-      const existing = values.get(participant.id);
-      values.set(participant.id, {
-        id: participant.id,
-        name: participant.name,
-        online: participant.online,
-        rights: existing?.rights ?? [],
-        protected: existing?.protected ?? false,
-      });
-    }
-    return [...values.values()].sort((left, right) =>
-      left.name.localeCompare(right.name),
-    );
-  });
-
-  async function loadGrants(requestScope: string) {
-    if (!canManageRights || ended) return;
-    const requestGeneration = ++loadGeneration;
-    loading = true;
+  async function refresh() {
+    if (!active || ended || !canManageRights) return;
     error = "";
-    try {
-      const response = await fetch(
-        `/api/auth/grants?scope=${encodeURIComponent(requestScope)}`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw new Error("Could not load session grants");
-      const nextGrants = (await response.json()) as GrantInfo[];
-      if (requestGeneration !== loadGeneration || scope !== requestScope)
-        return;
-      grants = nextGrants;
-      grantsLoadedScope = requestScope;
-    } catch {
-      if (requestGeneration !== loadGeneration || scope !== requestScope)
-        return;
-      grantsLoadedScope = "";
-      error = m.error();
-    } finally {
-      if (requestGeneration === loadGeneration) loading = false;
+    const res = await fetch(
+      `/api/auth/grants?scope=${encodeURIComponent(scope)}`,
+      { cache: "no-store" },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { grants: GrantRow[] };
+      grants = data.grants ?? [];
     }
   }
 
-  async function updateRights(person: Person, nextRights: string[]) {
-    if (
-      ended ||
-      !canManageRights ||
-      grantsLoadedScope !== scope ||
-      loading ||
-      busyDevice
-    )
-      return;
-    const requestScope = scope;
-    const changes = diffRights(person.rights, nextRights);
-    if (!changes.add.length && !changes.remove.length) return;
-    busyDevice = person.id;
+  async function setGrant(subject: string, roles: string[]) {
     error = "";
-    status = "";
-    try {
-      const response = await fetch(
-        `/api/auth/devices/${encodeURIComponent(person.id)}/grants`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            scope: requestScope,
-            ...changes,
-          }),
-        },
-      );
-      if (!response.ok) throw new Error("Could not update session rights");
-      status = m.accessUpdated();
-      await loadGrants(requestScope);
-    } catch {
-      error = m.error();
-    } finally {
-      busyDevice = "";
+    const res = await fetch("/api/auth/grants", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject, scope, roles }),
+    });
+    if (!res.ok) {
+      error = "Could not update session role.";
+      return;
     }
+    await refresh();
+  }
+
+  async function addSubject(event: Event) {
+    event.preventDefault();
+    const subject = newSubject.trim();
+    if (!subject) return;
+    await setGrant(subject, newRoles);
+    newSubject = "";
+    newRoles = ["operator"];
   }
 
   $effect(() => {
     void refreshVersion;
-    const requestScope = scope;
-    if (active && canManageRights && !ended) {
-      grantsLoadedScope = "";
-      void loadGrants(requestScope);
-    }
+    if (active && !ended) void refresh();
+  });
+
+  onMount(() => {
+    if (active && !ended) void refresh();
   });
 </script>
 
-<div class="relative grid min-w-0 gap-3">
-  <StatusOverlay {loading} {status} {error} />
-  {#if people.length}
-    <ul class="grid gap-2">
-      {#each people as person (person.id)}
-        <li
-          class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900"
-        >
-          <div class="flex min-w-0 items-center justify-between gap-3">
-            <div class="min-w-0">
-              <p class="truncate text-sm font-semibold">
-                {person.name}
-                {#if person.id === currentDeviceId}
-                  <span class="ml-1 text-xs font-normal text-neutral-500">
-                    ({m.you()})
-                  </span>
-                {/if}
-              </p>
-              <p class="text-xs text-neutral-500 dark:text-neutral-400">
-                {person.online ? m.connected() : m.disconnected()}
-              </p>
-            </div>
-          </div>
-          {#if canManageRights}
-            <RightsPicker
-              {scope}
-              available={rights}
-              value={person.rights}
-              disabled={ended ||
-                grantsLoadedScope !== scope ||
-                loading ||
-                busyDevice === person.id}
-              disabledRights={SESSION_RIGHTS.filter(
-                (right) =>
-                  !rights.includes(right) ||
-                  (person.id === currentDeviceId && right === "admin") ||
-                  (person.protected &&
-                    right === "admin" &&
-                    person.rights.includes(right)),
-              )}
-              onchange={(nextRights) => void updateRights(person, nextRights)}
-            />
-          {:else if person.rights.length}
-            <div class="flex flex-wrap gap-1">
-              {#each person.rights as right (right)}
-                <span
-                  class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                >
-                  {rightLabel(right)}
+<div class="grid gap-4">
+  {#if error}
+    <p class="text-xs text-red-600" role="alert">{error}</p>
+  {/if}
+
+  <section class="grid gap-2">
+    <h3 class="text-sm font-semibold">Connected ({participants.length})</h3>
+    {#if participants.length === 0}
+      <p class="text-xs text-neutral-500">No connected participants.</p>
+    {:else}
+      <ul class="grid gap-1.5">
+        {#each participants as person (person.id)}
+          <li
+            class="flex items-center justify-between rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700"
+          >
+            <span>{person.name}</span>
+            <span class="text-xs text-neutral-500">
+              {(person.rights ?? []).join(", ") || "follower"}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  {#if canManageRights && !ended}
+    <section
+      class="grid gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+    >
+      <h3 class="text-sm font-semibold">Session Roles</h3>
+      <form class="grid gap-2" onsubmit={addSubject}>
+        <input
+          type="text"
+          placeholder="Subject (user:<id>, group:<id>, client:<id>)"
+          bind:value={newSubject}
+          class="min-h-9 rounded-lg border border-neutral-200 px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+          required
+        />
+        <RightsPicker
+          {scope}
+          availableRights={SESSION_ROLES}
+          bind:selected={newRoles}
+        />
+        <div>
+          <Button type="submit" size="sm" variant="primary">Grant role</Button>
+        </div>
+      </form>
+
+      {#if grants.length > 0}
+        <ul class="grid gap-2">
+          {#each grants as row (row.subject)}
+            <li
+              class="flex items-center justify-between rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700"
+            >
+              <div>
+                <code class="text-xs">{row.subject}</code>
+                <span class="ml-2 text-xs text-neutral-500">
+                  {row.roles.join(", ")}
                 </span>
-              {/each}
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="text-sm text-neutral-500 dark:text-neutral-400">
-      {m.noParticipants()}
-    </p>
+              </div>
+              <Button
+                size="sm"
+                variant="danger"
+                onclick={() => setGrant(row.subject, [])}
+              >
+                Remove
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
   {/if}
 </div>

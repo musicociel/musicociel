@@ -1,89 +1,132 @@
-export const SERVER_RIGHTS = [
+export const SERVER_ROLES = [
   "admin",
-  "edit",
+  "createLibraries",
   "createSessions",
-  "display",
 ] as const;
-export const LIBRARY_RIGHTS = ["view", "edit", "admin"] as const;
-export const DISPLAY_RIGHTS = ["use"] as const;
-export const SESSION_RIGHTS = [
-  "view",
-  "setSong",
-  "setSlide",
-  "editPlan",
-  "listParticipants",
-  "admin",
-] as const;
-export const DISPLAY_ASSIGNMENT_SESSION_RIGHT =
-  "admin" satisfies (typeof SESSION_RIGHTS)[number];
+export const LIBRARY_ROLES = ["viewer", "editor", "owner"] as const;
+export const SESSION_ROLES = ["follower", "operator", "host"] as const;
+export const DISPLAY_ROLES = ["output"] as const;
+export const DISPLAY_GROUP_ROLES = ["cast"] as const;
 
-export function hasDisplayAssignmentSessionRight(
-  rights: readonly string[],
-): boolean {
-  return rights.includes(DISPLAY_ASSIGNMENT_SESSION_RIGHT);
-}
+export type ServerRole = (typeof SERVER_ROLES)[number];
+export type LibraryRole = (typeof LIBRARY_ROLES)[number];
+export type SessionRole = (typeof SESSION_ROLES)[number];
+export type DisplayRole = (typeof DISPLAY_ROLES)[number];
+export type DisplayGroupRole = (typeof DISPLAY_GROUP_ROLES)[number];
 
-export type ScopeKind = "server" | "library" | "session" | "display";
+export type ScopeKind =
+  "server" | "library" | "session" | "display" | "displayGroup";
 
 export function scopeKind(scope: string): ScopeKind | undefined {
   if (scope === "server") return "server";
   if (/^library:.+$/u.test(scope)) return "library";
   if (/^session:.+$/u.test(scope)) return "session";
   if (/^display:.+$/u.test(scope)) return "display";
+  if (/^displayGroup:.+$/u.test(scope)) return "displayGroup";
   return undefined;
 }
 
-export function rightsForScope(scope: string): readonly string[] {
+export function rolesForScope(scope: string): readonly string[] {
   switch (scopeKind(scope)) {
     case "server":
-      return SERVER_RIGHTS;
+      return SERVER_ROLES;
     case "library":
-      return LIBRARY_RIGHTS;
+      return LIBRARY_ROLES;
     case "session":
-      return SESSION_RIGHTS;
+      return SESSION_ROLES;
     case "display":
-      return DISPLAY_RIGHTS;
+      return DISPLAY_ROLES;
+    case "displayGroup":
+      return DISPLAY_GROUP_ROLES;
     default:
       return [];
   }
 }
 
-export function impliedRights(scope: string, right: string): string[] {
-  const kind = scopeKind(scope);
-  if (kind === "library") {
-    if (right === "admin") return ["edit", "view"];
-    if (right === "edit") return ["view"];
-  }
-  if (kind === "session") {
-    if (right === "setSong") return ["setSlide", "view"];
-    if (right === "admin")
-      return SESSION_RIGHTS.filter((item) => item !== "admin");
-    if (SESSION_RIGHTS.includes(right as (typeof SESSION_RIGHTS)[number]))
-      return right === "view" ? [] : ["view"];
-  }
-  if (kind === "server" && right === "admin")
-    return ["edit", "createSessions", "display"];
-  return [];
+export function libraryScope(name: string): string {
+  return `library:${name}`;
 }
 
-export function expandRights(
-  scope: string,
-  direct: ReadonlySet<string>,
-  directIn: (scope: string) => ReadonlySet<string>,
-): Set<string> {
-  const kind = scopeKind(scope);
-  const effective = new Set(direct);
-  if (!kind) return effective;
+export function sessionScope(room: string): string {
+  return `session:${room}`;
+}
 
-  for (const right of direct)
-    for (const implied of impliedRights(scope, right)) effective.add(implied);
+export function displayScope(clientId: string): string {
+  return `display:${clientId}`;
+}
 
-  const serverRights = directIn("server");
-  if (serverRights.has("admin"))
-    for (const right of rightsForScope(scope)) effective.add(right);
-  else if (kind === "library" && serverRights.has("edit")) {
-    effective.add("edit");
-    effective.add("view");
-  }
-  return effective;
+export function displayGroupScope(groupId: string): string {
+  return `displayGroup:${groupId}`;
+}
+
+export interface MusicocielPolicyOptions {
+  /** Whether library owners (non-admin) may grant `anonymous` viewer access. */
+  isPublicLibrariesAllowed?: () => boolean;
+  /** Returns all display group IDs currently casting `room`. */
+  getDisplayGroupsForRoom?: (room: string) => readonly string[];
+}
+
+export function createMusicocielAuthPolicy(
+  options: MusicocielPolicyOptions = {},
+) {
+  return {
+    roles: {
+      server: { flat: SERVER_ROLES, manageRole: "admin" },
+      "library:": { ordered: LIBRARY_ROLES, manageRole: "owner" },
+      "session:": { ordered: SESSION_ROLES, manageRole: "host" },
+      "display:": { flat: DISPLAY_ROLES, adminImplies: false },
+      "displayGroup:": { flat: DISPLAY_GROUP_ROLES, adminImplies: true },
+    },
+    admin: { scope: "server", role: "admin" },
+    passAllowed(scope: string, role: string): boolean {
+      const kind = scopeKind(scope);
+      if (kind === "library") return role === "viewer";
+      if (kind === "session") return role === "follower" || role === "operator";
+      return false;
+    },
+    clientAllowed(scope: string, role: string): boolean {
+      const kind = scopeKind(scope);
+      if (kind === "server") return role === "createSessions";
+      if (kind === "library") return role === "viewer" || role === "editor";
+      if (kind === "session")
+        return role === "follower" || role === "operator" || role === "host";
+      if (kind === "display") return role === "output";
+      if (kind === "displayGroup") return role === "cast";
+      return false;
+    },
+    canAssignSubject<P>(
+      actor: P,
+      targetSubject: string,
+      scope: string,
+      role: string,
+      can: (principal: P, scope: string, role: string) => boolean,
+    ): boolean {
+      if (targetSubject !== "anonymous") return true;
+      if (can(actor, "server", "admin")) return true;
+      return Boolean(
+        options.isPublicLibrariesAllowed?.() &&
+        scopeKind(scope) === "library" &&
+        role === "viewer",
+      );
+    },
+    dynamicCan<P>(
+      principal: P,
+      scope: string,
+      role: string,
+      baseCan: (principal: P, scope: string, role: string) => boolean,
+    ): boolean {
+      if (scopeKind(scope) !== "session") return false;
+      // Booth operator rule: displayGroup:<id>:cast grants temporary `operator`
+      // (and implied `follower`), NEVER `host`, while the session is cast.
+      if (role !== "follower" && role !== "operator") return false;
+      const room = scope.slice("session:".length);
+      const groupIds = options.getDisplayGroupsForRoom?.(room) ?? [];
+      for (const groupId of groupIds) {
+        if (baseCan(principal, displayGroupScope(groupId), "cast")) {
+          return true;
+        }
+      }
+      return false;
+    },
+  };
 }

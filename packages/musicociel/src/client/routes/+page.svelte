@@ -1027,7 +1027,7 @@
       <LibraryAccess
         scope={`library:${accessLibrary.name}`}
         rights={libraryRightsForAccess(accessLibrary)}
-        deviceId={apiConfig?.device?.id ?? ""}
+        deviceId={apiConfig?.user?.id ?? apiConfig?.client?.id ?? ""}
         canManage={Boolean(
           accessLibrary.rights?.admin ||
           hasLibraryRight(
