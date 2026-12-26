@@ -740,6 +740,7 @@ export async function startServer(
       }
       return true;
     },
+    isSecureRequest: (req) => isSecureReq(req),
     resolveUser: async (req) => {
       const pat = patFromAuthHeader(req.headers.authorization);
       if (pat) {
