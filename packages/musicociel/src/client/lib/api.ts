@@ -19,6 +19,8 @@ export function notifyAuthChanged(): void {
 export interface AuthUserSummary {
   id: string;
   name: string;
+  email?: string;
+  emailVerified?: boolean;
   localUsername?: string;
   identities: Array<{ provider: string; subject: string; username?: string }>;
 }
@@ -55,6 +57,7 @@ export interface ApiConfig {
   isAdmin: boolean;
   needsBootstrap: boolean;
   allowPublicLibraries: boolean;
+  mail: boolean;
   oidcProviders: OidcProviderSummary[];
   roles: {
     server: string[];
@@ -166,6 +169,7 @@ export async function loadApiConfig(
     isAdmin,
     needsBootstrap: Boolean(raw.needsBootstrap),
     allowPublicLibraries: Boolean(raw.allowPublicLibraries),
+    mail: Boolean(raw.mail),
     oidcProviders: raw.oidcProviders ?? [],
     roles: {
       server: serverRoles,
