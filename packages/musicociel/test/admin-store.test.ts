@@ -1,0 +1,151 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import { createAccountStore, createAuth } from "@musicociel/auth/server";
+import { createMusicocielAuthPolicy } from "../src/protocol/rights.js";
+import { createGitAdminStore } from "../src/server/admin-store.js";
+import { createDisplayGroupStore } from "../src/server/display-groups.js";
+import { startServer } from "../src/server/start.js";
+
+const exec = promisify(execFile);
+
+describe("Git-backed _admin store", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((dir) => rm(dir, { recursive: true, force: true })),
+    );
+  });
+
+  async function makeDir(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "musicociel-admin-git-"));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  it("commits per-entity auth and display-group files into _admin without secrets or sessions", async () => {
+    const dataDir = await makeDir();
+    const adminStore = await createGitAdminStore(dataDir);
+    const accounts = await createAccountStore(join(dataDir, "auth"), {
+      store: adminStore,
+    });
+    const auth = await createAuth({
+      dataDir,
+      store: adminStore,
+      policy: createMusicocielAuthPolicy(),
+    });
+    const displaysA = await createDisplayGroupStore(dataDir, {
+      store: adminStore,
+    });
+    const displaysB = await createDisplayGroupStore(dataDir, {
+      store: adminStore,
+    });
+
+    const user = await accounts.createUser({
+      username: "admin",
+      password: "password123",
+    });
+    await auth.grantSystem(`user:${user.id}`, "server", ["admin"]);
+    const { client } = await auth.createClientAsSystem("Projector", "display");
+    const group = await displaysA.create("Sanctuary", [client.id]);
+    await auth.flush();
+
+    const files = await adminStore.list("");
+    expect(files).toContain(`users/${user.id}.json`);
+    expect(files).toContain(`clients/${client.id}.json`);
+    expect(files).toContain(`display-groups/${group.id}.json`);
+    expect(files.some((f) => f.startsWith("grants/"))).toBe(true);
+    expect(files).not.toContain("cookie-secret");
+    expect(files).not.toContain("sessions.json");
+
+    // Verify real git commits exist in <dataDir>/_admin.
+    const { stdout } = await exec("git", ["log", "--oneline"], {
+      cwd: adminStore.dir,
+    });
+    expect(stdout.trim().split("\n").length).toBeGreaterThanOrEqual(4);
+
+    // DisplayGroupStore.reload() picks up external commits.
+    expect(displaysB.get(group.id)).toBeUndefined();
+    await displaysB.reload();
+    expect(displaysB.get(group.id)?.name).toBe("Sanctuary");
+  });
+
+  it("stores managed libraries as per-library libraries/<name>.json files in _admin", async () => {
+    const dataDir = await makeDir();
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    try {
+      const adminStore = await createGitAdminStore(dataDir);
+      const accounts = await createAccountStore(join(dataDir, "auth"), {
+        store: adminStore,
+      });
+      const admin = await accounts.createUser({
+        username: "owner",
+        password: "password123",
+      });
+      const auth = await createAuth({
+        dataDir,
+        store: adminStore,
+        policy: createMusicocielAuthPolicy(),
+      });
+      await auth.grantSystem(`user:${admin.id}`, "server", ["admin"]);
+      await auth.flush();
+    } finally {
+      await server.close();
+    }
+
+    // Restart server so it loads the admin user from _admin, then create & delete a managed library.
+    const server2 = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${String(server2.port)}`;
+      const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "owner", password: "password123" }),
+      });
+      expect(loginRes.status).toBe(200);
+      const cookie = loginRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+
+      const createRes = await fetch(`${baseUrl}/api/libraries`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: cookie,
+        },
+        body: JSON.stringify({ name: "worship", public: false }),
+      });
+      expect(createRes.status).toBe(201);
+
+      const adminStore = await createGitAdminStore(dataDir);
+      const filesAfterCreate = await adminStore.list("libraries");
+      expect(filesAfterCreate).toEqual(["libraries/worship.json"]);
+      const raw = await adminStore.read("libraries/worship.json");
+      expect(JSON.parse(raw ?? "{}")).toMatchObject({
+        name: "worship",
+        public: false,
+      });
+
+      const deleteRes = await fetch(`${baseUrl}/api/libraries/worship`, {
+        method: "DELETE",
+        headers: { Cookie: cookie },
+      });
+      expect(deleteRes.status).toBe(204);
+      expect(await adminStore.list("libraries")).toEqual([]);
+    } finally {
+      await server2.close();
+    }
+  });
+});

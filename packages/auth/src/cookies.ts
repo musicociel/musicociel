@@ -69,6 +69,15 @@ export function createCookieSigner(secret: Buffer): CookieSigner {
 export async function loadOrCreateCookieSecret(
   dataDir: string,
 ): Promise<Buffer> {
+  const envSecret = process.env.MUSICOCIEL_COOKIE_SECRET?.trim();
+  if (envSecret) {
+    if (!/^[0-9a-f]{64,}$/iu.test(envSecret) || envSecret.length % 2 !== 0) {
+      throw new Error(
+        "MUSICOCIEL_COOKIE_SECRET must be a valid hex string of at least 32 bytes (64 hex chars)",
+      );
+    }
+    return Buffer.from(envSecret, "hex");
+  }
   const filePath = join(dataDir, "cookie-secret");
   try {
     const raw = (await readFile(filePath, "utf8")).trim();
