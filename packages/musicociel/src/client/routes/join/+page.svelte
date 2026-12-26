@@ -291,24 +291,36 @@
         {/if}
       </div>
     {:else if joinState === "success"}
-      <div class="grid justify-items-center gap-3 text-center">
-        <p
-          class="text-base font-semibold text-neutral-900 dark:text-neutral-100"
+      <section
+        class="grid justify-items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center dark:border-emerald-900 dark:bg-emerald-950"
+      >
+        <h1
+          class="text-lg font-semibold text-emerald-950 dark:text-emerald-100"
         >
-          {successMessage}
+          {successMessage || m.joinSuccess()}
+        </h1>
+        <p class="text-sm text-emerald-900 dark:text-emerald-200" role="status">
+          {m.joining()}…
         </p>
         <Button onclick={continueToTarget}>{m.continue()}</Button>
-      </div>
+      </section>
     {:else}
-      <div class="grid justify-items-center gap-3 text-center">
-        <p class="text-sm text-red-700 dark:text-red-300">{errorMessage}</p>
+      <section
+        class="grid justify-items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-center dark:border-red-900 dark:bg-red-950"
+      >
+        <h1 class="text-lg font-semibold text-red-900 dark:text-red-100">
+          {m.joinError()}
+        </h1>
+        <p class="text-sm text-red-800 dark:text-red-200" role="alert">
+          {errorMessage || m.invalidJoinLink()}
+        </p>
         <a
           href="/"
-          class="text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300"
+          class="min-h-10 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800"
         >
-          {m.libraries()}
+          {m.goHome()}
         </a>
-      </div>
+      </section>
     {/if}
   </div>
 </div>
