@@ -1223,8 +1223,14 @@ export async function handleSmartHttp(
   return false;
 }
 
-function remoteConfigArgs(authHeader?: string): string[] {
-  return authHeader ? ["-c", `http.extraHeader=${authHeader}`] : [];
+function remoteGitEnv(authHeader?: string): NodeJS.ProcessEnv {
+  if (!authHeader) return gitEnv;
+  return {
+    ...gitEnv,
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.extraHeader",
+    GIT_CONFIG_VALUE_0: authHeader,
+  };
 }
 
 export async function cloneRepoFromRemote(
@@ -1235,17 +1241,9 @@ export async function cloneRepoFromRemote(
   await mkdir(dirname(abs), { recursive: true });
   await exec(
     "git",
-    [
-      ...remoteConfigArgs(options.authHeader),
-      "clone",
-      "--branch",
-      "main",
-      "--single-branch",
-      options.remoteUrl,
-      abs,
-    ],
+    ["clone", "--branch", "main", "--single-branch", options.remoteUrl, abs],
     {
-      env: gitEnv,
+      env: remoteGitEnv(options.authHeader),
       maxBuffer: 64 * 1024 * 1024,
       windowsHide: true,
     },
@@ -1271,7 +1269,14 @@ export async function syncRepoWithRemote(
   },
 ): Promise<PeerRepoSyncResult> {
   const realDir = await realPathOrResolved(resolve(repoDir));
-  const authArgs = remoteConfigArgs(options.authHeader);
+  const authEnv = remoteGitEnv(options.authHeader);
+  const runRemote = (args: string[]) =>
+    exec("git", args, {
+      cwd: realDir,
+      env: authEnv,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    });
   const author = options.author ?? {
     name: "Musicociel Peer Sync",
     email: "sync@musicociel.local",
@@ -1279,8 +1284,7 @@ export async function syncRepoWithRemote(
   const remoteRef = "refs/remotes/peer/main";
 
   return withLock(realDir, async () => {
-    await run(realDir, [
-      ...authArgs,
+    await runRemote([
       "fetch",
       "--no-tags",
       options.remoteUrl,
@@ -1322,12 +1326,7 @@ export async function syncRepoWithRemote(
     }
 
     if (await isAncestor(remoteHead, localHead)) {
-      await run(realDir, [
-        ...authArgs,
-        "push",
-        options.remoteUrl,
-        "HEAD:refs/heads/main",
-      ]);
+      await runRemote(["push", options.remoteUrl, "HEAD:refs/heads/main"]);
       return { status: "pushed", head: localHead };
     }
 
@@ -1348,12 +1347,7 @@ export async function syncRepoWithRemote(
       const mergedHead = stripTrailingNewline(
         (await run(realDir, ["rev-parse", "HEAD"])).toString(),
       );
-      await run(realDir, [
-        ...authArgs,
-        "push",
-        options.remoteUrl,
-        "HEAD:refs/heads/main",
-      ]);
+      await runRemote(["push", options.remoteUrl, "HEAD:refs/heads/main"]);
       return { status: "merged", head: mergedHead };
     } catch {
       await run(realDir, ["merge", "--abort"], { allowFailure: true });
@@ -1361,8 +1355,7 @@ export async function syncRepoWithRemote(
         options.peerId.replace(/[^a-zA-Z0-9._-]+/gu, "-") || "local";
       const ts = new Date().toISOString().replace(/[:.]/gu, "-");
       const conflictBranch = `conflict/${safePeerId}/${ts}`;
-      await run(realDir, [
-        ...authArgs,
+      await runRemote([
         "push",
         options.remoteUrl,
         `HEAD:refs/heads/${conflictBranch}`,
