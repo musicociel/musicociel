@@ -863,7 +863,7 @@ describe("Musicociel server", () => {
       body: JSON.stringify({ token: verifyToken }),
     });
     expect(verified.status).toBe(200);
-    expect((await verified.json()).user.emailVerified).toBe(true);
+    expect(await verified.json()).toEqual({ ok: true });
 
     const forgot = await fetch(`${baseUrl}/api/auth/password/forgot`, {
       method: "POST",
@@ -1444,7 +1444,7 @@ describe("Musicociel server", () => {
       body: JSON.stringify({ token: verifyToken }),
     });
     expect(verified.status).toBe(200);
-    expect((await verified.json()).user.emailVerified).toBe(true);
+    expect(await verified.json()).toEqual({ ok: true });
 
     const verifiedCommit = await fetch(
       `${baseUrl}/api/libraries/choir/files/verified.cho`,
