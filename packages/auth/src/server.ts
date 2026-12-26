@@ -681,10 +681,10 @@ export async function createDeviceAuth(
         const persistedLinks = currentLinks.filter(
           (item) => !isExpired(item.expires) || referencedLinks.has(item.id),
         );
+        // Persist a use before its grant, group membership, or rotated token so interruption can waste a use, never rights.
+        await atomicWrite(paths.links, persistedLinks);
         await atomicWrite(paths.devices, currentDevices);
         await atomicWrite(paths.groups, currentGroups);
-        // Persist a use before its grant so interruption can waste a use, never rights.
-        await atomicWrite(paths.links, persistedLinks);
         await atomicWrite(paths.grants, persistedGrants);
         if (grants === currentGrants) grants = persistedGrants;
         if (links === currentLinks) links = persistedLinks;
