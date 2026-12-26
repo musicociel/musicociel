@@ -10,6 +10,7 @@ export interface UserInfo {
   id: string;
   name: string;
   email?: string;
+  emailVerified?: boolean;
   localUsername?: string;
   identities: LinkedOidcIdentity[];
   groups: string[];
@@ -21,6 +22,7 @@ export interface AccountUserInfo {
   id: string;
   name: string;
   email?: string;
+  emailVerified?: boolean;
   localUsername?: string;
   identities: LinkedOidcIdentity[];
   disabled?: boolean;

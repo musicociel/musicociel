@@ -20,9 +20,18 @@ export interface OidcProviderConfig {
   groupMapping?: Record<string, string>;
 }
 
+export interface SmtpConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user?: string;
+  from: string;
+}
+
 export interface ServerConfig {
   publicUrl?: string;
   trustProxy?: boolean;
+  smtp?: SmtpConfig;
   admins: string[];
   auth: {
     oidc: OidcProviderConfig[];
@@ -57,6 +66,57 @@ function envSecretForProvider(id: string): string | undefined {
   const normalized = id.replace(/[^a-zA-Z0-9]+/gu, "_").toUpperCase();
   const value = process.env[`MUSICOCIEL_OIDC_${normalized}_CLIENT_SECRET`];
   return value?.trim() || undefined;
+}
+
+function parseBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return undefined;
+  switch (value.trim().toLowerCase()) {
+    case "1":
+    case "true":
+      return true;
+    case "0":
+    case "false":
+      return false;
+    default:
+      return undefined;
+  }
+}
+
+function parsePort(value: unknown): number | undefined {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number(value.trim())
+        : Number.NaN;
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535
+    ? parsed
+    : undefined;
+}
+
+function parseSmtp(raw: unknown): SmtpConfig | undefined {
+  const obj =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const host = asString(process.env.MUSICOCIEL_SMTP_HOST) ?? asString(obj.host);
+  const port =
+    parsePort(process.env.MUSICOCIEL_SMTP_PORT) ?? parsePort(obj.port);
+  const secure =
+    parseBoolean(process.env.MUSICOCIEL_SMTP_SECURE) ??
+    parseBoolean(obj.secure) ??
+    false;
+  const user = asString(process.env.MUSICOCIEL_SMTP_USER) ?? asString(obj.user);
+  const from = asString(process.env.MUSICOCIEL_SMTP_FROM) ?? asString(obj.from);
+  if (!host || !port || !from) return undefined;
+  return {
+    host,
+    port,
+    secure,
+    ...(user ? { user } : {}),
+    from,
+  };
 }
 
 function parseOidcProvider(raw: unknown): OidcProviderConfig | undefined {
@@ -133,6 +193,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   );
   const rawTrustProxy = root.trustProxy ?? root.trust_proxy;
   const trustProxy = typeof rawTrustProxy === "boolean" ? rawTrustProxy : false;
+  const smtp = parseSmtp(root.smtp);
   const admins = asStringArray(root.admins);
   const authObj =
     root.auth && typeof root.auth === "object"
@@ -145,6 +206,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   return {
     ...(publicUrl ? { publicUrl } : {}),
     trustProxy,
+    ...(smtp ? { smtp } : {}),
     admins,
     auth: { oidc },
   };
