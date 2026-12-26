@@ -240,14 +240,7 @@
     string,
     { sourceKey: string; promise: Promise<void> }
   >();
-  const sessionRightNames = [
-    "view",
-    "setSong",
-    "setSlide",
-    "editPlan",
-    "listParticipants",
-    "admin",
-  ];
+  const sessionRightNames = ["follower", "operator", "host"];
 
   const activeEntry = $derived(
     snapshot.plan.find(
@@ -312,14 +305,16 @@
       ? sessionSlideSection(snapshot.state, activeEntry?.id ?? "")
       : undefined,
   );
-  const canSetSong = $derived(sessionRights.includes("setSong"));
-  const canSetSlide = $derived(sessionRights.includes("setSlide"));
-  const canEditPlan = $derived(sessionRights.includes("editPlan"));
-  const canListParticipants = $derived(
-    sessionRights.includes("listParticipants"),
+  const canSetSong = $derived(
+    sessionRights.includes("operator") || sessionRights.includes("host"),
   );
-  const canManageRights = $derived(sessionRights.includes("admin"));
-  const canShare = $derived(sessionRights.includes("admin"));
+  const canSetSlide = $derived(
+    sessionRights.includes("operator") || sessionRights.includes("host"),
+  );
+  const canEditPlan = $derived(sessionRights.includes("host"));
+  const canListParticipants = $derived(sessionRights.includes("host"));
+  const canManageRights = $derived(sessionRights.includes("host"));
+  const canShare = $derived(sessionRights.includes("host"));
   const canEditSong = $derived(
     Boolean(
       activeEntry &&
@@ -510,8 +505,15 @@
   async function refreshApiConfig(): Promise<ApiConfig> {
     apiConfig = await loadApiConfig();
     currentDeviceId =
-      apiConfig.device?.id ?? deviceIdentity()?.id ?? currentDeviceId;
-    deviceName = apiConfig.device?.name ?? deviceIdentity()?.name ?? deviceName;
+      apiConfig.user?.id ??
+      apiConfig.client?.id ??
+      deviceIdentity()?.id ??
+      currentDeviceId;
+    deviceName =
+      apiConfig.user?.name ??
+      apiConfig.client?.label ??
+      deviceIdentity()?.name ??
+      deviceName;
     return apiConfig;
   }
 
@@ -528,10 +530,11 @@
       const sessions = (await response.json()) as Array<{
         id: string;
         title?: string;
+        roles?: string[];
         rights?: string[];
       }>;
       const session = sessions.find(({ id }) => id === room);
-      sessionRights = session?.rights ?? [];
+      sessionRights = session?.roles ?? session?.rights ?? [];
       if (!session) {
         clearCurrentSession(room);
         return false;
@@ -1010,8 +1013,13 @@
     try {
       await refreshApiConfig();
       const device = await ensureDevice();
-      deviceName = apiConfig?.device?.name ?? device?.name ?? "Guest";
-      currentDeviceId = apiConfig?.device?.id ?? device?.id ?? "";
+      deviceName =
+        apiConfig?.user?.name ??
+        apiConfig?.client?.label ??
+        device?.name ??
+        "Guest";
+      currentDeviceId =
+        apiConfig?.user?.id ?? apiConfig?.client?.id ?? device?.id ?? "";
     } catch (cause) {
       console.error("Could not load device identity", cause);
       message = m.error();
@@ -2080,14 +2088,14 @@
       fullScreen
       onClose={() => (sessionPanelOpen = false)}
     >
-      <div id="session-panel" class="grid gap-5">
+      <div id="session-panel" class="grid min-w-0 gap-5">
         {#if message}
           <div class="relative h-0">
             <StatusOverlay error={message} />
           </div>
         {/if}
         <div
-          class={`grid gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
+          class={`grid min-w-0 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
             canListParticipants && canShare && !sessionEnded
               ? "grid-cols-3"
               : (canListParticipants || canShare) && !sessionEnded
@@ -2103,7 +2111,7 @@
             role="tab"
             aria-selected={sessionPanelTab === "songs"}
             aria-controls="session-songs-tab"
-            class={`min-h-10 rounded-md px-3 text-sm font-medium transition-colors ${
+            class={`min-h-10 min-w-0 rounded-md px-2 text-sm font-medium transition-colors ${
               sessionPanelTab === "songs"
                 ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
                 : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -2119,7 +2127,7 @@
               role="tab"
               aria-selected={sessionPanelTab === "people"}
               aria-controls="session-people-tab"
-              class={`min-h-10 rounded-md px-3 text-sm font-medium transition-colors ${
+              class={`min-h-10 min-w-0 rounded-md px-2 text-sm font-medium transition-colors ${
                 sessionPanelTab === "people"
                   ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
                   : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -2136,7 +2144,7 @@
               role="tab"
               aria-selected={sessionPanelTab === "share"}
               aria-controls="session-share-tab"
-              class={`min-h-10 rounded-md px-3 text-sm font-medium transition-colors ${
+              class={`min-h-10 min-w-0 rounded-md px-2 text-sm font-medium transition-colors ${
                 sessionPanelTab === "share"
                   ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
                   : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -2150,7 +2158,7 @@
         {#if sessionPanelTab === "share" && canShare && !sessionEnded}
           <div
             id="session-share-tab"
-            class="grid gap-4"
+            class="grid min-w-0 gap-4"
             role="tabpanel"
             aria-labelledby="session-share-button"
           >

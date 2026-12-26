@@ -1,0 +1,226 @@
+import { join } from "node:path";
+import { userSubject } from "@musicociel/auth";
+import { createAccountStore, createAuth } from "@musicociel/auth/server";
+import { createMusicocielAuthPolicy } from "../protocol/rights.js";
+
+function parseFlagValue(
+  args: readonly string[],
+  index: number,
+  flag: string,
+): { value: string; nextIndex: number } {
+  const token = args[index] ?? "";
+  if (token.startsWith(`${flag}=`)) {
+    return { value: token.slice(flag.length + 1), nextIndex: index };
+  }
+  const value = args[index + 1];
+  if (value === undefined) throw new Error(`Missing value for ${flag}`);
+  return { value, nextIndex: index + 1 };
+}
+
+export function usersCliUsageText(): string {
+  return [
+    "Usage: musicociel users <command> [options]",
+    "",
+    "Commands:",
+    "  list                                 List user accounts",
+    "  add <username> [options]             Create a local account",
+    "      [--name <displayName>] [--email <email>] [--admin]",
+    "  passwd <username|id> [options]       Change a local account password",
+    "  remove <username|id>                 Remove a user account and its grants",
+    "",
+    "Password input (for add / passwd):",
+    "  --password-stdin                     Read password from stdin (recommended)",
+    "  MUSICOCIEL_PASSWORD                  Environment variable",
+    "  --password <pw>                      Command-line argument",
+    "",
+    "Global options:",
+    "  --data <dir>                         Data directory",
+  ].join("\n");
+}
+
+export async function runUsersCli(
+  args: readonly string[],
+  defaultDataDir: string,
+  io: {
+    write?: (line: string) => void;
+    error?: (line: string) => void;
+  } = {},
+): Promise<number> {
+  const write = io.write ?? ((line: string) => console.log(line));
+  const writeErr = io.error ?? ((line: string) => console.error(line));
+
+  let dataDir = defaultDataDir;
+  let name: string | undefined;
+  let email: string | undefined;
+  let password: string | undefined;
+  let passwordStdin = false;
+  let grantAdmin = false;
+  const positional: string[] = [];
+
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] ?? "";
+      if (arg === "-h" || arg === "--help") {
+        write(usersCliUsageText());
+        return 0;
+      }
+      if (arg === "--data" || arg.startsWith("--data=")) {
+        const parsed = parseFlagValue(args, i, "--data");
+        dataDir = parsed.value;
+        i = parsed.nextIndex;
+        continue;
+      }
+      if (arg === "--name" || arg.startsWith("--name=")) {
+        const parsed = parseFlagValue(args, i, "--name");
+        name = parsed.value;
+        i = parsed.nextIndex;
+        continue;
+      }
+      if (arg === "--email" || arg.startsWith("--email=")) {
+        const parsed = parseFlagValue(args, i, "--email");
+        email = parsed.value;
+        i = parsed.nextIndex;
+        continue;
+      }
+      if (arg === "--password-stdin") {
+        passwordStdin = true;
+        continue;
+      }
+      if (arg === "--password" || arg.startsWith("--password=")) {
+        const parsed = parseFlagValue(args, i, "--password");
+        password = parsed.value;
+        i = parsed.nextIndex;
+        continue;
+      }
+      if (arg === "--admin") {
+        grantAdmin = true;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        throw new Error(`Unknown option: ${arg}`);
+      }
+      positional.push(arg);
+    }
+
+    const command = positional[0];
+    if (!command) {
+      write(usersCliUsageText());
+      return 1;
+    }
+
+    const accounts = await createAccountStore(join(dataDir, "auth"));
+    const auth = await createAuth({
+      dataDir,
+      policy: createMusicocielAuthPolicy(),
+      isUserActive: (userId) => {
+        const u = accounts.getUser(userId);
+        return Boolean(u && !u.disabled);
+      },
+    });
+
+    if (command === "list") {
+      const users = accounts.listUsers();
+      if (users.length === 0) {
+        write("No users.");
+        return 0;
+      }
+      for (const user of users) {
+        const isAdmin = auth.can(
+          {
+            user: {
+              id: user.id,
+              name: user.name,
+              identities: user.identities,
+              groups: [],
+            },
+          },
+          "server",
+          "admin",
+        );
+        const providers = [
+          ...(user.localUsername ? [`local:${user.localUsername}`] : []),
+          ...user.identities.map(
+            (i) => `oidc:${i.provider}:${i.username ?? i.subject}`,
+          ),
+        ];
+        const tags = [
+          ...(isAdmin ? ["server:admin"] : []),
+          ...(providers.length > 0 ? [providers.join(",")] : []),
+          ...(user.disabled ? ["disabled"] : []),
+        ];
+        write(
+          `${user.localUsername ?? user.id} (${user.name})${tags.length > 0 ? ` [${tags.join(" ")}]` : ""}`,
+        );
+      }
+      return 0;
+    }
+
+    async function resolvePassword(): Promise<string> {
+      if (password !== undefined) return password;
+      if (passwordStdin) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of process.stdin) {
+          chunks.push(
+            typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer),
+          );
+        }
+        return Buffer.concat(chunks)
+          .toString("utf8")
+          .replace(/[\r\n]+$/u, "");
+      }
+      if (process.env.MUSICOCIEL_PASSWORD)
+        return process.env.MUSICOCIEL_PASSWORD;
+      throw new Error(
+        "Missing password (pass --password-stdin, MUSICOCIEL_PASSWORD, or --password)",
+      );
+    }
+
+    if (command === "add") {
+      const username = positional[1];
+      if (!username) throw new Error("Missing <username>");
+      const resolvedPassword = await resolvePassword();
+      const created = await accounts.createUser({
+        username,
+        ...(name ? { name } : {}),
+        ...(email ? { email } : {}),
+        password: resolvedPassword,
+      });
+      if (grantAdmin) {
+        await auth.seedAdmins([userSubject(created.id)]);
+      }
+      write(
+        `Created user "${created.localUsername ?? created.id}" (id=${created.id})${grantAdmin ? " with server:admin" : ""}.`,
+      );
+      return 0;
+    }
+
+    if (command === "passwd") {
+      const target = positional[1];
+      if (!target) throw new Error("Missing <username|id>");
+      const resolvedPassword = await resolvePassword();
+      const ok = await accounts.setPassword(target, resolvedPassword);
+      if (!ok) throw new Error(`User "${target}" not found`);
+      write(`Updated password for "${target}".`);
+      return 0;
+    }
+
+    if (command === "remove") {
+      const target = positional[1];
+      if (!target) throw new Error("Missing <username|id>");
+      const existing =
+        accounts.getUser(target) ?? accounts.findUserByLocalUsername(target);
+      if (!existing) throw new Error(`User "${target}" not found`);
+      await auth.removeSubjectAsSystem(userSubject(existing.id));
+      await accounts.deleteUser(existing.id);
+      await accounts.revokeUserSessions(existing.id);
+      await accounts.revokeUserPats(existing.id);
+      write(`Removed user "${existing.localUsername ?? existing.id}".`);
+      return 0;
+    }
+
+    throw new Error(`Unknown users command: ${command}`);
+  } catch (error) {
+    writeErr(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}

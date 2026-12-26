@@ -11,6 +11,7 @@ import {
   commitFromWriteResponse,
   getCurrentLibraryHead,
   hasLibraryRight,
+  loadApiConfig,
   loadLibraries,
   putNewLibraryFile,
   readLibraryFileAtHead,
@@ -26,13 +27,9 @@ import {
   onlyLoopbackServerUrls,
   usableServerUrls,
 } from "../src/client/lib/session-links.js";
-import {
-  directGrantsForRequest,
-  invalidMaxUses,
-  rightsForPreset,
-  toggleDirectRight,
-} from "../src/client/lib/access-links.js";
+import { toggleDirectRight } from "../src/client/lib/access-links.js";
 import { rightLabel } from "../src/client/lib/rights-labels.js";
+import { buildPagedListUrl } from "../src/client/lib/paged-list.svelte.js";
 import {
   DEFAULT_OBS_OPTIONS,
   DEFAULT_PROJECTOR_SETTINGS,
@@ -167,6 +164,23 @@ import {
 import { cacheOnlineSetlistContent } from "../src/client/lib/setlist-loading.js";
 
 describe("client helpers", () => {
+  it("builds paged query URLs without mutating the source URL", () => {
+    expect(buildPagedListUrl("/api/auth/users?active=1", "Zoë", 50, 200)).toBe(
+      "/api/auth/users?active=1&q=Zo%C3%AB&offset=50&limit=200",
+    );
+  });
+
+  it("replaces existing paging parameters and preserves URL fragments", () => {
+    expect(
+      buildPagedListUrl(
+        "/api/auth/users?active=1&q=old&offset=8&limit=10#first",
+        "last name",
+        50,
+        200,
+      ),
+    ).toBe("/api/auth/users?active=1&q=last%20name&offset=50&limit=200#first");
+  });
+
   it("validates projector settings from local storage", () => {
     expect(parseProjectorSettings("{broken")).toEqual(
       DEFAULT_PROJECTOR_SETTINGS,
@@ -212,84 +226,46 @@ describe("client helpers", () => {
     );
   });
 
-  it("sends direct preset rights without implied display rights", () => {
-    expect(rightsForPreset("library:private", "read")).toEqual(["view"]);
-    expect(rightsForPreset("library:private", "edit")).toEqual(["edit"]);
-    expect(rightsForPreset("server", "display")).toEqual(["display"]);
-    expect(rightsForPreset("session:room", "projector")).toEqual(["view"]);
-    expect(rightsForPreset("session:room", "slides")).toEqual(["setSlide"]);
+  it("toggles ordered role tiers cleanly", () => {
     expect(
-      toggleDirectRight("library:private", ["admin"], "admin", false),
-    ).toEqual(["edit"]);
+      toggleDirectRight("library:private", ["owner"], "owner", false),
+    ).toEqual(["editor"]);
     expect(
-      toggleDirectRight("library:private", ["edit"], "edit", false),
-    ).toEqual(["view"]);
+      toggleDirectRight("library:private", ["editor"], "editor", false),
+    ).toEqual(["viewer"]);
     expect(
-      toggleDirectRight("library:private", ["view"], "view", false),
+      toggleDirectRight("library:private", ["viewer"], "viewer", false),
     ).toEqual([]);
     expect(
-      toggleDirectRight("session:room", ["setSlide"], "setSlide", false),
-    ).toEqual(["view"]);
-    expect(invalidMaxUses("", false)).toBe(false);
-    expect(invalidMaxUses("", true)).toBe(true);
-    expect(invalidMaxUses(" ", false)).toBe(true);
-    expect(invalidMaxUses("1.5", false)).toBe(true);
-    expect(invalidMaxUses("0", false)).toBe(true);
-    expect(invalidMaxUses("2", false)).toBe(false);
+      toggleDirectRight("session:room", ["operator"], "operator", false),
+    ).toEqual(["follower"]);
     expect(
-      toggleDirectRight("library:private", ["admin", "view"], "admin", false),
-    ).toEqual(["view", "edit"]);
-    expect(
-      directGrantsForRequest([
-        { scope: "library:private", rights: ["view"] },
-        { scope: "session:room", rights: ["setSlide"] },
-        { scope: "library:other", rights: ["admin", "view"] },
-      ]),
-    ).toEqual([
-      { scope: "library:private", rights: ["view"] },
-      { scope: "session:room", rights: ["setSlide"] },
-      { scope: "library:other", rights: ["admin", "view"] },
-    ]);
+      toggleDirectRight("library:private", ["owner", "viewer"], "owner", false),
+    ).toEqual(["viewer", "editor"]);
   });
 
-  it("labels rights by scope in English and French", () => {
+  it("labels roles by scope in English and French", () => {
     const labels = [
-      [
-        "edit",
-        "server",
-        "Edit all libraries",
-        "Modifier toutes les bibliothèques",
-      ],
       ["admin", "server", "Administer server", "Administrer le serveur"],
+      [
+        "createLibraries",
+        "server",
+        "Create libraries",
+        "Créer des bibliothèques",
+      ],
       ["createSessions", "server", "Create sessions", "Créer des sessions"],
+      ["viewer", "library:private", "Viewer", "Lecteur"],
+      ["editor", "library:private", "Editor", "Éditeur"],
+      ["owner", "library:private", "Owner", "Propriétaire"],
+      ["follower", "session:room", "Follower", "Participant"],
+      ["operator", "session:room", "Operator", "Opérateur"],
+      ["host", "session:room", "Host", "Responsable"],
       [
-        "admin",
-        "library:private",
-        "Administer library",
-        "Administrer la bibliothèque",
+        "cast",
+        "displayGroup:g1",
+        "Cast to displays",
+        "Diffuser vers les écrans",
       ],
-      ["edit", "library:private", "Edit library", "Modifier la bibliothèque"],
-      ["view", "library:private", "View", "Consulter"],
-      [
-        "setSong",
-        "session:room",
-        "Set current song",
-        "Définir le chant actuel",
-      ],
-      [
-        "setSlide",
-        "session:room",
-        "Set current slide",
-        "Définir la section actuelle",
-      ],
-      ["editPlan", "session:room", "Edit plan", "Modifier le programme"],
-      [
-        "listParticipants",
-        "session:room",
-        "List participants",
-        "Voir les participants",
-      ],
-      ["admin", "session:room", "Administer session", "Administrer la session"],
     ] as const;
     const storedLocale = getLocale();
     try {
@@ -387,6 +363,36 @@ describe("client helpers", () => {
       hasLibraryRight({ constructor: ["edit"] }, "constructor", "edit"),
     ).toBe(true);
     expect(hasLibraryRight({}, "constructor", "edit")).toBe(false);
+  });
+
+  it("maps server rights and scope-management status into API config", async () => {
+    const config = await loadApiConfig(
+      async () =>
+        new Response(
+          JSON.stringify({
+            canManageAccess: true,
+            rights: {
+              server: [],
+              libraries: { choir: ["viewer", "editor"] },
+              displayGroups: { stage: ["cast"] },
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+
+    expect(config.roles).toEqual({
+      server: [],
+      libraries: { choir: ["viewer", "editor"] },
+      displayGroups: { stage: ["cast"] },
+    });
+    expect(config.rights).toEqual({
+      server: [],
+      libraries: { choir: ["viewer", "editor"] },
+      displayGroups: { stage: ["cast"] },
+    });
+    expect(config.canManageAccess).toBe(true);
+    expect(config.superuser).toBe(false);
   });
 
   it("uses phone and desktop defaults for song font size", () => {

@@ -4,25 +4,13 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
-  createAccessLink,
+  createGuestPass,
   desktopViewport,
+  openLibraryActions,
   phoneViewport,
-  redeemServerLink,
+  redeemGuestPass,
   setPseudo,
 } from "./helpers.js";
-
-async function openLibraryActions(page: Page, name: string): Promise<void> {
-  const librariesButton = page.getByRole("button", {
-    name: "Libraries",
-    exact: true,
-  });
-  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
-    await librariesButton.click();
-  await page
-    .locator("summary")
-    .filter({ hasText: `Actions for ${name}` })
-    .click();
-}
 
 async function openNewFileMenu(page: Page): Promise<void> {
   const librariesButton = page.getByRole("button", {
@@ -95,15 +83,18 @@ test("private library links, song and setlist deletion, author, and removal", as
   await expect(
     page.getByRole("dialog", { name: "Access: private" }),
   ).toBeVisible();
-  const readLink = await createAccessLink(page, {
+  const readPass = await createGuestPass(page, {
     label: "Private library read",
-    preset: "read",
+    scope: "library:private",
+    roles: ["viewer"],
   });
   const readCard = page
     .getByRole("listitem")
     .filter({ has: page.getByText("Private library read", { exact: true }) });
   await expect(readCard.getByText(/^Library:/u)).toHaveCount(0);
-  expect(readLink.rights).toEqual(["view"]);
+  expect(readPass.grants).toEqual([
+    { scope: "library:private", roles: ["viewer"] },
+  ]);
 
   const guestContext = await browser.newContext({
     serviceWorkers: "block",
@@ -118,12 +109,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   ).toHaveCount(0);
   const fileUrl = `${restrictedBaseUrl}/api/libraries/private/files/songs/private.cho`;
   expect((await guest.request.get(fileUrl)).status()).toBe(404);
-  await redeemServerLink(
-    guest,
-    emptyServer,
-    readLink.secret,
-    restrictedBaseUrl,
-  );
+  await redeemGuestPass(guest, emptyServer, readPass.secret, restrictedBaseUrl);
   await guest.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     guest.getByRole("heading", { name: "private", exact: true }),

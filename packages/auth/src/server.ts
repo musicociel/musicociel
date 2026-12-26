@@ -1,472 +1,490 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { isIP } from "node:net";
-import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MAX_LINK_GRANTS, type DeviceInfo, type Principal } from "./index.js";
+import { join } from "node:path";
+import {
+  createCookieSigner,
+  loadOrCreateCookieSecret,
+  type CookieSigner,
+} from "./cookies.js";
+import {
+  bearerToken,
+  clientCode,
+  clientSubject,
+  expandScopeRoles,
+  groupSubject,
+  isAdminGrant,
+  isClientSubject,
+  isGroupSubject,
+  isUserSubject,
+  isValidRole,
+  manageRoleForScope,
+  userSubject,
+  validRolesForScope,
+  validSubject,
+  type AuthPolicy,
+  type ClientInfo,
+  type GroupInfo,
+  type PassGrant,
+  type PassInfo,
+  type PatScope,
+  type Principal,
+} from "./index.js";
+import { paginate, parsePageParams } from "./pagination.js";
 
-interface DeviceRecord extends DeviceInfo {
-  hash: string;
-}
+export * from "./cookies.js";
+export * from "./accounts.js";
+export * from "./directory.js";
+export * from "./oidc.js";
+export * from "./pagination.js";
+
+export const CLIENT_COOKIE_NAME = "musicociel_client";
+export const PASS_COOKIE_NAME = "musicociel_pass";
+
+const DEFAULT_PASS_MINUTES = 24 * 60;
+const MAX_PASS_MINUTES = 365 * 24 * 60;
+const PAIRING_TTL_MINUTES = 10;
+const PAIRING_STATUS_RETENTION_MS = 60 * 60_000;
+const BOOTSTRAP_TTL_MINUTES = 15;
+const MAX_PASSES_PER_COOKIE = 8;
+const MAX_BODY_BYTES = 16 * 1024;
 
 export interface GrantRecord {
   id: string;
-  device: string;
+  subject: string;
   scope: string;
-  rights: string[];
+  roles: string[];
   grantedBy: string;
-  link?: string;
   created: string;
-  expires?: string;
 }
 
-export interface AccessLink {
+export interface InviteRecord {
   id: string;
+  kind: "bootstrap" | "user";
   label: string;
-  grants: LinkGrant[];
   secret: string;
-  created: string;
-  createdBy: string;
-  expires?: string;
+  grants: PassGrant[];
+  groups: string[];
+  allowLocalSignup: boolean;
   maxUses?: number;
   uses: number;
-  revoked: boolean;
-  redeemedBy: string[];
+  expires?: string;
+  disabled: boolean;
+  created: string;
+  createdBy: string;
 }
 
-export interface LinkGrant {
-  scope: string;
-  rights: string[];
-  grantedBy?: string;
+export interface PassLinkRecord {
+  id: string;
+  label: string;
+  secret: string;
+  grants: PassGrant[];
+  expires: string;
+  disabled: boolean;
+  created: string;
+  createdBy: string;
 }
 
-export interface PublicLinkGrant {
-  scope: string;
-  rights: string[];
+export interface PairingRecord {
+  id: string;
+  secret: string;
+  label: string;
+  kind?: string;
+  reconnectClientId?: string;
+  redeemedClientId?: string;
+  grants: PassGrant[];
+  groups: string[];
+  expires: string;
+  used: boolean;
+  created: string;
+  createdBy: string;
 }
 
-export type ManagedAccessLink = Omit<AccessLink, "redeemedBy" | "grants"> & {
-  grants: PublicLinkGrant[];
-};
-
-export type ListedAccessLink = Omit<
-  AccessLink,
-  "secret" | "redeemedBy" | "grants"
-> & {
-  grants: PublicLinkGrant[];
-  secret?: string;
-  manageable: boolean;
-};
-
-export interface GrantInfo {
-  scope: string;
-  device: Pick<DeviceInfo, "id" | "name">;
-  rights: string[];
-  links: string[];
-  protected: boolean;
+interface ClientRecord {
+  id: string;
+  label: string;
+  kind?: string;
+  hash: string;
+  created: string;
+  lastSeen: string;
 }
 
-export interface VisibleDevice {
-  device: DeviceInfo;
-  grants: GrantInfo[];
+export interface ListedClient {
+  client: ClientInfo;
+  grants: PassGrant[];
+  groups: string[];
 }
 
-export interface VisibleDevices {
-  scopes: string[];
-  devices: VisibleDevice[];
+export interface ListedGroup extends GroupInfo {
+  grants: PassGrant[];
 }
 
-export interface ManageRight {
-  scope: string;
-  right: string;
+export interface ScopeGrantEntry {
+  subject: string;
+  roles: string[];
 }
 
-export interface CreateLinkOptions {
+export interface CreateInviteOptions {
   label?: string;
+  grants?: PassGrant[];
+  groups?: string[];
+  allowLocalSignup?: boolean;
   expiresInMinutes?: number;
   maxUses?: number;
 }
 
-export interface DeviceAuth {
-  createDevice(name?: unknown): Promise<{ token: string; device: DeviceInfo }>;
-  getDevice(id: string): DeviceInfo | undefined;
-  listDevices(): DeviceInfo[];
-  revokeDevice(id: string): Promise<boolean>;
-  principalOf(
-    req: IncomingMessage,
-    tokenFromQuery?: string,
-  ): Promise<Principal>;
-  principalOfToken(token: string | undefined): Promise<Principal>;
-  has(principal: Principal, scope: string, right: string): boolean;
-  rightsForDevice(deviceId: string, scope: string): Set<string>;
-  effectiveRightsForDevice(deviceId: string, scope: string): Set<string>;
-  grant(
-    deviceId: string,
-    scope: string,
-    rights: string[],
-    options?: { grantedBy?: string; link?: string; expires?: string },
-  ): Promise<void>;
-  editGrant(
-    principal: Principal,
-    deviceId: string,
-    scope: string,
-    edit: { add?: string[]; remove?: string[] },
-  ): Promise<void>;
-  listGrants(principal: Principal, scope: string): GrantInfo[];
-  listVisibleDevices(
-    principal: Principal,
-    additionalDeviceIds?: readonly string[],
-  ): VisibleDevices;
-  createLink(
-    principal: Principal,
-    grants: LinkGrant[],
-    options?: CreateLinkOptions,
-  ): Promise<{ link: ManagedAccessLink; secret: string }>;
-  listLinks(principal: Principal, scope?: string): Promise<ListedAccessLink[]>;
-  updateLink(
-    principal: Principal,
-    id: string,
-    update: { label?: string; grants?: LinkGrant[] },
-  ): Promise<ManagedAccessLink | undefined>;
-  rotateLink(
-    principal: Principal,
-    id: string,
-  ): Promise<{ link: ManagedAccessLink; secret: string } | undefined>;
-  revokeLink(principal: Principal, id: string): Promise<boolean>;
-  removeScope(scope: string): Promise<void>;
-  scopesOf(deviceId: string, prefix: string): string[];
-  flush(): Promise<void>;
-  handle(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
+export interface CreatePassOptions {
+  label?: string;
+  grants: PassGrant[];
+  expiresInMinutes?: number;
+}
+
+export interface CreatePairingOptions {
+  label?: string;
+  kind?: string;
+  reconnectClientId?: string;
+  grants?: PassGrant[];
+  groups?: string[];
 }
 
 export interface AuthOptions {
   dataDir: string;
-  manageRightFor: (scope: string) => ManageRight;
-  isProtected?: (scope: string, deviceId: string) => boolean;
-  isValidRight?: (scope: string, right: string) => boolean;
-  visibleDeviceIds?: (principal: Principal) => readonly string[];
-  expandRights?: (
+  policy: AuthPolicy;
+  cookieSigner?: CookieSigner;
+  resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
+  isUserActive?: (userId: string) => boolean;
+  isUserPrincipalActive?: (principal: Principal) => boolean;
+  onAccessChanged?: (subject: string, scope: string) => void | Promise<void>;
+  onClientChanged?: (client: ClientInfo) => void | Promise<void>;
+  isSecureRequest?: (req: IncomingMessage) => boolean;
+  now?: () => number;
+}
+
+export interface AuthEngine {
+  cookieSigner: CookieSigner;
+  policy: AuthPolicy;
+  principalOf(
+    req: IncomingMessage,
+    tokenFromQuery?: string,
+  ): Promise<Principal>;
+  can(principal: Principal, scope: string, role: string): boolean;
+  effectiveRoles(principal: Principal, scope: string): Set<string>;
+  isAdmin(principal: Principal): boolean;
+  isAuthActor(principal: Principal): boolean;
+  canManageAnyScope(principal: Principal): boolean;
+  hasAnyAdminUser(): boolean;
+  ensureBootstrapInvite(): Promise<InviteRecord | undefined>;
+  allowsLocalSignupForInvite(secret: string): boolean;
+  seedAdmins(subjects: readonly string[]): Promise<void>;
+  grantSystem(subject: string, scope: string, roles: string[]): Promise<void>;
+  setSubjectGrant(
+    actor: Principal,
+    subject: string,
     scope: string,
-    direct: ReadonlySet<string>,
-    directIn: (scope: string) => ReadonlySet<string>,
-  ) => Set<string>;
-  onDeviceChanged?: (device: DeviceInfo) => void | Promise<void>;
-  onGrantsChanged?: (deviceId: string, scope: string) => void | Promise<void>;
-  onLinksChanged?: (scope: string) => void | Promise<void>;
+    roles: string[],
+  ): Promise<void>;
+  listScopeGrants(actor: Principal, scope: string): ScopeGrantEntry[];
+  listSubjectGrants(subject: string): PassGrant[];
+  listSubjectsWithGrants(prefix?: string): string[];
+  hasSubjectInAnyGroup(subject: string): boolean;
+  removeSubject(actor: Principal, subject: string): Promise<boolean>;
+  removeSubjectAsSystem(subject: string): Promise<boolean>;
+  removeScope(scope: string): Promise<void>;
+  // Groups
+  listGroups(actor: Principal): ListedGroup[];
+  listGroupsAsSystem(): ListedGroup[];
+  createGroup(actor: Principal, name: string): Promise<ListedGroup>;
+  updateGroup(
+    actor: Principal,
+    id: string,
+    update: {
+      name?: string;
+      addMembers?: string[];
+      removeMembers?: string[];
+    },
+  ): Promise<ListedGroup | undefined>;
+  deleteGroup(actor: Principal, id: string): Promise<boolean>;
+  // User invites
+  listInvites(actor: Principal): InviteRecord[];
+  createInvite(
+    actor: Principal,
+    options: CreateInviteOptions,
+  ): Promise<InviteRecord>;
+  createSystemInvite(options: CreateInviteOptions): Promise<InviteRecord>;
+  updateInvite(
+    actor: Principal,
+    id: string,
+    patch: { label?: string; disabled?: boolean },
+  ): Promise<InviteRecord | undefined>;
+  deleteInvite(actor: Principal, id: string): Promise<boolean>;
+  previewInvite(
+    secret: string,
+  ):
+    | { ok: true; invite: Omit<InviteRecord, "secret"> }
+    | { ok: false; status: number; error: string };
+  redeemInvite(
+    secret: string,
+    principal: Principal,
+  ): Promise<
+    | {
+        ok: true;
+        grants: PassGrant[];
+        groups: string[];
+        kind: "bootstrap" | "user";
+      }
+    | { ok: false; status: number; error: string }
+  >;
+  // Pass links
+  listPasses(actor: Principal, scope?: string): PassLinkRecord[];
+  createPass(
+    actor: Principal,
+    options: CreatePassOptions,
+  ): Promise<PassLinkRecord>;
+  updatePass(
+    actor: Principal,
+    id: string,
+    patch: { label?: string; disabled?: boolean },
+  ): Promise<PassLinkRecord | undefined>;
+  deletePass(actor: Principal, id: string): Promise<boolean>;
+  previewPass(
+    secret: string,
+  ):
+    | { ok: true; pass: Omit<PassLinkRecord, "secret"> }
+    | { ok: false; status: number; error: string };
+  redeemPass(
+    secret: string,
+    principal: Principal,
+  ): Promise<
+    { ok: true; pass: PassInfo } | { ok: false; status: number; error: string }
+  >;
+  // Paired clients
+  listClients(actor: Principal): ListedClient[];
+  listClientsAsSystem(): ClientInfo[];
+  getClient(id: string): ClientInfo | undefined;
+  createClientAsSystem(
+    label: string,
+    kind?: string,
+  ): Promise<{ token: string; client: ClientInfo }>;
+  createPairing(
+    actor: Principal,
+    options: CreatePairingOptions,
+  ): Promise<PairingRecord>;
+  previewPairing(
+    secret: string,
+  ):
+    | { ok: true; pairing: Omit<PairingRecord, "secret"> }
+    | { ok: false; status: number; error: string };
+  redeemPairing(
+    secret: string,
+    principal: Principal,
+  ): Promise<
+    | { ok: true; token: string; client: ClientInfo }
+    | { ok: false; status: number; error: string }
+  >;
+  updateClient(
+    actor: Principal,
+    id: string,
+    patch: { label?: string; kind?: string },
+  ): Promise<ClientInfo | undefined>;
+  revokeClient(actor: Principal, id: string): Promise<boolean>;
+  revokeClientSelf(principal: Principal): Promise<boolean>;
+  // HTTP handler & lifecycle
+  handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+    principalOverride?: Principal,
+  ): Promise<boolean>;
+  flush(): Promise<void>;
 }
 
-const WINDOW_MS = 60_000;
-const BODY_LIMIT = 1024;
-const LINK_BODY_LIMIT = 8 * 1024;
-
-export function sanitizeDeviceName(value: unknown): string {
-  if (typeof value !== "string") return "Guest";
-  const cleaned = value.replace(/\p{C}/gu, "").trim();
-  return Array.from(cleaned).slice(0, 60).join("") || "Guest";
-}
-
-function isLoopback(address: string | undefined): boolean {
-  if (!address) return false;
-  const normalized = address.startsWith("::ffff:") ? address.slice(7) : address;
-  return (
-    normalized === "::1" ||
-    normalized === "127.0.0.1" ||
-    normalized.startsWith("127.") ||
-    (isIP(normalized) === 6 && normalized === "::1")
-  );
-}
-
-function isLoopbackHost(host: string | undefined): boolean {
-  if (!host) return false;
-  try {
-    const hostname = new URL(`http://${host}`).hostname.toLowerCase();
-    return (
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "[::1]" ||
-      hostname === "::1"
-    );
-  } catch {
-    return false;
-  }
-}
-
-function hash(value: string): string {
+function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
 function randomId(): string {
-  return randomBytes(8).toString("hex");
+  return randomBytes(12).toString("base64url");
 }
 
-function bearer(
-  req: IncomingMessage,
-  tokenFromQuery?: string,
-): string | undefined {
-  const authorization = req.headers.authorization;
-  return authorization?.startsWith("Bearer ")
-    ? authorization.slice(7)
-    : tokenFromQuery;
+function randomSecret(): string {
+  return randomBytes(24).toString("base64url");
 }
 
-function validDevice(value: unknown): value is DeviceRecord {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<DeviceRecord>;
-  return (
-    typeof record.id === "string" &&
-    typeof record.name === "string" &&
-    typeof record.hash === "string" &&
-    typeof record.created === "string" &&
-    typeof record.lastSeen === "string"
-  );
-}
-
-function validGrant(value: unknown): value is GrantRecord {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<GrantRecord>;
-  return (
-    typeof record.id === "string" &&
-    typeof record.device === "string" &&
-    typeof record.scope === "string" &&
-    Array.isArray(record.rights) &&
-    record.rights.every((right) => typeof right === "string") &&
-    (record.grantedBy === undefined || typeof record.grantedBy === "string") &&
-    typeof record.created === "string" &&
-    (record.link === undefined || typeof record.link === "string") &&
-    (record.expires === undefined || typeof record.expires === "string")
-  );
-}
-
-function validLinkGrant(value: unknown): value is LinkGrant {
-  if (!value || typeof value !== "object") return false;
-  const grant = value as Partial<LinkGrant>;
-  const rights = cleanRights(grant.rights);
-  return (
-    typeof grant.scope === "string" &&
-    grant.scope.length > 0 &&
-    grant.scope.length <= 200 &&
-    (grant.grantedBy === undefined || typeof grant.grantedBy === "string") &&
-    rights !== undefined &&
-    Array.isArray(grant.rights) &&
-    rights.length === grant.rights.length &&
-    rights.length > 0 &&
-    rights.length <= 32 &&
-    rights.every((right) => right.length <= 80)
-  );
-}
-
-function validLink(value: unknown): value is AccessLink {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<AccessLink>;
-  const grants = record.grants;
-  const scopes = Array.isArray(grants)
-    ? grants.map((grant) =>
-        grant && typeof grant === "object"
-          ? (grant as Partial<LinkGrant>).scope
-          : undefined,
-      )
-    : [];
-  return (
-    typeof record.id === "string" &&
-    typeof record.label === "string" &&
-    Array.isArray(grants) &&
-    grants.length >= 1 &&
-    grants.length <= MAX_LINK_GRANTS &&
-    grants.every(validLinkGrant) &&
-    new Set(scopes).size === scopes.length &&
-    typeof record.secret === "string" &&
-    typeof record.created === "string" &&
-    typeof record.createdBy === "string" &&
-    typeof record.uses === "number" &&
-    (record.maxUses === undefined ||
-      (Number.isInteger(record.maxUses) && record.maxUses > 0)) &&
-    (record.expires === undefined || typeof record.expires === "string") &&
-    typeof record.revoked === "boolean" &&
-    Array.isArray(record.redeemedBy) &&
-    record.redeemedBy.every((device) => typeof device === "string")
-  );
-}
-
-async function loadArray<T>(
-  path: string,
-  validate: (value: unknown) => value is T,
-): Promise<T[]> {
-  let contents: string;
-  try {
-    contents = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new Error(`Could not read auth file ${path}`, { cause: error });
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(contents);
-  } catch (error) {
-    throw new Error(`Invalid JSON in auth file ${path}`, { cause: error });
-  }
-  if (!Array.isArray(value) || !value.every(validate))
-    throw new Error(`Invalid data in auth file ${path}`);
-  return value;
-}
-
-async function loadLinks(path: string): Promise<AccessLink[]> {
-  let contents: string;
-  try {
-    contents = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new Error(`Could not read auth file ${path}`, { cause: error });
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(contents);
-  } catch (error) {
-    throw new Error(`Invalid JSON in auth file ${path}`, { cause: error });
-  }
-  if (!Array.isArray(value))
-    throw new Error(`Invalid data in auth file ${path}`);
-  return value.filter(validLink);
-}
-
-function writeJson(
-  res: ServerResponse,
+function httpError(
   status: number,
-  value: unknown,
-  noStore = false,
-): void {
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    ...(noStore ? { "Cache-Control": "no-store" } : {}),
-  });
-  res.end(JSON.stringify(value));
+  message: string,
+): Error & { status: number } {
+  return Object.assign(new Error(message), { status });
 }
 
-async function readBody(
+function parseCookies(header: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!header) return result;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (key) result[key] = val;
+  }
+  return result;
+}
+
+function formatCookie(
+  name: string,
+  value: string,
+  options: { maxAge?: number; secure?: boolean } = {},
+): string {
+  const parts = [`${name}=${value}`, "HttpOnly", "SameSite=Lax", "Path=/"];
+  if (options.maxAge !== undefined) parts.push(`Max-Age=${options.maxAge}`);
+  if (options.secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function isSecureDefault(req: IncomingMessage): boolean {
+  const proto = req.headers["x-forwarded-proto"];
+  if (typeof proto === "string" && proto.split(",")[0]?.trim() === "https")
+    return true;
+  return Boolean((req.socket as { encrypted?: boolean }).encrypted);
+}
+
+async function readJsonBody(
   req: IncomingMessage,
-  limit = BODY_LIMIT,
-): Promise<Buffer | "too_large" | "aborted"> {
-  req.pause();
+): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = [];
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const cleanup = () => {
-      req.off("data", onData);
-      req.off("end", onEnd);
-      req.off("error", onError);
-      req.off("aborted", onAborted);
-    };
-    const onData = (chunk: Buffer | string) => {
-      const bytes = Buffer.from(chunk);
-      size += bytes.length;
-      if (size > limit) {
-        cleanup();
-        resolve("too_large");
-        return;
-      }
-      chunks.push(bytes);
-    };
-    const onEnd = () => {
-      cleanup();
-      resolve(Buffer.concat(chunks));
-    };
-    const onError = (cause: Error) => {
-      cleanup();
-      reject(cause);
-    };
-    const onAborted = () => {
-      cleanup();
-      resolve("aborted");
-    };
-    req.on("data", onData);
-    req.once("end", onEnd);
-    req.once("error", onError);
-    req.once("aborted", onAborted);
-    req.resume();
-  });
-}
-
-function parseObject(body: Buffer): Record<string, unknown> | undefined {
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) throw httpError(413, "body_too_large");
+    chunks.push(buf);
+  }
+  if (total === 0) return {};
   try {
-    const value: unknown = JSON.parse(body.toString("utf8"));
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
       : undefined;
   } catch {
     return undefined;
   }
 }
 
-function cleanRights(value: unknown): string[] | undefined {
-  if (
-    !Array.isArray(value) ||
-    !value.every((right) => typeof right === "string")
-  )
-    return undefined;
-  const rights = [
-    ...new Set(value.map((right) => right.trim()).filter(Boolean)),
-  ];
-  return rights.length === value.length ? rights : undefined;
+function writeJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string | string[]> = {},
+): void {
+  res
+    .writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...headers,
+    })
+    .end(JSON.stringify(body));
 }
 
-function isExpired(expires: string | undefined): boolean {
-  return expires !== undefined && Date.parse(expires) <= Date.now();
+async function loadJsonArray<T>(filePath: string): Promise<T[]> {
+  try {
+    const raw = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
 }
 
-export async function createDeviceAuth(
-  options: AuthOptions,
-): Promise<DeviceAuth> {
+async function atomicWriteJson(
+  filePath: string,
+  value: unknown,
+): Promise<void> {
+  const tmp = `${filePath}.${randomId()}.tmp`;
+  try {
+    await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(tmp, filePath);
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    throw error;
+  }
+}
+
+function sanitizeLabel(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim().replace(/\s+/gu, " ").slice(0, 80);
+  return trimmed || fallback;
+}
+
+function patAllows(
+  policy: AuthPolicy,
+  patScopes: readonly PatScope[],
+  scope: string,
+  role: string,
+): boolean {
+  const direct = new Set<string>();
+  let patAdmin = false;
+  for (const entry of patScopes) {
+    if (
+      entry.scope === policy.admin.scope &&
+      entry.rights.includes(policy.admin.role)
+    ) {
+      patAdmin = true;
+    }
+    if (entry.scope === scope) {
+      for (const r of entry.rights) direct.add(r);
+    }
+  }
+  return expandScopeRoles(policy, scope, direct, patAdmin).has(role);
+}
+
+export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
+  const { policy } = options;
+  const nowMs = options.now ?? Date.now;
+  const isSecure = options.isSecureRequest ?? isSecureDefault;
   const authDir = join(options.dataDir, "auth");
-  const paths = {
-    devices: join(authDir, "devices.json"),
-    grants: join(authDir, "grants.json"),
-    links: join(authDir, "links.json"),
-  };
   await mkdir(authDir, { recursive: true, mode: 0o700 });
-  const [initialDevices, storedGrants, storedLinks] = await Promise.all([
-    loadArray(paths.devices, validDevice),
-    loadArray(paths.grants, validGrant),
-    loadLinks(paths.links),
+
+  const cookieSigner =
+    options.cookieSigner ??
+    createCookieSigner(await loadOrCreateCookieSecret(authDir));
+
+  const paths = {
+    clients: join(authDir, "clients.json"),
+    grants: join(authDir, "grants.json"),
+    groups: join(authDir, "groups.json"),
+    invites: join(authDir, "invites.json"),
+    passes: join(authDir, "passes.json"),
+    pairings: join(authDir, "pairings.json"),
+  };
+
+  let [clients, grants, groups, invites, passes, pairings] = await Promise.all([
+    loadJsonArray<ClientRecord>(paths.clients),
+    loadJsonArray<GrantRecord>(paths.grants),
+    loadJsonArray<GroupInfo>(paths.groups),
+    loadJsonArray<InviteRecord>(paths.invites),
+    loadJsonArray<PassLinkRecord>(paths.passes),
+    loadJsonArray<PairingRecord>(paths.pairings),
   ]);
-  let devices = initialDevices;
-  const isValidRight = (scope: string, right: string) =>
-    options.isValidRight?.(scope, right) ?? true;
-  let grants = storedGrants
-    .map((grant) => ({
-      ...grant,
-      grantedBy: grant.grantedBy || "localhost",
-      rights: grant.rights.filter((right) => isValidRight(grant.scope, right)),
-    }))
-    .filter((grant) => grant.rights.length > 0);
-  let links = storedLinks
-    .map((link) => ({
-      ...link,
-      grants: link.grants
-        .map((grant) => ({
-          ...grant,
-          rights: grant.rights.filter((right) =>
-            isValidRight(grant.scope, right),
-          ),
-        }))
-        .filter((grant) => grant.rights.length > 0),
-    }))
-    .filter((link) => link.grants.length > 0);
+
   let saveQueue: Promise<void> = Promise.resolve();
-  const deviceAttempts = new Map<string, number[]>();
-  const redeemFailures = new Map<string, number[]>();
   const lastSeenSaved = new Map<string, number>();
 
-  async function atomicWrite(path: string, value: unknown): Promise<void> {
-    const temporaryPath = `${path}.${randomId()}.tmp`;
-    try {
-      await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, {
-        mode: 0o600,
-        flag: "wx",
-      });
-      await rename(temporaryPath, path);
-    } catch (error) {
-      await unlink(temporaryPath).catch(() => undefined);
-      throw error;
-    }
+  function isExpired(iso: string | undefined): boolean {
+    return iso !== undefined && Date.parse(iso) <= nowMs();
+  }
+
+  function publicClient(c: ClientRecord): ClientInfo {
+    return {
+      id: c.id,
+      code: clientCode(c.id),
+      label: c.label,
+      ...(c.kind ? { kind: c.kind } : {}),
+      created: c.created,
+      lastSeen: c.lastSeen,
+    };
   }
 
   function save(): Promise<void> {
@@ -474,1295 +492,1935 @@ export async function createDeviceAuth(
       .catch(() => undefined)
       .then(async () => {
         await mkdir(authDir, { recursive: true, mode: 0o700 });
-        const currentDevices = devices;
-        const currentGrants = grants;
-        const currentLinks = links;
-        const persistedGrants = currentGrants.filter(
-          (item) => !isExpired(item.expires),
-        );
-        const referencedLinks = new Set(
-          persistedGrants.flatMap((item) => (item.link ? [item.link] : [])),
-        );
-        const persistedLinks = currentLinks.filter(
-          (item) => !isExpired(item.expires) || referencedLinks.has(item.id),
-        );
-        await atomicWrite(paths.devices, currentDevices);
-        // Persist a use before its grant so interruption can waste a use, never rights.
-        await atomicWrite(paths.links, persistedLinks);
-        await atomicWrite(paths.grants, persistedGrants);
-        if (grants === currentGrants) grants = persistedGrants;
-        if (links === currentLinks) links = persistedLinks;
+        await atomicWriteJson(paths.clients, clients);
+        await atomicWriteJson(paths.grants, grants);
+        await atomicWriteJson(paths.groups, groups);
+        await atomicWriteJson(paths.invites, invites);
+        await atomicWriteJson(paths.passes, passes);
+        const now = nowMs();
+        pairings = pairings
+          .filter(
+            (pairing) =>
+              Date.parse(pairing.expires) + PAIRING_STATUS_RETENTION_MS > now,
+          )
+          .map((pairing) =>
+            pairing.used || isExpired(pairing.expires)
+              ? { ...pairing, secret: "", grants: [], groups: [] }
+              : pairing,
+          );
+        await atomicWriteJson(paths.pairings, pairings);
       });
     saveQueue = next;
     return next;
   }
 
-  function attemptsAllowed(
-    bucket: Map<string, number[]>,
-    address: string,
-    limit: number,
-  ): boolean {
-    const now = Date.now();
-    const recent = (bucket.get(address) ?? []).filter(
-      (timestamp) => now - timestamp < WINDOW_MS,
-    );
-    if (recent.length >= limit) {
-      bucket.set(address, recent);
-      return false;
+  async function notify(subject: string, scope: string): Promise<void> {
+    await options.onAccessChanged?.(subject, scope);
+  }
+
+  async function notifyGroupMembers(
+    groupId: string,
+    scopes: Iterable<string>,
+  ): Promise<void> {
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) return;
+    for (const member of group.members) {
+      for (const scope of scopes) await notify(member, scope);
     }
-    recent.push(now);
-    bucket.set(address, recent);
+  }
+
+  function isUserPrincipalActive(principal: Principal): boolean {
+    if (!principal.user) return false;
+    if (options.isUserPrincipalActive) {
+      return options.isUserPrincipalActive(principal);
+    }
+    if (options.isUserActive) return options.isUserActive(principal.user.id);
     return true;
   }
 
-  function attemptsOverLimit(
-    bucket: Map<string, number[]>,
-    address: string,
-    limit: number,
-  ): boolean {
-    const now = Date.now();
-    const recent = (bucket.get(address) ?? []).filter(
-      (timestamp) => now - timestamp < WINDOW_MS,
-    );
-    bucket.set(address, recent);
-    return recent.length >= limit;
-  }
-
-  function publicInfo(device: DeviceRecord): DeviceInfo {
-    return {
-      id: device.id,
-      name: device.name,
-      created: device.created,
-      lastSeen: device.lastSeen,
-    };
-  }
-
-  function rightsForDevice(deviceId: string, scope: string): Set<string> {
-    const result = new Set<string>();
-    for (const grant of grants) {
-      if (
-        grant.device === deviceId &&
-        grant.scope === scope &&
-        !isExpired(grant.expires)
-      )
-        for (const right of grant.rights) result.add(right);
+  function activeClientFor(principal: Principal): ClientRecord | undefined {
+    const id = principal.client?.id;
+    if (!id) return undefined;
+    const record = clients.find((c) => c.id === id);
+    if (!record) return undefined;
+    if (
+      principal.clientTokenHash !== undefined &&
+      record.hash !== principal.clientTokenHash
+    ) {
+      return undefined;
     }
-    return result;
+    return record;
   }
 
-  function effectiveRightsForDevice(
-    deviceId: string,
+  function directRolesForSubjects(
+    subjects: readonly string[],
     scope: string,
   ): Set<string> {
-    const direct = rightsForDevice(deviceId, scope);
-    return (
-      options.expandRights?.(scope, direct, (requestedScope) =>
-        rightsForDevice(deviceId, requestedScope),
-      ) ?? direct
+    const set = new Set<string>();
+    const subjectSet = new Set(subjects);
+    for (const grant of grants) {
+      if (grant.scope !== scope || !subjectSet.has(grant.subject)) continue;
+      for (const r of grant.roles) set.add(r);
+    }
+    return set;
+  }
+
+  function userSubjectsOf(principal: Principal): string[] {
+    if (!principal.user || !isUserPrincipalActive(principal)) return [];
+    const sub = userSubject(principal.user.id);
+    const result = new Set<string>([sub, "authenticated"]);
+    const externalLower = new Set(
+      principal.user.groups.map((g) => g.toLowerCase()),
+    );
+    for (const g of principal.user.groups) result.add(groupSubject(g));
+    for (const group of groups) {
+      if (
+        group.members.includes(sub) ||
+        externalLower.has(group.name.toLowerCase()) ||
+        externalLower.has(group.id.toLowerCase())
+      ) {
+        result.add(groupSubject(group.id));
+      }
+    }
+    return [...result];
+  }
+
+  function clientSubjectsOf(principal: Principal): string[] {
+    const client = activeClientFor(principal);
+    if (!client) return [];
+    const sub = clientSubject(client.id);
+    const result = new Set<string>([sub]);
+    for (const group of groups) {
+      if (group.members.includes(sub)) result.add(groupSubject(group.id));
+    }
+    return [...result];
+  }
+
+  function isUserGlobalAdmin(principal: Principal): boolean {
+    const uSubs = userSubjectsOf(principal);
+    if (uSubs.length === 0) return false;
+    return directRolesForSubjects(uSubs, policy.admin.scope).has(
+      policy.admin.role,
     );
   }
 
-  function deviceForPrincipal(principal: Principal): DeviceRecord | undefined {
-    const id =
-      principal.kind === "device"
-        ? principal.device.id
-        : principal.kind === "localhost"
-          ? principal.device?.id
-          : undefined;
-    return id ? devices.find((device) => device.id === id) : undefined;
-  }
+  function baseCan(principal: Principal, scope: string, role: string): boolean {
+    if (!isValidRole(policy, scope, role)) return false;
 
-  function grantorForPrincipal(principal: Principal): string {
-    return principal.kind === "device" ? principal.device.id : "localhost";
-  }
-
-  function isSuperuser(principal: Principal): boolean {
-    if (principal.kind === "localhost") return true;
-    const device =
-      principal.kind === "device" ? deviceForPrincipal(principal) : undefined;
-    return (
-      device !== undefined && rightsForDevice(device.id, "server").has("admin")
-    );
-  }
-
-  function has(principal: Principal, scope: string, right: string): boolean {
-    if (isSuperuser(principal)) return true;
-    const device = deviceForPrincipal(principal);
-    return device
-      ? effectiveRightsForDevice(device.id, scope).has(right)
-      : false;
-  }
-
-  async function notifyGrants(deviceId: string, scope: string): Promise<void> {
-    try {
-      await options.onGrantsChanged?.(deviceId, scope);
-    } catch {
-      // Persistence is authoritative; live refresh can be retried on reconnect.
-    }
-  }
-
-  async function notifyDevice(device: DeviceInfo): Promise<void> {
-    try {
-      await options.onDeviceChanged?.(device);
-    } catch {
-      // Device updates remain committed if a listener fails.
-    }
-  }
-
-  async function notifyLinks(scope: string): Promise<void> {
-    try {
-      await options.onLinksChanged?.(scope);
-    } catch {
-      // Link changes remain committed if a listener fails.
-    }
-  }
-
-  async function createDevice(
-    suppliedName?: unknown,
-  ): Promise<{ token: string; device: DeviceInfo }> {
-    const token = randomBytes(32).toString("base64url");
-    const now = new Date().toISOString();
-    const device: DeviceRecord = {
-      id: randomId(),
-      name: sanitizeDeviceName(suppliedName),
-      hash: hash(token),
-      created: now,
-      lastSeen: now,
-    };
-    devices = [...devices, device];
-    try {
-      await save();
-    } catch (error) {
-      devices = devices.filter((item) => item !== device);
-      throw error;
-    }
-    await notifyDevice(publicInfo(device));
-    return { token, device: publicInfo(device) };
-  }
-
-  async function principalOfToken(
-    token: string | undefined,
-  ): Promise<Principal> {
-    if (!token) return { kind: "anonymous" };
-    const tokenHash = hash(token);
-    const device = devices.find((item) => item.hash === tokenHash);
-    if (!device) return { kind: "anonymous" };
-    const now = Date.now();
-    const lastSaved = lastSeenSaved.get(device.id) ?? 0;
-    if (now - lastSaved >= 60_000) {
-      const updatedDevice = {
-        ...device,
-        lastSeen: new Date(now).toISOString(),
-      };
-      const nextDevices = devices.map((item) =>
-        item.id === device.id ? updatedDevice : item,
+    // 1. User subjects (only Users can be global admin)
+    const uSubs = userSubjectsOf(principal);
+    if (uSubs.length > 0) {
+      const globalAdmin = directRolesForSubjects(uSubs, policy.admin.scope).has(
+        policy.admin.role,
       );
-      devices = nextDevices;
-      lastSeenSaved.set(device.id, now);
-      void save().catch(() => {
-        devices = devices.map((item) =>
-          item === updatedDevice ? device : item,
-        );
-        if (lastSeenSaved.get(device.id) === now)
-          lastSeenSaved.delete(device.id);
-      });
-      return { kind: "device", device: publicInfo(updatedDevice) };
+      const uDirect = directRolesForSubjects(uSubs, scope);
+      if (expandScopeRoles(policy, scope, uDirect, globalAdmin).has(role)) {
+        return true;
+      }
     }
-    return { kind: "device", device: publicInfo(device) };
+
+    // 2. Paired Client subjects (never global admin; constrained by clientAllowed)
+    if (
+      !isAdminGrant(policy, scope, role) &&
+      policy.clientAllowed(scope, role)
+    ) {
+      const cSubs = clientSubjectsOf(principal);
+      if (cSubs.length > 0) {
+        const cDirect = directRolesForSubjects(cSubs, scope);
+        if (expandScopeRoles(policy, scope, cDirect, false).has(role)) {
+          return true;
+        }
+      }
+    }
+
+    // 3. Ephemeral Passes (O(1) lookup against live PassLinkRecords; never admin; constrained by passAllowed)
+    if (
+      principal.passes &&
+      principal.passes.length > 0 &&
+      !isAdminGrant(policy, scope, role) &&
+      policy.passAllowed(scope, role)
+    ) {
+      const passDirect = new Set<string>();
+      for (const p of principal.passes) {
+        const live = passes.find((link) => link.id === p.linkId);
+        if (!live || live.disabled || isExpired(live.expires)) continue;
+        for (const g of live.grants) {
+          if (g.scope !== scope) continue;
+          for (const r of g.roles) {
+            if (policy.passAllowed(scope, r)) passDirect.add(r);
+          }
+        }
+      }
+      if (expandScopeRoles(policy, scope, passDirect, false).has(role)) {
+        return true;
+      }
+    }
+
+    // 4. Anonymous grants
+    const anonDirect = directRolesForSubjects(["anonymous"], scope);
+    if (expandScopeRoles(policy, scope, anonDirect, false).has(role)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function can(principal: Principal, scope: string, role: string): boolean {
+    if (!isValidRole(policy, scope, role)) return false;
+    if (principal.patScopes && principal.patScopes.length > 0) {
+      if (!patAllows(policy, principal.patScopes, scope, role)) return false;
+    }
+    if (baseCan(principal, scope, role)) return true;
+    if (policy.dynamicCan) {
+      return policy.dynamicCan(principal, scope, role, baseCan);
+    }
+    return false;
+  }
+
+  function effectiveRoles(principal: Principal, scope: string): Set<string> {
+    const out = new Set<string>();
+    for (const r of validRolesForScope(policy, scope)) {
+      if (can(principal, scope, r)) out.add(r);
+    }
+    return out;
+  }
+
+  function isPat(principal: Principal): boolean {
+    return principal.patId !== undefined || principal.patScopes !== undefined;
+  }
+
+  function isAuthActor(principal: Principal): boolean {
+    return !isPat(principal);
+  }
+
+  function isAdmin(principal: Principal): boolean {
+    return isUserGlobalAdmin(principal);
+  }
+
+  function isAuthAdmin(principal: Principal): boolean {
+    return !isPat(principal) && isUserGlobalAdmin(principal);
+  }
+
+  function canManageScope(principal: Principal, scope: string): boolean {
+    if (isPat(principal)) return false;
+    if (isUserGlobalAdmin(principal)) return true;
+    const role = manageRoleForScope(policy, scope);
+    if (!role) return false;
+    return can(principal, scope, role);
+  }
+
+  function canManageAnyScope(principal: Principal): boolean {
+    if (isPat(principal)) return false;
+    if (isUserGlobalAdmin(principal)) return true;
+    return grants.some((grant) => canManageScope(principal, grant.scope));
+  }
+
+  function actorIdOf(principal: Principal): string {
+    if (principal.user) return userSubject(principal.user.id);
+    if (principal.client) return clientSubject(principal.client.id);
+    return "system";
+  }
+
+  function hasAnyAdminUserIn(
+    candidateGrants: readonly GrantRecord[],
+    candidateGroups: readonly GroupInfo[],
+  ): boolean {
+    for (const grant of candidateGrants) {
+      if (
+        grant.scope !== policy.admin.scope ||
+        !grant.roles.includes(policy.admin.role)
+      ) {
+        continue;
+      }
+      const sub = grant.subject;
+      if (isUserSubject(sub)) {
+        const uid = sub.slice("user:".length);
+        if (!options.isUserActive || options.isUserActive(uid)) return true;
+      } else if (isGroupSubject(sub)) {
+        const gid = sub.slice("group:".length);
+        const appGroup = candidateGroups.find((g) => g.id === gid);
+        if (!appGroup) {
+          // External OIDC group admin seed
+          return true;
+        }
+        for (const member of appGroup.members) {
+          if (isUserSubject(member)) {
+            const uid = member.slice("user:".length);
+            if (!options.isUserActive || options.isUserActive(uid)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function hasAnyAdminUser(): boolean {
+    return hasAnyAdminUserIn(grants, groups);
+  }
+
+  function cleanGrantsInput(
+    rawGrants: readonly PassGrant[] | undefined,
+  ): PassGrant[] {
+    if (!rawGrants) return [];
+    const byScope = new Map<string, Set<string>>();
+    for (const item of rawGrants) {
+      if (!item || typeof item.scope !== "string" || !Array.isArray(item.roles))
+        continue;
+      const scope = item.scope.trim();
+      if (!scope) continue;
+      for (const r of item.roles) {
+        if (typeof r !== "string" || !isValidRole(policy, scope, r)) {
+          throw httpError(400, "invalid_role");
+        }
+        let set = byScope.get(scope);
+        if (!set) {
+          set = new Set();
+          byScope.set(scope, set);
+        }
+        set.add(r);
+      }
+    }
+    return [...byScope.entries()].map(([scope, roles]) => ({
+      scope,
+      roles: [...roles],
+    }));
+  }
+
+  function validateClientGrants(targetGrants: readonly PassGrant[]): void {
+    for (const g of targetGrants) {
+      for (const r of g.roles) {
+        if (
+          isAdminGrant(policy, g.scope, r) ||
+          !policy.clientAllowed(g.scope, r)
+        ) {
+          throw httpError(400, "role_not_allowed_for_client");
+        }
+      }
+    }
+  }
+
+  function validateGroupForClient(groupId: string): void {
+    for (const g of grants) {
+      if (g.subject !== groupSubject(groupId)) continue;
+      for (const r of g.roles) {
+        if (
+          isAdminGrant(policy, g.scope, r) ||
+          !policy.clientAllowed(g.scope, r)
+        ) {
+          throw httpError(400, "group_not_allowed_for_client");
+        }
+      }
+    }
   }
 
   async function principalOf(
     req: IncomingMessage,
     tokenFromQuery?: string,
   ): Promise<Principal> {
-    const principal = await principalOfToken(bearer(req, tokenFromQuery));
-    if (
-      isLoopback(req.socket.remoteAddress) &&
-      isLoopbackHost(req.headers.host)
-    )
-      return {
-        kind: "localhost",
-        ...(principal.kind === "device" ? { device: principal.device } : {}),
-      };
-    return principal;
-  }
+    const cookies = parseCookies(req.headers.cookie);
 
-  async function grant(
-    deviceId: string,
-    scope: string,
-    rights: string[],
-    grantOptions: {
-      grantedBy?: string;
-      link?: string;
-      expires?: string;
-    } = {},
-  ): Promise<void> {
-    const previous = grants;
-    const link = grantOptions.link
-      ? links.find((item) => item.id === grantOptions.link)
+    // 1. User (session cookie or PAT)
+    const user = options.resolveUser
+      ? await options.resolveUser(req).catch(() => undefined)
       : undefined;
-    const linkGrant = link?.grants.find((item) => item.scope === scope);
-    grants = grants.filter((item) => !isExpired(item.expires));
-    grants = [
-      ...grants,
-      {
-        id: randomId(),
-        device: deviceId,
-        scope,
-        rights: [...new Set(rights)],
-        grantedBy: grantOptions.link
-          ? (linkGrant?.grantedBy ?? link?.createdBy ?? "localhost")
-          : (grantOptions.grantedBy ?? "localhost"),
-        created: new Date().toISOString(),
-        ...(grantOptions.link ? { link: grantOptions.link } : {}),
-        ...(grantOptions.expires ? { expires: grantOptions.expires } : {}),
-      },
-    ];
-    try {
-      await save();
-    } catch (error) {
-      grants = previous;
-      throw error;
-    }
-    await notifyGrants(deviceId, scope);
-  }
 
-  function canGrant(
-    principal: Principal,
-    scope: string,
-    rights: string[],
-  ): boolean {
-    return (
-      isSuperuser(principal) ||
-      rights.every((right) => has(principal, scope, right))
-    );
-  }
-
-  function requireManage(principal: Principal, scope: string): boolean {
-    const required = options.manageRightFor(scope);
-    return has(principal, required.scope, required.right);
-  }
-
-  function isProtectedFrom(
-    principal: Principal,
-    scope: string,
-    deviceId: string,
-  ): boolean {
-    if (isSuperuser(principal)) return false;
-    const actorId = deviceForPrincipal(principal)?.id;
-    if (!actorId || actorId === deviceId) return false;
-    if (options.isProtected?.(scope, deviceId)) return true;
-    const manageRight = options.manageRightFor(scope);
-    return grants.some(
-      (item) =>
-        item.device === actorId &&
-        item.scope === scope &&
-        item.rights.includes(manageRight.right) &&
-        item.grantedBy === deviceId &&
-        !isExpired(item.expires),
-    );
-  }
-
-  function grantInfo(principal: Principal, scope: string): GrantInfo[] {
-    const deviceIds = new Set(
-      grants
-        .filter((item) => item.scope === scope && !isExpired(item.expires))
-        .map((item) => item.device),
-    );
-    return [...deviceIds].flatMap((deviceId) => {
-      const device = devices.find((item) => item.id === deviceId);
-      if (!device) return [];
-      const matching = grants.filter(
-        (item) =>
-          item.device === deviceId &&
-          item.scope === scope &&
-          !isExpired(item.expires),
+    // 2. Paired Client (Bearer token, query token, or signed cookie)
+    let clientToken: string | undefined;
+    const headerToken = bearerToken(req.headers.authorization);
+    if (headerToken && !headerToken.startsWith("mcpat_")) {
+      clientToken = headerToken;
+    } else if (tokenFromQuery && !tokenFromQuery.startsWith("mcpat_")) {
+      clientToken = tokenFromQuery;
+    } else if (cookies[CLIENT_COOKIE_NAME]) {
+      const verified = cookieSigner.verify(
+        CLIENT_COOKIE_NAME,
+        cookies[CLIENT_COOKIE_NAME],
       );
-      return [
-        {
-          scope,
-          device: { id: device.id, name: device.name },
-          rights: [...rightsForDevice(deviceId, scope)],
-          links: [
-            ...new Set(
-              matching.flatMap((item) => (item.link ? [item.link] : [])),
-            ),
-          ],
-          protected: isProtectedFrom(principal, scope, deviceId),
-        },
-      ];
-    });
-  }
-
-  function listVisibleDevices(
-    principal: Principal,
-    additionalDeviceIds: readonly string[] = [],
-  ): VisibleDevices {
-    const scopes = [
-      ...new Set([
-        "server",
-        ...grants
-          .filter((grant) => !isExpired(grant.expires))
-          .map((grant) => grant.scope),
-      ]),
-    ].filter((scope) => requireManage(principal, scope));
-    const deviceIds = new Set(
-      grants
-        .filter(
-          (grant) => !isExpired(grant.expires) && scopes.includes(grant.scope),
-        )
-        .map((grant) => grant.device),
-    );
-    for (const id of additionalDeviceIds)
-      if (devices.some((device) => device.id === id)) deviceIds.add(id);
-    if (isSuperuser(principal))
-      for (const device of devices) deviceIds.add(device.id);
-    return {
-      scopes,
-      devices: [...deviceIds].flatMap((id) => {
-        const device = devices.find((item) => item.id === id);
-        if (!device) return [];
-        return [
-          {
-            device: publicInfo(device),
-            grants: scopes.map((scope) => {
-              const grant = grantInfo(principal, scope).find(
-                (item) => item.device.id === id,
-              );
-              return (
-                grant ?? {
-                  scope,
-                  device: { id: device.id, name: device.name },
-                  rights: [],
-                  links: [],
-                  protected: false,
-                }
-              );
-            }),
-          },
-        ];
-      }),
-    };
-  }
-
-  async function editGrant(
-    principal: Principal,
-    deviceId: string,
-    scope: string,
-    edit: { add?: string[]; remove?: string[] },
-  ): Promise<void> {
-    if (!requireManage(principal, scope))
-      throw Object.assign(new Error("forbidden"), { status: 403 });
-    if (!devices.some((device) => device.id === deviceId))
-      throw Object.assign(new Error("not_found"), { status: 404 });
-    const add = [...new Set(edit.add ?? [])];
-    const remove = [...new Set(edit.remove ?? [])];
-    if (
-      add.some((right) => remove.includes(right)) ||
-      [...add, ...remove].some((right) => !isValidRight(scope, right))
-    )
-      throw Object.assign(new Error("invalid_grant"), { status: 400 });
-    const changedRights = [...new Set([...add, ...remove])];
-    if (!canGrant(principal, scope, changedRights))
-      throw Object.assign(new Error("rights_subset"), { status: 403 });
-    const previousMatching = grants.filter(
-      (item) =>
-        item.device === deviceId &&
-        item.scope === scope &&
-        !isExpired(item.expires),
-    );
-    const manageRight = options.manageRightFor(scope);
-    if (
-      remove.includes(manageRight.right) &&
-      isProtectedFrom(principal, scope, deviceId)
-    )
-      throw Object.assign(new Error("protected_admin"), { status: 403 });
-    const ownDevice = deviceForPrincipal(principal);
-    if (
-      ownDevice?.id === deviceId &&
-      has(principal, manageRight.scope, manageRight.right) &&
-      remove.includes(manageRight.right)
-    )
-      throw Object.assign(new Error("self_lockout"), { status: 409 });
-    const previous = grants;
-    grants = grants.filter(
-      (item) => !(item.device === deviceId && item.scope === scope),
-    );
-    const removed = new Set(remove);
-    const created = new Date().toISOString();
-    for (const previousGrant of previousMatching) {
-      const remaining = previousGrant.rights.filter(
-        (right) => !removed.has(right),
-      );
-      if (remaining.length)
-        grants.push({ ...previousGrant, rights: remaining });
+      if (verified) clientToken = verified;
     }
-    const previousRights = new Set(
-      previousMatching.flatMap((item) => item.rights),
-    );
-    const directRights = add.filter((right) => !previousRights.has(right));
-    if (directRights.length)
-      grants.push({
-        id: randomId(),
-        device: deviceId,
-        scope,
-        rights: directRights,
-        grantedBy:
-          principal.kind === "localhost"
-            ? "localhost"
-            : (ownDevice?.id ?? "localhost"),
-        created,
-      });
-    try {
-      await save();
-    } catch (error) {
-      grants = previous;
-      throw error;
-    }
-    await notifyGrants(deviceId, scope);
-  }
 
-  function normalizedLinkGrants(value: unknown): LinkGrant[] | undefined {
-    if (
-      !Array.isArray(value) ||
-      value.length < 1 ||
-      value.length > MAX_LINK_GRANTS
-    )
-      return undefined;
-    const result: LinkGrant[] = [];
-    const seen = new Set<string>();
-    for (const item of value) {
-      if (!validLinkGrant(item) || seen.has(item.scope)) return undefined;
-      const rights = rightsValidForRequest(item.rights, item.scope);
-      if (!rights?.length) return undefined;
-      seen.add(item.scope);
-      result.push({ scope: item.scope, rights });
-    }
-    return result;
-  }
-
-  function linkScopes(link: AccessLink): string[] {
-    return link.grants.map(({ scope }) => scope);
-  }
-
-  function canManageGrants(
-    principal: Principal,
-    linkGrants: readonly LinkGrant[],
-  ): boolean {
-    return linkGrants.every(
-      ({ scope, rights }) =>
-        requireManage(principal, scope) && canGrant(principal, scope, rights),
-    );
-  }
-
-  function copyLink(link: AccessLink): ManagedAccessLink {
-    const { redeemedBy, ...managed } = link;
-    void redeemedBy;
-    return {
-      ...managed,
-      grants: link.grants.map(({ scope, rights }) => ({
-        scope,
-        rights: [...rights],
-      })),
-    };
-  }
-
-  async function notifyLinkScopes(scopes: Iterable<string>): Promise<void> {
-    for (const scope of new Set(scopes)) await notifyLinks(scope);
-  }
-
-  async function createLink(
-    principal: Principal,
-    linkGrants: LinkGrant[],
-    linkOptions: CreateLinkOptions = {},
-  ): Promise<{ link: ManagedAccessLink; secret: string }> {
-    const normalized = normalizedLinkGrants(linkGrants);
-    if (!normalized)
-      throw Object.assign(new Error("invalid_link"), { status: 400 });
-    if (!canManageGrants(principal, normalized))
-      throw Object.assign(new Error("rights_subset"), { status: 403 });
-    const expiresInMinutes = linkOptions.expiresInMinutes;
-    const maxUses = linkOptions.maxUses;
-    if (
-      (expiresInMinutes !== undefined &&
-        (!Number.isFinite(expiresInMinutes) || expiresInMinutes <= 0)) ||
-      (maxUses !== undefined && (!Number.isInteger(maxUses) || maxUses < 1))
-    )
-      throw Object.assign(new Error("invalid_link"), { status: 400 });
-    const secret = randomBytes(32).toString("base64url");
-    const createdAt = Date.now();
-    const cleanLabel = linkOptions.label
-      ? sanitizeDeviceName(linkOptions.label)
-      : "Access link";
-    const device = deviceForPrincipal(principal);
-    const link: AccessLink = {
-      id: randomId(),
-      label: cleanLabel,
-      grants: normalized.map((grant) => ({
-        ...grant,
-        grantedBy: grantorForPrincipal(principal),
-      })),
-      secret,
-      created: new Date(createdAt).toISOString(),
-      createdBy: device?.id ?? "localhost",
-      uses: 0,
-      revoked: false,
-      redeemedBy: [],
-      ...(expiresInMinutes !== undefined
-        ? {
-            expires: new Date(
-              createdAt + expiresInMinutes * 60_000,
-            ).toISOString(),
-          }
-        : {}),
-      ...(maxUses !== undefined ? { maxUses } : {}),
-    };
-    links = [...links, link];
-    try {
-      await save();
-    } catch (error) {
-      links = links.filter((item) => item !== link);
-      throw error;
-    }
-    await notifyLinkScopes(linkScopes(link));
-    return { link: copyLink(link), secret };
-  }
-
-  async function listLinks(
-    principal: Principal,
-    scope?: string,
-  ): Promise<ListedAccessLink[]> {
-    return links
-      .filter(
-        (link) =>
-          (scope === undefined ||
-            link.grants.some((grant) => grant.scope === scope)) &&
-          link.grants.every((grant) => requireManage(principal, grant.scope)) &&
-          !link.revoked &&
-          (!isExpired(link.expires) ||
-            grants.some(
-              (item) => item.link === link.id && !isExpired(item.expires),
-            )),
-      )
-      .map((link) => {
-        const { secret, redeemedBy, ...listed } = link;
-        void redeemedBy;
-        const manageable = canManageGrants(principal, link.grants);
-        return {
-          ...listed,
-          grants: link.grants.map(({ scope: grantScope, rights }) => ({
-            scope: grantScope,
-            rights: [...rights],
-          })),
-          ...(manageable ? { secret } : {}),
-          manageable,
-        };
-      });
-  }
-
-  async function updateLink(
-    principal: Principal,
-    id: string,
-    update: { label?: string; grants?: LinkGrant[] },
-  ): Promise<ManagedAccessLink | undefined> {
-    const link = links.find((item) => item.id === id && !item.revoked);
-    if (!link) return undefined;
-    if (!canManageGrants(principal, link.grants))
-      throw Object.assign(new Error("forbidden"), { status: 403 });
-    if (update.grants !== undefined && isExpired(link.expires))
-      throw Object.assign(new Error("link_expired"), { status: 409 });
-    const nextGrants =
-      update.grants === undefined
-        ? link.grants
-        : normalizedLinkGrants(update.grants);
-    if (!nextGrants)
-      throw Object.assign(new Error("invalid_link"), { status: 400 });
-    if (!canManageGrants(principal, nextGrants))
-      throw Object.assign(new Error("rights_subset"), { status: 403 });
-    const grantor = grantorForPrincipal(principal);
-    const grants = nextGrants.map((grant) => {
-      const previous = link.grants.find((item) => item.scope === grant.scope);
-      const rightsChanged =
-        !previous ||
-        previous.rights.length !== grant.rights.length ||
-        previous.rights.some((right) => !grant.rights.includes(right));
-      return rightsChanged
-        ? { ...grant, grantedBy: grantor }
-        : {
-            ...grant,
-            ...(previous.grantedBy !== undefined
-              ? { grantedBy: previous.grantedBy }
-              : {}),
+    let client: ClientInfo | undefined;
+    let clientTokenHash: string | undefined;
+    if (clientToken) {
+      const h = sha256(clientToken);
+      const record = clients.find((c) => c.hash === h);
+      if (record) {
+        const now = nowMs();
+        const prev = lastSeenSaved.get(record.id) ?? 0;
+        if (now - prev >= 60_000) {
+          const updated: ClientRecord = {
+            ...record,
+            lastSeen: new Date(now).toISOString(),
           };
-    });
-    const updated = {
-      ...link,
-      ...(update.label !== undefined
-        ? { label: sanitizeDeviceName(update.label) }
-        : {}),
-      grants,
+          clients = clients.map((c) => (c.id === record.id ? updated : c));
+          lastSeenSaved.set(record.id, now);
+          void save().catch(() => {
+            if (lastSeenSaved.get(record.id) === now)
+              lastSeenSaved.delete(record.id);
+          });
+          client = publicClient(updated);
+          clientTokenHash = updated.hash;
+        } else {
+          client = publicClient(record);
+          clientTokenHash = record.hash;
+        }
+      }
+    }
+
+    // 3. Ephemeral Passes (signed cookie containing active pass link IDs)
+    let activePasses: PassInfo[] | undefined;
+    if (cookies[PASS_COOKIE_NAME]) {
+      const ids = cookieSigner.verifyJson<string[]>(
+        PASS_COOKIE_NAME,
+        cookies[PASS_COOKIE_NAME],
+      );
+      if (Array.isArray(ids)) {
+        const resolved: PassInfo[] = [];
+        for (const linkId of ids) {
+          if (typeof linkId !== "string") continue;
+          const live = passes.find((p) => p.id === linkId);
+          if (!live || live.disabled || isExpired(live.expires)) continue;
+          resolved.push({
+            linkId: live.id,
+            label: live.label,
+            grants: live.grants.map((g) => ({
+              scope: g.scope,
+              roles: [...g.roles],
+            })),
+            expires: live.expires,
+          });
+        }
+        if (resolved.length > 0) activePasses = resolved;
+      }
+    }
+
+    return {
+      ...(user ? { user } : {}),
+      ...(client ? { client } : {}),
+      ...(clientTokenHash ? { clientTokenHash } : {}),
+      ...(activePasses ? { passes: activePasses } : {}),
     };
-    const previousLinks = links;
-    links = links.map((item) => (item.id === id ? updated : item));
-    try {
-      await save();
-    } catch (error) {
-      links = previousLinks;
-      throw error;
-    }
-    await notifyLinkScopes([...linkScopes(link), ...linkScopes(updated)]);
-    return copyLink(updated);
   }
 
-  async function rotateLink(
-    principal: Principal,
-    id: string,
-  ): Promise<{ link: ManagedAccessLink; secret: string } | undefined> {
-    const link = links.find(
-      (item) => item.id === id && !item.revoked && !isExpired(item.expires),
+  async function ensureBootstrapInvite(): Promise<InviteRecord | undefined> {
+    if (hasAnyAdminUser()) return undefined;
+    const existing = invites.find(
+      (i) =>
+        i.kind === "bootstrap" &&
+        !i.disabled &&
+        !isExpired(i.expires) &&
+        (i.maxUses === undefined || i.uses < i.maxUses),
     );
-    if (!link) return undefined;
-    if (!canManageGrants(principal, link.grants))
-      throw Object.assign(new Error("forbidden"), { status: 403 });
-    const secret = randomBytes(32).toString("base64url");
-    const rotated = { ...link, secret };
-    const previousLinks = links;
-    links = links.map((item) => (item.id === id ? rotated : item));
-    try {
-      await save();
-    } catch (error) {
-      links = previousLinks;
-      throw error;
-    }
-    await notifyLinkScopes(linkScopes(link));
-    return { link: copyLink(rotated), secret };
+    if (existing) return existing;
+    const invite: InviteRecord = {
+      id: randomId(),
+      kind: "bootstrap",
+      label: "Bootstrap admin",
+      secret: randomSecret(),
+      grants: [{ scope: policy.admin.scope, roles: [policy.admin.role] }],
+      groups: [],
+      allowLocalSignup: true,
+      maxUses: 1,
+      uses: 0,
+      expires: new Date(nowMs() + BOOTSTRAP_TTL_MINUTES * 60_000).toISOString(),
+      disabled: false,
+      created: new Date(nowMs()).toISOString(),
+      createdBy: "system",
+    };
+    invites = [...invites, invite];
+    await save();
+    return invite;
   }
 
-  async function revokeLink(
-    principal: Principal,
-    id: string,
-  ): Promise<boolean> {
-    const link = links.find((item) => item.id === id && !item.revoked);
-    if (!link) return false;
-    if (!canManageGrants(principal, link.grants))
-      throw Object.assign(new Error("forbidden"), { status: 403 });
-    const previousLinks = links;
-    links = links.map((item) =>
-      item.id === id ? { ...item, revoked: true } : item,
+  function disableUsedBootstrapInvite(invite: InviteRecord): void {
+    if (invite.disabled) return;
+    invites = invites.map((candidate) =>
+      candidate.id === invite.id ? { ...candidate, disabled: true } : candidate,
     );
-    try {
-      await save();
-    } catch (error) {
-      links = previousLinks;
-      throw error;
-    }
-    await notifyLinkScopes(linkScopes(link));
+    void save().catch(() => undefined);
+  }
+
+  function bootstrapInviteUsed(invite: InviteRecord): boolean {
+    if (invite.kind !== "bootstrap" || !hasAnyAdminUser()) return false;
+    disableUsedBootstrapInvite(invite);
     return true;
   }
 
-  async function redeem(
-    secret: string,
-    deviceId: string,
-  ): Promise<{ grants: LinkGrant[]; alreadyRedeemed?: true } | undefined> {
-    if (!devices.some((device) => device.id === deviceId)) return undefined;
-    const link = links.find((item) => item.secret === secret);
-    if (!link || link.revoked || isExpired(link.expires)) return undefined;
-    if (link.redeemedBy.includes(deviceId)) {
-      const currentGrants = new Map<string, Set<string>>();
-      for (const grant of grants) {
-        if (
-          grant.link !== link.id ||
-          grant.device !== deviceId ||
-          isExpired(grant.expires)
-        )
-          continue;
-        const rights = currentGrants.get(grant.scope) ?? new Set<string>();
-        for (const right of grant.rights) rights.add(right);
-        currentGrants.set(grant.scope, rights);
-      }
-      const order = (scope: string) => {
-        const index = link.grants.findIndex((grant) => grant.scope === scope);
-        return index < 0 ? link.grants.length : index;
-      };
-      return {
-        grants: [...currentGrants]
-          .sort(([a], [b]) => order(a) - order(b))
-          .map(([scope, rights]) => ({
-            scope,
-            rights: [...rights],
-          })),
-        alreadyRedeemed: true,
-      };
+  function allowsLocalSignupForInvite(secret: string): boolean {
+    const invite = invites.find((i) => i.secret === secret);
+    if (!invite || bootstrapInviteUsed(invite)) return false;
+    if (invite.disabled || !invite.allowLocalSignup) return false;
+    if (isExpired(invite.expires)) return false;
+    if (invite.maxUses !== undefined && invite.uses >= invite.maxUses)
+      return false;
+    return true;
+  }
+
+  async function grantSystem(
+    subject: string,
+    scope: string,
+    roles: string[],
+  ): Promise<void> {
+    if (!validSubject(subject)) throw httpError(400, "invalid_subject");
+    const valid = roles.filter((r) => isValidRole(policy, scope, r));
+    if (valid.length === 0) return;
+    if (isClientSubject(subject)) {
+      validateClientGrants([{ scope, roles: valid }]);
     }
-    if (link.maxUses !== undefined && link.uses >= link.maxUses)
-      return undefined;
-    const previousLinks = links;
-    const previousGrants = grants;
-    links = links.map((item) =>
-      item.id === link.id
-        ? {
-            ...item,
-            uses: item.uses + 1,
-            redeemedBy: [...item.redeemedBy, deviceId],
-          }
-        : item,
+    const existing = grants.find(
+      (g) => g.subject === subject && g.scope === scope,
     );
+    const merged = [...new Set([...(existing?.roles ?? []), ...valid])];
     grants = [
-      ...grants,
-      ...link.grants.map(({ scope, rights, grantedBy }) => ({
-        id: randomId(),
-        device: deviceId,
+      ...grants.filter((g) => !(g.subject === subject && g.scope === scope)),
+      {
+        id: existing?.id ?? randomId(),
+        subject,
         scope,
-        rights: [...rights],
-        grantedBy: grantedBy ?? link.createdBy,
-        link: link.id,
-        created: new Date().toISOString(),
-      })),
+        roles: merged,
+        grantedBy: "system",
+        created: existing?.created ?? new Date(nowMs()).toISOString(),
+      },
     ];
+    await save();
+    if (isGroupSubject(subject)) {
+      await notifyGroupMembers(subject.slice("group:".length), [scope]);
+    } else {
+      await notify(subject, scope);
+    }
+  }
+
+  async function seedAdmins(subjects: readonly string[]): Promise<void> {
+    for (const sub of subjects) {
+      if (!isUserSubject(sub) && !isGroupSubject(sub)) continue;
+      await grantSystem(sub, policy.admin.scope, [policy.admin.role]);
+    }
+  }
+
+  async function setSubjectGrant(
+    actor: Principal,
+    subject: string,
+    scope: string,
+    rawRoles: string[],
+  ): Promise<void> {
+    if (!validSubject(subject)) throw httpError(400, "invalid_subject");
+    if (!canManageScope(actor, scope)) throw httpError(403, "forbidden");
+    const roles = [...new Set(rawRoles)];
+    for (const r of roles) {
+      if (!isValidRole(policy, scope, r)) throw httpError(400, "invalid_role");
+      if (isAdminGrant(policy, scope, r) && !isAuthAdmin(actor)) {
+        throw httpError(403, "forbidden");
+      }
+      if (
+        policy.canAssignSubject &&
+        !policy.canAssignSubject(actor, subject, scope, r, can)
+      ) {
+        throw httpError(403, "forbidden");
+      }
+    }
+    if (isClientSubject(subject)) {
+      validateClientGrants([{ scope, roles }]);
+    }
+    if (isGroupSubject(subject)) {
+      const gid = subject.slice("group:".length);
+      const group = groups.find((g) => g.id === gid);
+      if (group && group.members.some((m) => isClientSubject(m))) {
+        validateClientGrants([{ scope, roles }]);
+      }
+    }
+
+    const nextGrants = grants.filter(
+      (g) => !(g.subject === subject && g.scope === scope),
+    );
+    if (roles.length > 0) {
+      nextGrants.push({
+        id: randomId(),
+        subject,
+        scope,
+        roles,
+        grantedBy: actorIdOf(actor),
+        created: new Date(nowMs()).toISOString(),
+      });
+    }
+
+    if (hasAnyAdminUser() && !hasAnyAdminUserIn(nextGrants, groups)) {
+      throw httpError(409, "last_admin");
+    }
+
+    const prev = grants;
+    grants = nextGrants;
     try {
       await save();
-    } catch {
-      links = previousLinks;
-      grants = previousGrants;
-      throw new Error("Could not persist access");
+    } catch (error) {
+      grants = prev;
+      throw error;
     }
-    for (const scope of linkScopes(link)) await notifyGrants(deviceId, scope);
-    return {
-      grants: link.grants.map(({ scope, rights }) => ({
-        scope,
-        rights: [...rights],
-      })),
-    };
+    if (isGroupSubject(subject)) {
+      await notifyGroupMembers(subject.slice("group:".length), [scope]);
+    } else {
+      await notify(subject, scope);
+    }
+  }
+
+  function listScopeGrants(actor: Principal, scope: string): ScopeGrantEntry[] {
+    if (!canManageScope(actor, scope)) throw httpError(403, "forbidden");
+    return grants
+      .filter((g) => g.scope === scope && g.roles.length > 0)
+      .map((g) => ({ subject: g.subject, roles: [...g.roles] }));
+  }
+
+  function listSubjectGrants(subject: string): PassGrant[] {
+    return grants
+      .filter((g) => g.subject === subject && g.roles.length > 0)
+      .map((g) => ({ scope: g.scope, roles: [...g.roles] }));
+  }
+
+  function listSubjectsWithGrants(prefix?: string): string[] {
+    const subs = new Set<string>();
+    for (const g of grants) {
+      if (!prefix || g.subject.startsWith(prefix)) subs.add(g.subject);
+    }
+    return [...subs];
+  }
+
+  function hasSubjectInAnyGroup(subject: string): boolean {
+    return groups.some((g) => g.members.includes(subject));
+  }
+
+  async function removeSubjectInternal(subject: string): Promise<boolean> {
+    const nextGrants = grants.filter((g) => g.subject !== subject);
+    const nextGroups = groups.map((g) => ({
+      ...g,
+      members: g.members.filter((m) => m !== subject),
+    }));
+    const changed =
+      nextGrants.length !== grants.length ||
+      nextGroups.some((g, i) => g.members.length !== groups[i]?.members.length);
+    if (!changed) return false;
+    if (hasAnyAdminUser() && !hasAnyAdminUserIn(nextGrants, nextGroups)) {
+      throw httpError(409, "last_admin");
+    }
+    const scopes = new Set<string>(
+      grants.filter((g) => g.subject === subject).map((g) => g.scope),
+    );
+    for (const g of groups) {
+      if (g.members.includes(subject)) {
+        for (const gr of grants) {
+          if (gr.subject === groupSubject(g.id)) scopes.add(gr.scope);
+        }
+      }
+    }
+    grants = nextGrants;
+    groups = nextGroups;
+    await save();
+    for (const scope of scopes) await notify(subject, scope);
+    return true;
+  }
+
+  async function removeSubject(
+    actor: Principal,
+    subject: string,
+  ): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return removeSubjectInternal(subject);
+  }
+
+  async function removeSubjectAsSystem(subject: string): Promise<boolean> {
+    return removeSubjectInternal(subject);
   }
 
   async function removeScope(scope: string): Promise<void> {
-    const previousGrants = grants;
-    const previousLinks = links;
-    const removed = grants.filter((item) => item.scope === scope);
-    grants = grants.filter((item) => item.scope !== scope);
-    links = links.flatMap((item) => {
-      const remaining = item.grants.filter((grant) => grant.scope !== scope);
-      return remaining.length ? [{ ...item, grants: remaining }] : [];
-    });
-    try {
-      await save();
-    } catch (error) {
-      grants = previousGrants;
-      links = previousLinks;
-      throw error;
-    }
-    for (const deviceId of new Set(removed.map((item) => item.device)))
-      await notifyGrants(deviceId, scope);
-    await notifyLinks(scope);
+    const affected = grants
+      .filter((g) => g.scope === scope)
+      .map((g) => g.subject);
+    grants = grants.filter((g) => g.scope !== scope);
+    passes = passes
+      .map((p) => ({
+        ...p,
+        grants: p.grants.filter((g) => g.scope !== scope),
+      }))
+      .filter((p) => p.grants.length > 0);
+    pairings = pairings.map((p) => ({
+      ...p,
+      grants: p.grants.filter((g) => g.scope !== scope),
+    }));
+    invites = invites
+      .map((i) => ({
+        ...i,
+        grants: i.grants.filter((g) => g.scope !== scope),
+      }))
+      .filter((i) => i.grants.length > 0 || i.groups.length > 0);
+    await save();
+    for (const sub of new Set(affected)) await notify(sub, scope);
   }
 
-  async function revokeDevice(id: string): Promise<boolean> {
-    const device = devices.find((item) => item.id === id);
-    if (!device) return false;
-    const previousDevices = devices;
-    const previousGrants = grants;
-    const previousLinks = links;
-    const removed = grants.filter((item) => item.device === id);
-    devices = devices.filter((item) => item.id !== id);
-    grants = grants.filter((item) => item.device !== id);
-    links = links.map((item) => ({
-      ...item,
-      redeemedBy: item.redeemedBy.filter((deviceId) => deviceId !== id),
-    }));
-    try {
-      await save();
-    } catch (error) {
-      devices = previousDevices;
-      grants = previousGrants;
-      links = previousLinks;
-      throw error;
+  // --- Groups ---
+  function listedGroupOf(group: GroupInfo): ListedGroup {
+    return {
+      ...group,
+      members: [...group.members],
+      grants: listSubjectGrants(groupSubject(group.id)),
+    };
+  }
+
+  function listGroups(actor: Principal): ListedGroup[] {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return groups.map(listedGroupOf);
+  }
+
+  function listGroupsAsSystem(): ListedGroup[] {
+    return groups.map(listedGroupOf);
+  }
+
+  async function createGroup(
+    actor: Principal,
+    rawName: string,
+  ): Promise<ListedGroup> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const name = sanitizeLabel(rawName, "");
+    if (!name) throw httpError(400, "invalid_name");
+    if (groups.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+      throw httpError(409, "group_exists");
     }
-    for (const scope of new Set(removed.map((item) => item.scope)))
-      await notifyGrants(id, scope);
+    const group: GroupInfo = {
+      id: randomId(),
+      name,
+      members: [],
+      created: new Date(nowMs()).toISOString(),
+    };
+    groups = [...groups, group];
+    await save();
+    return listedGroupOf(group);
+  }
+
+  async function updateGroup(
+    actor: Principal,
+    id: string,
+    update: { name?: string; addMembers?: string[]; removeMembers?: string[] },
+  ): Promise<ListedGroup | undefined> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = groups.find((g) => g.id === id);
+    if (!existing) return undefined;
+    let nextName = existing.name;
+    if (update.name !== undefined) {
+      nextName = sanitizeLabel(update.name, "");
+      if (!nextName) throw httpError(400, "invalid_name");
+      if (
+        groups.some(
+          (g) => g.id !== id && g.name.toLowerCase() === nextName.toLowerCase(),
+        )
+      ) {
+        throw httpError(409, "group_exists");
+      }
+    }
+    const members = new Set(existing.members);
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const m of update.addMembers ?? []) {
+      if (!isUserSubject(m) && !isClientSubject(m)) {
+        throw httpError(400, "invalid_member");
+      }
+      if (isClientSubject(m)) validateGroupForClient(id);
+      if (!members.has(m)) {
+        members.add(m);
+        added.push(m);
+      }
+    }
+    for (const m of update.removeMembers ?? []) {
+      if (members.delete(m)) removed.push(m);
+    }
+    const updated: GroupInfo = {
+      ...existing,
+      name: nextName,
+      members: [...members],
+    };
+    const nextGroups = groups.map((g) => (g.id === id ? updated : g));
+    if (hasAnyAdminUser() && !hasAnyAdminUserIn(grants, nextGroups)) {
+      throw httpError(409, "last_admin");
+    }
+    groups = nextGroups;
+    await save();
+    const scopes = listSubjectGrants(groupSubject(id)).map((g) => g.scope);
+    for (const m of [...added, ...removed]) {
+      for (const s of scopes) await notify(m, s);
+    }
+    return listedGroupOf(updated);
+  }
+
+  async function deleteGroup(actor: Principal, id: string): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = groups.find((g) => g.id === id);
+    if (!existing) return false;
+    const nextGroups = groups.filter((g) => g.id !== id);
+    const nextGrants = grants.filter((g) => g.subject !== groupSubject(id));
+    if (hasAnyAdminUser() && !hasAnyAdminUserIn(nextGrants, nextGroups)) {
+      throw httpError(409, "last_admin");
+    }
+    const scopes = listSubjectGrants(groupSubject(id)).map((g) => g.scope);
+    groups = nextGroups;
+    grants = nextGrants;
+    invites = invites.map((i) => ({
+      ...i,
+      groups: i.groups.filter((gid) => gid !== id),
+    }));
+    await save();
+    for (const m of existing.members) {
+      for (const s of scopes) await notify(m, s);
+    }
     return true;
   }
 
-  async function updateDevice(
-    principal: Principal,
-    suppliedName: unknown,
-  ): Promise<DeviceInfo> {
-    const device = deviceForPrincipal(principal);
-    if (!device)
-      throw Object.assign(new Error("unauthorized"), { status: 401 });
-    const updatedDevice: DeviceRecord = {
-      ...device,
-      name: sanitizeDeviceName(suppliedName),
-      lastSeen: new Date().toISOString(),
-    };
-    devices = devices.map((item) =>
-      item.id === device.id ? updatedDevice : item,
-    );
-    try {
-      await save();
-    } catch (error) {
-      devices = devices.map((item) => (item === updatedDevice ? device : item));
-      throw error;
-    }
-    await notifyDevice(publicInfo(updatedDevice));
-    return publicInfo(updatedDevice);
+  // --- User Invites ---
+  function listInvites(actor: Principal): InviteRecord[] {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return invites
+      .filter((i) => !isExpired(i.expires))
+      .map((i) => ({ ...i, grants: i.grants.map((g) => ({ ...g })) }));
   }
 
-  function rightsValidForRequest(
-    value: unknown,
-    scope: string,
-  ): string[] | undefined {
-    const rights = cleanRights(value);
+  async function createInvite(
+    actor: Principal,
+    opts: CreateInviteOptions,
+  ): Promise<InviteRecord> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return createSystemInvite(opts, actorIdOf(actor));
+  }
+
+  async function createSystemInvite(
+    opts: CreateInviteOptions,
+    createdBy = "system",
+  ): Promise<InviteRecord> {
+    const cleanedGrants = cleanGrantsInput(opts.grants);
+    const cleanedGroups = [
+      ...new Set(
+        (opts.groups ?? []).filter((gid) => groups.some((g) => g.id === gid)),
+      ),
+    ];
     if (
-      !rights ||
-      rights.length > 32 ||
-      rights.some((right) => right.length > 80 || !isValidRight(scope, right))
-    )
-      return undefined;
-    return rights;
+      cleanedGrants.length === 0 &&
+      cleanedGroups.length === 0 &&
+      !opts.allowLocalSignup
+    ) {
+      throw httpError(400, "empty_invite");
+    }
+    const invite: InviteRecord = {
+      id: randomId(),
+      kind: "user",
+      label: sanitizeLabel(opts.label, "Account invite"),
+      secret: randomSecret(),
+      grants: cleanedGrants,
+      groups: cleanedGroups,
+      allowLocalSignup: Boolean(opts.allowLocalSignup),
+      ...(opts.maxUses !== undefined &&
+      Number.isInteger(opts.maxUses) &&
+      opts.maxUses > 0
+        ? { maxUses: opts.maxUses }
+        : {}),
+      uses: 0,
+      ...(opts.expiresInMinutes !== undefined &&
+      Number.isFinite(opts.expiresInMinutes) &&
+      opts.expiresInMinutes > 0
+        ? {
+            expires: new Date(
+              nowMs() + opts.expiresInMinutes * 60_000,
+            ).toISOString(),
+          }
+        : {}),
+      disabled: false,
+      created: new Date(nowMs()).toISOString(),
+      createdBy,
+    };
+    invites = [...invites, invite];
+    await save();
+    return invite;
   }
 
+  async function updateInvite(
+    actor: Principal,
+    id: string,
+    patch: { label?: string; disabled?: boolean },
+  ): Promise<InviteRecord | undefined> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = invites.find((i) => i.id === id);
+    if (!existing) return undefined;
+    const updated: InviteRecord = {
+      ...existing,
+      ...(patch.label !== undefined
+        ? { label: sanitizeLabel(patch.label, existing.label) }
+        : {}),
+      ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
+    };
+    invites = invites.map((i) => (i.id === id ? updated : i));
+    await save();
+    return updated;
+  }
+
+  async function deleteInvite(actor: Principal, id: string): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const before = invites.length;
+    invites = invites.filter((i) => i.id !== id);
+    if (invites.length === before) return false;
+    await save();
+    return true;
+  }
+
+  function previewInvite(
+    secret: string,
+  ):
+    | { ok: true; invite: Omit<InviteRecord, "secret"> }
+    | { ok: false; status: number; error: string } {
+    const invite = invites.find((i) => i.secret === secret);
+    if (!invite) return { ok: false, status: 404, error: "invalid_invite" };
+    if (bootstrapInviteUsed(invite))
+      return { ok: false, status: 410, error: "bootstrap_used" };
+    if (isExpired(invite.expires))
+      return { ok: false, status: 404, error: "invalid_invite" };
+    if (invite.disabled)
+      return { ok: false, status: 403, error: "invite_disabled" };
+    if (invite.maxUses !== undefined && invite.uses >= invite.maxUses)
+      return { ok: false, status: 404, error: "invalid_invite" };
+    const { secret: _s, ...pub } = invite;
+    void _s;
+    return { ok: true, invite: pub };
+  }
+
+  async function redeemInvite(
+    secret: string,
+    principal: Principal,
+  ): Promise<
+    | {
+        ok: true;
+        grants: PassGrant[];
+        groups: string[];
+        kind: "bootstrap" | "user";
+      }
+    | { ok: false; status: number; error: string }
+  > {
+    if (isPat(principal)) return { ok: false, status: 403, error: "forbidden" };
+    if (!principal.user || !isUserPrincipalActive(principal)) {
+      return { ok: false, status: 401, error: "sign_in_required" };
+    }
+    const invite = invites.find((i) => i.secret === secret);
+    if (!invite) return { ok: false, status: 404, error: "invalid_invite" };
+    if (bootstrapInviteUsed(invite))
+      return { ok: false, status: 410, error: "bootstrap_used" };
+    if (isExpired(invite.expires))
+      return { ok: false, status: 404, error: "invalid_invite" };
+    if (invite.disabled)
+      return { ok: false, status: 403, error: "invite_disabled" };
+    if (invite.maxUses !== undefined && invite.uses >= invite.maxUses)
+      return { ok: false, status: 404, error: "invalid_invite" };
+
+    const sub = userSubject(principal.user.id);
+    invites = invites.map((i) =>
+      i.id === invite.id ? { ...i, uses: i.uses + 1 } : i,
+    );
+    for (const g of invite.grants) {
+      const existing = grants.find(
+        (item) => item.subject === sub && item.scope === g.scope,
+      );
+      const merged = [...new Set([...(existing?.roles ?? []), ...g.roles])];
+      grants = [
+        ...grants.filter(
+          (item) => !(item.subject === sub && item.scope === g.scope),
+        ),
+        {
+          id: existing?.id ?? randomId(),
+          subject: sub,
+          scope: g.scope,
+          roles: merged,
+          grantedBy: invite.createdBy,
+          created: existing?.created ?? new Date(nowMs()).toISOString(),
+        },
+      ];
+    }
+    if (invite.groups.length > 0) {
+      const set = new Set(invite.groups);
+      groups = groups.map((g) =>
+        set.has(g.id) && !g.members.includes(sub)
+          ? { ...g, members: [...g.members, sub] }
+          : g,
+      );
+    }
+    // Once a bootstrap invite is redeemed, remove any other stale bootstrap invites.
+    if (invite.kind === "bootstrap") {
+      invites = invites.filter((i) => i.kind !== "bootstrap");
+    }
+    await save();
+    const notifiedScopes = new Set(invite.grants.map((g) => g.scope));
+    for (const gid of invite.groups) {
+      for (const g of listSubjectGrants(groupSubject(gid)))
+        notifiedScopes.add(g.scope);
+    }
+    for (const s of notifiedScopes) await notify(sub, s);
+    return {
+      ok: true,
+      grants: invite.grants,
+      groups: invite.groups,
+      kind: invite.kind,
+    };
+  }
+
+  // --- Pass Links ---
+  function listPasses(actor: Principal, scope?: string): PassLinkRecord[] {
+    if (isPat(actor)) throw httpError(403, "forbidden");
+    const active = passes.filter((p) => !isExpired(p.expires));
+    return active.filter((p) => {
+      if (scope && !p.grants.some((g) => g.scope === scope)) return false;
+      return p.grants.every((g) => canManageScope(actor, g.scope));
+    });
+  }
+
+  async function createPass(
+    actor: Principal,
+    opts: CreatePassOptions,
+  ): Promise<PassLinkRecord> {
+    if (isPat(actor)) throw httpError(403, "forbidden");
+    const cleaned = cleanGrantsInput(opts.grants);
+    if (cleaned.length === 0) throw httpError(400, "empty_pass");
+    for (const g of cleaned) {
+      if (!canManageScope(actor, g.scope)) throw httpError(403, "forbidden");
+      for (const r of g.roles) {
+        if (
+          isAdminGrant(policy, g.scope, r) ||
+          !policy.passAllowed(g.scope, r)
+        ) {
+          throw httpError(400, "role_not_allowed_for_pass");
+        }
+      }
+    }
+    const mins =
+      opts.expiresInMinutes !== undefined &&
+      Number.isFinite(opts.expiresInMinutes) &&
+      opts.expiresInMinutes > 0
+        ? Math.min(Math.round(opts.expiresInMinutes), MAX_PASS_MINUTES)
+        : DEFAULT_PASS_MINUTES;
+    const record: PassLinkRecord = {
+      id: randomId(),
+      label: sanitizeLabel(opts.label, "Guest pass"),
+      secret: randomSecret(),
+      grants: cleaned,
+      expires: new Date(nowMs() + mins * 60_000).toISOString(),
+      disabled: false,
+      created: new Date(nowMs()).toISOString(),
+      createdBy: actorIdOf(actor),
+    };
+    passes = [...passes, record];
+    await save();
+    return record;
+  }
+
+  async function updatePass(
+    actor: Principal,
+    id: string,
+    patch: { label?: string; disabled?: boolean },
+  ): Promise<PassLinkRecord | undefined> {
+    if (isPat(actor)) throw httpError(403, "forbidden");
+    const existing = passes.find((p) => p.id === id);
+    if (!existing) return undefined;
+    if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
+      throw httpError(403, "forbidden");
+    }
+    const updated: PassLinkRecord = {
+      ...existing,
+      ...(patch.label !== undefined
+        ? { label: sanitizeLabel(patch.label, existing.label) }
+        : {}),
+      ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
+    };
+    passes = passes.map((p) => (p.id === id ? updated : p));
+    await save();
+    if (patch.disabled !== undefined) {
+      for (const g of existing.grants) await notify(`pass:${id}`, g.scope);
+    }
+    return updated;
+  }
+
+  async function deletePass(actor: Principal, id: string): Promise<boolean> {
+    if (isPat(actor)) throw httpError(403, "forbidden");
+    const existing = passes.find((p) => p.id === id);
+    if (!existing) return false;
+    if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
+      throw httpError(403, "forbidden");
+    }
+    passes = passes.filter((p) => p.id !== id);
+    await save();
+    for (const g of existing.grants) await notify(`pass:${id}`, g.scope);
+    return true;
+  }
+
+  function previewPass(
+    secret: string,
+  ):
+    | { ok: true; pass: Omit<PassLinkRecord, "secret"> }
+    | { ok: false; status: number; error: string } {
+    const pass = passes.find((p) => p.secret === secret);
+    if (!pass || isExpired(pass.expires))
+      return { ok: false, status: 404, error: "invalid_pass" };
+    if (pass.disabled)
+      return { ok: false, status: 403, error: "pass_disabled" };
+    const { secret: _s, ...pub } = pass;
+    void _s;
+    return { ok: true, pass: pub };
+  }
+
+  async function redeemPass(
+    secret: string,
+    principal: Principal,
+  ): Promise<
+    { ok: true; pass: PassInfo } | { ok: false; status: number; error: string }
+  > {
+    if (isPat(principal)) return { ok: false, status: 403, error: "forbidden" };
+    const pass = passes.find((p) => p.secret === secret);
+    if (!pass || isExpired(pass.expires))
+      return { ok: false, status: 404, error: "invalid_pass" };
+    if (pass.disabled)
+      return { ok: false, status: 403, error: "pass_disabled" };
+    return {
+      ok: true,
+      pass: {
+        linkId: pass.id,
+        label: pass.label,
+        grants: pass.grants.map((g) => ({
+          scope: g.scope,
+          roles: [...g.roles],
+        })),
+        expires: pass.expires,
+      },
+    };
+  }
+
+  // --- Paired Clients ---
+  function listClients(actor: Principal): ListedClient[] {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return clients.map((c) => {
+      const sub = clientSubject(c.id);
+      return {
+        client: publicClient(c),
+        grants: listSubjectGrants(sub),
+        groups: groups.filter((g) => g.members.includes(sub)).map((g) => g.id),
+      };
+    });
+  }
+
+  function listClientsAsSystem(): ClientInfo[] {
+    return clients.map(publicClient);
+  }
+
+  function getClient(id: string): ClientInfo | undefined {
+    const found = clients.find((c) => c.id === id);
+    return found ? publicClient(found) : undefined;
+  }
+
+  async function createClientAsSystem(
+    label: string,
+    kind?: string,
+  ): Promise<{ token: string; client: ClientInfo }> {
+    const token = randomBytes(32).toString("base64url");
+    const now = new Date(nowMs()).toISOString();
+    const record: ClientRecord = {
+      id: randomId(),
+      label: sanitizeLabel(label, "Client"),
+      ...(kind ? { kind } : {}),
+      hash: sha256(token),
+      created: now,
+      lastSeen: now,
+    };
+    clients = [...clients, record];
+    await save();
+    const pub = publicClient(record);
+    await options.onClientChanged?.(pub);
+    return { token, client: pub };
+  }
+
+  async function createPairing(
+    actor: Principal,
+    opts: CreatePairingOptions,
+  ): Promise<PairingRecord> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    if (opts.reconnectClientId) {
+      const target = clients.find((c) => c.id === opts.reconnectClientId);
+      if (!target) throw httpError(404, "not_found");
+      const record: PairingRecord = {
+        id: randomId(),
+        secret: randomSecret(),
+        label: target.label,
+        ...(target.kind ? { kind: target.kind } : {}),
+        reconnectClientId: target.id,
+        grants: [],
+        groups: [],
+        expires: new Date(nowMs() + PAIRING_TTL_MINUTES * 60_000).toISOString(),
+        used: false,
+        created: new Date(nowMs()).toISOString(),
+        createdBy: actorIdOf(actor),
+      };
+      pairings = [...pairings, record];
+      await save();
+      return record;
+    }
+
+    const cleanedGrants = cleanGrantsInput(opts.grants);
+    validateClientGrants(cleanedGrants);
+    const cleanedGroups = [
+      ...new Set(
+        (opts.groups ?? []).filter((gid) => groups.some((g) => g.id === gid)),
+      ),
+    ];
+    for (const gid of cleanedGroups) validateGroupForClient(gid);
+
+    const record: PairingRecord = {
+      id: randomId(),
+      secret: randomSecret(),
+      label: sanitizeLabel(opts.label, "Paired device"),
+      ...(opts.kind ? { kind: opts.kind } : {}),
+      grants: cleanedGrants,
+      groups: cleanedGroups,
+      expires: new Date(nowMs() + PAIRING_TTL_MINUTES * 60_000).toISOString(),
+      used: false,
+      created: new Date(nowMs()).toISOString(),
+      createdBy: actorIdOf(actor),
+    };
+    pairings = [...pairings, record];
+    await save();
+    return record;
+  }
+
+  function previewPairing(
+    secret: string,
+  ):
+    | { ok: true; pairing: Omit<PairingRecord, "secret"> }
+    | { ok: false; status: number; error: string } {
+    const pairing = pairings.find((p) => p.secret === secret);
+    if (!pairing || pairing.used || isExpired(pairing.expires))
+      return { ok: false, status: 404, error: "invalid_pairing" };
+    const { secret: _s, ...pub } = pairing;
+    void _s;
+    return { ok: true, pairing: pub };
+  }
+
+  async function redeemPairing(
+    secret: string,
+    principal: Principal,
+  ): Promise<
+    | { ok: true; token: string; client: ClientInfo }
+    | { ok: false; status: number; error: string }
+  > {
+    if (isPat(principal)) return { ok: false, status: 403, error: "forbidden" };
+    const pairing = pairings.find((p) => p.secret === secret);
+    if (!pairing || pairing.used || isExpired(pairing.expires))
+      return { ok: false, status: 404, error: "invalid_pairing" };
+
+    const token = randomBytes(32).toString("base64url");
+    const now = new Date(nowMs()).toISOString();
+
+    if (pairing.reconnectClientId) {
+      const target = clients.find((c) => c.id === pairing.reconnectClientId);
+      if (!target) return { ok: false, status: 404, error: "invalid_pairing" };
+      const rotated: ClientRecord = {
+        ...target,
+        hash: sha256(token),
+        lastSeen: now,
+      };
+      // Consume this pairing and invalidate any other pending reconnect pairings for the same client.
+      pairings = pairings.map((p) =>
+        p.id === pairing.id
+          ? { ...p, used: true, redeemedClientId: target.id }
+          : p.reconnectClientId === target.id
+            ? { ...p, used: true }
+            : p,
+      );
+      clients = clients.map((c) => (c.id === target.id ? rotated : c));
+      await save();
+      const sub = clientSubject(target.id);
+      for (const g of listSubjectGrants(sub)) await notify(sub, g.scope);
+      const pub = publicClient(rotated);
+      await options.onClientChanged?.(pub);
+      return { ok: true, token, client: pub };
+    }
+
+    const record: ClientRecord = {
+      id: randomId(),
+      label: pairing.label,
+      ...(pairing.kind ? { kind: pairing.kind } : {}),
+      hash: sha256(token),
+      created: now,
+      lastSeen: now,
+    };
+    pairings = pairings.map((p) =>
+      p.id === pairing.id
+        ? { ...p, used: true, redeemedClientId: record.id }
+        : p,
+    );
+    clients = [...clients, record];
+    const sub = clientSubject(record.id);
+    for (const g of pairing.grants) {
+      grants = [
+        ...grants,
+        {
+          id: randomId(),
+          subject: sub,
+          scope: g.scope,
+          roles: [...g.roles],
+          grantedBy: pairing.createdBy,
+          created: now,
+        },
+      ];
+    }
+    if (pairing.groups.length > 0) {
+      const set = new Set(pairing.groups);
+      groups = groups.map((g) =>
+        set.has(g.id) && !g.members.includes(sub)
+          ? { ...g, members: [...g.members, sub] }
+          : g,
+      );
+    }
+    await save();
+    const pub = publicClient(record);
+    await options.onClientChanged?.(pub);
+    return { ok: true, token, client: pub };
+  }
+
+  async function updateClient(
+    actor: Principal,
+    id: string,
+    patch: { label?: string; kind?: string },
+  ): Promise<ClientInfo | undefined> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = clients.find((c) => c.id === id);
+    if (!existing) return undefined;
+    const updated: ClientRecord = {
+      id: existing.id,
+      hash: existing.hash,
+      created: existing.created,
+      lastSeen: existing.lastSeen,
+      label:
+        patch.label !== undefined
+          ? sanitizeLabel(patch.label, existing.label)
+          : existing.label,
+      ...(patch.kind !== undefined
+        ? patch.kind
+          ? { kind: patch.kind }
+          : {}
+        : existing.kind
+          ? { kind: existing.kind }
+          : {}),
+    };
+    clients = clients.map((c) => (c.id === id ? updated : c));
+    await save();
+    const pub = publicClient(updated);
+    await options.onClientChanged?.(pub);
+    return pub;
+  }
+
+  async function revokeClient(actor: Principal, id: string): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = clients.find((c) => c.id === id);
+    if (!existing) return false;
+    clients = clients.filter((c) => c.id !== id);
+    await removeSubjectInternal(clientSubject(id));
+    await save();
+    return true;
+  }
+
+  async function revokeClientSelf(principal: Principal): Promise<boolean> {
+    const client = activeClientFor(principal);
+    if (!client) return false;
+    clients = clients.filter((c) => c.id !== client.id);
+    await removeSubjectInternal(clientSubject(client.id));
+    await save();
+    return true;
+  }
+
+  // --- HTTP Route Handler ---
   async function handle(
     req: IncomingMessage,
     res: ServerResponse,
+    principalOverride?: Principal,
   ): Promise<boolean> {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const method = req.method ?? "GET";
     const pathname = url.pathname;
-    const remote = req.socket.remoteAddress ?? "unknown";
+    if (!pathname.startsWith("/api/auth/")) return false;
+    const method = req.method ?? "GET";
+    const secure = isSecure(req);
+    const getPrincipal = () =>
+      principalOverride ? Promise.resolve(principalOverride) : principalOf(req);
 
-    if (pathname === "/api/auth/device" && method === "POST") {
-      if (!attemptsAllowed(deviceAttempts, remote, 10)) {
-        writeJson(res, 429, { error: "rate_limited" }, true);
-        return true;
-      }
-      const body = await readBody(req);
-      if (body === "aborted") return true;
-      if (body === "too_large") {
-        writeJson(res, 413, { error: "body_too_large" }, true);
-        return true;
-      }
-      const payload = parseObject(body);
-      if (!payload) {
-        writeJson(res, 400, { error: "invalid_request" }, true);
-        return true;
-      }
-      try {
-        writeJson(res, 201, await createDevice(payload.name), true);
-      } catch {
-        writeJson(res, 500, { error: "internal_error" }, true);
-      }
-      return true;
-    }
-
-    if (pathname === "/api/auth/device" && method === "GET") {
-      const principal = await principalOfToken(bearer(req));
-      if (principal.kind !== "device") {
-        writeJson(res, 401, { error: "unauthorized" }, true);
-        return true;
-      }
-      writeJson(
-        res,
-        200,
-        {
-          device: principal.device,
-          grants: grants
-            .filter(
-              (item) =>
-                item.device === principal.device.id && !isExpired(item.expires),
-            )
-            .map(({ scope, rights, expires }) => ({
-              scope,
-              rights,
-              ...(expires ? { expires } : {}),
-            })),
-          superuser: has(principal, "server", "admin"),
-        },
-        true,
-      );
-      return true;
-    }
-
-    if (pathname === "/api/auth/device" && method === "PATCH") {
-      const principal = await principalOfToken(bearer(req));
-      if (principal.kind !== "device") {
-        writeJson(res, 401, { error: "unauthorized" }, true);
-        return true;
-      }
-      const body = await readBody(req);
-      if (body === "aborted") return true;
-      if (body === "too_large") {
-        writeJson(res, 413, { error: "body_too_large" }, true);
-        return true;
-      }
-      const payload = parseObject(body);
-      if (!payload || typeof payload.name !== "string") {
-        writeJson(res, 400, { error: "invalid_request" }, true);
-        return true;
-      }
-      try {
+    try {
+      // --- Invites ---
+      if (pathname === "/api/auth/invites" && method === "GET") {
+        const principal = await getPrincipal();
+        const invites = listInvites(principal).sort((a, b) =>
+          b.created.localeCompare(a.created),
+        );
         writeJson(
           res,
           200,
-          { device: await updateDevice(principal, payload.name) },
-          true,
+          paginate(
+            invites,
+            parsePageParams(url.searchParams),
+            (invite) => invite.label,
+          ),
+          { "Cache-Control": "no-store" },
         );
-      } catch {
-        writeJson(res, 500, { error: "internal_error" }, true);
-      }
-      return true;
-    }
-
-    if (pathname === "/api/auth/links/redeem" && method === "POST") {
-      const principal = await principalOfToken(bearer(req));
-      if (principal.kind !== "device") {
-        writeJson(res, 401, { error: "unauthorized" }, true);
         return true;
       }
-      const body = await readBody(req, LINK_BODY_LIMIT);
-      if (body === "aborted") return true;
-      if (body === "too_large") {
-        writeJson(res, 413, { error: "body_too_large" }, true);
-        return true;
-      }
-      const payload = parseObject(body);
-      if (attemptsOverLimit(redeemFailures, remote, 5)) {
-        writeJson(res, 429, { error: "rate_limited" }, true);
-        return true;
-      }
-      const secret =
-        typeof payload?.secret === "string" ? payload.secret : undefined;
-      const result =
-        secret !== undefined
-          ? await redeem(secret, principal.device.id).catch(() => undefined)
-          : undefined;
-      if (!result) {
-        if (
-          secret !== undefined &&
-          !attemptsAllowed(redeemFailures, remote, 5)
-        ) {
-          writeJson(res, 429, { error: "rate_limited" }, true);
+      if (pathname === "/api/auth/invites" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body) {
+          writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
-        writeJson(res, 401, { error: "invalid_link" }, true);
-        return true;
-      }
-      redeemFailures.delete(remote);
-      writeJson(res, 200, result, true);
-      return true;
-    }
-
-    const principal = await principalOf(req);
-
-    if (pathname === "/api/auth/links" && method === "POST") {
-      const body = await readBody(req, LINK_BODY_LIMIT);
-      if (body === "aborted") return true;
-      if (body === "too_large") {
-        writeJson(res, 413, { error: "body_too_large" }, true);
-        return true;
-      }
-      const payload = parseObject(body);
-      const linkGrants = normalizedLinkGrants(payload?.grants);
-      if (
-        !payload ||
-        !linkGrants ||
-        (payload.label !== undefined && typeof payload.label !== "string") ||
-        (payload.expiresInMinutes !== undefined &&
-          typeof payload.expiresInMinutes !== "number") ||
-        (payload.maxUses !== undefined && typeof payload.maxUses !== "number")
-      ) {
-        writeJson(res, 400, { error: "invalid_request" }, true);
-        return true;
-      }
-      try {
-        const result = await createLink(principal, linkGrants, {
-          ...(typeof payload.label === "string"
-            ? { label: payload.label }
+        const invite = await createInvite(principal, {
+          ...(typeof body.label === "string" ? { label: body.label } : {}),
+          ...(Array.isArray(body.grants)
+            ? { grants: body.grants as PassGrant[] }
             : {}),
-          ...(typeof payload.expiresInMinutes === "number"
-            ? { expiresInMinutes: payload.expiresInMinutes }
+          ...(Array.isArray(body.groups)
+            ? {
+                groups: body.groups.filter(
+                  (g): g is string => typeof g === "string",
+                ),
+              }
             : {}),
-          ...(typeof payload.maxUses === "number"
-            ? { maxUses: payload.maxUses }
+          ...(typeof body.allowLocalSignup === "boolean"
+            ? { allowLocalSignup: body.allowLocalSignup }
+            : {}),
+          ...(typeof body.expiresInMinutes === "number"
+            ? { expiresInMinutes: body.expiresInMinutes }
+            : {}),
+          ...(typeof body.maxUses === "number"
+            ? { maxUses: body.maxUses }
             : {}),
         });
-        writeJson(res, 201, result, true);
-      } catch (error) {
-        const status =
-          typeof error === "object" && error && "status" in error
-            ? Number((error as { status: unknown }).status)
-            : 500;
-        writeJson(
-          res,
-          status,
-          {
-            error:
-              status === 500
-                ? "internal_error"
-                : String((error as Error).message),
-          },
-          true,
-        );
-      }
-      return true;
-    }
-
-    if (pathname === "/api/auth/links" && method === "GET") {
-      const scope = url.searchParams.get("scope") ?? undefined;
-      writeJson(res, 200, await listLinks(principal, scope), true);
-      return true;
-    }
-
-    const linkPrefix = "/api/auth/links/";
-    if (pathname.startsWith(linkPrefix)) {
-      const suffix = pathname.slice(linkPrefix.length);
-      const rotating = method === "POST" && suffix.endsWith("/rotate");
-      const rawId = rotating ? suffix.slice(0, -"/rotate".length) : suffix;
-      let id = "";
-      try {
-        id = decodeURIComponent(rawId);
-      } catch {
-        writeJson(res, 404, { error: "not_found" }, true);
+        writeJson(res, 201, { invite });
         return true;
       }
-      if (!id || id.includes("/")) {
-        writeJson(res, 404, { error: "not_found" }, true);
+      if (pathname === "/api/auth/invites/preview" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!body || typeof body.secret !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const result = previewInvite(body.secret);
+        if (!result.ok) {
+          writeJson(res, result.status, { error: result.error });
+          return true;
+        }
+        writeJson(res, 200, { invite: result.invite });
         return true;
       }
-      if (method === "PATCH") {
-        const body = await readBody(req, LINK_BODY_LIMIT);
-        if (body === "aborted") return true;
-        if (body === "too_large") {
-          writeJson(res, 413, { error: "body_too_large" }, true);
+      if (pathname === "/api/auth/invites/redeem" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body || typeof body.secret !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
-        const payload = parseObject(body);
-        const linkGrants =
-          payload?.grants === undefined
-            ? undefined
-            : normalizedLinkGrants(payload.grants);
-        if (
-          !payload ||
-          (payload.label === undefined && payload.grants === undefined) ||
-          (payload.label !== undefined && typeof payload.label !== "string") ||
-          (payload.grants !== undefined && !linkGrants)
-        ) {
-          writeJson(res, 400, { error: "invalid_request" }, true);
+        const result = await redeemInvite(body.secret, principal);
+        if (!result.ok) {
+          writeJson(res, result.status, { error: result.error });
           return true;
         }
-        try {
-          const link = await updateLink(principal, id, {
-            ...(typeof payload.label === "string"
-              ? { label: payload.label }
+        writeJson(res, 200, result);
+        return true;
+      }
+      const inviteMatch = /^\/api\/auth\/invites\/([^/]+)$/u.exec(pathname);
+      if (inviteMatch) {
+        const id = decodeURIComponent(inviteMatch[1]!);
+        const principal = await getPrincipal();
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (!body) {
+            writeJson(res, 400, { error: "invalid_request" });
+            return true;
+          }
+          const updated = await updateInvite(principal, id, {
+            ...(typeof body.label === "string" ? { label: body.label } : {}),
+            ...(typeof body.disabled === "boolean"
+              ? { disabled: body.disabled }
               : {}),
-            ...(linkGrants ? { grants: linkGrants } : {}),
           });
-          if (!link) {
-            writeJson(res, 404, { error: "not_found" }, true);
+          if (!updated) {
+            writeJson(res, 404, { error: "not_found" });
             return true;
           }
-          writeJson(res, 200, { link }, true);
-        } catch (error) {
-          const status =
-            typeof error === "object" && error && "status" in error
-              ? Number((error as { status: unknown }).status)
-              : 500;
-          writeJson(
-            res,
-            status,
-            { error: status === 500 ? "internal_error" : String(error) },
-            true,
-          );
-        }
-        return true;
-      }
-      if (rotating) {
-        try {
-          const result = await rotateLink(principal, id);
-          if (!result) {
-            writeJson(res, 404, { error: "not_found" }, true);
-            return true;
-          }
-          writeJson(res, 200, result, true);
-        } catch {
-          writeJson(res, 403, { error: "forbidden" }, true);
-        }
-        return true;
-      }
-      if (method !== "DELETE") return false;
-      try {
-        if (!(await revokeLink(principal, id))) {
-          writeJson(res, 404, { error: "not_found" }, true);
+          writeJson(res, 200, { invite: updated });
           return true;
         }
-        res.writeHead(204, { "Cache-Control": "no-store" }).end();
-      } catch {
-        writeJson(res, 403, { error: "forbidden" }, true);
+        if (method === "DELETE") {
+          const deleted = await deleteInvite(principal, id);
+          if (!deleted) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          res.writeHead(204, { "Cache-Control": "no-store" }).end();
+          return true;
+        }
       }
-      return true;
-    }
 
-    if (pathname === "/api/auth/grants" && method === "GET") {
-      const scope = url.searchParams.get("scope") ?? "";
-      if (!requireManage(principal, scope)) {
-        writeJson(res, 403, { error: "forbidden" }, true);
+      // --- Pass Links & Ephemeral Pass Cookie ---
+      if (pathname === "/api/auth/passes" && method === "GET") {
+        const principal = await getPrincipal();
+        const scope = url.searchParams.get("scope") ?? undefined;
+        writeJson(res, 200, { passes: listPasses(principal, scope) });
         return true;
       }
-      writeJson(res, 200, grantInfo(principal, scope), true);
-      return true;
-    }
-
-    if (pathname === "/api/auth/devices" && method === "GET") {
-      writeJson(
-        res,
-        200,
-        listVisibleDevices(
-          principal,
-          options.visibleDeviceIds?.(principal) ?? [],
-        ),
-        true,
-      );
-      return true;
-    }
-    const devicePrefix = "/api/auth/devices/";
-    if (
-      pathname.startsWith(devicePrefix) &&
-      pathname.endsWith("/grants") &&
-      method === "PATCH"
-    ) {
-      let id = "";
-      try {
-        id = decodeURIComponent(
-          pathname.slice(devicePrefix.length, -"/grants".length),
+      if (pathname === "/api/auth/passes" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body || !Array.isArray(body.grants)) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const pass = await createPass(principal, {
+          ...(typeof body.label === "string" ? { label: body.label } : {}),
+          grants: body.grants as PassGrant[],
+          ...(typeof body.expiresInMinutes === "number"
+            ? { expiresInMinutes: body.expiresInMinutes }
+            : {}),
+        });
+        writeJson(res, 201, { pass });
+        return true;
+      }
+      if (pathname === "/api/auth/passes/preview" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!body || typeof body.secret !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const result = previewPass(body.secret);
+        if (!result.ok) {
+          writeJson(res, result.status, { error: result.error });
+          return true;
+        }
+        writeJson(res, 200, { pass: result.pass });
+        return true;
+      }
+      if (pathname === "/api/auth/passes/redeem" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body || typeof body.secret !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const result = await redeemPass(body.secret, principal);
+        if (!result.ok) {
+          writeJson(res, result.status, { error: result.error });
+          return true;
+        }
+        const existingIds = (principal.passes ?? [])
+          .map((p) => p.linkId)
+          .filter((id) => id !== result.pass.linkId);
+        const nextIds = [...existingIds, result.pass.linkId].slice(
+          -MAX_PASSES_PER_COOKIE,
         );
-      } catch {
-        writeJson(res, 404, { error: "not_found" }, true);
-        return true;
-      }
-      const body = await readBody(req);
-      if (body === "aborted") return true;
-      if (body === "too_large") {
-        writeJson(res, 413, { error: "body_too_large" }, true);
-        return true;
-      }
-      const payload = parseObject(body);
-      const scope = payload?.scope;
-      const add =
-        payload?.add === undefined
-          ? []
-          : typeof scope === "string"
-            ? rightsValidForRequest(payload.add, scope)
-            : undefined;
-      const remove =
-        payload?.remove === undefined
-          ? []
-          : typeof scope === "string"
-            ? rightsValidForRequest(payload.remove, scope)
-            : undefined;
-      if (
-        !payload ||
-        typeof scope !== "string" ||
-        (payload.add === undefined && payload.remove === undefined) ||
-        !add ||
-        !remove
-      ) {
-        writeJson(res, 400, { error: "invalid_request" }, true);
-        return true;
-      }
-      try {
-        await editGrant(principal, id, scope, { add, remove });
-        res.writeHead(204, { "Cache-Control": "no-store" }).end();
-      } catch (error) {
-        const status =
-          typeof error === "object" && error && "status" in error
-            ? Number((error as { status: unknown }).status)
-            : 500;
+        const maxAge = Math.max(
+          60,
+          Math.ceil((Date.parse(result.pass.expires) - nowMs()) / 1000),
+        );
         writeJson(
           res,
-          status,
-          { error: String((error as Error).message) },
-          true,
+          200,
+          { pass: result.pass },
+          {
+            "Set-Cookie": formatCookie(
+              PASS_COOKIE_NAME,
+              cookieSigner.signJson(PASS_COOKIE_NAME, nextIds),
+              { maxAge, secure },
+            ),
+          },
         );
-      }
-      return true;
-    }
-    if (pathname.startsWith(devicePrefix) && method === "DELETE") {
-      if (!isSuperuser(principal)) {
-        writeJson(res, 403, { error: "forbidden" }, true);
         return true;
       }
-      let id = "";
-      try {
-        id = decodeURIComponent(pathname.slice(devicePrefix.length));
-      } catch {
-        writeJson(res, 404, { error: "not_found" }, true);
+      if (pathname === "/api/auth/pass" && method === "DELETE") {
+        res
+          .writeHead(204, {
+            "Cache-Control": "no-store",
+            "Set-Cookie": formatCookie(PASS_COOKIE_NAME, "", {
+              maxAge: 0,
+              secure,
+            }),
+          })
+          .end();
         return true;
       }
-      if (!id || id.includes("/")) {
-        writeJson(res, 404, { error: "not_found" }, true);
-        return true;
-      }
-      try {
-        if (!(await revokeDevice(id))) {
-          writeJson(res, 404, { error: "not_found" }, true);
+      const passMatch = /^\/api\/auth\/passes\/([^/]+)$/u.exec(pathname);
+      if (passMatch) {
+        const id = decodeURIComponent(passMatch[1]!);
+        const principal = await getPrincipal();
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (!body) {
+            writeJson(res, 400, { error: "invalid_request" });
+            return true;
+          }
+          const updated = await updatePass(principal, id, {
+            ...(typeof body.label === "string" ? { label: body.label } : {}),
+            ...(typeof body.disabled === "boolean"
+              ? { disabled: body.disabled }
+              : {}),
+          });
+          if (!updated) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          writeJson(res, 200, { pass: updated });
           return true;
         }
-        res.writeHead(204, { "Cache-Control": "no-store" }).end();
-      } catch {
-        writeJson(res, 500, { error: "internal_error" }, true);
+        if (method === "DELETE") {
+          const deleted = await deletePass(principal, id);
+          if (!deleted) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          res.writeHead(204, { "Cache-Control": "no-store" }).end();
+          return true;
+        }
       }
+
+      // --- Paired Clients ---
+      if (pathname === "/api/auth/clients" && method === "GET") {
+        const principal = await getPrincipal();
+        const clients = listClients(principal).sort((a, b) =>
+          a.client.label.localeCompare(b.client.label),
+        );
+        writeJson(
+          res,
+          200,
+          paginate(
+            clients,
+            parsePageParams(url.searchParams),
+            ({ client }) =>
+              `${client.label} ${client.code} ${client.kind ?? ""}`,
+          ),
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      if (pathname === "/api/auth/clients/pair" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const pairing = await createPairing(principal, {
+          ...(typeof body.label === "string" ? { label: body.label } : {}),
+          ...(typeof body.kind === "string" ? { kind: body.kind } : {}),
+          ...(typeof body.reconnectClientId === "string"
+            ? { reconnectClientId: body.reconnectClientId }
+            : {}),
+          ...(Array.isArray(body.grants)
+            ? { grants: body.grants as PassGrant[] }
+            : {}),
+          ...(Array.isArray(body.groups)
+            ? {
+                groups: body.groups.filter(
+                  (g): g is string => typeof g === "string",
+                ),
+              }
+            : {}),
+        });
+        writeJson(res, 201, { pairing });
+        return true;
+      }
+      const pairingStatusMatch = /^\/api\/auth\/clients\/pair\/([^/]+)$/u.exec(
+        pathname,
+      );
+      if (pairingStatusMatch && method === "GET") {
+        const principal = await getPrincipal();
+        if (!isAuthAdmin(principal)) throw httpError(403, "forbidden");
+        const id = decodeURIComponent(pairingStatusMatch[1]!);
+        const pairing = pairings.find((candidate) => candidate.id === id);
+        if (!pairing) {
+          writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        const status = pairing.redeemedClientId
+          ? "redeemed"
+          : pairing.used || isExpired(pairing.expires)
+            ? "expired"
+            : "pending";
+        const client = pairing.redeemedClientId
+          ? getClient(pairing.redeemedClientId)
+          : undefined;
+        writeJson(
+          res,
+          200,
+          {
+            status,
+            ...(client ? { client } : {}),
+          },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      if (pathname === "/api/auth/clients/pair/preview" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!body || typeof body.secret !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const result = previewPairing(body.secret);
+        if (!result.ok) {
+          writeJson(res, result.status, { error: result.error });
+          return true;
+        }
+        writeJson(res, 200, { pairing: result.pairing });
+        return true;
+      }
+      if (pathname === "/api/auth/clients/pair/redeem" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body || typeof body.secret !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const result = await redeemPairing(body.secret, principal);
+        if (!result.ok) {
+          writeJson(res, result.status, { error: result.error });
+          return true;
+        }
+        writeJson(
+          res,
+          200,
+          { client: result.client, token: result.token },
+          {
+            "Set-Cookie": formatCookie(
+              CLIENT_COOKIE_NAME,
+              cookieSigner.sign(CLIENT_COOKIE_NAME, result.token),
+              { maxAge: 365 * 24 * 60 * 60, secure },
+            ),
+          },
+        );
+        return true;
+      }
+      if (pathname === "/api/auth/client" && method === "DELETE") {
+        const principal = await getPrincipal();
+        await revokeClientSelf(principal);
+        res
+          .writeHead(204, {
+            "Cache-Control": "no-store",
+            "Set-Cookie": formatCookie(CLIENT_COOKIE_NAME, "", {
+              maxAge: 0,
+              secure,
+            }),
+          })
+          .end();
+        return true;
+      }
+      const clientMatch = /^\/api\/auth\/clients\/([^/]+)$/u.exec(pathname);
+      if (clientMatch) {
+        const id = decodeURIComponent(clientMatch[1]!);
+        const principal = await getPrincipal();
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (!body) {
+            writeJson(res, 400, { error: "invalid_request" });
+            return true;
+          }
+          const updated = await updateClient(principal, id, {
+            ...(typeof body.label === "string" ? { label: body.label } : {}),
+            ...(typeof body.kind === "string" ? { kind: body.kind } : {}),
+          });
+          if (!updated) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          writeJson(res, 200, { client: updated });
+          return true;
+        }
+        if (method === "DELETE") {
+          const deleted = await revokeClient(principal, id);
+          if (!deleted) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          res.writeHead(204, { "Cache-Control": "no-store" }).end();
+          return true;
+        }
+      }
+
+      // --- Grants ---
+      if (pathname === "/api/auth/grants" && method === "GET") {
+        const principal = await getPrincipal();
+        const scope = url.searchParams.get("scope");
+        const subject = url.searchParams.get("subject");
+        if (subject) {
+          if (!isAuthAdmin(principal)) throw httpError(403, "forbidden");
+          writeJson(res, 200, { grants: listSubjectGrants(subject) });
+          return true;
+        }
+        if (!scope) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        writeJson(res, 200, { grants: listScopeGrants(principal, scope) });
+        return true;
+      }
+      if (pathname === "/api/auth/grants" && method === "PUT") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (
+          !body ||
+          typeof body.subject !== "string" ||
+          typeof body.scope !== "string" ||
+          !Array.isArray(body.roles) ||
+          !body.roles.every((r) => typeof r === "string")
+        ) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        await setSubjectGrant(
+          principal,
+          body.subject,
+          body.scope,
+          body.roles as string[],
+        );
+        writeJson(res, 200, { ok: true });
+        return true;
+      }
+
+      // --- Groups ---
+      if (pathname === "/api/auth/groups" && method === "GET") {
+        const principal = await getPrincipal();
+        const groups = listGroups(principal).sort((a, b) =>
+          a.name.localeCompare(b.name),
+        );
+        writeJson(
+          res,
+          200,
+          paginate(
+            groups,
+            parsePageParams(url.searchParams),
+            (group) => group.name,
+          ),
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      if (pathname === "/api/auth/groups" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body || typeof body.name !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const group = await createGroup(principal, body.name);
+        writeJson(res, 201, { group });
+        return true;
+      }
+      const groupMatch = /^\/api\/auth\/groups\/([^/]+)$/u.exec(pathname);
+      if (groupMatch) {
+        const id = decodeURIComponent(groupMatch[1]!);
+        const principal = await getPrincipal();
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (!body) {
+            writeJson(res, 400, { error: "invalid_request" });
+            return true;
+          }
+          const group = await updateGroup(principal, id, {
+            ...(typeof body.name === "string" ? { name: body.name } : {}),
+            ...(Array.isArray(body.addMembers)
+              ? {
+                  addMembers: body.addMembers.filter(
+                    (m): m is string => typeof m === "string",
+                  ),
+                }
+              : {}),
+            ...(Array.isArray(body.removeMembers)
+              ? {
+                  removeMembers: body.removeMembers.filter(
+                    (m): m is string => typeof m === "string",
+                  ),
+                }
+              : {}),
+          });
+          if (!group) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          writeJson(res, 200, { group });
+          return true;
+        }
+        if (method === "DELETE") {
+          const deleted = await deleteGroup(principal, id);
+          if (!deleted) {
+            writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          res.writeHead(204, { "Cache-Control": "no-store" }).end();
+          return true;
+        }
+      }
+
+      return false;
+    } catch (error) {
+      const status =
+        typeof error === "object" && error && "status" in error
+          ? Number((error as { status: unknown }).status)
+          : 500;
+      const message = error instanceof Error ? error.message : "internal_error";
+      writeJson(res, Number.isInteger(status) ? status : 500, {
+        error: message,
+      });
       return true;
     }
-    return false;
   }
 
   return {
-    flush() {
-      return saveQueue;
-    },
-    createDevice,
-    getDevice(id) {
-      const device = devices.find((item) => item.id === id);
-      return device ? publicInfo(device) : undefined;
-    },
-    listDevices() {
-      return devices.map(publicInfo);
-    },
-    revokeDevice,
+    cookieSigner,
+    policy,
     principalOf,
-    principalOfToken,
-    has,
-    rightsForDevice,
-    effectiveRightsForDevice,
-    grant,
-    editGrant,
-    listVisibleDevices,
-    listGrants(principal, scope) {
-      if (!requireManage(principal, scope))
-        throw Object.assign(new Error("forbidden"), { status: 403 });
-      return grantInfo(principal, scope);
-    },
-    createLink,
-    listLinks,
-    updateLink,
-    rotateLink,
-    revokeLink,
+    can,
+    effectiveRoles,
+    isAdmin,
+    isAuthActor,
+    canManageAnyScope,
+    hasAnyAdminUser,
+    ensureBootstrapInvite,
+    allowsLocalSignupForInvite,
+    seedAdmins,
+    grantSystem,
+    setSubjectGrant,
+    listScopeGrants,
+    listSubjectGrants,
+    listSubjectsWithGrants,
+    hasSubjectInAnyGroup,
+    removeSubject,
+    removeSubjectAsSystem,
     removeScope,
-    scopesOf(deviceId, prefix) {
-      return [
-        ...new Set(
-          grants
-            .filter(
-              (item) =>
-                item.device === deviceId &&
-                item.scope.startsWith(prefix) &&
-                !isExpired(item.expires),
-            )
-            .map((item) => item.scope),
-        ),
-      ];
-    },
-    async handle(req, res) {
-      return handle(req, res);
-    },
+    listGroups,
+    listGroupsAsSystem,
+    createGroup,
+    updateGroup,
+    deleteGroup,
+    listInvites,
+    createInvite,
+    createSystemInvite,
+    updateInvite,
+    deleteInvite,
+    previewInvite,
+    redeemInvite,
+    listPasses,
+    createPass,
+    updatePass,
+    deletePass,
+    previewPass,
+    redeemPass,
+    listClients,
+    listClientsAsSystem,
+    getClient,
+    createClientAsSystem,
+    createPairing,
+    previewPairing,
+    redeemPairing,
+    updateClient,
+    revokeClient,
+    revokeClientSelf,
+    handle,
+    flush: () => saveQueue,
   };
 }

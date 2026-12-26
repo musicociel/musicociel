@@ -1,36 +1,36 @@
 import * as m from "#lib/paraglide/messages.js";
 
-export function rightLabel(right: string, scope = ""): string {
-  switch (right) {
-    case "view":
-      return m.rightView();
-    case "setSong":
-      return m.rightSetSong();
-    case "setSlide":
-      return m.rightSetSlide();
-    case "editPlan":
-      return m.rightEditPlan();
-    case "listParticipants":
-      return m.rightListParticipants();
-    case "edit":
-      return scope === "server" ? m.rightEditAllLibraries() : m.rightEdit();
+export function rightLabel(role: string, _scope = ""): string {
+  switch (role) {
+    case "admin":
+      return m.rightAdmin();
+    case "createLibraries":
+      return m.rightCreateLibraries();
     case "createSessions":
       return m.rightCreateSessions();
-    case "display":
-      return m.rightDisplay();
-    case "use":
-      return m.rightUseDisplay();
-    case "admin":
-      if (scope.startsWith("library:")) return m.rightAdminLibrary();
-      if (scope.startsWith("session:")) return m.rightAdminSession();
-      return m.rightAdmin();
+    case "viewer":
+      return m.rightViewer();
+    case "editor":
+      return m.rightEditor();
+    case "owner":
+      return m.rightOwner();
+    case "follower":
+      return m.rightFollower();
+    case "operator":
+      return m.rightOperator();
+    case "host":
+      return m.rightHost();
+    case "output":
+      return m.rightDisplayOutput();
+    case "cast":
+      return m.rightCast();
     default:
-      return right;
+      return role;
   }
 }
 
-export function includedIn(right: string, scope = ""): string {
-  return m.includedIn({ right: rightLabel(right, scope) });
+export function includedIn(role: string, scope = ""): string {
+  return m.includedIn({ right: rightLabel(role, scope) });
 }
 
 export function scopeLabel(scope: string, name = ""): string {
@@ -41,5 +41,9 @@ export function scopeLabel(scope: string, name = ""): string {
     return m.scopeSessionName({ name: name || scope.slice("session:".length) });
   if (scope.startsWith("display:"))
     return m.scopeDisplayName({ name: name || scope.slice("display:".length) });
+  if (scope.startsWith("displayGroup:"))
+    return m.scopeDisplayGroupName({
+      name: name || scope.slice("displayGroup:".length),
+    });
   return scope;
 }

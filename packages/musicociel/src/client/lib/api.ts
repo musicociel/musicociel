@@ -1,152 +1,174 @@
-export const deviceTokenKey = "musicociel.deviceToken";
 export const deviceNameKey = "musicociel.deviceName";
+export const AUTH_CHANGED_EVENT = "musicociel:auth-changed";
 
-export interface DeviceIdentity {
+export function notifyAuthChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+}
+
+export interface AuthUserSummary {
   id: string;
   name: string;
-  created: string;
-  lastSeen: string;
+  localUsername?: string;
+  identities: Array<{ provider: string; subject: string; username?: string }>;
 }
 
-const fetchWithoutAuth = globalThis.fetch.bind(globalThis);
-let currentDevice: DeviceIdentity | undefined;
-let deviceBootstrap: Promise<DeviceIdentity | undefined> | undefined;
-
-async function bootstrapDevice(): Promise<DeviceIdentity | undefined> {
-  if (typeof localStorage === "undefined") return undefined;
-  let token = localStorage.getItem(deviceTokenKey) ?? "";
-  if (token) {
-    const response = await fetchWithoutAuth("/api/auth/device", {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    if (response.ok) {
-      const result = (await response.json()) as { device: DeviceIdentity };
-      currentDevice = result.device;
-      localStorage.setItem(deviceNameKey, currentDevice.name);
-      return currentDevice;
-    }
-    if (response.status !== 401) throw new Error("Could not load device");
-    localStorage.removeItem(deviceTokenKey);
-    token = "";
-  }
-  const name = localStorage.getItem(deviceNameKey) ?? "Guest";
-  const response = await fetchWithoutAuth("/api/auth/device", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
-  });
-  if (!response.ok) throw new Error("Could not create device");
-  const result = (await response.json()) as {
-    token: string;
-    device: DeviceIdentity;
-  };
-  localStorage.setItem(deviceTokenKey, result.token);
-  localStorage.setItem(deviceNameKey, result.device.name);
-  currentDevice = result.device;
-  if (typeof window !== "undefined")
-    window.dispatchEvent(
-      new CustomEvent("musicociel:device", { detail: currentDevice }),
-    );
-  return currentDevice;
+export interface AuthClientSummary {
+  id: string;
+  code: string;
+  label: string;
+  kind?: "display" | "tablet";
 }
 
-export function ensureDevice(): Promise<DeviceIdentity | undefined> {
-  if (currentDevice) return Promise.resolve(currentDevice);
-  if (!deviceBootstrap) {
-    deviceBootstrap = bootstrapDevice().finally(() => {
-      deviceBootstrap = undefined;
-    });
-  }
-  return deviceBootstrap;
+export interface AuthPassSummary {
+  passId: string;
+  label?: string;
+  expiresAt: string;
 }
 
-export function deviceIdentity(): DeviceIdentity | undefined {
-  return currentDevice;
+export interface OidcProviderSummary {
+  id: string;
+  name: string;
 }
 
-export async function renameDevice(name: string): Promise<DeviceIdentity> {
-  await ensureDevice();
-  const response = await fetchWithoutAuth("/api/auth/device", {
-    method: "PATCH",
-    headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ name }),
-  });
-  if (!response.ok) throw new Error("Could not rename device");
-  const result = (await response.json()) as { device: DeviceIdentity };
-  currentDevice = result.device;
-  localStorage.setItem(deviceNameKey, currentDevice.name);
-  window.dispatchEvent(
-    new CustomEvent("musicociel:device", { detail: currentDevice }),
-  );
-  return currentDevice;
-}
-
-function isApiRequest(input: RequestInfo | URL): boolean {
-  if (typeof window === "undefined") return false;
-  const value =
-    input instanceof Request
-      ? input.url
-      : input instanceof URL
-        ? input.href
-        : input;
-  try {
-    const url = new URL(value, window.location.origin);
-    return (
-      url.origin === window.location.origin && url.pathname.startsWith("/api/")
-    );
-  } catch {
-    return false;
-  }
-}
-
-if (typeof window !== "undefined") {
-  globalThis.fetch = (async (input, init) => {
-    if (!isApiRequest(input)) return fetchWithoutAuth(input, init);
-    await ensureDevice().catch(() => undefined);
-    const headers = new Headers(
-      input instanceof Request ? input.headers : undefined,
-    );
-    new Headers(init?.headers).forEach((value, name) =>
-      headers.set(name, value),
-    );
-    return fetchWithoutAuth(input, {
-      ...init,
-      headers: authHeaders(headers),
-    });
-  }) as typeof fetch;
+export interface DisplayGroupSummary {
+  id: string;
+  name: string;
+  displayClientIds: string[];
+  castRoom?: string;
+  canCast?: boolean;
 }
 
 export interface ApiConfig {
-  device?: DeviceIdentity;
+  user?: AuthUserSummary;
+  client?: AuthClientSummary;
+  pass?: AuthPassSummary;
+  isAdmin: boolean;
+  needsBootstrap: boolean;
+  allowPublicLibraries: boolean;
+  oidcProviders: OidcProviderSummary[];
+  roles: {
+    server: string[];
+    libraries: Record<string, string[]>;
+    displayGroups: Record<string, string[]>;
+  };
+  displayGroups: DisplayGroupSummary[];
+  // Compatibility aliases derived from roles/isAdmin for song/session views
   superuser: boolean;
   canManageAccess: boolean;
   rights: {
     server: string[];
     libraries: Record<string, string[]>;
+    displayGroups?: Record<string, string[]>;
   };
+}
+
+export interface DeviceIdentity {
+  id: string;
+  name: string;
+}
+
+export function ensureDevice(): Promise<DeviceIdentity | undefined> {
+  return Promise.resolve(undefined);
+}
+
+export function deviceIdentity(): DeviceIdentity | undefined {
+  return undefined;
+}
+
+export async function renameDevice(name: string): Promise<DeviceIdentity> {
+  const trimmed = name.trim() || "Guest";
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(deviceNameKey, trimmed);
+  }
+  if (typeof fetch !== "undefined") {
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          user?: { id?: string; name?: string };
+        };
+        return {
+          id: data.user?.id ?? "",
+          name: data.user?.name ?? trimmed,
+        };
+      }
+    } catch {
+      // Offline or unauthenticated guest pass — keep localStorage name.
+    }
+  }
+  return { id: "", name: trimmed };
+}
+
+export function deviceToken(): string | undefined {
+  return undefined;
+}
+
+export function authHeaders(headers: HeadersInit = {}): Headers {
+  return new Headers(headers);
 }
 
 export function hasLibraryRight(
   libraries: Readonly<Record<string, string[]>> | undefined,
   name: string,
-  right: string,
+  role: string,
 ): boolean {
-  return Boolean(
-    libraries &&
-    Object.hasOwn(libraries, name) &&
-    libraries[name]?.includes(right),
-  );
+  if (!libraries || !Object.hasOwn(libraries, name)) return false;
+  const roles = libraries[name] ?? [];
+  if (roles.includes(role)) return true;
+  if (role === "edit" && roles.includes("editor")) return true;
+  if (role === "view" && roles.includes("viewer")) return true;
+  if (role === "admin" && roles.includes("owner")) return true;
+  return false;
 }
 
-export async function loadApiConfig(): Promise<ApiConfig> {
-  const response = await fetch("/api/config", {
-    headers: authHeaders(),
+export async function loadApiConfig(
+  fetcher: typeof fetch = fetch,
+): Promise<ApiConfig> {
+  const response = await fetcher("/api/config", {
     cache: "no-store",
   });
   if (!response.ok)
     throw new Error(`Could not load access rights: HTTP ${response.status}`);
-  return (await response.json()) as ApiConfig;
+  const raw = (await response.json()) as Partial<ApiConfig>;
+  const serverRoles = raw.roles?.server ?? raw.rights?.server ?? [];
+  const libRoles = raw.roles?.libraries ?? raw.rights?.libraries ?? {};
+  const dgRoles = raw.roles?.displayGroups ?? raw.rights?.displayGroups ?? {};
+  const isAdmin = Boolean(raw.isAdmin || serverRoles.includes("admin"));
+  return {
+    ...(raw.user ? { user: raw.user } : {}),
+    ...(raw.client ? { client: raw.client } : {}),
+    ...(raw.pass ? { pass: raw.pass } : {}),
+    isAdmin,
+    needsBootstrap: Boolean(raw.needsBootstrap),
+    allowPublicLibraries: Boolean(raw.allowPublicLibraries),
+    oidcProviders: raw.oidcProviders ?? [],
+    roles: {
+      server: serverRoles,
+      libraries: libRoles,
+      displayGroups: dgRoles,
+    },
+    displayGroups: raw.displayGroups ?? [],
+    superuser: isAdmin,
+    canManageAccess: Boolean(raw.canManageAccess || isAdmin),
+    rights: {
+      server: serverRoles,
+      libraries: libRoles,
+      displayGroups: dgRoles,
+    },
+  };
+}
+
+export async function logoutAccount(): Promise<void> {
+  await fetch("/api/auth/logout", { method: "POST" });
+}
+
+export async function leaveGuestPass(): Promise<void> {
+  await fetch("/api/auth/passes/leave", { method: "POST" });
 }
 
 export interface LibraryHead {
@@ -154,7 +176,14 @@ export interface LibraryHead {
   head: string;
   source?: "cli" | "managed";
   public?: boolean;
-  rights?: { view: boolean; edit: boolean; admin: boolean };
+  rights?: {
+    viewer: boolean;
+    editor: boolean;
+    owner: boolean;
+    view?: boolean;
+    edit?: boolean;
+    admin?: boolean;
+  };
 }
 
 export interface LibraryLoadResult {
@@ -193,19 +222,6 @@ function cachedLibraries(): { libraries: LibraryHead[]; error?: unknown } {
     }
     return { libraries: [], error };
   }
-}
-
-export function deviceToken(): string | undefined {
-  return typeof localStorage === "undefined"
-    ? undefined
-    : (localStorage.getItem(deviceTokenKey) ?? undefined);
-}
-
-export function authHeaders(headers: HeadersInit = {}): Headers {
-  const result = new Headers(headers);
-  const token = deviceToken();
-  if (token) result.set("Authorization", `Bearer ${token}`);
-  return result;
 }
 
 export function encodedPath(path: string): string {
@@ -313,7 +329,19 @@ export async function loadLibraries(
   } catch (error) {
     return { ...cachedLibraries(), reachable: true, error };
   }
-  const libraries = value as LibraryHead[];
+  const libraries = (value as LibraryHead[]).map((lib) => ({
+    ...lib,
+    ...(lib.rights
+      ? {
+          rights: {
+            ...lib.rights,
+            view: lib.rights.viewer,
+            edit: lib.rights.editor,
+            admin: lib.rights.owner,
+          },
+        }
+      : {}),
+  }));
   try {
     localStorage.setItem("musicociel.libraries", JSON.stringify(libraries));
   } catch (error) {

@@ -1,136 +1,130 @@
 <script lang="ts">
-  import * as m from "#lib/paraglide/messages.js";
-  import { LIBRARY_RIGHTS } from "../../../protocol/rights.js";
-  import { rightLabel } from "../rights-labels.js";
-  import { diffRights } from "../access-links.js";
+  import { onMount } from "svelte";
+  import { loadApiConfig, type ApiConfig } from "#lib/api";
+  import * as m from "../paraglide/messages.js";
+  import { LIBRARY_ROLES } from "../../../protocol/rights.js";
   import AccessLinks from "./AccessLinks.svelte";
-  import RightsPicker from "./RightsPicker.svelte";
-  import StatusOverlay from "./StatusOverlay.svelte";
+  import ScopeAccessList from "./ScopeAccessList.svelte";
 
-  interface GrantInfo {
-    device: { id: string; name: string };
-    rights: string[];
-    links: string[];
-    protected: boolean;
+  interface GrantRow {
+    subject: string;
+    roles: string[];
   }
 
   interface Props {
     scope: string;
-    rights: string[];
-    deviceId: string;
+    rights?: string[];
+    deviceId?: string;
     canManage: boolean;
   }
 
-  let { scope, rights, deviceId, canManage }: Props = $props();
-  let grants = $state<GrantInfo[]>([]);
-  let loading = $state(false);
-  let busyDevice = $state("");
-  let error = $state("");
-  let status = $state("");
+  let { scope, canManage }: Props = $props();
 
-  async function loadGrants() {
-    if (!canManage) return;
-    loading = true;
+  let config = $state<ApiConfig | undefined>(undefined);
+  let isPublic = $state(false);
+  let refreshVersion = $state(0);
+  let error = $state("");
+
+  const libraryName = $derived(scope.slice("library:".length));
+  const canTogglePublic = $derived(
+    Boolean(config?.isAdmin || (canManage && config?.allowPublicLibraries)),
+  );
+
+  async function refresh() {
     error = "";
     try {
-      const response = await fetch(
+      config = await loadApiConfig();
+      const res = await fetch(
         `/api/auth/grants?scope=${encodeURIComponent(scope)}`,
         { cache: "no-store" },
       );
-      if (!response.ok) throw new Error("Could not load library grants");
-      grants = (await response.json()) as GrantInfo[];
+      if (res.ok) {
+        const data = (await res.json()) as { grants: GrantRow[] };
+        isPublic = data.grants.some(
+          (g) => g.subject === "anonymous" && g.roles.includes("viewer"),
+        );
+      }
     } catch {
-      error = m.error();
-    } finally {
-      loading = false;
+      error = "load_failed";
     }
   }
 
-  async function updateGrant(grant: GrantInfo, nextRights: string[]) {
-    if (busyDevice || loading) return;
-    const changes = diffRights(grant.rights, nextRights);
-    if (!changes.add.length && !changes.remove.length) return;
-    busyDevice = grant.device.id;
-    error = "";
-    status = "";
-    try {
-      const response = await fetch(
-        `/api/auth/devices/${encodeURIComponent(grant.device.id)}/grants`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            scope,
-            ...changes,
-          }),
-        },
-      );
-      if (!response.ok) throw new Error("Could not update library rights");
-      status = m.accessUpdated();
-      await loadGrants();
-    } catch {
-      error = m.error();
-    } finally {
-      busyDevice = "";
+  async function togglePublic(checked: boolean) {
+    const res = await fetch(
+      `/api/libraries/${encodeURIComponent(libraryName)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ public: checked }),
+      },
+    );
+    if (!res.ok) {
+      error = "public_update_failed";
+      return;
     }
+    const grantRes = await fetch("/api/auth/grants", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subject: "anonymous",
+        scope,
+        roles: checked ? ["viewer"] : [],
+      }),
+    });
+    if (!grantRes.ok) {
+      error = "public_update_failed";
+      return;
+    }
+    refreshVersion += 1;
+    await refresh();
   }
 
-  $effect(() => {
-    if (canManage) void loadGrants();
+  onMount(() => {
+    void refresh();
   });
 </script>
 
-<div class="grid min-w-0 gap-4">
-  <section class="relative grid min-w-0 gap-2">
-    <h3 class="text-sm font-semibold">{m.libraryGrants()}</h3>
-    <StatusOverlay {loading} {status} {error} />
-    {#if grants.length}
-      <ul class="grid gap-2">
-        {#each grants as grant (grant.device.id)}
-          <li
-            class="grid min-w-0 gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
-          >
-            <span class="min-w-0 break-words text-sm font-medium">
-              {grant.device.name}
-            </span>
-            {#if canManage}
-              <RightsPicker
-                {scope}
-                available={rights}
-                value={grant.rights}
-                disabled={Boolean(busyDevice)}
-                disabledRights={LIBRARY_RIGHTS.filter(
-                  (right) =>
-                    !rights.includes(right) ||
-                    (grant.device.id === deviceId && right === "admin") ||
-                    (grant.protected &&
-                      right === "admin" &&
-                      grant.rights.includes(right)),
-                )}
-                onchange={(nextRights) => void updateGrant(grant, nextRights)}
-              />
-            {:else}
-              <span class="flex flex-wrap gap-1">
-                {#each grant.rights as right (right)}
-                  <span
-                    class="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                  >
-                    {rightLabel(right, scope)}
-                  </span>
-                {/each}
-              </span>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="text-sm text-neutral-500">{m.noLibraryGrants()}</p>
-    {/if}
-  </section>
-  {#if rights.includes("admin")}
-    <section class="grid gap-2">
-      <h3 class="text-sm font-semibold">{m.links()}</h3>
-      <AccessLinks {scope} active={canManage} />
+<div class="grid gap-4">
+  {#if error}
+    <p class="text-sm text-red-600" role="alert">
+      {error === "public_update_failed"
+        ? m.publicLibraryUpdateFailed()
+        : m.libraryAccessLoadFailed()}
+    </p>
+  {/if}
+
+  {#if canTogglePublic}
+    <label
+      class="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 p-3 text-sm dark:border-neutral-700"
+    >
+      <div>
+        <div class="font-semibold">{m.publicLibraryLabel()}</div>
+        <div class="text-xs text-neutral-500">
+          {m.publicLibraryDescription()}
+        </div>
+      </div>
+      <input
+        type="checkbox"
+        checked={isPublic}
+        onchange={(e) => togglePublic(e.currentTarget.checked)}
+      />
+    </label>
+  {/if}
+
+  {#if canManage}
+    <section
+      class="grid gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+    >
+      <h3 class="text-sm font-semibold">{m.peopleGroupsDevices()}</h3>
+      <ScopeAccessList
+        {scope}
+        roles={LIBRARY_ROLES}
+        kinds={["user", "group", "client"]}
+        defaultRoles={["viewer"]}
+        {refreshVersion}
+      />
     </section>
+
+    <AccessLinks {scope} active={canManage} />
   {/if}
 </div>

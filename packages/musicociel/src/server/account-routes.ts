@@ -1,0 +1,1005 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  paginate,
+  parsePageParams,
+  userSubject,
+  type PatScope,
+  type Principal,
+} from "@musicociel/auth";
+import {
+  clearSessionCookieHeader,
+  createDirectory,
+  normalizeUsername,
+  sessionCookieHeader,
+  sessionTokenFromCookie,
+  type AccountStore,
+  type AuthEngine,
+  type DirectoryKind,
+  type OidcManager,
+} from "@musicociel/auth/server";
+import { rolesForScope } from "../protocol/rights.js";
+
+function isValidScope(scope: string): boolean {
+  return rolesForScope(scope).length > 0;
+}
+
+function isValidRight(scope: string, right: string): boolean {
+  return rolesForScope(scope).includes(right);
+}
+
+const BODY_LIMIT = 32 * 1024;
+const RATE_WINDOW_MS = 60_000;
+const MAX_AUTH_ATTEMPTS = 15;
+const MAX_AUTH_ATTEMPTS_PER_ADDRESS = 60;
+const MAX_AUTH_ATTEMPT_KEYS = 10_000;
+
+export interface AccountRoutesContext {
+  auth: unknown;
+  accounts: unknown;
+  oidc: unknown;
+  publicUrl?: string;
+  clientAddress?: (req: IncomingMessage) => string;
+  /** Declarative provider-scoped admin identities (`local:<username>` or `oidc:<provider>:<subOrUsername>`). */
+  adminIdentities?: readonly string[];
+  onSessionChange?: () => void;
+  baseUrlOf(req: IncomingMessage): string;
+  isSecureRequest(req: IncomingMessage): boolean;
+  writeJson(
+    res: ServerResponse,
+    status: number,
+    body: unknown,
+    headers?: Record<string, string | string[]>,
+  ): void;
+}
+
+function readJsonBody(
+  req: IncomingMessage,
+): Promise<Record<string, unknown> | "too_large" | "invalid" | "aborted"> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const finish = (
+      result: Record<string, unknown> | "too_large" | "invalid" | "aborted",
+    ) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > BODY_LIMIT) {
+        req.destroy();
+        finish("too_large");
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("aborted", () => finish("aborted"));
+    req.on("error", () => finish("aborted"));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        finish({});
+        return;
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          finish("invalid");
+          return;
+        }
+        finish(parsed as Record<string, unknown>);
+      } catch {
+        finish("invalid");
+      }
+    });
+  });
+}
+
+function parsePatScopes(raw: unknown): PatScope[] | undefined {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 32) return undefined;
+  const result: PatScope[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return undefined;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.scope !== "string" || !isValidScope(obj.scope))
+      return undefined;
+    if (!Array.isArray(obj.rights) || obj.rights.length === 0) return undefined;
+    const rights: string[] = [];
+    for (const r of obj.rights) {
+      if (typeof r !== "string" || !isValidRight(obj.scope, r))
+        return undefined;
+      rights.push(r);
+    }
+    result.push({ scope: obj.scope, rights: [...new Set(rights)] });
+  }
+  return result;
+}
+
+export function createAccountRouteHandler(ctx: AccountRoutesContext) {
+  const auth = ctx.auth as AuthEngine;
+  const accounts = ctx.accounts as AccountStore;
+  const oidc = ctx.oidc as OidcManager;
+  const directory = createDirectory({ auth, accounts });
+  const adminIdentities = new Set(ctx.adminIdentities ?? []);
+  const attempts = new Map<string, number[]>();
+  let lastPrune = Number.NEGATIVE_INFINITY;
+
+  function allowAttempt(key: string, maxAttempts = MAX_AUTH_ATTEMPTS): boolean {
+    const now = Date.now();
+    if (now - lastPrune >= RATE_WINDOW_MS) {
+      for (const [attemptKey, timestamps] of attempts) {
+        if (timestamps.every((ts) => now - ts >= RATE_WINDOW_MS))
+          attempts.delete(attemptKey);
+      }
+      lastPrune = now;
+    }
+    const recent = (attempts.get(key) ?? []).filter(
+      (ts) => now - ts < RATE_WINDOW_MS,
+    );
+    if (recent.length >= maxAttempts) {
+      attempts.set(key, recent);
+      return false;
+    }
+    if (!attempts.has(key)) {
+      while (attempts.size >= MAX_AUTH_ATTEMPT_KEYS) {
+        const oldestKey = attempts.keys().next().value;
+        if (oldestKey === undefined) break;
+        attempts.delete(oldestKey);
+      }
+    }
+    recent.push(now);
+    attempts.set(key, recent);
+    return true;
+  }
+
+  async function applyDeclarativeAdminSeed(
+    userId: string,
+    candidates: readonly string[],
+  ): Promise<void> {
+    if (candidates.some((c) => adminIdentities.has(c))) {
+      await auth.seedAdmins([userSubject(userId)]);
+    }
+  }
+
+  return async function handleAccountRoutes(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    rawPrincipal: unknown,
+  ): Promise<boolean> {
+    const principal = rawPrincipal as Principal;
+    const method = req.method ?? "GET";
+    const pathname = url.pathname;
+    const remote =
+      ctx.clientAddress?.(req) ?? req.socket.remoteAddress ?? "unknown";
+    const secure = ctx.isSecureRequest(req);
+
+    // PATs are restricted to data/git APIs and may never mutate auth, accounts, or tokens.
+    if (
+      pathname.startsWith("/api/auth/") &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      principal.patId !== undefined
+    ) {
+      ctx.writeJson(res, 403, { error: "forbidden" });
+      return true;
+    }
+
+    if (pathname === "/api/auth/login" && method === "POST") {
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (
+        body === "invalid" ||
+        typeof body.username !== "string" ||
+        typeof body.password !== "string"
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const normalizedUsername = normalizeUsername(body.username);
+      if (
+        !allowAttempt(`login-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS) ||
+        !allowAttempt(`login:${remote}:${normalizedUsername}`)
+      ) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
+      const user = await accounts.verifyLocalCredentials(
+        body.username,
+        body.password,
+      );
+      if (!user) {
+        ctx.writeJson(res, 401, { error: "invalid_credentials" });
+        return true;
+      }
+      if (user.localUsername) {
+        await applyDeclarativeAdminSeed(user.id, [
+          `local:${user.localUsername}`,
+        ]);
+      }
+      const session = await accounts.createSession(user, "local");
+      ctx.writeJson(
+        res,
+        200,
+        { user },
+        {
+          "Set-Cookie": sessionCookieHeader(session.token, auth.cookieSigner, {
+            secure,
+          }),
+          "Cache-Control": "no-store",
+        },
+      );
+      return true;
+    }
+
+    if (pathname === "/api/auth/signup" && method === "POST") {
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (
+        body === "invalid" ||
+        typeof body.username !== "string" ||
+        typeof body.password !== "string" ||
+        (body.name !== undefined && typeof body.name !== "string") ||
+        (body.email !== undefined && typeof body.email !== "string") ||
+        (body.inviteSecret !== undefined &&
+          typeof body.inviteSecret !== "string")
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const normalizedUsername = normalizeUsername(body.username);
+      if (
+        !allowAttempt(`signup-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS) ||
+        !allowAttempt(`signup:${remote}:${normalizedUsername}`)
+      ) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
+      const inviteAllowed =
+        typeof body.inviteSecret === "string" &&
+        auth.allowsLocalSignupForInvite(body.inviteSecret);
+      if (!inviteAllowed) {
+        ctx.writeJson(res, 403, { error: "signup_disabled" });
+        return true;
+      }
+      if (adminIdentities.has(`local:${normalizedUsername}`)) {
+        ctx.writeJson(res, 409, { error: "username_reserved" });
+        return true;
+      }
+      try {
+        const created = await accounts.createUser({
+          username: body.username,
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(typeof body.email === "string" ? { email: body.email } : {}),
+          password: body.password,
+        });
+        const user = {
+          id: created.id,
+          name: created.name,
+          ...(created.email ? { email: created.email } : {}),
+          ...(created.localUsername
+            ? { localUsername: created.localUsername }
+            : {}),
+          identities: created.identities,
+          groups: [],
+          provider: "local",
+        };
+        let redeemed = false;
+        if (inviteAllowed && typeof body.inviteSecret === "string") {
+          const outcome = await auth.redeemInvite(body.inviteSecret, { user });
+          if (!outcome.ok) {
+            await accounts.deleteUser(created.id);
+            ctx.writeJson(res, outcome.status, { error: outcome.error });
+            return true;
+          }
+          redeemed = true;
+        }
+        const session = await accounts.createSession(user, "local");
+        ctx.writeJson(
+          res,
+          201,
+          { user, ...(redeemed ? { redeemed: true } : {}) },
+          {
+            "Set-Cookie": sessionCookieHeader(
+              session.token,
+              auth.cookieSigner,
+              { secure },
+            ),
+            "Cache-Control": "no-store",
+          },
+        );
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "invalid_request";
+        const status = message.includes("already exists") ? 409 : 400;
+        ctx.writeJson(res, status, { error: message });
+      }
+      return true;
+    }
+
+    if (pathname === "/api/auth/logout" && method === "POST") {
+      const token = sessionTokenFromCookie(
+        req.headers.cookie,
+        auth.cookieSigner,
+      );
+      if (token) {
+        await accounts.revokeSession(token);
+        ctx.onSessionChange?.();
+      }
+      ctx.writeJson(
+        res,
+        200,
+        { ok: true },
+        {
+          "Set-Cookie": clearSessionCookieHeader({ secure }),
+          "Cache-Control": "no-store",
+        },
+      );
+      return true;
+    }
+
+    if (
+      (pathname === "/auth/login" || pathname === "/auth/link") &&
+      method === "GET"
+    ) {
+      const isLink = pathname === "/auth/link";
+      if (isLink && (!principal.user || principal.patId !== undefined)) {
+        res.writeHead(302, {
+          Location: "/login?error=sign_in_required",
+          "Cache-Control": "no-store",
+        });
+        res.end();
+        return true;
+      }
+      const providerId =
+        url.searchParams.get("provider") ?? oidc.listProviders()[0]?.id ?? "";
+      if (!providerId || !oidc.hasProvider(providerId)) {
+        ctx.writeJson(res, 404, { error: "unknown_provider" });
+        return true;
+      }
+      const returnTo =
+        url.searchParams.get("returnTo") ?? (isLink ? "/login" : "/");
+      const redirectUri = `${ctx.baseUrlOf(req)}/auth/callback`;
+      try {
+        const { authorizationUrl, stateCookie } = await oidc.startLogin({
+          providerId,
+          redirectUri,
+          returnTo,
+          ...(isLink && principal.user
+            ? { linkUserId: principal.user.id }
+            : {}),
+          secureCookie: secure,
+        });
+        res.writeHead(302, {
+          Location: authorizationUrl,
+          "Set-Cookie": stateCookie,
+          "Cache-Control": "no-store",
+        });
+        res.end();
+      } catch (error) {
+        ctx.writeJson(res, 502, {
+          error: error instanceof Error ? error.message : "oidc_error",
+        });
+      }
+      return true;
+    }
+
+    if (pathname === "/auth/callback" && method === "GET") {
+      const code = url.searchParams.get("code") ?? "";
+      const state = url.searchParams.get("state") ?? "";
+      if (!code || !state) {
+        res.writeHead(302, { Location: "/login?error=oidc_failed" });
+        res.end();
+        return true;
+      }
+      try {
+        const result = await oidc.handleCallback({
+          code,
+          state,
+          cookieHeader: req.headers.cookie,
+          secureCookie: secure,
+        });
+        if (result.linkUserId) {
+          if (
+            !principal.user ||
+            principal.patId !== undefined ||
+            principal.user.id !== result.linkUserId
+          ) {
+            res.writeHead(302, {
+              Location: "/login?error=link_session_mismatch",
+              "Set-Cookie": result.clearStateCookie,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return true;
+          }
+          try {
+            await accounts.linkOidcIdentity(result.linkUserId, result.identity);
+          } catch (error) {
+            const errCode =
+              error instanceof Error &&
+              error.message === "identity_already_linked"
+                ? "identity_already_linked"
+                : "oidc_failed";
+            res.writeHead(302, {
+              Location: `/login?error=${errCode}`,
+              "Set-Cookie": result.clearStateCookie,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return true;
+          }
+          res.writeHead(302, {
+            Location: result.returnTo,
+            "Set-Cookie": result.clearStateCookie,
+            "Cache-Control": "no-store",
+          });
+          res.end();
+          return true;
+        }
+
+        const account = await accounts.findOrProvisionOidcUser(result.identity);
+        const seedCandidates = [
+          `oidc:${result.identity.provider}:${result.identity.subject}`,
+          ...(result.identity.username
+            ? [`oidc:${result.identity.provider}:${result.identity.username}`]
+            : []),
+        ];
+        await applyDeclarativeAdminSeed(account.id, seedCandidates);
+        const user = {
+          id: account.id,
+          name: account.name,
+          ...(account.email ? { email: account.email } : {}),
+          ...(account.localUsername
+            ? { localUsername: account.localUsername }
+            : {}),
+          identities: account.identities,
+          groups: result.identity.groups,
+          provider: result.providerId,
+        };
+        const session = await accounts.createSession(user, result.providerId);
+        res.writeHead(302, {
+          Location: result.returnTo,
+          "Set-Cookie": [
+            sessionCookieHeader(session.token, auth.cookieSigner, { secure }),
+            result.clearStateCookie,
+          ],
+          "Cache-Control": "no-store",
+        });
+        res.end();
+      } catch (error) {
+        const errCode =
+          error instanceof Error && error.message === "account_disabled"
+            ? "account_disabled"
+            : "oidc_failed";
+        res.writeHead(302, {
+          Location: `/login?error=${errCode}`,
+          "Cache-Control": "no-store",
+        });
+        res.end();
+      }
+      return true;
+    }
+
+    // Update current signed-in user's display name
+    if (pathname === "/api/auth/me" && method === "PATCH") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (typeof body === "string" || typeof body.name !== "string") {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const trimmed = body.name.trim().slice(0, 64);
+      if (!trimmed) {
+        ctx.writeJson(res, 400, { error: "invalid_name" });
+        return true;
+      }
+      const updated = await accounts.updateUser(principal.user.id, {
+        name: trimmed,
+      });
+      if (!updated) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      ctx.onSessionChange?.();
+      ctx.writeJson(
+        res,
+        200,
+        { user: updated },
+        { "Cache-Control": "no-store" },
+      );
+      return true;
+    }
+
+    // Set or update local username/password on the signed-in user's account
+    if (pathname === "/api/auth/me/local" && method === "POST") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (
+        typeof body === "string" ||
+        typeof body.username !== "string" ||
+        typeof body.password !== "string"
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const normalizedUsername = normalizeUsername(body.username);
+      const currentUsername = accounts.getUser(
+        principal.user.id,
+      )?.localUsername;
+      if (
+        adminIdentities.has(`local:${normalizedUsername}`) &&
+        normalizeUsername(currentUsername ?? "") !== normalizedUsername
+      ) {
+        ctx.writeJson(res, 409, { error: "username_reserved" });
+        return true;
+      }
+      try {
+        const updated = await accounts.setLocalCredential(
+          principal.user.id,
+          body.username,
+          body.password,
+          principal.user.sessionHash
+            ? { keepSessionHash: principal.user.sessionHash }
+            : undefined,
+        );
+        ctx.onSessionChange?.();
+        ctx.writeJson(
+          res,
+          200,
+          { user: updated },
+          { "Cache-Control": "no-store" },
+        );
+      } catch (error) {
+        const status =
+          typeof error === "object" && error && "status" in error
+            ? Number((error as { status: unknown }).status)
+            : 400;
+        ctx.writeJson(res, status, {
+          error: error instanceof Error ? error.message : "error",
+        });
+      }
+      return true;
+    }
+
+    // Unlink an OIDC identity from the signed-in user's account
+    if (
+      pathname.startsWith("/api/auth/me/identities/") &&
+      method === "DELETE"
+    ) {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const rest = pathname.slice("/api/auth/me/identities/".length);
+      const slash = rest.indexOf("/");
+      if (slash <= 0 || slash === rest.length - 1) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      let provider = "";
+      let subject = "";
+      try {
+        provider = decodeURIComponent(rest.slice(0, slash));
+        subject = decodeURIComponent(rest.slice(slash + 1));
+      } catch {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      try {
+        const updated = await accounts.unlinkOidcIdentity(
+          principal.user.id,
+          provider,
+          subject,
+        );
+        ctx.onSessionChange?.();
+        ctx.writeJson(
+          res,
+          200,
+          { user: updated },
+          { "Cache-Control": "no-store" },
+        );
+      } catch (error) {
+        const status =
+          typeof error === "object" && error && "status" in error
+            ? Number((error as { status: unknown }).status)
+            : 400;
+        ctx.writeJson(res, status, {
+          error: error instanceof Error ? error.message : "error",
+        });
+      }
+      return true;
+    }
+
+    // Personal Access Tokens (signed-in users)
+    if (pathname === "/api/auth/tokens" && method === "GET") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const all =
+        url.searchParams.get("all") === "1" && auth.isAdmin(principal);
+      const list = accounts.listPats(all ? undefined : principal.user.id);
+      ctx.writeJson(res, 200, list, { "Cache-Control": "no-store" });
+      return true;
+    }
+
+    if (pathname === "/api/auth/tokens" && method === "POST") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (
+        body === "invalid" ||
+        typeof body.label !== "string" ||
+        !body.label.trim()
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const scopes = parsePatScopes(body.scopes);
+      if (scopes === undefined) {
+        ctx.writeJson(res, 400, { error: "invalid_scopes" });
+        return true;
+      }
+      let expiresAt: string | undefined;
+      if (body.expiresInDays !== undefined) {
+        if (
+          typeof body.expiresInDays !== "number" ||
+          !Number.isFinite(body.expiresInDays) ||
+          body.expiresInDays <= 0 ||
+          body.expiresInDays > 3650
+        ) {
+          ctx.writeJson(res, 400, { error: "invalid_expiry" });
+          return true;
+        }
+        expiresAt = new Date(
+          Date.now() + body.expiresInDays * 24 * 60 * 60 * 1000,
+        ).toISOString();
+      }
+      const created = await accounts.createPat({
+        user: principal.user,
+        label: body.label,
+        ...(scopes.length > 0 ? { scopes } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+      });
+      ctx.writeJson(res, 201, created, { "Cache-Control": "no-store" });
+      return true;
+    }
+
+    if (pathname.startsWith("/api/auth/tokens/") && method === "DELETE") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      const id = decodeURIComponent(pathname.slice("/api/auth/tokens/".length));
+      const isAdmin = auth.isAdmin(principal);
+      const revoked = await accounts.revokePat(
+        id,
+        isAdmin ? undefined : principal.user.id,
+      );
+      if (!revoked) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      ctx.onSessionChange?.();
+      ctx.writeJson(res, 200, { ok: true }, { "Cache-Control": "no-store" });
+      return true;
+    }
+
+    // Admin user & user-grant management (server:admin only)
+    if (pathname === "/api/auth/users" && method === "GET") {
+      if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      const result = accounts
+        .listUsers()
+        .map((u) => ({
+          ...u,
+          local: Boolean(u.localUsername),
+          grants: auth.listSubjectGrants(userSubject(u.id)),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      ctx.writeJson(
+        res,
+        200,
+        paginate(
+          result,
+          parsePageParams(url.searchParams),
+          (user) =>
+            `${user.name} ${user.localUsername ?? ""} ${user.identities.map((identity) => `${identity.provider} ${identity.subject} ${identity.email ?? ""}`).join(" ")}`,
+        ),
+        { "Cache-Control": "no-store" },
+      );
+      return true;
+    }
+
+    if (pathname === "/api/auth/directory" && method === "GET") {
+      if (!auth.isAuthActor(principal) || !auth.canManageAnyScope(principal)) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      const subjectsParam = url.searchParams.get("subjects");
+      if (subjectsParam !== null) {
+        const subjects = subjectsParam.split(",").filter(Boolean);
+        if (subjects.length > 200) {
+          ctx.writeJson(res, 400, { error: "too_many_subjects" });
+          return true;
+        }
+        ctx.writeJson(
+          res,
+          200,
+          { items: directory.resolve(principal, subjects) },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      const kinds = (url.searchParams.get("kind") ?? "user,group,client")
+        .split(",")
+        .filter(
+          (kind): kind is DirectoryKind =>
+            kind === "user" || kind === "group" || kind === "client",
+        );
+      ctx.writeJson(
+        res,
+        200,
+        directory.list(principal, kinds, parsePageParams(url.searchParams)),
+        { "Cache-Control": "no-store" },
+      );
+      return true;
+    }
+
+    if (pathname === "/api/auth/users" && method === "POST") {
+      if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      const rawUsername =
+        typeof body !== "string" && typeof body.username === "string"
+          ? body.username
+          : typeof body !== "string" && typeof body.id === "string"
+            ? body.id
+            : undefined;
+      if (
+        body === "invalid" ||
+        rawUsername === undefined ||
+        typeof body.password !== "string" ||
+        (body.name !== undefined && typeof body.name !== "string") ||
+        (body.email !== undefined && typeof body.email !== "string")
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      try {
+        const created = await accounts.createUser({
+          username: rawUsername,
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(typeof body.email === "string" ? { email: body.email } : {}),
+          password: body.password,
+        });
+        ctx.writeJson(
+          res,
+          201,
+          {
+            ...created,
+            local: true,
+            grants: auth.listSubjectGrants(userSubject(created.id)),
+          },
+          { "Cache-Control": "no-store" },
+        );
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "invalid_request";
+        const status = message.includes("already exists") ? 409 : 400;
+        ctx.writeJson(res, status, { error: message });
+      }
+      return true;
+    }
+
+    if (pathname.startsWith("/api/auth/users/")) {
+      if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      const suffix = pathname.slice("/api/auth/users/".length);
+      const isGrants = suffix.endsWith("/grants");
+      const rawId = isGrants ? suffix.slice(0, -"/grants".length) : suffix;
+      let userId = "";
+      try {
+        userId = decodeURIComponent(rawId);
+      } catch {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      if (!userId || userId.includes("/")) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+
+      if (isGrants && method === "PATCH") {
+        const body = await readJsonBody(req);
+        if (body === "aborted") return true;
+        if (body === "too_large") {
+          ctx.writeJson(res, 413, { error: "body_too_large" });
+          return true;
+        }
+        if (
+          body === "invalid" ||
+          typeof body.scope !== "string" ||
+          !isValidScope(body.scope) ||
+          !Array.isArray(body.roles)
+        ) {
+          ctx.writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        try {
+          await auth.setSubjectGrant(
+            principal,
+            userSubject(userId),
+            body.scope,
+            body.roles as string[],
+          );
+          ctx.writeJson(
+            res,
+            200,
+            { grants: auth.listSubjectGrants(userSubject(userId)) },
+            { "Cache-Control": "no-store" },
+          );
+        } catch (error) {
+          const status =
+            typeof error === "object" && error && "status" in error
+              ? Number((error as { status: unknown }).status)
+              : 400;
+          ctx.writeJson(res, status, {
+            error: error instanceof Error ? error.message : "error",
+          });
+        }
+        return true;
+      }
+
+      if (!isGrants && method === "PATCH") {
+        const body = await readJsonBody(req);
+        if (body === "aborted") return true;
+        if (body === "too_large") {
+          ctx.writeJson(res, 413, { error: "body_too_large" });
+          return true;
+        }
+        if (body === "invalid") {
+          ctx.writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        if (typeof body.password === "string" && body.password.length > 0) {
+          try {
+            const ok = await accounts.setPassword(userId, body.password);
+            if (!ok) {
+              ctx.writeJson(res, 404, { error: "not_found" });
+              return true;
+            }
+          } catch (error) {
+            ctx.writeJson(res, 400, {
+              error:
+                error instanceof Error ? error.message : "invalid_password",
+            });
+            return true;
+          }
+        }
+        if (body.disabled === true) {
+          const target = accounts.getUser(userId);
+          if (target && !target.disabled) {
+            const wasAdmin = auth.hasAnyAdminUser();
+            await accounts.updateUser(userId, { disabled: true });
+            if (wasAdmin && !auth.hasAnyAdminUser()) {
+              await accounts.updateUser(userId, { disabled: false });
+              ctx.writeJson(res, 409, { error: "last_admin" });
+              return true;
+            }
+          }
+        }
+        const updated = await accounts.updateUser(userId, {
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(body.email === null || typeof body.email === "string"
+            ? { email: body.email }
+            : {}),
+          ...(typeof body.disabled === "boolean"
+            ? { disabled: body.disabled }
+            : {}),
+        });
+        if (!updated) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        ctx.onSessionChange?.();
+        ctx.writeJson(
+          res,
+          200,
+          {
+            ...updated,
+            local: Boolean(updated.localUsername),
+            grants: auth.listSubjectGrants(userSubject(updated.id)),
+          },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+
+      if (!isGrants && method === "DELETE") {
+        try {
+          await auth.removeSubject(principal, userSubject(userId));
+        } catch (error) {
+          const status =
+            typeof error === "object" && error && "status" in error
+              ? Number((error as { status: unknown }).status)
+              : 400;
+          ctx.writeJson(res, status, {
+            error: error instanceof Error ? error.message : "error",
+          });
+          return true;
+        }
+        await accounts.deleteUser(userId);
+        await accounts.revokeUserSessions(userId);
+        await accounts.revokeUserPats(userId);
+        ctx.onSessionChange?.();
+        ctx.writeJson(res, 200, { ok: true }, { "Cache-Control": "no-store" });
+        return true;
+      }
+    }
+
+    return false;
+  };
+}

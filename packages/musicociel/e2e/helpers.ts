@@ -9,15 +9,19 @@ import type { E2EServer } from "./fixtures.js";
 export const desktopViewport = { width: 1280, height: 800 };
 export const phoneViewport = { width: 390, height: 844 };
 
-export interface CreatedAccessLink {
-  id?: string;
+export interface CreatedGuestPass {
+  id: string;
   label: string;
-  rights: string[];
-  grants?: Array<{ scope: string; rights: string[] }>;
+  grants: Array<{ scope: string; roles: string[] }>;
   secret: string;
 }
 
-export function accessLinkUrl(
+export interface CreatedGuestPassFromUi {
+  pass: CreatedGuestPass;
+  share: Locator;
+}
+
+export function guestPassUrl(
   server: E2EServer,
   secret: string,
   display = false,
@@ -25,24 +29,99 @@ export function accessLinkUrl(
 ): string {
   const url = new URL("/join", baseUrl);
   if (display) url.searchParams.set("display", "projector");
-  url.hash = `s=${encodeURIComponent(secret)}`;
+  url.hash = `p=${encodeURIComponent(secret)}`;
   return url.href;
 }
 
-export async function redeemServerLink(
+export async function authenticateAsAdmin(
+  page: Page,
+  server: E2EServer,
+  baseUrl = server.localUrl,
+): Promise<void> {
+  await server.authenticateContext(page.context());
+  await page.goto(baseUrl);
+}
+
+export async function createAdminViaBootstrap(
+  page: Page,
+  server: E2EServer,
+  {
+    username,
+    name,
+    password,
+  }: { username: string; name: string; password: string },
+): Promise<void> {
+  const bootstrapUrl = server.bootstrapUrl();
+  if (!bootstrapUrl) throw new Error("Bootstrap invite not found");
+  await page.goto(bootstrapUrl);
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Display name").fill(name);
+  await page.getByLabel("Password").fill(password);
+  await page
+    .getByRole("button", { name: "Create admin account", exact: true })
+    .click();
+  await expect(
+    page.getByText("Account created and access granted.", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Continue", exact: true }).click();
+  const origin = new URL(bootstrapUrl).origin;
+  await page.waitForURL((url) => url.origin === origin && url.pathname === "/");
+}
+
+export async function signIn(
+  page: Page,
+  baseUrl: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  await page.goto(`${baseUrl}/login`);
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+export async function openMoreMenu(page: Page): Promise<Locator> {
+  const toggle = page.getByRole("button", { name: "More", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true")
+    await toggle.click();
+  const menu = page.locator("#header-more-menu");
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+export async function addUserViaAccess(
+  page: Page,
+  server: E2EServer,
+  {
+    username,
+    name,
+    password,
+  }: { username: string; name: string; password: string },
+): Promise<void> {
+  await openAccessPage(page, server);
+  await page.getByRole("button", { name: "Add user", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Add a user" });
+  await drawer.getByLabel("Username").fill(username);
+  await drawer.getByLabel("Display name").fill(name);
+  await drawer.getByLabel("Password (at least 8 characters)").fill(password);
+  await drawer.getByRole("button", { name: "Add user", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+}
+
+export async function redeemGuestPass(
   page: Page,
   server: E2EServer,
   secret: string,
   baseUrl = server.localUrl,
 ): Promise<void> {
-  const homeNavigation = page.waitForURL((url) => url.pathname === "/", {
-    timeout: 15_000,
+  await page.goto(guestPassUrl(server, secret, false, baseUrl));
+  const continueLink = page.getByRole("link", {
+    name: "Continue",
+    exact: true,
   });
-  await page.goto(accessLinkUrl(server, secret, false, baseUrl));
-  await expect(
-    page.getByRole("heading", { name: "Access granted.", exact: true }),
-  ).toBeVisible({ timeout: 15_000 });
-  await homeNavigation;
+  await expect(continueLink).toBeVisible({ timeout: 15_000 });
+  await continueLink.click();
+  await page.waitForURL((url) => url.pathname === "/", { timeout: 15_000 });
 }
 
 export async function waitForConnection(
@@ -109,60 +188,54 @@ export async function closeSessionPanel(page: Page): Promise<void> {
 
 export async function setPseudo(page: Page, name: string): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Your name" });
-  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  const visible = await dialog
+    .waitFor({ state: "visible", timeout: 2_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!visible) return;
   await dialog.locator("input").fill(name);
   await dialog.getByRole("button", { name: "Save name" }).click();
   await expect(dialog).toHaveCount(0);
 }
 
-export async function openAccessLinks(
+export async function openAccessPage(
   page: Page,
   server: E2EServer,
 ): Promise<void> {
   await page.goto(server.localUrl);
-  await page.getByRole("button", { name: "More" }).click();
-  await page.getByRole("link", { name: "Access", exact: true }).click();
+  const menu = await openMoreMenu(page);
+  await menu.getByRole("link", { name: "Access", exact: true }).click();
   await expect(
-    page.getByRole("tab", { name: "Links", exact: true }),
+    page.getByRole("button", { name: "Users", exact: true }),
   ).toBeVisible();
 }
 
-async function enterAccessManager(page: Page): Promise<() => Promise<void>> {
-  const previousUrl = page.url();
-  const current = new URL(previousUrl);
-  const createButton = page.getByRole("button", {
-    name: "Create access link",
+export async function openLibraryActions(
+  page: Page,
+  name: string,
+): Promise<void> {
+  const librariesButton = page.getByRole("button", {
+    name: "Libraries",
     exact: true,
   });
-  if (!current.pathname.startsWith("/devices")) {
-    const embedded = await createButton
-      .waitFor({ state: "visible", timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    if (embedded) return async () => {};
-  }
-  const scope =
-    (current.pathname === "/devices"
-      ? current.searchParams.get("scope")
-      : "") ||
-    (current.pathname.startsWith("/session/")
-      ? `session:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
-      : current.pathname.startsWith("/lib/")
-        ? `library:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
-        : "");
-  const target = new URL("/devices", current.origin);
-  if (current.pathname === "/devices") {
-    target.search = current.search;
-  } else if (scope) {
-    target.searchParams.set("scope", scope);
-  }
-  if (target.href !== current.href) await page.goto(target.href);
-  await expect(
-    page.getByRole("tab", { name: "Links", exact: true }),
-  ).toBeVisible();
-  return async () => {
-    if (target.href !== current.href) await page.goto(previousUrl);
-  };
+  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
+    await librariesButton.click();
+  await page
+    .locator("summary")
+    .filter({ hasText: `Actions for ${name}` })
+    .click();
+}
+
+export async function selectSubjectByName(
+  page: Page,
+  placeholder: string,
+  name: string,
+): Promise<void> {
+  const picker = page.getByPlaceholder(placeholder, { exact: true });
+  await picker.fill(name);
+  const option = page.getByRole("option").filter({ hasText: name }).first();
+  await expect(option).toBeVisible();
+  await option.click();
 }
 
 export async function startSession(
@@ -184,159 +257,93 @@ export async function startSession(
   return roomId;
 }
 
-export async function createAccessLink(
+export async function createGuestPass(
   page: Page,
   {
     label,
     scope,
-    preset,
-    maxUses,
-    expires,
-    rights,
-    additionalGrants = [],
+    roles,
+    expiresInMinutes = 1440,
   }: {
     label: string;
     scope?: string;
-    preset?: string;
-    maxUses?: number;
-    expires?: number;
-    rights?: string[];
-    additionalGrants?: Array<{ scope: string; rights: string[] }>;
+    roles: string[];
+    expiresInMinutes?: number;
   },
-): Promise<CreatedAccessLink> {
-  const returnToOrigin = await enterAccessManager(page);
-  await page.getByRole("button", { name: "Create access link" }).click();
-  const dialog = page.getByRole("dialog", { name: "Create access link" });
-  const presetControl = dialog.getByLabel(/Link (?:preset|type)/u);
-  if (scope)
-    await dialog
-      .getByLabel("Scope", { exact: true })
-      .first()
-      .selectOption(scope);
-  if (preset) {
-    await expect(presetControl).toBeVisible();
-    await presetControl.selectOption(preset);
-    await expect(presetControl).toHaveValue(preset);
-    if (preset === "slides")
-      await expect(
-        dialog.getByLabel("Set current slide", { exact: true }),
-      ).toBeChecked();
-  }
-  await dialog.getByLabel("Link name").fill(label);
-  for (const grant of additionalGrants) {
-    await dialog.getByRole("button", { name: /Add (?:access|scope)/u }).click();
-    const scopeControls = dialog.getByLabel("Scope", { exact: true });
-    await scopeControls.last().selectOption(grant.scope);
-  }
-  const grantRights = [
-    rights,
-    ...additionalGrants.map((grant) => grant.rights),
-  ];
-  if (grantRights.some((value) => value)) {
-    const rows = dialog.locator("fieldset section");
-    for (let index = 0; index < grantRights.length; index++) {
-      const selectedRights = grantRights[index];
-      if (!selectedRights) continue;
-      const row = rows.nth(index);
-      const scope = await row.getByLabel("Scope", { exact: true }).inputValue();
-      const labels: Record<string, string> = {
-        edit: "Edit library",
-        createSessions: "Create sessions",
-        view: "View",
-        setSong: "Set current song",
-        setSlide: "Set current slide",
-        editPlan: "Edit plan",
-        listParticipants: "List participants",
-        admin: scope.startsWith("session:")
-          ? "Administer session"
-          : scope.startsWith("library:")
-            ? "Administer library"
-            : "Administer server",
-      };
-      for (const shouldBeSelected of [false, true]) {
-        for (const [right, labelText] of Object.entries(labels)) {
-          if (selectedRights.includes(right) !== shouldBeSelected) continue;
-          const checkbox = row.getByLabel(labelText, { exact: true });
-          if (!(await checkbox.count()) || (await checkbox.isDisabled()))
-            continue;
-          if (shouldBeSelected && !(await checkbox.isChecked()))
-            await checkbox.check();
-          else if (!shouldBeSelected && (await checkbox.isChecked()))
-            await checkbox.uncheck();
-        }
-      }
-    }
-  }
-  if (maxUses !== undefined)
-    await dialog.getByLabel("Maximum uses").fill(String(maxUses));
-  if (expires !== undefined)
-    await dialog.getByLabel("Expires").selectOption(String(expires));
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (item) =>
-        new URL(item.url()).pathname === "/api/auth/links" &&
-        item.request().method() === "POST",
-    ),
-    dialog.getByRole("button", { name: "Create", exact: true }).click(),
-  ]);
+): Promise<CreatedGuestPass> {
+  const current = new URL(page.url());
+  const resolvedScope =
+    scope ??
+    (current.pathname.startsWith("/session/")
+      ? `session:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
+      : current.pathname.startsWith("/lib/")
+        ? `library:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
+        : "");
+  if (!resolvedScope) throw new Error("Guest Pass scope is required");
+  const response = await page.request.post(
+    new URL("/api/auth/passes", current.origin).href,
+    {
+      data: {
+        label,
+        grants: [{ scope: resolvedScope, roles }],
+        expiresInMinutes,
+      },
+    },
+  );
   expect(response.status()).toBe(201);
-  const result = (await response.json()) as {
-    secret?: unknown;
-    link?: {
-      id?: unknown;
-      grants?: unknown;
-      secret?: unknown;
+  const data = (await response.json()) as {
+    pass: {
+      id: string;
+      secret: string;
+      grants: Array<{ scope: string; roles: string[] }>;
     };
   };
-  const secret = result.secret ?? result.link?.secret;
-  if (typeof secret !== "string")
-    throw new Error("Link creation returned no secret");
-  const link: CreatedAccessLink = {
+  return {
+    id: data.pass.id,
     label,
-    secret,
-    grants: Array.isArray(result.link?.grants)
-      ? (result.link.grants as Array<{
-          scope: string;
-          rights: string[];
-        }>)
-      : [],
-    rights: Array.isArray(result.link?.grants)
-      ? (result.link.grants as Array<{ rights: string[] }>).flatMap(
-          (grant) => grant.rights,
-        )
-      : [],
+    secret: data.pass.secret,
+    grants: data.pass.grants,
   };
-  if (typeof result.link?.id === "string") link.id = result.link.id;
-  await expect(
-    page
-      .getByRole("listitem")
-      .filter({ has: page.getByText(label, { exact: true }) }),
-  ).toBeVisible();
-  await returnToOrigin();
-  return link;
 }
 
-export async function revokeAccessLink(
+export async function createGuestPassFromUi(
   page: Page,
-  label: string,
-): Promise<void> {
-  const returnToOrigin = await enterAccessManager(page);
-  const card = page
-    .locator("li")
-    .filter({ has: page.getByText(label, { exact: true }) });
-  await card.getByRole("button", { name: "Revoke link" }).click();
-  const dialog = page.getByRole("dialog", { name: "Revoke link" });
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (item) =>
-        new URL(item.url()).pathname.startsWith("/api/auth/links/") &&
-        item.request().method() === "DELETE",
-    ),
-    dialog.getByRole("button", { name: "Revoke", exact: true }).click(),
-  ]);
-  expect([204, 200]).toContain(response.status());
-  await expect(card).toHaveCount(0);
-  await returnToOrigin();
+  { label, role }: { label: string; role: string },
+): Promise<CreatedGuestPassFromUi> {
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  const share = page.getByRole("dialog", { name: "Session", exact: true });
+  await share.getByPlaceholder("Label (optional)").fill(label);
+  await share.getByLabel("Guest role").selectOption(role);
+  const createdResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/auth/passes" &&
+      response.request().method() === "POST",
+  );
+  await share
+    .getByRole("button", { name: "Create Guest QR", exact: true })
+    .click();
+  const response = await createdResponse;
+  expect(response.status()).toBe(201);
+  const data = (await response.json()) as {
+    pass: {
+      id: string;
+      secret: string;
+      grants: Array<{ scope: string; roles: string[] }>;
+    };
+  };
+  await expect(
+    share.getByRole("img", { name: "Guest pass QR code" }),
+  ).toBeVisible();
+  return {
+    pass: {
+      id: data.pass.id,
+      label,
+      grants: data.pass.grants,
+      secret: data.pass.secret,
+    },
+    share,
+  };
 }
 
 export async function joinSession(
@@ -347,24 +354,29 @@ export async function joinSession(
   options: { baseUrl?: string; display?: boolean } = {},
 ): Promise<Page> {
   const page = await context.newPage();
-  const sessionNavigation = page.waitForURL(
-    (url) => url.pathname.startsWith("/session/"),
-    { timeout: 15_000 },
-  );
   await page.goto(
-    accessLinkUrl(server, secret, options.display, options.baseUrl),
+    guestPassUrl(server, secret, options.display, options.baseUrl),
   );
-  await expect(
-    page.getByRole("heading", { name: "Access granted.", exact: true }),
-  ).toBeVisible({ timeout: 15_000 });
-  await sessionNavigation;
-  await setPseudo(page, name);
+  const continueLink = page.getByRole("link", {
+    name: "Continue",
+    exact: true,
+  });
+  await expect(continueLink).toBeVisible({ timeout: 15_000 });
+  await continueLink.click();
   if (options.display) {
+    await page.waitForURL((url) => url.pathname === "/projector", {
+      timeout: 15_000,
+    });
+    await setPseudo(page, name);
     await expect(page.locator(".projector-screen")).toBeVisible();
     await expect(
       page.locator('.projector-screen [role="status"][aria-label="Connected"]'),
     ).toBeVisible({ timeout: 30_000 });
   } else {
+    await page.waitForURL((url) => url.pathname.startsWith("/session/"), {
+      timeout: 15_000,
+    });
+    await setPseudo(page, name);
     await waitForConnection(page, true);
     await waitForCurrentSong(page);
   }

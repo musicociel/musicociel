@@ -1,72 +1,97 @@
-# Access model
+# Access Model
 
-## Subjects
+Musicociel uses a unified, provider-agnostic access model built on **`@musicociel/auth`** (which has zero Musicociel-specific knowledge) configured with an application-level **`AuthPolicy`** (`packages/musicociel/src/protocol/rights.ts`).
 
-| Subject   | Identity                                | Rights                                        |
-| --------- | --------------------------------------- | --------------------------------------------- |
-| Localhost | Requests from a loopback host           | Superuser; all scope rights                   |
-| Device    | A registered device with a bearer token | Direct grants plus app-defined implied rights |
-| Anonymous | A request without a valid device token  | No rights                                     |
+Local accounts, OIDC providers (e.g. Authelia), temporary Guest Passes, paired Displays, and paired Band Tablets are all active simultaneously — there are no mutually exclusive auth modes.
 
-Invalid or revoked device tokens resolve to anonymous. Link redemption requires a registered device.
+Set `trustProxy: true` in `config.yml`, pass `--trust-proxy`, or set
+`MUSICOCIEL_TRUST_PROXY=1` when the server is behind a trusted reverse proxy.
+This defaults to false. Without it, requests forwarded by the proxy share the
+proxy's per-address authentication throttle. When enabled, throttling uses the
+last address in `X-Forwarded-For`; only enable it when the proxy controls that
+header. Direct requests without that header use the socket address.
 
-## Scopes and rights
+---
 
-Rights are stored as direct grants per device and scope. `@musicociel/auth` treats scope names and rights as opaque strings; the Musicociel app provides the rights registry and expansion callback.
+## 1. Three Generic Actors
 
-The server `display` right marks a device as a named display. Display scopes may only be granted by a server administrator. In server, library, and session scopes, `admin` is the only right that permits managing access links or device grants. Display scopes use `display:<id>` with `use`; only a server administrator manages them.
+| Actor      | Subject format              | Lifetime                         | Admin?    | Groups?         | Use case                                                                                                                                                                                            |
+| ---------- | --------------------------- | -------------------------------- | --------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **User**   | `user:<id>`                 | Permanent                        | Yes       | Yes             | People signing in with local password (`scrypt`) and/or linked OIDC identities (`oidc:<provider>:<sub>`). Can mint data-only PATs.                                                                  |
+| **Client** | `client:<id>`               | Long-lived (admin-paired)        | **Never** | Yes (non-admin) | Trusted hardware with an admin label and verification code (`A3F9-2C`): Displays (Projector, Confidence Monitor, OBS) and shared Band Tablets. Supports 1-use pairing and Reconnect token rotation. |
+| **Pass**   | Ephemeral cookie (`passId`) | Temporary (`24h` / `7d` / `30d`) | **Never** | **Never**       | Guests scanning a temporary QR code for a Library or Live Session. Pausing, expiring, or deleting the Pass Link revokes every Pass issued by it in **O(1)**.                                        |
 
-| Scope            | Direct rights                                                          | Implied rights                                                                                                    |
-| ---------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `server`         | `admin`, `edit`, `createSessions`, `display`                           | `admin` implies every right in every scope; `edit` implies `edit` and `view` in every library                     |
-| `library:<name>` | `view`, `edit`, `admin`                                                | `admin` implies `edit`; `edit` implies `view`                                                                     |
-| `session:<room>` | `view`, `setSlide`, `setSong`, `editPlan`, `listParticipants`, `admin` | `admin` implies every session right; `setSong` implies `setSlide` and `view`; other non-admin rights imply `view` |
-| `display:<id>`   | `use`                                                                  | None                                                                                                              |
+All authentication cookies (`musicociel_session`, `musicociel_client`, `musicociel_pass`, `musicociel_oidc_state`) are **`HttpOnly`**, **`SameSite=Lax`**, and **HMAC-SHA256 signed**; forged values are rejected immediately before any lookup. Ordinary first browser visits never create a Client or cookie.
 
-Implications are transitive. They affect authorization checks and API serialization, not the direct grants returned for editing. A server `createSessions` grant implies no other right.
+`localhost` receives **no implicit privileges**.
 
-## Operations and preconditions
+---
 
-| Operation              | Preconditions and effect                                                                                                                                                                                                                                  |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read a public library  | No device right required                                                                                                                                                                                                                                  |
-| Read a private library | Effective `view`, `edit`, or `admin` in that library; server `edit`/`admin`; or a pinned plan song reachable through a session the device can view                                                                                                        |
-| Edit a grant           | `PATCH /api/auth/devices/:id/grants` adds/removes only the supplied rights. Principal must administer the scope and hold every changed right (including implied rights). Unchanged rights are preserved; a principal cannot remove its own `admin`.       |
-| Create a link          | One to sixteen unique, nonempty scopes (at most 200 characters); every grant has at least one valid right. Principal must administer every scope and hold every granted right.                                                                            |
-| List links             | Only non-revoked links whose every scope the principal administers, optionally filtered to links containing that scope. A secret is included only when the principal administers and can grant every listed right.                                        |
-| Update a link          | Link must be active and the principal must administer every scope; replacement grants follow the create-link authorization rule. Changes affect future redeemers only.                                                                                    |
-| Rotate a link          | Link must be active and the principal must administer every scope. The prior secret is invalidated; rights already granted remain.                                                                                                                        |
-| Revoke a link          | Link must be active and the principal must administer every scope. Revocation blocks future redemption and leaves existing grants unchanged.                                                                                                              |
-| Redeem a link          | Secret must be active, unexpired, within its use limit, and presented by a registered device. One grant record is created per link scope. Re-redemption returns that device's current grants from the link without restoring removed rights.              |
-| Assign a named display | The assigner needs `use` on the display and session `admin` on the target session. Taking over another session also requires `admin` on the replaced session, unless the assigner is a server admin. Assignment grants the display direct session `view`. |
-| Clear a display        | The assigner needs `use` on the display and session `admin` on its assigned session, unless the assigner is a server admin. Assignments are cleared when a session ends or the display is revoked or loses the server `display` right.                    |
-| List visible devices   | `GET /api/auth/devices` includes devices with grants in administered scopes, participants in sessions where the principal has `listParticipants`, and all devices for server admins. Returned grant rows include only administered scopes.                |
-| Remove a scope         | Grants in that scope are removed. A multi-scope link retains its other scopes; links with no grants left are removed.                                                                                                                                     |
+## 2. Musicociel Role Policy
 
-Link HTTP endpoints accept bodies up to 8 KB. Other auth endpoints retain the 1 KB body limit. Old single-scope on-disk links are not migrated; invalid link records are dropped by validation.
+- **`server`** (flat capabilities):
+  - `admin` — full server administration (users, groups, invites, clients, Display Groups, settings). Does **not** automatically make a browser a Display (`display:<id>:output`).
+  - `createLibraries` — create managed libraries (auto-grants `owner` on the created library).
+  - `createSessions` — create live sessions (auto-grants `host` on the created session).
+- **`library:<name>`** (ordered tiers: `viewer < editor < owner`):
+  - `viewer` — browse and view songs & setlists.
+  - `editor` — edit songs & setlists (implies `viewer`).
+  - `owner` — manage library access, Guest QRs, and library lifecycle (implies `editor`). Making a library public (`anonymous:viewer`) requires `server:admin`, or `owner` when `allowPublicLibraries` is enabled by an admin.
+- **`session:<room>`** (ordered tiers: `follower < operator < host`):
+  - `follower` — follow the live song & slide.
+  - `operator` — advance slides & switch songs (implies `follower`; cannot edit setlist, cast, manage access, or end the session).
+  - `host` — full session control: manage access & Guest QRs, edit the setlist, cast to Display Groups, end the session (implies `operator`).
+- **`display:<id>`**:
+  - `output` — marks a paired `client:<id>` as a named Display screen (not implied by `server:admin`).
+- **`displayGroup:<id>`**:
+  - `cast` — cast sessions to all displays in the group and blank/uncast them (implied by `server:admin`).
 
-## Invariants and test references
+### Policy Predicates
 
-| ID  | Invariant                                                                                                                                                       | Coverage                                                                                                                  |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| I1  | A non-superuser operation cannot grant a right outside that principal's effective rights in the scope at the time of the operation.                             | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` multi-scope lifecycle and grant-subset tests |
-| I2  | Revoked, rotated-away, expired, or exhausted links grant nothing.                                                                                               | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` rotation, expiration, and max-use tests      |
-| I3  | Rights are isolated by scope except for the explicit server-admin and server-edit implications.                                                                 | `packages/auth/test/access-model.test.ts`; `packages/musicociel/test/rights.test.ts`                                      |
-| I4  | A private library is unreadable without a qualifying library/server right or a pinned song in a viewable session.                                               | `packages/musicociel/test/server.test.ts` private-library and pinned-plan cases                                           |
-| I5  | A principal cannot remove its own `admin` right.                                                                                                                | `packages/auth/test/auth.test.ts`, “enforces link and grant rights subsets and prevents self-lockout”                     |
-| I6  | Only a principal with `admin` in every link scope can list, inspect, or manage the link.                                                                        | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` mixed-scope listing tests                    |
-| I7  | Anonymous principals have no rights, and redemption requires a registered device.                                                                               | `packages/auth/test/access-model.test.ts`; `packages/auth/test/auth.test.ts` redemption tests                             |
-| I8  | A display shows a session only when the assigner had `use` on that display and session `admin` on the target and, absent server admin, the session it replaced. | `packages/musicociel/test/server.test.ts`, named display authorization coverage                                           |
-| I9  | A grant edit changes only requested rights, and every accepted edit can be undone by the acting principal.                                                      | `packages/auth/test/access-model.test.ts` randomized undo property                                                        |
-| I10 | Non-superuser admins cannot demote a session creator or the device that granted them admin in that scope; server admins and localhost can override.             | `packages/musicociel/test/server.test.ts`; `packages/auth/test/auth.test.ts` provenance tests                             |
-| I11 | Device listings reveal grant details only for scopes the caller administers.                                                                                    | `packages/auth/test/auth.test.ts` visible-device scope tests                                                              |
+- **`passAllowed`**: only `library:<name>:viewer`, `session:<room>:follower`, and `session:<room>:operator`.
+- **`clientAllowed`**: never `server:admin`, never `server:createLibraries`, never `library:<name>:owner`.
 
-## Formal review findings
+---
 
-- Link revocation previously had a grant-removal option. It was removed: revocation now invalidates only the link, and the lifecycle tests assert existing rights remain.
-- Multi-scope updates notify every old and new scope; link creation, rotation, and revocation notify each associated scope.
-- A removed library/session scope is stripped from links while other grants on the same link remain. This preserves unrelated access and is covered by scope-removal tests.
-- Review found session and library link creation had been moved to the central Access page, losing the originating scope and its default preset. The embedded manager is restored with scope-filtered lists and direct-right preset grants; central Access remains available as a separate entry point.
-- The rights picker keeps implied locked rights display-only; removing a parent grant does not promote those implications into direct grants. The pure rights-helper tests cover this behavior.
-- No unresolved access-model issue was found in this review. Randomized operation sequences exercise the invariants above with a fixed seed for reproducibility.
-- Named display authorization is checked at assignment time, including usable-display filtering, target-session sharing, busy-display takeover refusal, and the server-admin override.
+## 3. Display Groups & Booth Operator Rule
+
+Every paired Display (`client:<id>` with `display:<id>:output`) belongs to a **Display Group** (e.g. _Sanctuary_: Front Projector + Confidence Monitor + OBS).
+
+- Casting a session to a Display Group requires `session:<room>:host` and `displayGroup:<id>:cast`, and switches every screen in the group to that session while each display keeps its own independent layout/view options.
+- **Booth operator rule:** Any actor holding `displayGroup:<id>:cast` automatically receives temporary **`operator`** (never `host`) on whichever session is currently cast to that Display Group, plus the ability to blank/uncast the group. The moment the session is uncast, that operator control ends immediately.
+
+---
+
+## 4. Four Onboarding Flows
+
+1. **Bootstrap invite (`/join#i=<secret>`):** auto-generated when zero admin Users exist (1-use, 15 minutes). Creates the first admin account (1-step local signup or OIDC sign-in).
+2. **User invite (`/join#i=<secret>`):** admin-only, optional local signup, attaches the signed-in `User` to selected Groups/Roles.
+3. **Pass Link (`/join#p=<secret>`):** temporary Guest QR created inline on a Library or Live Session (`24h` / `7d` / `30d`), constrained by `passAllowed`, revocable in O(1).
+4. **Client pairing / Reconnect (`/join#c=<secret>`):** admin-only, 1-use, 10 minutes. Pairs a new Display or Band Tablet (`client:<id>`) or rotates an existing Client's token via Reconnect.
+
+---
+
+## 5. Personal Access Tokens (PATs)
+
+Users can mint Personal Access Tokens on their Personal Account page (`/login?manage=1`) for Git HTTP (`push`/`pull`) and library data APIs. PATs are strictly **data-only** and can never mutate auth state, accounts, groups, invites, Pass Links, Clients, or Display Group assignments.
+
+---
+
+## 6. Six Security Invariants
+
+1. Passes are always temporary, never admin, never in Groups, and O(1)-revoked when their Pass Link is paused, expired, or deleted.
+2. Clients are never `server:admin` and are constrained by `clientAllowed`.
+3. Only `server:admin` (or a library `owner` when `allowPublicLibraries` is enabled) can grant `anonymous` access.
+4. PATs can never mutate auth, accounts, groups, invites, Pass Links, Clients, or Display Group assignments.
+5. The last active `server:admin` `User` cannot be removed, disabled, or demoted.
+6. `displayGroup:<id>:cast` grants temporary `operator` (never `host`) only while a session is cast to that Display Group.
+
+## 7. Access management UI
+
+The server-admin Access page has four sections: Users, Groups, Invites, and Devices. The user, group, invite, and client lists share server-side filtering and pagination, with one client-side paged-list implementation. Permission forms select named subjects from the directory rather than asking people to enter subject IDs.
+
+The directory resolves users, groups, clients, and `anonymous`. Non-admin permission managers see names and subject kinds only; server admins may also see account and device details. Disabled users are omitted from search results but remain resolvable in existing grants.
+
+Device pairing distinguishes a Display, which can show output but cannot control a session, from a Band Tablet, whose library, session-creation, Display Group casting, and group-membership access is selected explicitly before pairing. Pairing status is checked until redemption or expiry; the selected Display Group is applied after a Display redeems its code.
+
+Library and session sharing reuse the same named-subject access list. Session roles are presented as follower, operator, and host; library roles as viewer, editor, and owner.

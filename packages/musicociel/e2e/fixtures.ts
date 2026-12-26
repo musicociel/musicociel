@@ -3,7 +3,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base } from "@playwright/test";
+import { expect, test as base, type BrowserContext } from "@playwright/test";
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(e2eDir, "../../..");
@@ -16,6 +16,8 @@ export interface E2EServer {
   readonly url: string;
   readonly dataDir: string;
   output(): string;
+  bootstrapUrl(): string | undefined;
+  authenticateContext(context: BrowserContext): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -48,6 +50,43 @@ function createServer(
   let advertisedUrl = localUrl;
   let output = "";
   let serverProcess: ChildProcess | undefined;
+  let adminSignedCookie: string | undefined;
+
+  function extractBootstrapUrl(): string | undefined {
+    const match = output.match(/First-run admin bootstrap[^:]*:\s*(\S+)/u);
+    return match?.[1];
+  }
+
+  async function ensureAdminCookie(): Promise<string> {
+    if (adminSignedCookie) return adminSignedCookie;
+    await expect
+      .poll(() => extractBootstrapUrl(), {
+        timeout: 5_000,
+        intervals: [50, 100, 250],
+      })
+      .toBeTruthy();
+    const url = extractBootstrapUrl();
+    const secret = url?.split("#i=")[1];
+    if (!secret) throw new Error("Bootstrap URL not found in server output");
+    const res = await fetch(`${localUrl}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "admin",
+        name: "Guest",
+        password: "e2e-admin-password",
+        inviteSecret: secret,
+      }),
+    });
+    if (!res.ok)
+      throw new Error(`Admin bootstrap signup failed: ${res.status}`);
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    const pair = setCookie.split(";")[0] ?? "";
+    const eq = pair.indexOf("=");
+    if (eq <= 0) throw new Error("Missing session cookie from signup");
+    adminSignedCookie = pair.slice(eq + 1);
+    return adminSignedCookie;
+  }
 
   return {
     localUrl,
@@ -57,6 +96,20 @@ function createServer(
       return advertisedUrl;
     },
     output: () => output,
+    bootstrapUrl: extractBootstrapUrl,
+    async authenticateContext(context: BrowserContext) {
+      const value = await ensureAdminCookie();
+      const origins = new Set([localUrl, advertisedUrl]);
+      await context.addCookies(
+        [...origins].map((origin) => ({
+          name: "musicociel_session",
+          value,
+          url: origin,
+          httpOnly: true,
+          sameSite: "Lax",
+        })),
+      );
+    },
     async start() {
       if (serverProcess) throw new Error("E2E server is already running");
       const args = [
@@ -136,8 +189,9 @@ function createServer(
 export const test = base.extend<{
   server: E2EServer;
   emptyServer: E2EServer;
+  anonymousServer: E2EServer;
 }>({
-  server: async ({ browserName: _browserName }, use, testInfo) => {
+  server: async ({ context }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-"));
     const libraryPath = join(tempDir, "library");
     try {
@@ -165,9 +219,10 @@ export const test = base.extend<{
         stdio: "pipe",
       });
 
-      const server = createServer(tempDir, testInfo.workerIndex * 2);
+      const server = createServer(tempDir, testInfo.workerIndex * 3);
       try {
         await server.start();
+        await server.authenticateContext(context);
         await use(server);
       } finally {
         await server.stop();
@@ -176,11 +231,24 @@ export const test = base.extend<{
       await rm(tempDir, { recursive: true, force: true });
     }
   },
-  emptyServer: async ({ browserName: _browserName }, use, testInfo) => {
+  emptyServer: async ({ context }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-empty-e2e-"));
-    const server = createServer(tempDir, testInfo.workerIndex * 2 + 1, false);
+    const server = createServer(tempDir, testInfo.workerIndex * 3 + 1, false);
     try {
       await server.start();
+      await server.authenticateContext(context);
+      await use(server);
+    } finally {
+      await server.stop();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+  anonymousServer: async ({ context }, use, testInfo) => {
+    const tempDir = await mkdtemp(join(tmpdir(), "musicociel-anonymous-e2e-"));
+    const server = createServer(tempDir, testInfo.workerIndex * 3 + 2, false);
+    try {
+      await server.start();
+      await context.clearCookies();
       await use(server);
     } finally {
       await server.stop();
