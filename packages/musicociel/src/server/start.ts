@@ -29,12 +29,17 @@ import {
   createAccountStore,
   createDeviceAuth,
   createOidcManager,
+  hashSessionToken,
   patFromAuthHeader,
   sanitizeDeviceName,
   sessionTokenFromCookie,
-  type OidcProviderConfig,
+  type AccountStore,
 } from "@musicociel/auth/server";
-import { loadServerConfig, normalizePublicUrl } from "./config.js";
+import {
+  loadServerConfig,
+  normalizePublicUrl,
+  type OidcProviderConfig,
+} from "./config.js";
 import { createAccountRouteHandler } from "./account-routes.js";
 export { runUsersCli, usersCliUsageText } from "./users-cli.js";
 import {
@@ -692,9 +697,18 @@ export async function startServer(
       );
   }
   const liveServerRef: { current?: LiveServer } = {};
+  const accountsRef: { current?: AccountStore } = {};
   const auth = await createDeviceAuth({
     dataDir,
     expandRights,
+    isUserPrincipalActive: (principal) => {
+      const store = accountsRef.current;
+      if (!store) return true;
+      if (principal.patId) return store.isPatActive(principal.patId);
+      if (principal.sessionTokenHash)
+        return store.isSessionActive(principal.sessionTokenHash);
+      return true;
+    },
     manageRightFor: (scope) =>
       scope.startsWith("display:")
         ? { scope: "server", right: "admin" }
@@ -765,6 +779,7 @@ export async function startServer(
   ];
   if (mergedAdmins.length) await auth.seedAdmins(mergedAdmins);
   const accounts = await createAccountStore(join(realDataDir, "auth"));
+  accountsRef.current = accounts;
   const oidc = createOidcManager(oidcProviders, {
     ...(config.oidcFetch ? { fetchImpl: config.oidcFetch } : {}),
   });
@@ -779,6 +794,7 @@ export async function startServer(
       if (!resolvedPat) return {};
       return {
         user: resolvedPat.user,
+        patId: resolvedPat.pat.id,
         ...(resolvedPat.pat.scopes
           ? { patScopes: resolvedPat.pat.scopes }
           : {}),
@@ -788,7 +804,13 @@ export async function startServer(
     const sessionToken = sessionTokenFromCookie(req.headers.cookie);
     if (!sessionToken) return base;
     const user = await accounts.resolveSession(sessionToken);
-    return user ? { ...base, user } : base;
+    return user
+      ? {
+          ...base,
+          user,
+          sessionTokenHash: hashSessionToken(sessionToken),
+        }
+      : base;
   }
   function isSecureRequest(req: IncomingMessage): boolean {
     if (publicUrl?.startsWith("https://")) return true;
@@ -809,6 +831,9 @@ export async function startServer(
     oidc,
     allowLocalSignup,
     ...(publicUrl ? { publicUrl } : {}),
+    onSessionChange: () => {
+      void liveServerRef.current?.refreshAccess();
+    },
     baseUrlOf,
     isSecureRequest,
     writeJson,

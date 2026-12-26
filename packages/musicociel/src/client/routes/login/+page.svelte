@@ -24,8 +24,16 @@
   let error = $state("");
 
   function safeReturnTo(raw: string | null): string {
-    if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
-    return raw;
+    if (!raw || raw.length > 2048) return "/";
+    if (!/^\/(?:[^/\\]|$)/u.test(raw)) return "/";
+    if (/[\p{Cc}\\]/u.test(raw)) return "/";
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      if (parsed.origin !== window.location.origin) return "/";
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return "/";
+    }
   }
 
   onMount(async () => {

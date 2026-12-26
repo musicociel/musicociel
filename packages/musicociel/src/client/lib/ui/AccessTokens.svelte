@@ -51,14 +51,18 @@
 
   async function createToken(event: Event) {
     event.preventDefault();
+    const scopes =
+      scopeMode === "scoped"
+        ? draftScopes.filter((s) => s.rights.length > 0)
+        : undefined;
+    if (scopeMode === "scoped" && (!scopes || scopes.length === 0)) {
+      error = m.tokenScopedRights();
+      return;
+    }
     busy = true;
     error = "";
     createdSecret = "";
     try {
-      const scopes =
-        scopeMode === "scoped"
-          ? draftScopes.filter((s) => s.rights.length > 0)
-          : undefined;
       const response = await fetch("/api/auth/tokens", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

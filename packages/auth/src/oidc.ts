@@ -82,8 +82,16 @@ function parseCookieValue(
 }
 
 export function sanitizeReturnTo(raw: string | undefined): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
-  return raw;
+  if (!raw || raw.length > 2048) return "/";
+  if (!/^\/(?:[^/\\]|$)/u.test(raw)) return "/";
+  if (/[\p{Cc}\\]/u.test(raw)) return "/";
+  try {
+    const parsed = new URL(raw, "https://musicociel.local");
+    if (parsed.origin !== "https://musicociel.local") return "/";
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/";
+  }
 }
 
 function mapVerifyAlg(jwtAlg: string): {

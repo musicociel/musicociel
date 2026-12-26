@@ -23,11 +23,16 @@ export function usersCliUsageText(): string {
     "",
     "Commands:",
     "  list                                 List local accounts",
-    "  add <username> --password <pw>       Create a local account",
+    "  add <username> [options]             Create a local account",
     "      [--name <displayName>] [--email <email>] [--groups g1,g2] [--admin]",
-    "  passwd <username> --password <pw>    Change a local account password",
+    "  passwd <username> [options]          Change a local account password",
     "  groups <username> <g1,g2|none>       Set local account groups",
-    "  remove <username>                    Remove a local account",
+    "  remove <username>                    Remove a local account and its grants",
+    "",
+    "Password input (for add / passwd):",
+    "  --password-stdin                     Read password from stdin (recommended)",
+    "  MUSICOCIEL_PASSWORD                  Environment variable",
+    "  --password <pw>                      Command-line argument",
     "",
     "Global options:",
     "  --data <dir>                         Data directory",
@@ -49,6 +54,7 @@ export async function runUsersCli(
   let name: string | undefined;
   let email: string | undefined;
   let password: string | undefined;
+  let passwordStdin = false;
   let groupsArg: string | undefined;
   let grantAdmin = false;
   const positional: string[] = [];
@@ -76,6 +82,10 @@ export async function runUsersCli(
         const parsed = parseFlagValue(args, i, "--email");
         email = parsed.value;
         i = parsed.nextIndex;
+        continue;
+      }
+      if (arg === "--password-stdin") {
+        passwordStdin = true;
         continue;
       }
       if (arg === "--password" || arg.startsWith("--password=")) {
@@ -140,11 +150,30 @@ export async function runUsersCli(
       return 0;
     }
 
+    async function resolvePassword(): Promise<string> {
+      if (password !== undefined) return password;
+      if (passwordStdin) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of process.stdin) {
+          chunks.push(
+            typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer),
+          );
+        }
+        return Buffer.concat(chunks)
+          .toString("utf8")
+          .replace(/[\r\n]+$/u, "");
+      }
+      if (process.env.MUSICOCIEL_PASSWORD)
+        return process.env.MUSICOCIEL_PASSWORD;
+      throw new Error(
+        "Missing password (pass --password-stdin, MUSICOCIEL_PASSWORD, or --password)",
+      );
+    }
+
     if (command === "add") {
       const username = positional[1];
       if (!username) throw new Error("Missing <username>");
-      if (!password)
-        throw new Error("Missing --password <pw> (minimum 8 characters)");
+      const resolvedPassword = await resolvePassword();
       const groups = groupsArg
         ? groupsArg
             .split(",")
@@ -155,7 +184,7 @@ export async function runUsersCli(
         id: username,
         ...(name ? { name } : {}),
         ...(email ? { email } : {}),
-        password,
+        password: resolvedPassword,
         groups,
       });
       if (grantAdmin) {
@@ -170,9 +199,8 @@ export async function runUsersCli(
     if (command === "passwd") {
       const username = positional[1];
       if (!username) throw new Error("Missing <username>");
-      if (!password)
-        throw new Error("Missing --password <pw> (minimum 8 characters)");
-      const ok = await accounts.setPassword(username, password);
+      const resolvedPassword = await resolvePassword();
+      const ok = await accounts.setPassword(username, resolvedPassword);
       if (!ok) throw new Error(`User "${username}" not found`);
       write(`Updated password for "${username}".`);
       return 0;
@@ -203,9 +231,13 @@ export async function runUsersCli(
     if (command === "remove") {
       const username = positional[1];
       if (!username) throw new Error("Missing <username>");
-      const deleted = await accounts.deleteUser(username);
-      if (!deleted) throw new Error(`User "${username}" not found`);
-      write(`Removed user "${username}".`);
+      const existing = accounts.getUser(username);
+      if (!existing) throw new Error(`User "${username}" not found`);
+      await auth.removeSubjectAsSystem(userSubject(existing.id));
+      await accounts.deleteUser(existing.id);
+      await accounts.revokeUserSessions(existing.id);
+      await accounts.revokeUserPats(existing.id);
+      write(`Removed user "${existing.id}".`);
       return 0;
     }
 

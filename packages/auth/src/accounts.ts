@@ -196,6 +196,10 @@ export function clearSessionCookieHeader(
   return parts.join("; ");
 }
 
+export function hashSessionToken(token: string): string {
+  return sha256Hex(token);
+}
+
 export function sessionTokenFromCookie(
   cookieHeader: string | undefined,
 ): string | undefined {
@@ -273,6 +277,7 @@ export interface AccountStore {
     ttlMs?: number,
   ): Promise<{ token: string; expiresAt: string }>;
   resolveSession(token: string): Promise<UserInfo | undefined>;
+  isSessionActive(tokenHash: string): boolean;
   revokeSession(token: string): Promise<void>;
   revokeUserSessions(userId: string): Promise<void>;
 
@@ -286,7 +291,9 @@ export interface AccountStore {
   resolvePat(
     token: string,
   ): Promise<{ pat: PatInfo; user: UserInfo } | undefined>;
+  isPatActive(id: string): boolean;
   revokePat(id: string, actorUserId?: string): Promise<boolean>;
+  revokeUserPats(userId: string): Promise<void>;
 }
 
 export async function createAccountStore(
@@ -596,6 +603,26 @@ export async function createAccountStore(
       return { pat: publicPat({ ...found, lastUsed }), user };
     },
 
+    isSessionActive(tokenHash) {
+      const found = sessions.find((s) => s.hash === tokenHash);
+      if (!found) return false;
+      if (Date.parse(found.expiresAt) <= now()) return false;
+      if (found.provider === "local") {
+        const current = users.find((u) => u.id === found.user.id);
+        if (!current || current.disabled) return false;
+      }
+      return true;
+    },
+
+    isPatActive(id) {
+      const found = pats.find((p) => p.id === id && !p.revoked);
+      if (!found) return false;
+      if (found.expiresAt && Date.parse(found.expiresAt) <= now()) return false;
+      const local = users.find((u) => u.id === found.userId);
+      if (local && local.disabled) return false;
+      return true;
+    },
+
     async revokePat(id, actorUserId) {
       return serialize(async () => {
         const found = pats.find((p) => p.id === id && !p.revoked);
@@ -604,6 +631,20 @@ export async function createAccountStore(
         pats = pats.map((p) => (p.id === id ? { ...p, revoked: true } : p));
         await atomicWriteJson(paths.pats, pats);
         return true;
+      });
+    },
+
+    async revokeUserPats(userId) {
+      return serialize(async () => {
+        let changed = false;
+        pats = pats.map((p) => {
+          if (p.userId === userId && !p.revoked) {
+            changed = true;
+            return { ...p, revoked: true };
+          }
+          return p;
+        });
+        if (changed) await atomicWriteJson(paths.pats, pats);
       });
     },
   };

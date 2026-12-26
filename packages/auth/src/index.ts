@@ -64,6 +64,10 @@ export interface Principal {
   /** Internal token digest captured at authentication time to invalidate rotated tokens. */
   readonly deviceTokenHash?: string;
   user?: UserInfo;
+  /** Internal session token digest captured at authentication time to invalidate revoked sessions. */
+  readonly sessionTokenHash?: string;
+  /** PAT identifier when authenticated with a Personal Access Token (scoped or unscoped). */
+  readonly patId?: string;
   /** Optional scope restriction when authenticated with a scoped Personal Access Token. */
   readonly patScopes?: readonly PatScope[];
 }

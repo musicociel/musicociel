@@ -1,7 +1,24 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
-import type { OidcProviderConfig } from "@musicociel/auth/server";
+
+export interface OidcClaimsConfig {
+  id?: string;
+  name?: string;
+  email?: string;
+  groups?: string;
+}
+
+export interface OidcProviderConfig {
+  id: string;
+  name?: string;
+  issuer: string;
+  clientId: string;
+  clientSecret?: string;
+  scopes?: string[];
+  claims?: OidcClaimsConfig;
+  defaultProvider?: boolean;
+}
 
 export interface ServerConfig {
   publicUrl?: string;

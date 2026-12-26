@@ -172,8 +172,10 @@ export interface DeviceAuth {
   rightsForSubject(subject: string, scope: string): Set<string>;
   listSubjectGrants(subject: string): SubjectGrantInfo[];
   listSubjectsWithGrants(prefix?: string): string[];
+  hasSubjectInAnyGroup(subject: string): boolean;
   allowsLocalSignupForSecret(secret: string): boolean;
   removeSubject(principal: Principal, subject: string): Promise<boolean>;
+  removeSubjectAsSystem(subject: string): Promise<boolean>;
   grant(
     deviceId: string,
     scope: string,
@@ -252,6 +254,7 @@ export interface AuthOptions {
   isValidRight?: (scope: string, right: string) => boolean;
   visibleDeviceIds?: (principal: Principal) => readonly string[];
   resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
+  isUserPrincipalActive?: (principal: Principal) => boolean;
   expandRights?: (
     scope: string,
     direct: ReadonlySet<string>,
@@ -781,7 +784,11 @@ export async function createDeviceAuth(
         if (group.members.includes(sub)) subjects.add(groupSubject(group.id));
       }
     }
-    if (principal.user) {
+    if (
+      principal.user &&
+      (!options.isUserPrincipalActive ||
+        options.isUserPrincipalActive(principal))
+    ) {
       const sub = userSubject(principal.user.id);
       subjects.add(sub);
       subjects.add("authenticated");
@@ -3030,6 +3037,28 @@ export async function createDeviceAuth(
     return false;
   }
 
+  async function removeSubjectInternal(subject: string): Promise<boolean> {
+    const nextGrants = grants.filter((item) => item.subject !== subject);
+    const nextGroups = groups.map((group) => ({
+      ...group,
+      members: group.members.filter((m) => m !== subject),
+    }));
+    if (!hasAnyAdminIn(devices, nextGrants, nextGroups))
+      throw Object.assign(new Error("last_admin"), { status: 409 });
+    const previousGrants = grants;
+    const previousGroups = groups;
+    grants = nextGrants;
+    groups = nextGroups;
+    try {
+      await save();
+    } catch (error) {
+      grants = previousGrants;
+      groups = previousGroups;
+      throw error;
+    }
+    return true;
+  }
+
   return {
     flush() {
       return saveQueue;
@@ -3075,29 +3104,17 @@ export async function createDeviceAuth(
       }
       return [...result];
     },
+    hasSubjectInAnyGroup(subject) {
+      return groups.some((group) => group.members.includes(subject));
+    },
     allowsLocalSignupForSecret,
     async removeSubject(principal, subject) {
       if (!isSuperuser(principal))
         throw Object.assign(new Error("forbidden"), { status: 403 });
-      const nextGrants = grants.filter((item) => item.subject !== subject);
-      const nextGroups = groups.map((group) => ({
-        ...group,
-        members: group.members.filter((m) => m !== subject),
-      }));
-      if (!hasAnyAdminIn(devices, nextGrants, nextGroups))
-        throw Object.assign(new Error("last_admin"), { status: 409 });
-      const previousGrants = grants;
-      const previousGroups = groups;
-      grants = nextGrants;
-      groups = nextGroups;
-      try {
-        await save();
-      } catch (error) {
-        grants = previousGrants;
-        groups = previousGroups;
-        throw error;
-      }
-      return true;
+      return removeSubjectInternal(subject);
+    },
+    async removeSubjectAsSystem(subject) {
+      return removeSubjectInternal(subject);
     },
     grant,
     grantSubject,
