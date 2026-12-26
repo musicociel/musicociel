@@ -1503,6 +1503,10 @@ export async function startServer(
         return;
       }
       const principal = await resolvePrincipal(req);
+      if (principal.patId !== undefined) {
+        writeJson(res, 403, { error: "pat_auth_mutation_forbidden" });
+        return;
+      }
       const payload = await requestObject(req);
       if (
         !payload ||
