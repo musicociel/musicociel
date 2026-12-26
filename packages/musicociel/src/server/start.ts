@@ -92,6 +92,14 @@ import {
   type PeerSyncService,
   type PeerSyncStatus,
 } from "./peer.js";
+import {
+  createPeerLiveClient,
+  createPeerLiveHub,
+  signLiveSnapshot,
+  verifyLiveSnapshot,
+  type PeerLiveClient,
+  type PeerLiveHub,
+} from "./peer-live.js";
 
 export { runUsersCli } from "./users-cli.js";
 
@@ -1074,8 +1082,21 @@ export async function startServer(
       return undefined;
     }
   }
+  let peerLiveHub: PeerLiveHub | undefined;
+  let peerLiveClient: PeerLiveClient | undefined;
+
   const live = await createLiveServer({
     dataDir,
+    signSnapshot: (snapshot) => signLiveSnapshot(auth.cookieSigner, snapshot),
+    verifySnapshot: (token) => verifyLiveSnapshot(auth.cookieSigner, token),
+    onRoomChanged: (snapshot) => {
+      peerLiveHub?.broadcastSnapshot(snapshot);
+      peerLiveClient?.sendSnapshot(snapshot);
+    },
+    onRoomEnded: (roomId) => {
+      peerLiveHub?.broadcastEnd(roomId);
+      peerLiveClient?.sendEnd(roomId);
+    },
     canCreate: (principalValue) => {
       const principal = principalValue as Principal;
       if (principal.patId !== undefined) return false;
@@ -2204,6 +2225,7 @@ export async function startServer(
               },
             );
             peerSync?.scheduleSync();
+            peerLiveHub?.broadcastSyncHint("library", name);
             writeJson(res, 200, { commit });
           } catch (error) {
             if (error instanceof ConflictError) {
@@ -2233,8 +2255,19 @@ export async function startServer(
     writeJson(res, 404, { error: "not_found" });
   }
 
+  if (isPrimaryPeer) {
+    peerLiveHub = createPeerLiveHub({
+      peerId: peerConfig.id ?? "primary",
+      token: peerConfig.token,
+      listSnapshots: () => live.listRoomSnapshots(),
+      applySnapshot: (snapshot) => live.applyRemoteSnapshot(snapshot),
+      applyEnd: (roomId) => live.applyRemoteEnd(roomId),
+    });
+  }
+
   server.on("upgrade", (req, socket, head) => {
     const stream = socket as Duplex;
+    if (peerLiveHub?.handleUpgrade(req, stream, head)) return;
     if (hasCrossOriginHost(req)) {
       stream.end(
         "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
@@ -2341,6 +2374,17 @@ export async function startServer(
       },
     });
     void peerSync.syncNow();
+    peerLiveClient = createPeerLiveClient({
+      peerId: peerConfig.id ?? "local",
+      primaryUrl: peerConfig.primaryUrl,
+      token: peerConfig.token,
+      listSnapshots: () => live.listRoomSnapshots(),
+      applySnapshot: (snapshot) => live.applyRemoteSnapshot(snapshot),
+      applyEnd: (roomId) => live.applyRemoteEnd(roomId),
+      onSyncHint: () => {
+        peerSync?.scheduleSync();
+      },
+    });
   }
   let serverClosePromise: Promise<void> | undefined;
   async function closeHttpServer(): Promise<void> {
@@ -2402,6 +2446,8 @@ export async function startServer(
     async close() {
       clearInterval(liveAccessRefreshTimer);
       peerSync?.stop();
+      peerLiveClient?.close();
+      await peerLiveHub?.close().catch(() => undefined);
       for (const stop of stopWatching) stop();
       let liveFailure: unknown;
       let liveFailed = false;
