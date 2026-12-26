@@ -1,0 +1,196 @@
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createAccountStore,
+  createAuth,
+  createCookieSigner,
+  createDirFileStore,
+  loadOrCreateCookieSecret,
+  type AdminFileChange,
+  type AdminFileStore,
+} from "../src/server.js";
+import type { AuthPolicy } from "../src/index.js";
+
+const policy: AuthPolicy = {
+  roles: {
+    server: { flat: ["admin"] },
+    "library:": { ordered: ["viewer", "editor", "owner"], manageRole: "owner" },
+  },
+  admin: { scope: "server", role: "admin" },
+  passAllowed: () => true,
+  clientAllowed: () => true,
+};
+
+function countingStore(inner: AdminFileStore): AdminFileStore & {
+  commits: Array<{ message: string; changes: AdminFileChange[] }>;
+} {
+  const commits: Array<{ message: string; changes: AdminFileChange[] }> = [];
+  return {
+    commits,
+    list: (prefix) => inner.list(prefix),
+    read: (path) => inner.read(path),
+    async commit(changes, message) {
+      commits.push({ message, changes });
+      await inner.commit(changes, message);
+    },
+  };
+}
+
+describe("cookie secret & stateless sessions & AdminFileStore", () => {
+  const tempDirs: string[] = [];
+  const originalEnv = process.env.MUSICOCIEL_COOKIE_SECRET;
+
+  afterEach(async () => {
+    if (originalEnv === undefined) delete process.env.MUSICOCIEL_COOKIE_SECRET;
+    else process.env.MUSICOCIEL_COOKIE_SECRET = originalEnv;
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((dir) => rm(dir, { recursive: true, force: true })),
+    );
+  });
+
+  async function makeDir(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "musicociel-auth-store-"));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  it("loads MUSICOCIEL_COOKIE_SECRET from env and validates hex format", async () => {
+    const dir = await makeDir();
+    const hex = randomBytes(32).toString("hex");
+    process.env.MUSICOCIEL_COOKIE_SECRET = hex;
+    const secret = await loadOrCreateCookieSecret(dir);
+    expect(secret.toString("hex")).toBe(hex);
+
+    process.env.MUSICOCIEL_COOKIE_SECRET = "too-short";
+    await expect(loadOrCreateCookieSecret(dir)).rejects.toThrow(
+      /MUSICOCIEL_COOKIE_SECRET/u,
+    );
+  });
+
+  it("validates stateless sessions across two instances and revokes via sessionVersion + reload", async () => {
+    const dir = await makeDir();
+    const store = countingStore(createDirFileStore(dir));
+    const serverA = await createAccountStore(dir, { store });
+    const serverB = await createAccountStore(dir, { store });
+
+    const alice = await serverA.createUser({
+      username: "alice",
+      password: "password123",
+      name: "Alice",
+    });
+    const verified = await serverA.verifyLocalCredentials(
+      "alice",
+      "password123",
+    );
+    expect(verified).toBeDefined();
+    if (!verified) return;
+
+    const commitsBeforeSession = store.commits.length;
+    const { token } = await serverA.createSession(verified, "local");
+    // Creating a stateless session does not write or commit anything.
+    expect(store.commits.length).toBe(commitsBeforeSession);
+
+    await serverB.reload();
+    const resolvedOnB = await serverB.resolveSession(token);
+    expect(resolvedOnB?.id).toBe(alice.id);
+    expect(
+      resolvedOnB?.sessionHash &&
+        serverB.isSessionActive(resolvedOnB.sessionHash),
+    ).toBe(true);
+
+    // Revoking all sessions bumps sessionVersion and commits only users/<id>.json.
+    await serverA.revokeUserSessions(alice.id);
+    const lastCommit = store.commits.at(-1);
+    expect(lastCommit?.changes.map((c) => c.path)).toEqual([
+      `users/${alice.id}.json`,
+    ]);
+
+    expect(await serverA.resolveSession(token)).toBeUndefined();
+    await serverB.reload();
+    expect(await serverB.resolveSession(token)).toBeUndefined();
+    expect(
+      resolvedOnB?.sessionHash &&
+        serverB.isSessionActive(resolvedOnB.sessionHash),
+    ).toBe(false);
+  });
+
+  it("does not commit to store when resolving PATs or authenticating clients", async () => {
+    const dir = await makeDir();
+    const store = countingStore(createDirFileStore(dir));
+    const signer = createCookieSigner(randomBytes(32));
+
+    const accounts = await createAccountStore(dir, { store });
+    const alice = await accounts.createUser({
+      username: "alice",
+      password: "password123",
+    });
+    const { token: patToken } = await accounts.createPat({
+      user: { id: alice.id, name: alice.name, provider: "local", groups: [] },
+      label: "CI",
+    });
+
+    const auth = await createAuth({
+      dataDir: dir,
+      policy,
+      store,
+      cookieSigner: signer,
+    });
+    const { token: clientToken } = await auth.createClientAsSystem(
+      "Main Projector",
+      "display",
+    );
+    await auth.flush();
+
+    const commitsAfterSetup = store.commits.length;
+    const patResolved = await accounts.resolvePat(patToken);
+    expect(patResolved?.user.id).toBe(alice.id);
+    expect(accounts.listPats(alice.id)[0]?.lastUsed).toBeDefined();
+
+    const fakeReq = {
+      headers: { authorization: `Bearer ${clientToken}` },
+      socket: {},
+    } as unknown as IncomingMessage;
+    const principal = await auth.principalOf(fakeReq);
+    expect(principal.client?.label).toBe("Main Projector");
+    await auth.flush();
+
+    // Neither PAT resolution nor client auth committed to the store.
+    expect(store.commits.length).toBe(commitsAfterSetup);
+  });
+
+  it("reloads auth engine state after external store changes", async () => {
+    const dir = await makeDir();
+    const store = createDirFileStore(dir);
+    const signer = createCookieSigner(randomBytes(32));
+
+    const authA = await createAuth({
+      dataDir: dir,
+      policy,
+      store,
+      cookieSigner: signer,
+    });
+    const authB = await createAuth({
+      dataDir: dir,
+      policy,
+      store,
+      cookieSigner: signer,
+    });
+
+    const { client } = await authA.createClientAsSystem("Stage Tablet");
+    await authA.grantSystem(`client:${client.id}`, "library:main", ["viewer"]);
+    await authA.flush();
+
+    expect(authB.getClient(client.id)).toBeUndefined();
+    await authB.reload();
+    expect(authB.getClient(client.id)?.label).toBe("Stage Tablet");
+    expect(
+      authB.listSubjectGrants(`client:${client.id}`).map((g) => g.scope),
+    ).toContain("library:main");
+  });
+});

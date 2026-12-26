@@ -5,9 +5,14 @@ import {
   scrypt,
   timingSafeEqual,
 } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import type { CookieSigner } from "./cookies.js";
+import type { AdminFileStore } from "./store.js";
+import {
+  createDirFileStore,
+  diffEntityChanges,
+  formatEntityJson,
+  readJsonEntities,
+} from "./store.js";
 import type {
   AccountUserInfo,
   LinkedOidcIdentity,
@@ -27,18 +32,72 @@ const SCRYPT_KEYLEN = 64;
 
 interface UserRecord extends AccountUserInfo {
   passwordHash?: string;
+  sessionVersion?: number;
+  keptSessionHash?: string;
+  keptSessionVersion?: number;
 }
 
-interface SessionRecord {
-  id: string;
-  hash: string;
-  userId: string;
-  provider: string;
-  /** Provider-scoped OIDC groups (and mapped app groups) captured at login. */
-  groups: string[];
-  created: string;
-  expiresAt: string;
-  lastSeen: string;
+interface StatelessSessionPayload {
+  uid: string;
+  ver: number;
+  prv: string;
+  grp: string[];
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+function encodeSessionPayload(payload: StatelessSessionPayload): string {
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+function decodeSessionPayload(
+  token: string,
+): StatelessSessionPayload | undefined {
+  if (!token) return undefined;
+  try {
+    const raw = Buffer.from(token, "base64url").toString("utf8");
+    const parsed = JSON.parse(raw) as Partial<StatelessSessionPayload>;
+    if (
+      typeof parsed.uid !== "string" ||
+      typeof parsed.ver !== "number" ||
+      typeof parsed.prv !== "string" ||
+      !Array.isArray(parsed.grp) ||
+      typeof parsed.iat !== "number" ||
+      typeof parsed.exp !== "number" ||
+      typeof parsed.jti !== "string"
+    ) {
+      return undefined;
+    }
+    return {
+      uid: parsed.uid,
+      ver: parsed.ver,
+      prv: parsed.prv,
+      grp: parsed.grp.filter((g): g is string => typeof g === "string"),
+      iat: parsed.iat,
+      exp: parsed.exp,
+      jti: parsed.jti,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function encodeSessionRef(payload: StatelessSessionPayload): string {
+  return `${payload.uid}:${String(payload.ver)}:${String(payload.exp)}:${payload.jti}`;
+}
+
+function decodeSessionRef(
+  ref: string,
+): { uid: string; ver: number; exp: number; jti: string } | undefined {
+  const parts = ref.split(":");
+  if (parts.length !== 4) return undefined;
+  const [uid, verStr, expStr, jti] = parts;
+  const ver = Number(verStr);
+  const exp = Number(expStr);
+  if (!uid || !jti || !Number.isFinite(ver) || !Number.isFinite(exp))
+    return undefined;
+  return { uid, ver, exp, jti };
 }
 
 interface PatRecord extends PatInfo {
@@ -143,7 +202,8 @@ function toUserInfo(
   };
 }
 
-function publicPat(record: PatRecord): PatInfo {
+function publicPat(record: PatRecord, lastUsed?: string): PatInfo {
+  const effectiveLastUsed = lastUsed ?? record.lastUsed;
   return {
     id: record.id,
     prefix: record.prefix,
@@ -159,33 +219,9 @@ function publicPat(record: PatRecord): PatInfo {
       : {}),
     created: record.created,
     ...(record.expiresAt ? { expiresAt: record.expiresAt } : {}),
-    ...(record.lastUsed ? { lastUsed: record.lastUsed } : {}),
+    ...(effectiveLastUsed ? { lastUsed: effectiveLastUsed } : {}),
     ...(record.revoked ? { revoked: true } : {}),
   };
-}
-
-async function readJsonArray<T>(filePath: string): Promise<T[]> {
-  try {
-    const raw = await readFile(filePath, "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-}
-
-async function atomicWriteJson(
-  filePath: string,
-  value: unknown,
-): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true });
-  const temp = `${filePath}.${randomUUID()}.tmp`;
-  await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  await rename(temp, filePath);
 }
 
 export function sessionCookieHeader(
@@ -349,25 +385,43 @@ export interface AccountStore {
   isPatActive(id: string): boolean;
   revokePat(id: string, actorUserId?: string): Promise<boolean>;
   revokeUserPats(userId: string): Promise<void>;
+  reload(): Promise<void>;
 }
 
 export async function createAccountStore(
   dataDir: string,
-  options: { now?: () => number } = {},
+  options: { now?: () => number; store?: AdminFileStore } = {},
 ): Promise<AccountStore> {
   const now = options.now ?? (() => Date.now());
-  const paths = {
-    users: join(dataDir, "users.json"),
-    sessions: join(dataDir, "sessions.json"),
-    pats: join(dataDir, "pats.json"),
-  };
+  const store = options.store ?? createDirFileStore(dataDir);
 
-  let users = (await readJsonArray<UserRecord>(paths.users)).map((u) => ({
-    ...u,
-    identities: cloneIdentities(u.identities),
-  }));
-  let sessions = await readJsonArray<SessionRecord>(paths.sessions);
-  let pats = await readJsonArray<PatRecord>(paths.pats);
+  let users: UserRecord[] = [];
+  let pats: PatRecord[] = [];
+  let usersSaved = new Map<string, string>();
+  let patsSaved = new Map<string, string>();
+  const revokedJtis = new Map<string, number>();
+  const patLastUsed = new Map<string, string>();
+
+  async function loadFromStore(): Promise<void> {
+    const [loadedUsers, loadedPats] = await Promise.all([
+      readJsonEntities<UserRecord>(store, "users"),
+      readJsonEntities<PatRecord>(store, "pats"),
+    ]);
+    users = loadedUsers.map((u) => ({
+      ...u,
+      identities: cloneIdentities(u.identities),
+      sessionVersion: u.sessionVersion ?? 1,
+    }));
+    pats = loadedPats;
+    usersSaved = new Map(
+      users.map((u) => [`users/${u.id}.json`, formatEntityJson(u)]),
+    );
+    patsSaved = new Map(
+      pats.map((p) => [`pats/${p.id}.json`, formatEntityJson(p)]),
+    );
+  }
+
+  await loadFromStore();
 
   let writeQueue: Promise<void> = Promise.resolve();
   function serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -379,11 +433,21 @@ export async function createAccountStore(
     return result;
   }
 
-  function pruneExpiredSessions(): boolean {
+  async function saveEntities(message: string): Promise<void> {
+    const userDiff = diffEntityChanges("users", usersSaved, users, (u) => u.id);
+    const patDiff = diffEntityChanges("pats", patsSaved, pats, (p) => p.id);
+    const changes = [...userDiff.changes, ...patDiff.changes];
+    if (changes.length === 0) return;
+    await store.commit(changes, message);
+    usersSaved = userDiff.nextMap;
+    patsSaved = patDiff.nextMap;
+  }
+
+  function pruneRevokedJtis(): void {
     const current = now();
-    const before = sessions.length;
-    sessions = sessions.filter((s) => Date.parse(s.expiresAt) > current);
-    return sessions.length !== before;
+    for (const [jti, exp] of revokedJtis) {
+      if (exp <= current) revokedJtis.delete(jti);
+    }
   }
 
   function findById(id: string): UserRecord | undefined {
@@ -452,11 +516,12 @@ export async function createAccountStore(
           localUsername: username,
           passwordHash,
           identities: [],
+          sessionVersion: 1,
           created: timestamp,
           updated: timestamp,
         };
         users = [...users, record];
-        await atomicWriteJson(paths.users, users);
+        await saveEntities(`Create user ${username}`);
         return publicUser(record);
       });
     },
@@ -505,7 +570,7 @@ export async function createAccountStore(
               updated: timestamp,
             };
             users = users.map((u) => (u.id === existing.id ? updated : u));
-            await atomicWriteJson(paths.users, users);
+            await saveEntities(`Update OIDC user ${existing.id}`);
             return publicUser(updated);
           }
           return publicUser(existing);
@@ -529,11 +594,12 @@ export async function createAccountStore(
               linkedAt: timestamp,
             },
           ],
+          sessionVersion: 1,
           created: timestamp,
           updated: timestamp,
         };
         users = [...users, record];
-        await atomicWriteJson(paths.users, users);
+        await saveEntities(`Provision OIDC user ${record.id}`);
         return publicUser(record);
       });
     },
@@ -593,7 +659,7 @@ export async function createAccountStore(
           updated: timestamp,
         };
         users = users.map((u) => (u.id === userId ? updated : u));
-        await atomicWriteJson(paths.users, users);
+        await saveEntities(`Link OIDC identity for ${userId}`);
         return publicUser(updated);
       });
     },
@@ -617,26 +683,16 @@ export async function createAccountStore(
         const updated: UserRecord = {
           ...target,
           identities: remaining,
+          sessionVersion: (target.sessionVersion ?? 1) + 1,
           updated: new Date(now()).toISOString(),
         };
+        delete updated.keptSessionHash;
+        delete updated.keptSessionVersion;
         users = users.map((u) => (u.id === userId ? updated : u));
-        const prevSessions = sessions.length;
-        const prevPats = pats.length;
-        sessions = sessions.filter(
-          (s) =>
-            !(
-              s.userId === userId &&
-              (s.provider === provider ||
-                s.groups.some((g) => g.startsWith(`oidc:${provider}:`)))
-            ),
-        );
         pats = pats.filter(
           (p) => !(p.userId === userId && p.sessionGroups !== undefined),
         );
-        await atomicWriteJson(paths.users, users);
-        if (sessions.length !== prevSessions)
-          await atomicWriteJson(paths.sessions, sessions);
-        if (pats.length !== prevPats) await atomicWriteJson(paths.pats, pats);
+        await saveEntities(`Unlink OIDC identity for ${userId}`);
         return publicUser(updated);
       });
     },
@@ -663,24 +719,30 @@ export async function createAccountStore(
         if (conflict) {
           throw Object.assign(new Error("username_taken"), { status: 409 });
         }
+        const currentVersion = target.sessionVersion ?? 1;
+        const rotatingPassword = Boolean(target.passwordHash);
+        const keepHash =
+          rotatingPassword && opts?.keepSessionHash
+            ? sha256Hex(opts.keepSessionHash)
+            : undefined;
         const updated: UserRecord = {
           ...target,
           localUsername: username,
           passwordHash,
+          ...(rotatingPassword ? { sessionVersion: currentVersion + 1 } : {}),
           updated: new Date(now()).toISOString(),
         };
-        users = users.map((u) => (u.id === userId ? updated : u));
-        await atomicWriteJson(paths.users, users);
-        if (target.passwordHash) {
-          const previousSessions = sessions.length;
-          sessions = sessions.filter(
-            (session) =>
-              session.userId !== userId ||
-              session.hash === opts?.keepSessionHash,
-          );
-          if (sessions.length !== previousSessions)
-            await atomicWriteJson(paths.sessions, sessions);
+        if (rotatingPassword) {
+          if (keepHash) {
+            updated.keptSessionHash = keepHash;
+            updated.keptSessionVersion = currentVersion;
+          } else {
+            delete updated.keptSessionHash;
+            delete updated.keptSessionVersion;
+          }
         }
+        users = users.map((u) => (u.id === userId ? updated : u));
+        await saveEntities(`Set local credential for ${userId}`);
         return publicUser(updated);
       });
     },
@@ -713,13 +775,13 @@ export async function createAccountStore(
         const updated: UserRecord = {
           ...current,
           passwordHash,
+          sessionVersion: (current.sessionVersion ?? 1) + 1,
           updated: new Date(now()).toISOString(),
         };
+        delete updated.keptSessionHash;
+        delete updated.keptSessionVersion;
         users = users.map((u) => (u.id === current.id ? updated : u));
-        await atomicWriteJson(paths.users, users);
-        // Revoke existing sessions on password change.
-        sessions = sessions.filter((s) => s.userId !== current.id);
-        await atomicWriteJson(paths.sessions, sessions);
+        await saveEntities(`Update password for ${current.id}`);
         return true;
       });
     },
@@ -753,13 +815,18 @@ export async function createAccountStore(
         if (nextEmail) next.email = nextEmail;
         const nextDisabled =
           patch.disabled !== undefined ? patch.disabled : current.disabled;
+        const nextVersion =
+          nextDisabled && !current.disabled
+            ? (current.sessionVersion ?? 1) + 1
+            : (current.sessionVersion ?? 1);
+        next.sessionVersion = nextVersion;
+        if (nextDisabled && !current.disabled) {
+          delete next.keptSessionHash;
+          delete next.keptSessionVersion;
+        }
         if (nextDisabled) next.disabled = true;
         users = users.map((u) => (u.id === id ? next : u));
-        await atomicWriteJson(paths.users, users);
-        if (next.disabled) {
-          sessions = sessions.filter((s) => s.userId !== id);
-          await atomicWriteJson(paths.sessions, sessions);
-        }
+        await saveEntities(`Update user ${id}`);
         return publicUser(next);
       });
     },
@@ -768,80 +835,76 @@ export async function createAccountStore(
       return serialize(async () => {
         if (!users.some((u) => u.id === id)) return false;
         users = users.filter((u) => u.id !== id);
-        sessions = sessions.filter((s) => s.userId !== id);
         pats = pats.filter((p) => p.userId !== id);
-        await atomicWriteJson(paths.users, users);
-        await atomicWriteJson(paths.sessions, sessions);
-        await atomicWriteJson(paths.pats, pats);
+        await saveEntities(`Delete user ${id}`);
         return true;
       });
     },
 
     async createSession(user, provider, ttlMs = DEFAULT_SESSION_TTL_MS) {
-      const token = randomBytes(32).toString("base64url");
-      const hash = sha256Hex(token);
-      const timestamp = new Date(now()).toISOString();
-      const expiresAt = new Date(now() + ttlMs).toISOString();
-      await serialize(async () => {
-        const owner = findById(user.id);
-        if (!owner || owner.disabled) {
-          throw new Error("Account is no longer active");
-        }
-        pruneExpiredSessions();
-        const record: SessionRecord = {
-          id: randomUUID(),
-          hash,
-          userId: owner.id,
-          provider,
-          groups: [...user.groups],
-          created: timestamp,
-          expiresAt,
-          lastSeen: timestamp,
-        };
-        sessions = [...sessions, record];
-        await atomicWriteJson(paths.sessions, sessions);
-      });
-      return { token, expiresAt };
+      const owner = findById(user.id);
+      if (!owner || owner.disabled) {
+        throw new Error("Account is no longer active");
+      }
+      const current = now();
+      const exp = current + ttlMs;
+      const payload: StatelessSessionPayload = {
+        uid: owner.id,
+        ver: owner.sessionVersion ?? 1,
+        prv: provider,
+        grp: [...user.groups],
+        iat: current,
+        exp,
+        jti: randomBytes(9).toString("base64url"),
+      };
+      return {
+        token: encodeSessionPayload(payload),
+        expiresAt: new Date(exp).toISOString(),
+      };
     },
 
     async resolveSession(token) {
-      if (!token) return undefined;
-      const hash = sha256Hex(token);
-      const current = now();
-      const found = sessions.find((s) => s.hash === hash);
-      if (!found) return undefined;
-      if (Date.parse(found.expiresAt) <= current) {
-        await serialize(async () => {
-          if (pruneExpiredSessions())
-            await atomicWriteJson(paths.sessions, sessions);
-        });
-        return undefined;
-      }
-      const owner = findById(found.userId);
+      const payload = decodeSessionPayload(token);
+      if (!payload) return undefined;
+      if (payload.exp <= now()) return undefined;
+      if (revokedJtis.has(payload.jti)) return undefined;
+      const owner = findById(payload.uid);
       if (!owner || owner.disabled) return undefined;
+      const ownerVersion = owner.sessionVersion ?? 1;
+      const versionMatches =
+        ownerVersion === payload.ver ||
+        (owner.keptSessionHash !== undefined &&
+          owner.keptSessionVersion === payload.ver &&
+          sha256Hex(encodeSessionRef(payload)) === owner.keptSessionHash);
+      if (!versionMatches) return undefined;
       return {
-        ...toUserInfo(owner, found.provider, found.groups),
-        sessionHash: found.hash,
+        ...toUserInfo(owner, payload.prv, payload.grp),
+        sessionHash: encodeSessionRef(payload),
       };
     },
 
     async revokeSession(token) {
-      if (!token) return;
-      const hash = sha256Hex(token);
-      await serialize(async () => {
-        const before = sessions.length;
-        sessions = sessions.filter((s) => s.hash !== hash);
-        if (sessions.length !== before)
-          await atomicWriteJson(paths.sessions, sessions);
-      });
+      const payload = decodeSessionPayload(token);
+      if (!payload) return;
+      pruneRevokedJtis();
+      if (payload.exp > now()) {
+        revokedJtis.set(payload.jti, payload.exp);
+      }
     },
 
     async revokeUserSessions(userId) {
       await serialize(async () => {
-        const before = sessions.length;
-        sessions = sessions.filter((s) => s.userId !== userId);
-        if (sessions.length !== before)
-          await atomicWriteJson(paths.sessions, sessions);
+        const current = findById(userId);
+        if (!current) return;
+        const updated: UserRecord = {
+          ...current,
+          sessionVersion: (current.sessionVersion ?? 1) + 1,
+          updated: new Date(now()).toISOString(),
+        };
+        delete updated.keptSessionHash;
+        delete updated.keptSessionVersion;
+        users = users.map((u) => (u.id === userId ? updated : u));
+        await saveEntities(`Revoke sessions for ${userId}`);
       });
     },
 
@@ -877,7 +940,7 @@ export async function createAccountStore(
         if (!owner || owner.disabled)
           throw new Error("Account is no longer active");
         pats = [...pats, record];
-        await atomicWriteJson(paths.pats, pats);
+        await saveEntities(`Create PAT ${record.id}`);
       });
       return { pat: publicPat(record), token };
     },
@@ -885,7 +948,7 @@ export async function createAccountStore(
     listPats(userId) {
       return pats
         .filter((p) => !p.revoked && (!userId || p.userId === userId))
-        .map(publicPat);
+        .map((p) => publicPat(p, patLastUsed.get(p.id)));
     },
 
     async resolvePat(token) {
@@ -899,20 +962,18 @@ export async function createAccountStore(
       if (!owner || owner.disabled) return undefined;
       const user = toUserInfo(owner, "pat", found.sessionGroups ?? []);
       const lastUsed = new Date(now()).toISOString();
-      await serialize(async () => {
-        pats = pats.map((p) => (p.id === found.id ? { ...p, lastUsed } : p));
-        await atomicWriteJson(paths.pats, pats);
-      });
-      return { pat: publicPat({ ...found, lastUsed }), user };
+      patLastUsed.set(found.id, lastUsed);
+      return { pat: publicPat(found, lastUsed), user };
     },
 
-    isSessionActive(tokenHash) {
-      const found = sessions.find((s) => s.hash === tokenHash);
-      if (!found) return false;
-      if (Date.parse(found.expiresAt) <= now()) return false;
-      const owner = findById(found.userId);
+    isSessionActive(sessionRef) {
+      const parsed = decodeSessionRef(sessionRef);
+      if (!parsed) return false;
+      if (parsed.exp <= now()) return false;
+      if (revokedJtis.has(parsed.jti)) return false;
+      const owner = findById(parsed.uid);
       if (!owner || owner.disabled) return false;
-      return true;
+      return (owner.sessionVersion ?? 1) === parsed.ver;
     },
 
     isPatActive(id) {
@@ -930,7 +991,7 @@ export async function createAccountStore(
         if (!found) return false;
         if (actorUserId && found.userId !== actorUserId) return false;
         pats = pats.map((p) => (p.id === id ? { ...p, revoked: true } : p));
-        await atomicWriteJson(paths.pats, pats);
+        await saveEntities(`Revoke PAT ${id}`);
         return true;
       });
     },
@@ -945,7 +1006,13 @@ export async function createAccountStore(
           }
           return p;
         });
-        if (changed) await atomicWriteJson(paths.pats, pats);
+        if (changed) await saveEntities(`Revoke PATs for ${userId}`);
+      });
+    },
+
+    async reload() {
+      await serialize(async () => {
+        await loadFromStore();
       });
     },
   };
