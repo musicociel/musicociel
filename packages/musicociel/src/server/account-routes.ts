@@ -548,6 +548,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           principal.user.id,
           body.username,
           body.password,
+          principal.user.sessionHash
+            ? { keepSessionHash: principal.user.sessionHash }
+            : undefined,
         );
         ctx.onSessionChange?.();
         ctx.writeJson(

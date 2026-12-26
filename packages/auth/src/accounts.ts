@@ -309,6 +309,7 @@ export interface AccountStore {
     userId: string,
     username: string,
     password: string,
+    opts?: { keepSessionHash?: string },
   ): Promise<AccountUserInfo>;
   verifyLocalCredentials(
     username: string,
@@ -640,7 +641,7 @@ export async function createAccountStore(
       });
     },
 
-    async setLocalCredential(userId, rawUsername, password) {
+    async setLocalCredential(userId, rawUsername, password, opts) {
       const username = normalizeUsername(rawUsername);
       if (!isValidUsername(username)) {
         throw Object.assign(
@@ -670,6 +671,16 @@ export async function createAccountStore(
         };
         users = users.map((u) => (u.id === userId ? updated : u));
         await atomicWriteJson(paths.users, users);
+        if (target.passwordHash) {
+          const previousSessions = sessions.length;
+          sessions = sessions.filter(
+            (session) =>
+              session.userId !== userId ||
+              session.hash === opts?.keepSessionHash,
+          );
+          if (sessions.length !== previousSessions)
+            await atomicWriteJson(paths.sessions, sessions);
+        }
         return publicUser(updated);
       });
     },

@@ -327,6 +327,10 @@ describe("Musicociel server", () => {
         }
       ).user.localUsername,
     ).toBe("route-local-user");
+    expect(
+      (await fetch(`${baseUrl}/api/auth/me`, { headers: cookieHeaders }))
+        .status,
+    ).toBe(200);
 
     const patLocalCredential = await fetch(`${baseUrl}/api/auth/me/local`, {
       method: "POST",
