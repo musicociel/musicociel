@@ -6,6 +6,7 @@ import {
 } from "@musicociel/publication/client";
 import { parseSong, scanLibrary } from "../../core/index.js";
 import type { SongSummary } from "../../core/index.js";
+import { isStaticMode } from "./api.js";
 
 export interface SetlistSummary {
   path: string;
@@ -29,13 +30,24 @@ export async function syncLibraryPublication(
   store: PublicationStore,
   origin: string,
   fetcher: typeof fetch,
+  options?: { staticMode?: boolean; pageUrl?: string },
 ): Promise<void> {
+  const staticMode = options?.staticMode ?? (await isStaticMode(fetcher));
+  const pageUrl =
+    options?.pageUrl ??
+    (typeof window !== "undefined" ? window.location.href : origin);
+  const baseUrl = staticMode
+    ? new URL(
+        `publications/${encodeURIComponent(library.name)}/`,
+        pageUrl,
+      ).toString()
+    : new URL(
+        `/api/libraries/${encodeURIComponent(library.name)}/`,
+        origin,
+      ).toString();
   await syncPublication({
     fetch: fetcher,
-    baseUrl: new URL(
-      `/api/libraries/${encodeURIComponent(library.name)}/`,
-      origin,
-    ).toString(),
+    baseUrl,
     store,
   });
   if (library.head) await store.putMeta("head", library.head);

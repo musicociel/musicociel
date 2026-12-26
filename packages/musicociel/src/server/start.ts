@@ -2320,6 +2320,16 @@ export function parseCliArgs(args: string[]): {
   };
 }
 
+export {
+  publishSite,
+  publishUsageText,
+  runPublishCli,
+  type PublishedLibrary,
+  type PublishOptions,
+  type PublishResult,
+  type PublishSource,
+} from "./publish.js";
+
 export function cliUsageText(): string {
   return [
     "Usage: musicociel [directory] [options]",
@@ -2332,6 +2342,10 @@ export function cliUsageText(): string {
     "  --trust-proxy         Trust X-Forwarded-For from the configured proxy",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
+    "",
+    "Subcommands:",
+    "  musicociel users <list|add|passwd|groups|remove>  Manage local accounts",
+    "  musicociel publish <source...> --out <dir>        Build a static site",
     "",
     "Without a CLI library, the server starts empty. Add managed libraries in",
     "the web interface; their paths are created under data/libraries/<name>.",

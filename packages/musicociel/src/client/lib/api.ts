@@ -1,9 +1,58 @@
+declare const __MUSICOCIEL_HASH_ROUTING__: boolean | undefined;
+
+export const HASH_ROUTING =
+  typeof __MUSICOCIEL_HASH_ROUTING__ !== "undefined" &&
+  __MUSICOCIEL_HASH_ROUTING__;
+
+export function appHref(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return HASH_ROUTING ? `#${normalized}` : normalized;
+}
+
+export function appAsset(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return HASH_ROUTING ? `.${normalized}` : normalized;
+}
+
+export const deviceTokenKey = "musicociel.deviceToken";
 export const deviceNameKey = "musicociel.deviceName";
 export const AUTH_CHANGED_EVENT = "musicociel:auth-changed";
 
 export function notifyAuthChanged(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+}
+
+const fetchWithoutAuth = globalThis.fetch.bind(globalThis);
+let staticModePromise: Promise<boolean> | undefined;
+let detectedStaticMode = HASH_ROUTING;
+
+export function isStaticMode(
+  fetcher: typeof fetch = fetchWithoutAuth,
+): Promise<boolean> {
+  if (HASH_ROUTING) return Promise.resolve(true);
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (!staticModePromise) {
+    staticModePromise = (async () => {
+      try {
+        const response = await fetcher("/server.json", { cache: "no-store" });
+        const contentType = response.headers.get("content-type") ?? "";
+        if (response.ok && contentType.includes("application/json")) {
+          detectedStaticMode = false;
+          return false;
+        }
+        const pubUrl = new URL("publications.json", window.location.href);
+        const pubResponse = await fetcher(pubUrl, { cache: "no-store" });
+        const pubType = pubResponse.headers.get("content-type") ?? "";
+        const isStatic = pubResponse.ok && pubType.includes("application/json");
+        detectedStaticMode = isStatic;
+        return isStatic;
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return staticModePromise;
 }
 
 export interface AuthUserSummary {
@@ -40,6 +89,7 @@ export interface DisplayGroupSummary {
 }
 
 export interface ApiConfig {
+  staticMode?: boolean;
   user?: AuthUserSummary;
   client?: AuthClientSummary;
   pass?: AuthPassSummary;
@@ -53,7 +103,6 @@ export interface ApiConfig {
     displayGroups: Record<string, string[]>;
   };
   displayGroups: DisplayGroupSummary[];
-  // Compatibility aliases derived from roles/isAdmin for song/session views
   superuser: boolean;
   canManageAccess: boolean;
   rights: {
@@ -129,6 +178,20 @@ export function hasLibraryRight(
 export async function loadApiConfig(
   fetcher: typeof fetch = fetch,
 ): Promise<ApiConfig> {
+  if (await isStaticMode(fetcher)) {
+    return {
+      staticMode: true,
+      isAdmin: false,
+      needsBootstrap: false,
+      allowPublicLibraries: false,
+      oidcProviders: [],
+      roles: { server: [], libraries: {}, displayGroups: {} },
+      displayGroups: [],
+      superuser: false,
+      canManageAccess: false,
+      rights: { server: [], libraries: {} },
+    };
+  }
   const response = await fetcher("/api/config", {
     cache: "no-store",
   });
@@ -199,7 +262,11 @@ export async function checkServerReachability(
   fetcher: typeof fetch = fetch,
 ): Promise<{ reachable: boolean; error?: unknown }> {
   try {
-    await fetcher("/server.json", { cache: "no-store" });
+    const url =
+      (await isStaticMode(fetcher)) && typeof window !== "undefined"
+        ? new URL("publications.json", window.location.href)
+        : "/server.json";
+    await fetcher(url, { cache: "no-store" });
     return { reachable: true };
   } catch (error) {
     return { reachable: false, error };
@@ -233,6 +300,16 @@ export function libraryFileUrl(
   path: string,
   route = "files",
 ): string {
+  if (
+    detectedStaticMode &&
+    route === "files" &&
+    typeof window !== "undefined"
+  ) {
+    return new URL(
+      `publications/${encodeURIComponent(library)}/files/${encodedPath(path)}`,
+      window.location.href,
+    ).toString();
+  }
   return `/api/libraries/${encodeURIComponent(library)}/${route}/${encodedPath(path)}`;
 }
 
@@ -304,9 +381,14 @@ export async function commitFromWriteResponse(
 export async function loadLibraries(
   fetcher: typeof fetch = fetch,
 ): Promise<LibraryLoadResult> {
+  const staticMode = await isStaticMode(fetcher);
+  const librariesUrl =
+    staticMode && typeof window !== "undefined"
+      ? new URL("publications.json", window.location.href).toString()
+      : "/api/libraries";
   let response: Response;
   try {
-    response = await fetcher("/api/libraries");
+    response = await fetcher(librariesUrl, { cache: "no-store" });
   } catch (cause) {
     const cached = cachedLibraries();
     return {

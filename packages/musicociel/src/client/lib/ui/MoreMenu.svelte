@@ -41,6 +41,7 @@
   }: Props = $props();
   let open = $state(false);
   let apiConfig = $state<ApiConfig | undefined>(undefined);
+  let staticMode = $state(false);
   let canManageAccess = $state(false);
   let deviceName = $state("Guest");
   let nameDraft = $state("");
@@ -88,10 +89,12 @@
     try {
       const config = await loadApiConfig();
       apiConfig = config;
+      staticMode = Boolean(config.staticMode);
       canManageAccess = config.canManageAccess;
       deviceName = config.user?.name || localDeviceName;
     } catch {
       apiConfig = undefined;
+      staticMode = false;
       canManageAccess = false;
       deviceName = localDeviceName;
     }
@@ -204,73 +207,77 @@
           {displaySettingsOpen ? m.hideDisplaySettings() : m.settings()}
         </button>
       {/if}
-      <button
-        type="button"
-        onclick={() => {
-          nameDraft = deviceName;
-          nameError = "";
-          nameDialogOpen = true;
-          open = false;
-        }}
-        class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-      >
-        <span>{m.yourName()}</span>
-        <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
-          {deviceName}
-        </span>
-      </button>
-      {#if apiConfig?.user}
-        <a
-          href="/login?manage=1"
-          onclick={() => (open = false)}
-          class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+      {#if !staticMode}
+        <button
+          type="button"
+          onclick={() => {
+            nameDraft = deviceName;
+            nameError = "";
+            nameDialogOpen = true;
+            open = false;
+          }}
+          class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
         >
-          <span>Account</span>
+          <span>{m.yourName()}</span>
           <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
-            {apiConfig.user.name}
+            {deviceName}
           </span>
-        </a>
-        <button
-          type="button"
-          onclick={handleSignOut}
-          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
-        >
-          Sign out
         </button>
-      {:else}
-        <a
-          href="/login"
-          onclick={() => (open = false)}
-          class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-        >
-          Sign in
-        </a>
+        {#if apiConfig?.user}
+          <a
+            href="/login?manage=1"
+            onclick={() => (open = false)}
+            class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+          >
+            <span>Account</span>
+            <span
+              class="max-w-28 truncate text-xs font-normal text-neutral-500"
+            >
+              {apiConfig.user.name}
+            </span>
+          </a>
+          <button
+            type="button"
+            onclick={handleSignOut}
+            class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            Sign out
+          </button>
+        {:else}
+          <a
+            href="/login"
+            onclick={() => (open = false)}
+            class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+          >
+            Sign in
+          </a>
+        {/if}
+        {#if apiConfig?.client}
+          <div
+            class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+          >
+            Paired: <strong>{apiConfig.client.label}</strong> ({apiConfig.client
+              .code})
+          </div>
+          <button
+            type="button"
+            onclick={handleRemoveDevice}
+            class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
+          >
+            Remove this device
+          </button>
+        {/if}
+        {#if apiConfig?.pass}
+          <button
+            type="button"
+            onclick={handleLeavePass}
+            class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
+          >
+            Leave guest pass
+          </button>
+        {/if}
       {/if}
-      {#if apiConfig?.client}
-        <div
-          class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-        >
-          Paired: <strong>{apiConfig.client.label}</strong> ({apiConfig.client
-            .code})
-        </div>
-        <button
-          type="button"
-          onclick={handleRemoveDevice}
-          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
-        >
-          Remove this device
-        </button>
-      {/if}
-      {#if apiConfig?.pass}
-        <button
-          type="button"
-          onclick={handleLeavePass}
-          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
-        >
-          Leave guest pass
-        </button>
-      {/if}
-      {#if canManageAccess}
+      {#if !staticMode && canManageAccess}
         <a
           href="/devices"
           onclick={() => (open = false)}

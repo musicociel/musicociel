@@ -5,6 +5,7 @@
   import { resolveReference } from "@musicociel/format";
   import type { Setlist, SetlistEntry } from "@musicociel/format";
   import {
+    appHref,
     authHeaders,
     browserFetch,
     commitFromWriteResponse,
@@ -626,7 +627,9 @@
                       {#if row.songPath}
                         <a
                           class="block truncate text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
-                          href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
+                          href={appHref(
+                            `/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`,
+                          )}
                         >
                           {row.entry.title ??
                             row.song?.title ??
@@ -742,7 +745,9 @@
                   {#if row.songPath}
                     <a
                       class="break-words text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
-                      href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
+                      href={appHref(
+                        `/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`,
+                      )}
                     >
                       {row.entry.title ?? row.song?.title ?? row.entry.extends}
                     </a>

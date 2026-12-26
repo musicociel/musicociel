@@ -14,6 +14,7 @@
     Search,
   } from "@lucide/svelte";
   import {
+    appHref,
     authHeaders,
     browserFetch,
     checkServerReachability,
@@ -191,12 +192,12 @@
 
   function songHref(library: string, path: string): string {
     const encoded = path.split("/").map(encodeURIComponent).join("/");
-    return `/lib/${encodeURIComponent(library)}/song/${encoded}`;
+    return appHref(`/lib/${encodeURIComponent(library)}/song/${encoded}`);
   }
 
   function setlistHref(library: string, path: string): string {
     const encoded = path.split("/").map(encodeURIComponent).join("/");
-    return `/lib/${encodeURIComponent(library)}/setlist/${encoded}`;
+    return appHref(`/lib/${encodeURIComponent(library)}/setlist/${encoded}`);
   }
 
   function showTablePage(page: number) {
@@ -252,13 +253,17 @@
       console.error("Could not load account permissions", cause);
       accountError = cause instanceof Error ? cause.message : String(cause);
     }
-    try {
-      const response = await fetch("/api/sessions", { cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      activeSessions = (await response.json()) as typeof activeSessions;
-    } catch (cause) {
-      console.error("Could not load active sessions", cause);
+    if (apiConfig?.staticMode) {
       activeSessions = [];
+    } else {
+      try {
+        const response = await fetch("/api/sessions", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        activeSessions = (await response.json()) as typeof activeSessions;
+      } catch (cause) {
+        console.error("Could not load active sessions", cause);
+        activeSessions = [];
+      }
     }
     const libraryResult = await loadLibraries();
     libraries = libraryResult.libraries;
