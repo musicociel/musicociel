@@ -15,9 +15,15 @@ import {
 
 test("cached sessions reopen offline and reconnect after a server restart", async ({
   browser,
+  page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
+  await openAccessLinks(page, server);
+  const adminLink = await createAccessLink(page, {
+    label: "E2E offline reconnect admin",
+    rights: ["admin", "edit", "createSessions"],
+  });
   const sessionContext = await browser.newContext({
     serviceWorkers: "allow",
     viewport: desktopViewport,
@@ -26,6 +32,7 @@ test("cached sessions reopen offline and reconnect after a server restart", asyn
 
   try {
     const sessionPage = await sessionContext.newPage();
+    await redeemServerLink(sessionPage, server, adminLink.secret);
     await startSession(sessionPage, server, "Offline leader", server.localUrl);
     await waitForServiceWorkerControl(sessionPage);
 

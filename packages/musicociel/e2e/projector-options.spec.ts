@@ -222,7 +222,7 @@ test("projector options and OBS named displays follow live sessions", async ({
     const displays = leader.getByRole("region", { name: "Displays" });
     await expect(displays).toBeVisible();
     const displayToggle = leader.getByRole("checkbox", {
-      name: "Show this session: Guest",
+      name: /^Show this session: [0-9A-F]{4}-[0-9A-F]{2}$/u,
     });
     await displayToggle.check();
     await expect(displayToggle).toBeChecked();
