@@ -721,6 +721,21 @@ export async function startServer(
       const u = accounts.getUser(userId);
       return Boolean(u && !u.disabled);
     },
+    isUserPrincipalActive: (principal) => {
+      if (!principal.user) return false;
+      const u = accounts.getUser(principal.user.id);
+      if (!u || u.disabled) return false;
+      if (
+        principal.user.sessionHash &&
+        !accounts.isSessionActive(principal.user.sessionHash)
+      ) {
+        return false;
+      }
+      if (principal.patId && !accounts.isPatActive(principal.patId)) {
+        return false;
+      }
+      return true;
+    },
     resolveUser: async (req) => {
       const pat = patFromAuthHeader(req.headers.authorization);
       if (pat) {
@@ -1361,8 +1376,11 @@ export async function startServer(
         live
           .listRooms(() => true)
           .some((room) => auth.can(principal, sessionScope(room.id), "host"));
+      const publicUser = principal.user
+        ? (({ sessionHash: _sessionHash, ...rest }) => rest)(principal.user)
+        : undefined;
       writeJson(res, 200, {
-        ...(principal.user ? { user: principal.user } : {}),
+        ...(publicUser ? { user: publicUser } : {}),
         ...(principal.client ? { client: principal.client } : {}),
         ...(principal.passes ? { passes: principal.passes } : {}),
         hasLocalUsers: accounts.hasLocalUsers(),
@@ -1660,6 +1678,10 @@ export async function startServer(
     }
     if (url.pathname === "/api/libraries" && req.method === "POST") {
       const principal = await resolveRequestPrincipal(req);
+      if (principal.patId) {
+        writeJson(res, 403, { error: "pat_forbidden" });
+        return;
+      }
       if (!auth.can(principal, "server", "createLibraries")) {
         writeJson(res, 403, { error: "forbidden" });
         return;
@@ -1683,6 +1705,14 @@ export async function startServer(
       }
       const name = payload.name;
       const isPublic = payload.public;
+      if (
+        isPublic &&
+        !auth.isAdmin(principal) &&
+        !serverSettings.allowPublicLibraries
+      ) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
       await withLibraryMutationLock(async () => {
         if (
           [...libraryMetadata.keys()].some(
@@ -1772,16 +1802,12 @@ export async function startServer(
         return;
       }
       const principal = await resolveRequestPrincipal(req);
-      const isLibraryOwner = auth.can(principal, libraryScope(name), "owner");
-      if (!isLibraryOwner) {
-        writeJson(res, 403, { error: "forbidden" });
+      if (principal.patId) {
+        writeJson(res, 403, { error: "pat_forbidden" });
         return;
       }
-      if (
-        req.method === "PATCH" &&
-        !auth.isAdmin(principal) &&
-        !serverSettings.allowPublicLibraries
-      ) {
+      const isLibraryOwner = auth.can(principal, libraryScope(name), "owner");
+      if (!isLibraryOwner) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
@@ -1797,6 +1823,14 @@ export async function startServer(
           return;
         }
         requestedPublic = payload.public;
+        if (
+          requestedPublic &&
+          !auth.isAdmin(principal) &&
+          !serverSettings.allowPublicLibraries
+        ) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
       }
       await withLibraryMutationLock(async () => {
         const metadata = libraryMetadata.get(name);
@@ -1818,6 +1852,12 @@ export async function startServer(
           await saveManagedLibraries(realDataDir, next);
           managedLibraries = next;
           libraryMetadata.set(name, { ...metadata, public: requestedPublic! });
+          await auth.setSubjectGrant(
+            principal,
+            "anonymous",
+            libraryScope(name),
+            requestedPublic ? ["viewer"] : [],
+          );
           writeJson(res, 200, { name, public: requestedPublic });
           return;
         }

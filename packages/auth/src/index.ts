@@ -14,6 +14,7 @@ export interface UserInfo {
   identities: LinkedOidcIdentity[];
   groups: string[];
   provider?: string;
+  sessionHash?: string;
 }
 
 export interface AccountUserInfo {
