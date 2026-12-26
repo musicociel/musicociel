@@ -5,8 +5,8 @@ import {
   diffEntityChanges,
   formatEntityJson,
   readJsonEntities,
-  type AdminFileStore,
 } from "@musicociel/auth/server";
+import type { AdminFileStoreLike } from "./admin-store.js";
 
 export interface DisplayGroupRecord {
   id: string;
@@ -56,7 +56,7 @@ function sanitizeName(raw: string, fallback: string): string {
 
 export async function createDisplayGroupStore(
   dataDir: string,
-  options: { store?: AdminFileStore } = {},
+  options: { store?: AdminFileStoreLike } = {},
 ): Promise<DisplayGroupStore> {
   const store = options.store ?? createDirFileStore(join(dataDir, "auth"));
   let groups: DisplayGroupRecord[] = [];
