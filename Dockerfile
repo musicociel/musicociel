@@ -11,6 +11,7 @@ COPY packages/chords/package.json packages/chords/
 COPY packages/format/package.json packages/format/
 COPY packages/git-server/package.json packages/git-server/
 COPY packages/live/package.json packages/live/
+COPY packages/multitrack/package.json packages/multitrack/
 COPY packages/musicociel/package.json packages/musicociel/
 COPY packages/opensong/package.json packages/opensong/
 COPY packages/paginate/package.json packages/paginate/
