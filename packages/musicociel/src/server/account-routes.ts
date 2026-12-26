@@ -523,6 +523,17 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
+      const normalizedUsername = normalizeUsername(body.username);
+      const currentUsername = accounts.getUser(
+        principal.user.id,
+      )?.localUsername;
+      if (
+        adminIdentities.has(`local:${normalizedUsername}`) &&
+        normalizeUsername(currentUsername ?? "") !== normalizedUsername
+      ) {
+        ctx.writeJson(res, 409, { error: "username_reserved" });
+        return true;
+      }
       try {
         const updated = await accounts.setLocalCredential(
           principal.user.id,
