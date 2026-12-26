@@ -1,20 +1,25 @@
 import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { AdminFileChange, AdminFileStore } from "@musicociel/auth/server";
-import {
-  NotFoundError,
-  openWorkingCopy,
-  type WorkingCopy,
-} from "@musicociel/git-server";
+import { NotFoundError, openWorkingCopy } from "@musicociel/git-server";
 
 const ADMIN_AUTHOR = {
   name: "Musicociel Admin",
   email: "admin@musicociel.local",
 };
 
-export interface GitAdminStore extends AdminFileStore {
+export interface AdminFileChangeLike {
+  path: string;
+  content: string | null;
+}
+
+export interface AdminFileStoreLike {
+  list(prefix: string): Promise<string[]>;
+  read(path: string): Promise<string | undefined>;
+  commit(changes: AdminFileChangeLike[], message: string): Promise<void>;
+}
+
+export interface GitAdminStore extends AdminFileStoreLike {
   readonly dir: string;
-  readonly workingCopy: WorkingCopy;
   head(): Promise<string>;
 }
 
@@ -38,7 +43,6 @@ export async function createGitAdminStore(
 
   return {
     dir,
-    workingCopy,
 
     async head() {
       return workingCopy.head();
@@ -63,7 +67,7 @@ export async function createGitAdminStore(
       }
     },
 
-    async commit(changes: AdminFileChange[], message: string) {
+    async commit(changes: AdminFileChangeLike[], message: string) {
       if (changes.length === 0) return;
       await workingCopy.commitChanges(changes, {
         message,
