@@ -142,10 +142,32 @@ export function sanitizePeerError(error: unknown, token?: string): string {
   return message.replace(/Bearer\s+\S+/giu, "Bearer [REDACTED]");
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const normalized = hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "::1"
+  );
+}
+
+export function validatePrimaryUrl(primaryUrl: string): string {
+  const parsed = new URL(primaryUrl);
+  if (parsed.protocol === "https:") {
+    return (parsed.origin + parsed.pathname).replace(/\/+$/u, "");
+  }
+  if (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)) {
+    return (parsed.origin + parsed.pathname).replace(/\/+$/u, "");
+  }
+  throw new Error(
+    `peer.primaryUrl must use https:// for non-loopback hosts (got "${primaryUrl}")`,
+  );
+}
+
 export function createPeerSyncService(
   options: PeerSyncServiceOptions,
 ): PeerSyncService {
-  const baseUrl = options.primaryUrl.replace(/\/+$/u, "");
+  const baseUrl = validatePrimaryUrl(options.primaryUrl);
   const authHeader = `Authorization: Bearer ${options.token}`;
 
   let status: PeerSyncStatus = {
