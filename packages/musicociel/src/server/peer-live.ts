@@ -167,7 +167,12 @@ export function createPeerLiveHub(options: PeerLiveHubOptions): PeerLiveHub {
 
   return {
     handleUpgrade(req, socket, head) {
-      const url = new URL(req.url ?? "/", "http://localhost");
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "/", "http://localhost");
+      } catch {
+        return false;
+      }
       if (url.pathname !== "/api/peer/live") return false;
       if (!verifyPeerToken(req, options.token)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
