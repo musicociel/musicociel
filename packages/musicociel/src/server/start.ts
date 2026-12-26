@@ -2315,6 +2315,8 @@ export async function startServer(
         }
       },
       onLibraryAdded: async (entry, dir) => {
+        const latest = managedLibraries.find((lib) => lib.name === entry.name);
+        if (!latest) return;
         const wc = await openWorkingCopy(dir, {
           init: false,
           standalone: true,
@@ -2329,7 +2331,8 @@ export async function startServer(
         libraries.set(entry.name, wc);
         libraryMetadata.set(entry.name, {
           source: "managed",
-          public: entry.public,
+          public: latest.public,
+          createdAt: latest.createdAt,
         });
         await scheduleLibraryRefresh(entry.name, await wc.head());
       },
