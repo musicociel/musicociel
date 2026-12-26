@@ -1,17 +1,34 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { isIP } from "node:net";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MAX_LINK_GRANTS, type DeviceInfo, type Principal } from "./index.js";
+import {
+  MAX_LINK_GRANTS,
+  MAX_LINK_GROUPS,
+  deviceSubject,
+  groupSubject,
+  isDeviceSubject,
+  isGroupSubject,
+  isUserSubject,
+  userSubject,
+  type DeviceInfo,
+  type GroupInfo,
+  type LinkTarget,
+  type Principal,
+} from "./index.js";
 
-interface DeviceRecord extends DeviceInfo {
+interface DeviceRecord {
+  id: string;
+  name: string;
+  label?: string;
   hash: string;
+  created: string;
+  lastSeen: string;
 }
 
 export interface GrantRecord {
   id: string;
-  device: string;
+  subject: string;
   scope: string;
   rights: string[];
   grantedBy: string;
@@ -24,6 +41,10 @@ export interface AccessLink {
   id: string;
   label: string;
   grants: LinkGrant[];
+  groups: string[];
+  target: LinkTarget;
+  disabled: boolean;
+  reconnectDevice?: string;
   secret: string;
   created: string;
   createdBy: string;
@@ -60,20 +81,30 @@ export type ListedAccessLink = Omit<
 
 export interface GrantInfo {
   scope: string;
-  device: Pick<DeviceInfo, "id" | "name">;
+  device: Pick<DeviceInfo, "id" | "code" | "name" | "label">;
   rights: string[];
   links: string[];
   protected: boolean;
 }
 
+export interface SubjectGrantInfo {
+  scope: string;
+  rights: string[];
+}
+
 export interface VisibleDevice {
   device: DeviceInfo;
   grants: GrantInfo[];
+  groups: string[];
 }
 
 export interface VisibleDevices {
   scopes: string[];
   devices: VisibleDevice[];
+}
+
+export interface ListedGroup extends GroupInfo {
+  grants: SubjectGrantInfo[];
 }
 
 export interface ManageRight {
@@ -85,12 +116,41 @@ export interface CreateLinkOptions {
   label?: string;
   expiresInMinutes?: number;
   maxUses?: number;
+  groups?: string[];
+  target?: LinkTarget;
+}
+
+export interface UpdateLinkOptions {
+  label?: string;
+  grants?: LinkGrant[];
+  groups?: string[];
+  target?: LinkTarget;
+  disabled?: boolean;
+}
+
+export interface RedeemResult {
+  grants: LinkGrant[];
+  groups: string[];
+  target?: "device" | "user";
+  alreadyRedeemed?: true;
+  reconnected?: true;
+  device?: DeviceInfo;
+  token?: string;
 }
 
 export interface DeviceAuth {
   createDevice(name?: unknown): Promise<{ token: string; device: DeviceInfo }>;
   getDevice(id: string): DeviceInfo | undefined;
   listDevices(): DeviceInfo[];
+  setDeviceLabel(
+    principal: Principal,
+    deviceId: string,
+    label: string,
+  ): Promise<DeviceInfo | undefined>;
+  createReconnectLink(
+    principal: Principal,
+    deviceId: string,
+  ): Promise<{ link: ManagedAccessLink; secret: string } | undefined>;
   revokeDevice(id: string): Promise<boolean>;
   principalOf(
     req: IncomingMessage,
@@ -98,10 +158,19 @@ export interface DeviceAuth {
   ): Promise<Principal>;
   principalOfToken(token: string | undefined): Promise<Principal>;
   has(principal: Principal, scope: string, right: string): boolean;
+  hasAnyAdmin(): boolean;
+  seedAdmins(subjects: readonly string[]): Promise<void>;
   rightsForDevice(deviceId: string, scope: string): Set<string>;
   effectiveRightsForDevice(deviceId: string, scope: string): Set<string>;
+  rightsForSubject(subject: string, scope: string): Set<string>;
   grant(
     deviceId: string,
+    scope: string,
+    rights: string[],
+    options?: { grantedBy?: string; link?: string; expires?: string },
+  ): Promise<void>;
+  grantSubject(
+    subject: string,
     scope: string,
     rights: string[],
     options?: { grantedBy?: string; link?: string; expires?: string },
@@ -112,13 +181,35 @@ export interface DeviceAuth {
     scope: string,
     edit: { add?: string[]; remove?: string[] },
   ): Promise<void>;
+  editSubjectGrant(
+    principal: Principal,
+    subject: string,
+    scope: string,
+    edit: { add?: string[]; remove?: string[] },
+  ): Promise<void>;
   listGrants(principal: Principal, scope: string): GrantInfo[];
   listVisibleDevices(
     principal: Principal,
     additionalDeviceIds?: readonly string[],
   ): VisibleDevices;
+  listGroups(principal: Principal): ListedGroup[];
+  createGroup(principal: Principal, name: string): Promise<ListedGroup>;
+  updateGroup(
+    principal: Principal,
+    id: string,
+    update: {
+      name?: string;
+      addMembers?: string[];
+      removeMembers?: string[];
+    },
+  ): Promise<ListedGroup | undefined>;
+  deleteGroup(principal: Principal, id: string): Promise<boolean>;
   createLink(
     principal: Principal,
+    grants: LinkGrant[],
+    options?: CreateLinkOptions,
+  ): Promise<{ link: ManagedAccessLink; secret: string }>;
+  createSystemLink(
     grants: LinkGrant[],
     options?: CreateLinkOptions,
   ): Promise<{ link: ManagedAccessLink; secret: string }>;
@@ -126,7 +217,7 @@ export interface DeviceAuth {
   updateLink(
     principal: Principal,
     id: string,
-    update: { label?: string; grants?: LinkGrant[] },
+    update: UpdateLinkOptions,
   ): Promise<ManagedAccessLink | undefined>;
   rotateLink(
     principal: Principal,
@@ -136,7 +227,11 @@ export interface DeviceAuth {
   removeScope(scope: string): Promise<void>;
   scopesOf(deviceId: string, prefix: string): string[];
   flush(): Promise<void>;
-  handle(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
+  handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+    overridePrincipal?: Principal,
+  ): Promise<boolean>;
 }
 
 export interface AuthOptions {
@@ -145,6 +240,7 @@ export interface AuthOptions {
   isProtected?: (scope: string, deviceId: string) => boolean;
   isValidRight?: (scope: string, right: string) => boolean;
   visibleDeviceIds?: (principal: Principal) => readonly string[];
+  resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
   expandRights?: (
     scope: string,
     direct: ReadonlySet<string>,
@@ -155,9 +251,19 @@ export interface AuthOptions {
   onLinksChanged?: (scope: string) => void | Promise<void>;
 }
 
+export const DEVICE_COOKIE_NAME = "musicociel_device";
 const WINDOW_MS = 60_000;
 const BODY_LIMIT = 1024;
 const LINK_BODY_LIMIT = 8 * 1024;
+const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
+
+export function deviceCode(id: string): string {
+  const digest = createHash("sha256")
+    .update(`musicociel-device:${id}`)
+    .digest("hex")
+    .toUpperCase();
+  return `${digest.slice(0, 4)}-${digest.slice(4, 6)}`;
+}
 
 export function sanitizeDeviceName(value: unknown): string {
   if (typeof value !== "string") return "Guest";
@@ -165,30 +271,11 @@ export function sanitizeDeviceName(value: unknown): string {
   return Array.from(cleaned).slice(0, 60).join("") || "Guest";
 }
 
-function isLoopback(address: string | undefined): boolean {
-  if (!address) return false;
-  const normalized = address.startsWith("::ffff:") ? address.slice(7) : address;
-  return (
-    normalized === "::1" ||
-    normalized === "127.0.0.1" ||
-    normalized.startsWith("127.") ||
-    (isIP(normalized) === 6 && normalized === "::1")
-  );
-}
-
-function isLoopbackHost(host: string | undefined): boolean {
-  if (!host) return false;
-  try {
-    const hostname = new URL(`http://${host}`).hostname.toLowerCase();
-    return (
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "[::1]" ||
-      hostname === "::1"
-    );
-  } catch {
-    return false;
-  }
+export function sanitizeOptionalLabel(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(/\p{C}/gu, "").trim();
+  const trimmed = Array.from(cleaned).slice(0, 60).join("");
+  return trimmed || undefined;
 }
 
 function hash(value: string): string {
@@ -199,14 +286,45 @@ function randomId(): string {
   return randomBytes(8).toString("hex");
 }
 
-function bearer(
+function parseCookie(req: IncomingMessage, name: string): string | undefined {
+  const header = req.headers.cookie;
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      const value = part.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
+function isSecureRequest(req: IncomingMessage): boolean {
+  if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+  const forwarded = req.headers["x-forwarded-proto"];
+  if (typeof forwarded === "string")
+    return forwarded.split(",")[0]?.trim().toLowerCase() === "https";
+  return false;
+}
+
+function deviceCookieHeader(req: IncomingMessage, token: string): string {
+  return `${DEVICE_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${isSecureRequest(req) ? "; Secure" : ""}`;
+}
+
+function tokenFromRequest(
   req: IncomingMessage,
   tokenFromQuery?: string,
 ): string | undefined {
   const authorization = req.headers.authorization;
-  return authorization?.startsWith("Bearer ")
-    ? authorization.slice(7)
-    : tokenFromQuery;
+  if (authorization?.startsWith("Bearer ")) return authorization.slice(7);
+  if (tokenFromQuery) return tokenFromQuery;
+  return parseCookie(req, DEVICE_COOKIE_NAME);
 }
 
 function validDevice(value: unknown): value is DeviceRecord {
@@ -215,9 +333,22 @@ function validDevice(value: unknown): value is DeviceRecord {
   return (
     typeof record.id === "string" &&
     typeof record.name === "string" &&
+    (record.label === undefined || typeof record.label === "string") &&
     typeof record.hash === "string" &&
     typeof record.created === "string" &&
     typeof record.lastSeen === "string"
+  );
+}
+
+function validSubject(subject: unknown): subject is string {
+  if (typeof subject !== "string" || !subject || subject.length > 200)
+    return false;
+  return (
+    subject === "anonymous" ||
+    subject === "authenticated" ||
+    isDeviceSubject(subject) ||
+    isUserSubject(subject) ||
+    isGroupSubject(subject)
   );
 }
 
@@ -226,7 +357,7 @@ function validGrant(value: unknown): value is GrantRecord {
   const record = value as Partial<GrantRecord>;
   return (
     typeof record.id === "string" &&
-    typeof record.device === "string" &&
+    validSubject(record.subject) &&
     typeof record.scope === "string" &&
     Array.isArray(record.rights) &&
     record.rights.every((right) => typeof right === "string") &&
@@ -235,6 +366,28 @@ function validGrant(value: unknown): value is GrantRecord {
     (record.link === undefined || typeof record.link === "string") &&
     (record.expires === undefined || typeof record.expires === "string")
   );
+}
+
+function validGroup(value: unknown): value is GroupInfo {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<GroupInfo>;
+  return (
+    typeof record.id === "string" &&
+    record.id.length > 0 &&
+    typeof record.name === "string" &&
+    record.name.length > 0 &&
+    Array.isArray(record.members) &&
+    record.members.every(
+      (member) =>
+        typeof member === "string" &&
+        (isDeviceSubject(member) || isUserSubject(member)),
+    ) &&
+    typeof record.created === "string"
+  );
+}
+
+function validLinkTarget(value: unknown): value is LinkTarget {
+  return value === "any" || value === "user" || value === "device";
 }
 
 function validLinkGrant(value: unknown): value is LinkGrant {
@@ -259,6 +412,7 @@ function validLink(value: unknown): value is AccessLink {
   if (!value || typeof value !== "object") return false;
   const record = value as Partial<AccessLink>;
   const grants = record.grants;
+  const groups = record.groups ?? [];
   const scopes = Array.isArray(grants)
     ? grants.map((grant) =>
         grant && typeof grant === "object"
@@ -270,10 +424,19 @@ function validLink(value: unknown): value is AccessLink {
     typeof record.id === "string" &&
     typeof record.label === "string" &&
     Array.isArray(grants) &&
-    grants.length >= 1 &&
     grants.length <= MAX_LINK_GRANTS &&
     grants.every(validLinkGrant) &&
     new Set(scopes).size === scopes.length &&
+    Array.isArray(groups) &&
+    groups.length <= MAX_LINK_GROUPS &&
+    groups.every((group) => typeof group === "string" && group.length > 0) &&
+    (grants.length >= 1 ||
+      groups.length >= 1 ||
+      typeof record.reconnectDevice === "string") &&
+    (record.target === undefined || validLinkTarget(record.target)) &&
+    (record.disabled === undefined || typeof record.disabled === "boolean") &&
+    (record.reconnectDevice === undefined ||
+      typeof record.reconnectDevice === "string") &&
     typeof record.secret === "string" &&
     typeof record.created === "string" &&
     typeof record.createdBy === "string" &&
@@ -283,7 +446,7 @@ function validLink(value: unknown): value is AccessLink {
     (record.expires === undefined || typeof record.expires === "string") &&
     typeof record.revoked === "boolean" &&
     Array.isArray(record.redeemedBy) &&
-    record.redeemedBy.every((device) => typeof device === "string")
+    record.redeemedBy.every((subject) => typeof subject === "string")
   );
 }
 
@@ -325,7 +488,12 @@ async function loadLinks(path: string): Promise<AccessLink[]> {
   }
   if (!Array.isArray(value))
     throw new Error(`Invalid data in auth file ${path}`);
-  return value.filter(validLink);
+  return value.filter(validLink).map((link) => ({
+    ...link,
+    groups: link.groups ?? [],
+    target: link.target ?? "any",
+    disabled: link.disabled ?? false,
+  }));
 }
 
 function writeJson(
@@ -333,10 +501,12 @@ function writeJson(
   status: number,
   value: unknown,
   noStore = false,
+  extraHeaders: Record<string, string> = {},
 ): void {
   res.writeHead(status, {
     "Content-Type": "application/json",
     ...(noStore ? { "Cache-Control": "no-store" } : {}),
+    ...extraHeaders,
   });
   res.end(JSON.stringify(value));
 }
@@ -412,6 +582,18 @@ function isExpired(expires: string | undefined): boolean {
   return expires !== undefined && Date.parse(expires) <= Date.now();
 }
 
+function forcesDeviceTarget(
+  linkGrants: readonly LinkGrant[],
+  reconnectDevice?: string,
+): boolean {
+  return (
+    Boolean(reconnectDevice) ||
+    linkGrants.some(
+      (grant) => grant.scope === "server" && grant.rights.includes("display"),
+    )
+  );
+}
+
 export async function createDeviceAuth(
   options: AuthOptions,
 ): Promise<DeviceAuth> {
@@ -420,20 +602,24 @@ export async function createDeviceAuth(
     devices: join(authDir, "devices.json"),
     grants: join(authDir, "grants.json"),
     links: join(authDir, "links.json"),
+    groups: join(authDir, "groups.json"),
   };
   await mkdir(authDir, { recursive: true, mode: 0o700 });
-  const [initialDevices, storedGrants, storedLinks] = await Promise.all([
-    loadArray(paths.devices, validDevice),
-    loadArray(paths.grants, validGrant),
-    loadLinks(paths.links),
-  ]);
+  const [initialDevices, storedGrants, storedLinks, initialGroups] =
+    await Promise.all([
+      loadArray(paths.devices, validDevice),
+      loadArray(paths.grants, validGrant),
+      loadLinks(paths.links),
+      loadArray(paths.groups, validGroup),
+    ]);
   let devices = initialDevices;
+  let groups = initialGroups;
   const isValidRight = (scope: string, right: string) =>
     options.isValidRight?.(scope, right) ?? true;
   let grants = storedGrants
     .map((grant) => ({
       ...grant,
-      grantedBy: grant.grantedBy || "localhost",
+      grantedBy: grant.grantedBy || "system",
       rights: grant.rights.filter((right) => isValidRight(grant.scope, right)),
     }))
     .filter((grant) => grant.rights.length > 0);
@@ -448,8 +634,16 @@ export async function createDeviceAuth(
           ),
         }))
         .filter((grant) => grant.rights.length > 0),
+      groups: link.groups.filter((id) =>
+        groups.some((group) => group.id === id),
+      ),
     }))
-    .filter((link) => link.grants.length > 0);
+    .filter(
+      (link) =>
+        link.grants.length > 0 ||
+        link.groups.length > 0 ||
+        Boolean(link.reconnectDevice),
+    );
   let saveQueue: Promise<void> = Promise.resolve();
   const deviceAttempts = new Map<string, number[]>();
   const redeemFailures = new Map<string, number[]>();
@@ -477,6 +671,7 @@ export async function createDeviceAuth(
         const currentDevices = devices;
         const currentGrants = grants;
         const currentLinks = links;
+        const currentGroups = groups;
         const persistedGrants = currentGrants.filter(
           (item) => !isExpired(item.expires),
         );
@@ -487,6 +682,7 @@ export async function createDeviceAuth(
           (item) => !isExpired(item.expires) || referencedLinks.has(item.id),
         );
         await atomicWrite(paths.devices, currentDevices);
+        await atomicWrite(paths.groups, currentGroups);
         // Persist a use before its grant so interruption can waste a use, never rights.
         await atomicWrite(paths.links, persistedLinks);
         await atomicWrite(paths.grants, persistedGrants);
@@ -531,17 +727,67 @@ export async function createDeviceAuth(
   function publicInfo(device: DeviceRecord): DeviceInfo {
     return {
       id: device.id,
+      code: deviceCode(device.id),
       name: device.name,
+      ...(device.label ? { label: device.label } : {}),
       created: device.created,
       lastSeen: device.lastSeen,
     };
   }
 
-  function rightsForDevice(deviceId: string, scope: string): Set<string> {
+  function deviceForPrincipal(principal: Principal): DeviceRecord | undefined {
+    const id = principal.device?.id;
+    return id ? devices.find((device) => device.id === id) : undefined;
+  }
+
+  function actorSubjectOf(principal: Principal): string | undefined {
+    if (principal.user) return userSubject(principal.user.id);
+    const device = deviceForPrincipal(principal);
+    return device ? deviceSubject(device.id) : undefined;
+  }
+
+  function grantorForPrincipal(principal: Principal): string {
+    if (principal.user) return userSubject(principal.user.id);
+    const device = deviceForPrincipal(principal);
+    return device ? device.id : "system";
+  }
+
+  function subjectsOf(principal: Principal): string[] {
+    const subjects = new Set<string>(["anonymous"]);
+    const device = deviceForPrincipal(principal);
+    if (device) {
+      const sub = deviceSubject(device.id);
+      subjects.add(sub);
+      for (const group of groups) {
+        if (group.members.includes(sub)) subjects.add(groupSubject(group.id));
+      }
+    }
+    if (principal.user) {
+      const sub = userSubject(principal.user.id);
+      subjects.add(sub);
+      subjects.add("authenticated");
+      const externalGroups = new Set(
+        principal.user.groups.map((name) => name.toLowerCase()),
+      );
+      for (const gName of principal.user.groups)
+        subjects.add(groupSubject(gName));
+      for (const group of groups) {
+        if (
+          group.members.includes(sub) ||
+          externalGroups.has(group.name.toLowerCase()) ||
+          externalGroups.has(group.id.toLowerCase())
+        )
+          subjects.add(groupSubject(group.id));
+      }
+    }
+    return [...subjects];
+  }
+
+  function rightsForSubject(subject: string, scope: string): Set<string> {
     const result = new Set<string>();
     for (const grant of grants) {
       if (
-        grant.device === deviceId &&
+        grant.subject === subject &&
         grant.scope === scope &&
         !isExpired(grant.expires)
       )
@@ -550,47 +796,103 @@ export async function createDeviceAuth(
     return result;
   }
 
-  function effectiveRightsForDevice(
-    deviceId: string,
+  function rightsForSubjects(
+    subjects: readonly string[],
     scope: string,
   ): Set<string> {
-    const direct = rightsForDevice(deviceId, scope);
+    const result = new Set<string>();
+    const subjectSet = new Set(subjects);
+    for (const grant of grants) {
+      if (
+        subjectSet.has(grant.subject) &&
+        grant.scope === scope &&
+        !isExpired(grant.expires)
+      )
+        for (const right of grant.rights) result.add(right);
+    }
+    return result;
+  }
+
+  function effectiveRightsForSubjects(
+    subjects: readonly string[],
+    scope: string,
+  ): Set<string> {
+    const direct = rightsForSubjects(subjects, scope);
     return (
       options.expandRights?.(scope, direct, (requestedScope) =>
-        rightsForDevice(deviceId, requestedScope),
+        rightsForSubjects(subjects, requestedScope),
       ) ?? direct
     );
   }
 
-  function deviceForPrincipal(principal: Principal): DeviceRecord | undefined {
-    const id =
-      principal.kind === "device"
-        ? principal.device.id
-        : principal.kind === "localhost"
-          ? principal.device?.id
-          : undefined;
-    return id ? devices.find((device) => device.id === id) : undefined;
+  function rightsForDevice(deviceId: string, scope: string): Set<string> {
+    return rightsForSubject(deviceSubject(deviceId), scope);
   }
 
-  function grantorForPrincipal(principal: Principal): string {
-    return principal.kind === "device" ? principal.device.id : "localhost";
-  }
-
-  function isSuperuser(principal: Principal): boolean {
-    if (principal.kind === "localhost") return true;
-    const device =
-      principal.kind === "device" ? deviceForPrincipal(principal) : undefined;
-    return (
-      device !== undefined && rightsForDevice(device.id, "server").has("admin")
+  function effectiveRightsForDevice(
+    deviceId: string,
+    scope: string,
+  ): Set<string> {
+    const device = devices.find((item) => item.id === deviceId);
+    if (!device) return new Set();
+    return effectiveRightsForSubjects(
+      subjectsOf({ device: publicInfo(device) }),
+      scope,
     );
   }
 
+  function isSuperuser(principal: Principal): boolean {
+    const subjects = subjectsOf(principal);
+    return rightsForSubjects(subjects, "server").has("admin");
+  }
+
   function has(principal: Principal, scope: string, right: string): boolean {
-    if (isSuperuser(principal)) return true;
-    const device = deviceForPrincipal(principal);
-    return device
-      ? effectiveRightsForDevice(device.id, scope).has(right)
-      : false;
+    if (isSuperuser(principal) && !(scope === "server" && right === "display"))
+      return true;
+    const subjects = subjectsOf(principal);
+    return effectiveRightsForSubjects(subjects, scope).has(right);
+  }
+
+  function hasAnyAdminIn(
+    candidateDevices: readonly DeviceRecord[],
+    candidateGrants: readonly GrantRecord[],
+    candidateGroups: readonly GroupInfo[],
+  ): boolean {
+    const deviceIds = new Set(candidateDevices.map((d) => d.id));
+    for (const grant of candidateGrants) {
+      if (
+        grant.scope !== "server" ||
+        !grant.rights.includes("admin") ||
+        isExpired(grant.expires)
+      )
+        continue;
+      const sub = grant.subject;
+      if (sub === "authenticated" || sub === "anonymous") return true;
+      if (isUserSubject(sub)) return true;
+      if (isDeviceSubject(sub)) {
+        if (deviceIds.has(sub.slice("device:".length))) return true;
+      }
+      if (isGroupSubject(sub)) {
+        const groupId = sub.slice("group:".length);
+        const appGroup = candidateGroups.find((g) => g.id === groupId);
+        if (!appGroup) {
+          // External/seeded OIDC group name
+          return true;
+        }
+        const hasValidMember = appGroup.members.some(
+          (member) =>
+            isUserSubject(member) ||
+            (isDeviceSubject(member) &&
+              deviceIds.has(member.slice("device:".length))),
+        );
+        if (hasValidMember) return true;
+      }
+    }
+    return false;
+  }
+
+  function hasAnyAdmin(): boolean {
+    return hasAnyAdminIn(devices, grants, groups);
   }
 
   async function notifyGrants(deviceId: string, scope: string): Promise<void> {
@@ -598,6 +900,20 @@ export async function createDeviceAuth(
       await options.onGrantsChanged?.(deviceId, scope);
     } catch {
       // Persistence is authoritative; live refresh can be retried on reconnect.
+    }
+  }
+
+  async function notifyGroupMembers(
+    groupId: string,
+    scopes: Iterable<string>,
+  ): Promise<void> {
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) return;
+    const scopeList = [...new Set(scopes)];
+    for (const member of group.members) {
+      if (!isDeviceSubject(member)) continue;
+      const deviceId = member.slice("device:".length);
+      for (const scope of scopeList) await notifyGrants(deviceId, scope);
     }
   }
 
@@ -643,10 +959,10 @@ export async function createDeviceAuth(
   async function principalOfToken(
     token: string | undefined,
   ): Promise<Principal> {
-    if (!token) return { kind: "anonymous" };
+    if (!token) return {};
     const tokenHash = hash(token);
     const device = devices.find((item) => item.hash === tokenHash);
-    if (!device) return { kind: "anonymous" };
+    if (!device) return {};
     const now = Date.now();
     const lastSaved = lastSeenSaved.get(device.id) ?? 0;
     if (now - lastSaved >= 60_000) {
@@ -666,25 +982,70 @@ export async function createDeviceAuth(
         if (lastSeenSaved.get(device.id) === now)
           lastSeenSaved.delete(device.id);
       });
-      return { kind: "device", device: publicInfo(updatedDevice) };
+      return { device: publicInfo(updatedDevice) };
     }
-    return { kind: "device", device: publicInfo(device) };
+    return { device: publicInfo(device) };
   }
 
   async function principalOf(
     req: IncomingMessage,
     tokenFromQuery?: string,
   ): Promise<Principal> {
-    const principal = await principalOfToken(bearer(req, tokenFromQuery));
-    if (
-      isLoopback(req.socket.remoteAddress) &&
-      isLoopbackHost(req.headers.host)
-    )
-      return {
-        kind: "localhost",
-        ...(principal.kind === "device" ? { device: principal.device } : {}),
-      };
-    return principal;
+    const devicePrincipal = await principalOfToken(
+      tokenFromRequest(req, tokenFromQuery),
+    );
+    const user = options.resolveUser
+      ? await options.resolveUser(req).catch(() => undefined)
+      : undefined;
+    return {
+      ...(devicePrincipal.device ? { device: devicePrincipal.device } : {}),
+      ...(user ? { user } : {}),
+    };
+  }
+
+  async function grantSubject(
+    subject: string,
+    scope: string,
+    rights: string[],
+    grantOptions: {
+      grantedBy?: string;
+      link?: string;
+      expires?: string;
+    } = {},
+  ): Promise<void> {
+    if (!validSubject(subject))
+      throw Object.assign(new Error("invalid_subject"), { status: 400 });
+    const previous = grants;
+    const link = grantOptions.link
+      ? links.find((item) => item.id === grantOptions.link)
+      : undefined;
+    const linkGrant = link?.grants.find((item) => item.scope === scope);
+    grants = grants.filter((item) => !isExpired(item.expires));
+    grants = [
+      ...grants,
+      {
+        id: randomId(),
+        subject,
+        scope,
+        rights: [...new Set(rights)],
+        grantedBy: grantOptions.link
+          ? (linkGrant?.grantedBy ?? link?.createdBy ?? "system")
+          : (grantOptions.grantedBy ?? "system"),
+        created: new Date().toISOString(),
+        ...(grantOptions.link ? { link: grantOptions.link } : {}),
+        ...(grantOptions.expires ? { expires: grantOptions.expires } : {}),
+      },
+    ];
+    try {
+      await save();
+    } catch (error) {
+      grants = previous;
+      throw error;
+    }
+    if (isDeviceSubject(subject))
+      await notifyGrants(subject.slice("device:".length), scope);
+    else if (isGroupSubject(subject))
+      await notifyGroupMembers(subject.slice("group:".length), [scope]);
   }
 
   async function grant(
@@ -697,34 +1058,20 @@ export async function createDeviceAuth(
       expires?: string;
     } = {},
   ): Promise<void> {
-    const previous = grants;
-    const link = grantOptions.link
-      ? links.find((item) => item.id === grantOptions.link)
-      : undefined;
-    const linkGrant = link?.grants.find((item) => item.scope === scope);
-    grants = grants.filter((item) => !isExpired(item.expires));
-    grants = [
-      ...grants,
-      {
-        id: randomId(),
-        device: deviceId,
-        scope,
-        rights: [...new Set(rights)],
-        grantedBy: grantOptions.link
-          ? (linkGrant?.grantedBy ?? link?.createdBy ?? "localhost")
-          : (grantOptions.grantedBy ?? "localhost"),
-        created: new Date().toISOString(),
-        ...(grantOptions.link ? { link: grantOptions.link } : {}),
-        ...(grantOptions.expires ? { expires: grantOptions.expires } : {}),
-      },
-    ];
-    try {
-      await save();
-    } catch (error) {
-      grants = previous;
-      throw error;
+    return grantSubject(deviceSubject(deviceId), scope, rights, grantOptions);
+  }
+
+  async function seedAdmins(subjects: readonly string[]): Promise<void> {
+    for (const raw of subjects) {
+      const subject = raw.trim();
+      if (!validSubject(subject))
+        throw new Error(`Invalid admin subject: ${raw}`);
+      if (!rightsForSubject(subject, "server").has("admin")) {
+        await grantSubject(subject, "server", ["admin"], {
+          grantedBy: "system",
+        });
+      }
     }
-    await notifyGrants(deviceId, scope);
   }
 
   function canGrant(
@@ -749,16 +1096,19 @@ export async function createDeviceAuth(
     deviceId: string,
   ): boolean {
     if (isSuperuser(principal)) return false;
-    const actorId = deviceForPrincipal(principal)?.id;
-    if (!actorId || actorId === deviceId) return false;
+    const actorDeviceId = deviceForPrincipal(principal)?.id;
+    const actorSub = actorSubjectOf(principal);
+    if (!actorSub) return false;
+    if (actorDeviceId && actorDeviceId === deviceId) return false;
     if (options.isProtected?.(scope, deviceId)) return true;
     const manageRight = options.manageRightFor(scope);
+    const targetGrantorIds = new Set([deviceId, deviceSubject(deviceId)]);
     return grants.some(
       (item) =>
-        item.device === actorId &&
+        item.subject === actorSub &&
         item.scope === scope &&
         item.rights.includes(manageRight.right) &&
-        item.grantedBy === deviceId &&
+        targetGrantorIds.has(item.grantedBy) &&
         !isExpired(item.expires),
     );
   }
@@ -766,22 +1116,33 @@ export async function createDeviceAuth(
   function grantInfo(principal: Principal, scope: string): GrantInfo[] {
     const deviceIds = new Set(
       grants
-        .filter((item) => item.scope === scope && !isExpired(item.expires))
-        .map((item) => item.device),
+        .filter(
+          (item) =>
+            item.scope === scope &&
+            isDeviceSubject(item.subject) &&
+            !isExpired(item.expires),
+        )
+        .map((item) => item.subject.slice("device:".length)),
     );
     return [...deviceIds].flatMap((deviceId) => {
       const device = devices.find((item) => item.id === deviceId);
       if (!device) return [];
+      const sub = deviceSubject(deviceId);
       const matching = grants.filter(
         (item) =>
-          item.device === deviceId &&
+          item.subject === sub &&
           item.scope === scope &&
           !isExpired(item.expires),
       );
       return [
         {
           scope,
-          device: { id: device.id, name: device.name },
+          device: {
+            id: device.id,
+            code: deviceCode(device.id),
+            name: device.name,
+            ...(device.label ? { label: device.label } : {}),
+          },
           rights: [...rightsForDevice(deviceId, scope)],
           links: [
             ...new Set(
@@ -809,19 +1170,24 @@ export async function createDeviceAuth(
     const deviceIds = new Set(
       grants
         .filter(
-          (grant) => !isExpired(grant.expires) && scopes.includes(grant.scope),
+          (grant) =>
+            !isExpired(grant.expires) &&
+            isDeviceSubject(grant.subject) &&
+            scopes.includes(grant.scope),
         )
-        .map((grant) => grant.device),
+        .map((grant) => grant.subject.slice("device:".length)),
     );
     for (const id of additionalDeviceIds)
       if (devices.some((device) => device.id === id)) deviceIds.add(id);
     if (isSuperuser(principal))
       for (const device of devices) deviceIds.add(device.id);
+    const superuser = isSuperuser(principal);
     return {
       scopes,
       devices: [...deviceIds].flatMap((id) => {
         const device = devices.find((item) => item.id === id);
         if (!device) return [];
+        const sub = deviceSubject(id);
         return [
           {
             device: publicInfo(device),
@@ -832,29 +1198,50 @@ export async function createDeviceAuth(
               return (
                 grant ?? {
                   scope,
-                  device: { id: device.id, name: device.name },
+                  device: {
+                    id: device.id,
+                    code: deviceCode(device.id),
+                    name: device.name,
+                    ...(device.label ? { label: device.label } : {}),
+                  },
                   rights: [],
                   links: [],
                   protected: false,
                 }
               );
             }),
+            groups: superuser
+              ? groups
+                  .filter((group) => group.members.includes(sub))
+                  .map((group) => group.id)
+              : [],
           },
         ];
       }),
     };
   }
 
-  async function editGrant(
+  async function editSubjectGrant(
     principal: Principal,
-    deviceId: string,
+    subject: string,
     scope: string,
     edit: { add?: string[]; remove?: string[] },
   ): Promise<void> {
+    if (!validSubject(subject))
+      throw Object.assign(new Error("invalid_subject"), { status: 400 });
+    if (isGroupSubject(subject) && !isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
     if (!requireManage(principal, scope))
       throw Object.assign(new Error("forbidden"), { status: 403 });
-    if (!devices.some((device) => device.id === deviceId))
-      throw Object.assign(new Error("not_found"), { status: 404 });
+    if (isDeviceSubject(subject)) {
+      const deviceId = subject.slice("device:".length);
+      if (!devices.some((device) => device.id === deviceId))
+        throw Object.assign(new Error("not_found"), { status: 404 });
+    } else if (isGroupSubject(subject)) {
+      const groupId = subject.slice("group:".length);
+      if (!groups.some((group) => group.id === groupId))
+        throw Object.assign(new Error("not_found"), { status: 404 });
+    }
     const add = [...new Set(edit.add ?? [])];
     const remove = [...new Set(edit.remove ?? [])];
     if (
@@ -867,26 +1254,31 @@ export async function createDeviceAuth(
       throw Object.assign(new Error("rights_subset"), { status: 403 });
     const previousMatching = grants.filter(
       (item) =>
-        item.device === deviceId &&
+        item.subject === subject &&
         item.scope === scope &&
         !isExpired(item.expires),
     );
     const manageRight = options.manageRightFor(scope);
     if (
+      isDeviceSubject(subject) &&
       remove.includes(manageRight.right) &&
-      isProtectedFrom(principal, scope, deviceId)
+      isProtectedFrom(principal, scope, subject.slice("device:".length))
     )
       throw Object.assign(new Error("protected_admin"), { status: 403 });
     const ownDevice = deviceForPrincipal(principal);
+    const ownSubjects = new Set([
+      ...(ownDevice ? [deviceSubject(ownDevice.id)] : []),
+      ...(principal.user ? [userSubject(principal.user.id)] : []),
+    ]);
     if (
-      ownDevice?.id === deviceId &&
+      ownSubjects.has(subject) &&
       has(principal, manageRight.scope, manageRight.right) &&
       remove.includes(manageRight.right)
     )
       throw Object.assign(new Error("self_lockout"), { status: 409 });
-    const previous = grants;
-    grants = grants.filter(
-      (item) => !(item.device === deviceId && item.scope === scope),
+
+    const candidateGrants = grants.filter(
+      (item) => !(item.subject === subject && item.scope === scope),
     );
     const removed = new Set(remove);
     const created = new Date().toISOString();
@@ -895,40 +1287,257 @@ export async function createDeviceAuth(
         (right) => !removed.has(right),
       );
       if (remaining.length)
-        grants.push({ ...previousGrant, rights: remaining });
+        candidateGrants.push({ ...previousGrant, rights: remaining });
     }
     const previousRights = new Set(
       previousMatching.flatMap((item) => item.rights),
     );
     const directRights = add.filter((right) => !previousRights.has(right));
     if (directRights.length)
-      grants.push({
+      candidateGrants.push({
         id: randomId(),
-        device: deviceId,
+        subject,
         scope,
         rights: directRights,
-        grantedBy:
-          principal.kind === "localhost"
-            ? "localhost"
-            : (ownDevice?.id ?? "localhost"),
+        grantedBy: grantorForPrincipal(principal),
         created,
       });
+
+    if (
+      scope === "server" &&
+      remove.includes("admin") &&
+      hasAnyAdmin() &&
+      !hasAnyAdminIn(devices, candidateGrants, groups)
+    )
+      throw Object.assign(new Error("last_admin"), { status: 409 });
+
+    const previous = grants;
+    grants = candidateGrants;
     try {
       await save();
     } catch (error) {
       grants = previous;
       throw error;
     }
-    await notifyGrants(deviceId, scope);
+    if (isDeviceSubject(subject))
+      await notifyGrants(subject.slice("device:".length), scope);
+    else if (isGroupSubject(subject))
+      await notifyGroupMembers(subject.slice("group:".length), [scope]);
   }
 
-  function normalizedLinkGrants(value: unknown): LinkGrant[] | undefined {
+  async function editGrant(
+    principal: Principal,
+    deviceId: string,
+    scope: string,
+    edit: { add?: string[]; remove?: string[] },
+  ): Promise<void> {
+    return editSubjectGrant(principal, deviceSubject(deviceId), scope, edit);
+  }
+
+  function listGroupGrants(groupId: string): SubjectGrantInfo[] {
+    const sub = groupSubject(groupId);
+    const byScope = new Map<string, Set<string>>();
+    for (const grant of grants) {
+      if (grant.subject !== sub || isExpired(grant.expires)) continue;
+      const set = byScope.get(grant.scope) ?? new Set<string>();
+      for (const right of grant.rights) set.add(right);
+      byScope.set(grant.scope, set);
+    }
+    return [...byScope].map(([scope, rights]) => ({
+      scope,
+      rights: [...rights],
+    }));
+  }
+
+  function toListedGroup(group: GroupInfo): ListedGroup {
+    return {
+      ...group,
+      members: [...group.members],
+      grants: listGroupGrants(group.id),
+    };
+  }
+
+  function listGroups(principal: Principal): ListedGroup[] {
+    if (!isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    return groups.map(toListedGroup);
+  }
+
+  async function createGroup(
+    principal: Principal,
+    rawName: string,
+  ): Promise<ListedGroup> {
+    if (!isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const name = sanitizeOptionalLabel(rawName);
+    if (!name) throw Object.assign(new Error("invalid_group"), { status: 400 });
+    if (groups.some((g) => g.name.toLowerCase() === name.toLowerCase()))
+      throw Object.assign(new Error("group_exists"), { status: 409 });
+    const group: GroupInfo = {
+      id: randomId(),
+      name,
+      members: [],
+      created: new Date().toISOString(),
+    };
+    const previous = groups;
+    groups = [...groups, group];
+    try {
+      await save();
+    } catch (error) {
+      groups = previous;
+      throw error;
+    }
+    return toListedGroup(group);
+  }
+
+  async function updateGroup(
+    principal: Principal,
+    id: string,
+    update: {
+      name?: string;
+      addMembers?: string[];
+      removeMembers?: string[];
+    },
+  ): Promise<ListedGroup | undefined> {
+    if (!isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const existing = groups.find((g) => g.id === id);
+    if (!existing) return undefined;
+    let nextName = existing.name;
+    if (update.name !== undefined) {
+      const cleaned = sanitizeOptionalLabel(update.name);
+      if (!cleaned)
+        throw Object.assign(new Error("invalid_group"), { status: 400 });
+      if (
+        groups.some(
+          (g) => g.id !== id && g.name.toLowerCase() === cleaned.toLowerCase(),
+        )
+      )
+        throw Object.assign(new Error("group_exists"), { status: 409 });
+      nextName = cleaned;
+    }
+    const addMembers = update.addMembers ?? [];
+    const removeMembers = update.removeMembers ?? [];
+    for (const member of [...addMembers, ...removeMembers]) {
+      if (!isDeviceSubject(member) && !isUserSubject(member))
+        throw Object.assign(new Error("invalid_member"), { status: 400 });
+      if (
+        isDeviceSubject(member) &&
+        addMembers.includes(member) &&
+        !devices.some((d) => d.id === member.slice("device:".length))
+      )
+        throw Object.assign(new Error("not_found"), { status: 404 });
+    }
+    const memberSet = new Set(existing.members);
+    for (const m of addMembers) memberSet.add(m);
+    for (const m of removeMembers) memberSet.delete(m);
+    const updated: GroupInfo = {
+      ...existing,
+      name: nextName,
+      members: [...memberSet],
+    };
+    const nextGroups = groups.map((g) => (g.id === id ? updated : g));
     if (
-      !Array.isArray(value) ||
-      value.length < 1 ||
-      value.length > MAX_LINK_GRANTS
+      removeMembers.length > 0 &&
+      hasAnyAdmin() &&
+      !hasAnyAdminIn(devices, grants, nextGroups)
     )
+      throw Object.assign(new Error("last_admin"), { status: 409 });
+    const previous = groups;
+    groups = nextGroups;
+    try {
+      await save();
+    } catch (error) {
+      groups = previous;
+      throw error;
+    }
+    const affectedScopes = listGroupGrants(id).map((g) => g.scope);
+    for (const member of new Set([...addMembers, ...removeMembers])) {
+      if (!isDeviceSubject(member)) continue;
+      const deviceId = member.slice("device:".length);
+      for (const scope of affectedScopes) await notifyGrants(deviceId, scope);
+    }
+    return toListedGroup(updated);
+  }
+
+  async function deleteGroup(
+    principal: Principal,
+    id: string,
+  ): Promise<boolean> {
+    if (!isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const existing = groups.find((g) => g.id === id);
+    if (!existing) return false;
+    const sub = groupSubject(id);
+    const nextGroups = groups.filter((g) => g.id !== id);
+    const nextGrants = grants.filter((g) => g.subject !== sub);
+    if (hasAnyAdmin() && !hasAnyAdminIn(devices, nextGrants, nextGroups))
+      throw Object.assign(new Error("last_admin"), { status: 409 });
+    const affectedScopes = listGroupGrants(id).map((g) => g.scope);
+    const previousGroups = groups;
+    const previousGrants = grants;
+    const previousLinks = links;
+    groups = nextGroups;
+    grants = nextGrants;
+    links = links.flatMap((link) => {
+      const remainingGroups = link.groups.filter((gid) => gid !== id);
+      if (
+        link.grants.length === 0 &&
+        remainingGroups.length === 0 &&
+        !link.reconnectDevice
+      )
+        return [];
+      return [{ ...link, groups: remainingGroups }];
+    });
+    try {
+      await save();
+    } catch (error) {
+      groups = previousGroups;
+      grants = previousGrants;
+      links = previousLinks;
+      throw error;
+    }
+    for (const member of existing.members) {
+      if (!isDeviceSubject(member)) continue;
+      const deviceId = member.slice("device:".length);
+      for (const scope of affectedScopes) await notifyGrants(deviceId, scope);
+    }
+    return true;
+  }
+
+  async function setDeviceLabel(
+    principal: Principal,
+    deviceId: string,
+    rawLabel: string,
+  ): Promise<DeviceInfo | undefined> {
+    if (!isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const existing = devices.find((item) => item.id === deviceId);
+    if (!existing) return undefined;
+    const label = sanitizeOptionalLabel(rawLabel);
+    const updated: DeviceRecord = { ...existing };
+    if (label) updated.label = label;
+    else delete updated.label;
+    const previous = devices;
+    devices = devices.map((item) => (item.id === deviceId ? updated : item));
+    try {
+      await save();
+    } catch (error) {
+      devices = previous;
+      throw error;
+    }
+    const info = publicInfo(updated);
+    await notifyDevice(info);
+    return info;
+  }
+
+  function normalizedLinkGrants(
+    value: unknown,
+    allowEmpty = false,
+  ): LinkGrant[] | undefined {
+    if (!Array.isArray(value) || value.length > MAX_LINK_GRANTS)
       return undefined;
+    if (!allowEmpty && value.length < 1) return undefined;
     const result: LinkGrant[] = [];
     const seen = new Set<string>();
     for (const item of value) {
@@ -941,6 +1550,21 @@ export async function createDeviceAuth(
     return result;
   }
 
+  function normalizedLinkGroups(value: unknown): string[] | undefined {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > MAX_LINK_GROUPS)
+      return undefined;
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+      if (typeof item !== "string" || !item || seen.has(item)) return undefined;
+      if (!groups.some((g) => g.id === item)) return undefined;
+      seen.add(item);
+      result.push(item);
+    }
+    return result;
+  }
+
   function linkScopes(link: AccessLink): string[] {
     return link.grants.map(({ scope }) => scope);
   }
@@ -948,7 +1572,9 @@ export async function createDeviceAuth(
   function canManageGrants(
     principal: Principal,
     linkGrants: readonly LinkGrant[],
+    linkGroups: readonly string[] = [],
   ): boolean {
+    if (linkGroups.length > 0 && !isSuperuser(principal)) return false;
     return linkGrants.every(
       ({ scope, rights }) =>
         requireManage(principal, scope) && canGrant(principal, scope, rights),
@@ -964,6 +1590,7 @@ export async function createDeviceAuth(
         scope,
         rights: [...rights],
       })),
+      groups: [...link.groups],
     };
   }
 
@@ -971,16 +1598,13 @@ export async function createDeviceAuth(
     for (const scope of new Set(scopes)) await notifyLinks(scope);
   }
 
-  async function createLink(
-    principal: Principal,
-    linkGrants: LinkGrant[],
-    linkOptions: CreateLinkOptions = {},
+  async function createLinkInternal(
+    createdBy: string,
+    grantor: string,
+    normalizedGrants: LinkGrant[],
+    normalizedGroups: string[],
+    linkOptions: CreateLinkOptions & { reconnectDevice?: string } = {},
   ): Promise<{ link: ManagedAccessLink; secret: string }> {
-    const normalized = normalizedLinkGrants(linkGrants);
-    if (!normalized)
-      throw Object.assign(new Error("invalid_link"), { status: 400 });
-    if (!canManageGrants(principal, normalized))
-      throw Object.assign(new Error("rights_subset"), { status: 403 });
     const expiresInMinutes = linkOptions.expiresInMinutes;
     const maxUses = linkOptions.maxUses;
     if (
@@ -989,22 +1613,33 @@ export async function createDeviceAuth(
       (maxUses !== undefined && (!Number.isInteger(maxUses) || maxUses < 1))
     )
       throw Object.assign(new Error("invalid_link"), { status: 400 });
+    const target: LinkTarget = forcesDeviceTarget(
+      normalizedGrants,
+      linkOptions.reconnectDevice,
+    )
+      ? "device"
+      : (linkOptions.target ?? "any");
     const secret = randomBytes(32).toString("base64url");
     const createdAt = Date.now();
     const cleanLabel = linkOptions.label
       ? sanitizeDeviceName(linkOptions.label)
       : "Access link";
-    const device = deviceForPrincipal(principal);
     const link: AccessLink = {
       id: randomId(),
       label: cleanLabel,
-      grants: normalized.map((grant) => ({
+      grants: normalizedGrants.map((grant) => ({
         ...grant,
-        grantedBy: grantorForPrincipal(principal),
+        grantedBy: grantor,
       })),
+      groups: [...normalizedGroups],
+      target,
+      disabled: false,
+      ...(linkOptions.reconnectDevice
+        ? { reconnectDevice: linkOptions.reconnectDevice }
+        : {}),
       secret,
       created: new Date(createdAt).toISOString(),
-      createdBy: device?.id ?? "localhost",
+      createdBy,
       uses: 0,
       revoked: false,
       redeemedBy: [],
@@ -1028,15 +1663,90 @@ export async function createDeviceAuth(
     return { link: copyLink(link), secret };
   }
 
+  async function createSystemLink(
+    linkGrants: LinkGrant[],
+    linkOptions: CreateLinkOptions = {},
+  ): Promise<{ link: ManagedAccessLink; secret: string }> {
+    const normalizedGroups = normalizedLinkGroups(linkOptions.groups);
+    if (!normalizedGroups)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    const normalized = normalizedLinkGrants(
+      linkGrants,
+      normalizedGroups.length > 0,
+    );
+    if (!normalized)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    return createLinkInternal(
+      "system",
+      "system",
+      normalized,
+      normalizedGroups,
+      linkOptions,
+    );
+  }
+
+  async function createLink(
+    principal: Principal,
+    linkGrants: LinkGrant[],
+    linkOptions: CreateLinkOptions = {},
+  ): Promise<{ link: ManagedAccessLink; secret: string }> {
+    const normalizedGroups = normalizedLinkGroups(linkOptions.groups);
+    if (!normalizedGroups)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    const normalized = normalizedLinkGrants(
+      linkGrants,
+      normalizedGroups.length > 0,
+    );
+    if (!normalized)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    if (!canManageGrants(principal, normalized, normalizedGroups))
+      throw Object.assign(new Error("rights_subset"), { status: 403 });
+    if (
+      linkOptions.target !== undefined &&
+      !validLinkTarget(linkOptions.target)
+    )
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
+    const grantor = grantorForPrincipal(principal);
+    return createLinkInternal(
+      grantor,
+      grantor,
+      normalized,
+      normalizedGroups,
+      linkOptions,
+    );
+  }
+
+  async function createReconnectLink(
+    principal: Principal,
+    deviceId: string,
+  ): Promise<{ link: ManagedAccessLink; secret: string } | undefined> {
+    if (!isSuperuser(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const device = devices.find((item) => item.id === deviceId);
+    if (!device) return undefined;
+    const grantor = grantorForPrincipal(principal);
+    const displayLabel = device.label ?? deviceCode(device.id);
+    return createLinkInternal(grantor, grantor, [], [], {
+      label: `Reconnect ${displayLabel}`,
+      maxUses: 1,
+      expiresInMinutes: 15,
+      target: "device",
+      reconnectDevice: deviceId,
+    });
+  }
+
   async function listLinks(
     principal: Principal,
     scope?: string,
   ): Promise<ListedAccessLink[]> {
+    const superuser = isSuperuser(principal);
     return links
       .filter(
         (link) =>
+          !link.reconnectDevice &&
           (scope === undefined ||
             link.grants.some((grant) => grant.scope === scope)) &&
+          (link.groups.length === 0 || superuser) &&
           link.grants.every((grant) => requireManage(principal, grant.scope)) &&
           !link.revoked &&
           (!isExpired(link.expires) ||
@@ -1047,13 +1757,14 @@ export async function createDeviceAuth(
       .map((link) => {
         const { secret, redeemedBy, ...listed } = link;
         void redeemedBy;
-        const manageable = canManageGrants(principal, link.grants);
+        const manageable = canManageGrants(principal, link.grants, link.groups);
         return {
           ...listed,
           grants: link.grants.map(({ scope: grantScope, rights }) => ({
             scope: grantScope,
             rights: [...rights],
           })),
+          groups: [...link.groups],
           ...(manageable ? { secret } : {}),
           manageable,
         };
@@ -1063,24 +1774,35 @@ export async function createDeviceAuth(
   async function updateLink(
     principal: Principal,
     id: string,
-    update: { label?: string; grants?: LinkGrant[] },
+    update: UpdateLinkOptions,
   ): Promise<ManagedAccessLink | undefined> {
     const link = links.find((item) => item.id === id && !item.revoked);
     if (!link) return undefined;
-    if (!canManageGrants(principal, link.grants))
+    if (!canManageGrants(principal, link.grants, link.groups))
       throw Object.assign(new Error("forbidden"), { status: 403 });
-    if (update.grants !== undefined && isExpired(link.expires))
+    if (
+      (update.grants !== undefined || update.groups !== undefined) &&
+      isExpired(link.expires)
+    )
       throw Object.assign(new Error("link_expired"), { status: 409 });
+    const nextGroups =
+      update.groups === undefined
+        ? link.groups
+        : normalizedLinkGroups(update.groups);
+    if (!nextGroups)
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
     const nextGrants =
       update.grants === undefined
         ? link.grants
-        : normalizedLinkGrants(update.grants);
-    if (!nextGrants)
+        : normalizedLinkGrants(update.grants, nextGroups.length > 0);
+    if (!nextGrants || (nextGrants.length === 0 && nextGroups.length === 0))
       throw Object.assign(new Error("invalid_link"), { status: 400 });
-    if (!canManageGrants(principal, nextGrants))
+    if (!canManageGrants(principal, nextGrants, nextGroups))
       throw Object.assign(new Error("rights_subset"), { status: 403 });
+    if (update.target !== undefined && !validLinkTarget(update.target))
+      throw Object.assign(new Error("invalid_link"), { status: 400 });
     const grantor = grantorForPrincipal(principal);
-    const grants = nextGrants.map((grant) => {
+    const updatedGrants = nextGrants.map((grant) => {
       const previous = link.grants.find((item) => item.scope === grant.scope);
       const rightsChanged =
         !previous ||
@@ -1095,12 +1817,21 @@ export async function createDeviceAuth(
               : {}),
           };
     });
-    const updated = {
+    const nextTarget: LinkTarget = forcesDeviceTarget(
+      updatedGrants,
+      link.reconnectDevice,
+    )
+      ? "device"
+      : (update.target ?? link.target);
+    const updated: AccessLink = {
       ...link,
       ...(update.label !== undefined
         ? { label: sanitizeDeviceName(update.label) }
         : {}),
-      grants,
+      ...(update.disabled !== undefined ? { disabled: update.disabled } : {}),
+      target: nextTarget,
+      grants: updatedGrants,
+      groups: nextGroups,
     };
     const previousLinks = links;
     links = links.map((item) => (item.id === id ? updated : item));
@@ -1122,7 +1853,7 @@ export async function createDeviceAuth(
       (item) => item.id === id && !item.revoked && !isExpired(item.expires),
     );
     if (!link) return undefined;
-    if (!canManageGrants(principal, link.grants))
+    if (!canManageGrants(principal, link.grants, link.groups))
       throw Object.assign(new Error("forbidden"), { status: 403 });
     const secret = randomBytes(32).toString("base64url");
     const rotated = { ...link, secret };
@@ -1144,7 +1875,7 @@ export async function createDeviceAuth(
   ): Promise<boolean> {
     const link = links.find((item) => item.id === id && !item.revoked);
     if (!link) return false;
-    if (!canManageGrants(principal, link.grants))
+    if (!canManageGrants(principal, link.grants, link.groups))
       throw Object.assign(new Error("forbidden"), { status: 403 });
     const previousLinks = links;
     links = links.map((item) =>
@@ -1160,19 +1891,141 @@ export async function createDeviceAuth(
     return true;
   }
 
-  async function redeem(
+  function previewLink(
     secret: string,
-    deviceId: string,
-  ): Promise<{ grants: LinkGrant[]; alreadyRedeemed?: true } | undefined> {
-    if (!devices.some((device) => device.id === deviceId)) return undefined;
+    principal: Principal,
+  ):
+    | {
+        label: string;
+        target: LinkTarget;
+        grants: PublicLinkGrant[];
+        groups: Array<{ id: string; name: string }>;
+        disabled: boolean;
+        reconnect: boolean;
+        requiresSignIn: boolean;
+      }
+    | undefined {
     const link = links.find((item) => item.secret === secret);
     if (!link || link.revoked || isExpired(link.expires)) return undefined;
-    if (link.redeemedBy.includes(deviceId)) {
+    if (link.maxUses !== undefined && link.uses >= link.maxUses)
+      return undefined;
+    return {
+      label: link.label,
+      target: link.target,
+      grants: link.grants.map(({ scope, rights }) => ({
+        scope,
+        rights: [...rights],
+      })),
+      groups: link.groups.flatMap((gid) => {
+        const g = groups.find((item) => item.id === gid);
+        return g ? [{ id: g.id, name: g.name }] : [];
+      }),
+      disabled: link.disabled,
+      reconnect: Boolean(link.reconnectDevice),
+      requiresSignIn: link.target === "user" && !principal.user,
+    };
+  }
+
+  async function redeem(
+    secret: string,
+    principal: Principal,
+    requestedTarget?: "device" | "user",
+  ): Promise<
+    | { ok: true; result: RedeemResult }
+    | { ok: false; status: number; error: string }
+  > {
+    const link = links.find((item) => item.secret === secret);
+    if (!link || link.revoked || isExpired(link.expires))
+      return { ok: false, status: 401, error: "invalid_link" };
+    if (link.disabled)
+      return { ok: false, status: 403, error: "link_disabled" };
+
+    if (link.reconnectDevice) {
+      if (link.maxUses !== undefined && link.uses >= link.maxUses)
+        return { ok: false, status: 401, error: "invalid_link" };
+      const targetDevice = devices.find((d) => d.id === link.reconnectDevice);
+      if (!targetDevice)
+        return { ok: false, status: 401, error: "invalid_link" };
+      const newToken = randomBytes(32).toString("base64url");
+      const now = new Date().toISOString();
+      const updatedDevice: DeviceRecord = {
+        ...targetDevice,
+        hash: hash(newToken),
+        lastSeen: now,
+      };
+      const previousDevices = devices;
+      const previousLinks = links;
+      devices = devices.map((item) =>
+        item.id === targetDevice.id ? updatedDevice : item,
+      );
+      links = links.map((item) =>
+        item.id === link.id
+          ? {
+              ...item,
+              uses: item.uses + 1,
+              revoked: true,
+              redeemedBy: [...item.redeemedBy, deviceSubject(targetDevice.id)],
+            }
+          : item,
+      );
+      try {
+        await save();
+      } catch {
+        devices = previousDevices;
+        links = previousLinks;
+        return { ok: false, status: 500, error: "internal_error" };
+      }
+      const info = publicInfo(updatedDevice);
+      await notifyDevice(info);
+      return {
+        ok: true,
+        result: {
+          grants: [],
+          groups: [],
+          target: "device",
+          reconnected: true,
+          device: info,
+          token: newToken,
+        },
+      };
+    }
+
+    let resolvedTarget: "device" | "user";
+    if (link.target === "device") {
+      resolvedTarget = "device";
+    } else if (link.target === "user") {
+      if (!principal.user)
+        return { ok: false, status: 401, error: "sign_in_required" };
+      resolvedTarget = "user";
+    } else {
+      if (requestedTarget === "user") {
+        if (!principal.user)
+          return { ok: false, status: 401, error: "sign_in_required" };
+        resolvedTarget = "user";
+      } else if (requestedTarget === "device") {
+        resolvedTarget = "device";
+      } else {
+        resolvedTarget = principal.user ? "user" : "device";
+      }
+    }
+
+    let subject: string;
+    if (resolvedTarget === "user") {
+      if (!principal.user)
+        return { ok: false, status: 401, error: "sign_in_required" };
+      subject = userSubject(principal.user.id);
+    } else {
+      const device = deviceForPrincipal(principal);
+      if (!device) return { ok: false, status: 401, error: "unauthorized" };
+      subject = deviceSubject(device.id);
+    }
+
+    if (link.redeemedBy.includes(subject)) {
       const currentGrants = new Map<string, Set<string>>();
       for (const grant of grants) {
         if (
           grant.link !== link.id ||
-          grant.device !== deviceId ||
+          grant.subject !== subject ||
           isExpired(grant.expires)
         )
           continue;
@@ -1184,26 +2037,37 @@ export async function createDeviceAuth(
         const index = link.grants.findIndex((grant) => grant.scope === scope);
         return index < 0 ? link.grants.length : index;
       };
+      const currentGroups = link.groups.filter((gid) =>
+        groups.find((g) => g.id === gid)?.members.includes(subject),
+      );
       return {
-        grants: [...currentGrants]
-          .sort(([a], [b]) => order(a) - order(b))
-          .map(([scope, rights]) => ({
-            scope,
-            rights: [...rights],
-          })),
-        alreadyRedeemed: true,
+        ok: true,
+        result: {
+          grants: [...currentGrants]
+            .sort(([a], [b]) => order(a) - order(b))
+            .map(([scope, rights]) => ({
+              scope,
+              rights: [...rights],
+            })),
+          groups: currentGroups,
+          target: resolvedTarget,
+          alreadyRedeemed: true,
+        },
       };
     }
+
     if (link.maxUses !== undefined && link.uses >= link.maxUses)
-      return undefined;
+      return { ok: false, status: 401, error: "invalid_link" };
+
     const previousLinks = links;
     const previousGrants = grants;
+    const previousGroups = groups;
     links = links.map((item) =>
       item.id === link.id
         ? {
             ...item,
             uses: item.uses + 1,
-            redeemedBy: [...item.redeemedBy, deviceId],
+            redeemedBy: [...item.redeemedBy, subject],
           }
         : item,
     );
@@ -1211,7 +2075,7 @@ export async function createDeviceAuth(
       ...grants,
       ...link.grants.map(({ scope, rights, grantedBy }) => ({
         id: randomId(),
-        device: deviceId,
+        subject,
         scope,
         rights: [...rights],
         grantedBy: grantedBy ?? link.createdBy,
@@ -1219,19 +2083,40 @@ export async function createDeviceAuth(
         created: new Date().toISOString(),
       })),
     ];
+    if (link.groups.length > 0) {
+      const targetGroupSet = new Set(link.groups);
+      groups = groups.map((group) =>
+        targetGroupSet.has(group.id) && !group.members.includes(subject)
+          ? { ...group, members: [...group.members, subject] }
+          : group,
+      );
+    }
     try {
       await save();
     } catch {
       links = previousLinks;
       grants = previousGrants;
-      throw new Error("Could not persist access");
+      groups = previousGroups;
+      return { ok: false, status: 500, error: "internal_error" };
     }
-    for (const scope of linkScopes(link)) await notifyGrants(deviceId, scope);
+    if (isDeviceSubject(subject)) {
+      const deviceId = subject.slice("device:".length);
+      const notifiedScopes = new Set(linkScopes(link));
+      for (const gid of link.groups) {
+        for (const g of listGroupGrants(gid)) notifiedScopes.add(g.scope);
+      }
+      for (const scope of notifiedScopes) await notifyGrants(deviceId, scope);
+    }
     return {
-      grants: link.grants.map(({ scope, rights }) => ({
-        scope,
-        rights: [...rights],
-      })),
+      ok: true,
+      result: {
+        grants: link.grants.map(({ scope, rights }) => ({
+          scope,
+          rights: [...rights],
+        })),
+        groups: [...link.groups],
+        target: resolvedTarget,
+      },
     };
   }
 
@@ -1242,7 +2127,13 @@ export async function createDeviceAuth(
     grants = grants.filter((item) => item.scope !== scope);
     links = links.flatMap((item) => {
       const remaining = item.grants.filter((grant) => grant.scope !== scope);
-      return remaining.length ? [{ ...item, grants: remaining }] : [];
+      if (
+        remaining.length === 0 &&
+        item.groups.length === 0 &&
+        !item.reconnectDevice
+      )
+        return [];
+      return [{ ...item, grants: remaining }];
     });
     try {
       await save();
@@ -1251,23 +2142,38 @@ export async function createDeviceAuth(
       links = previousLinks;
       throw error;
     }
-    for (const deviceId of new Set(removed.map((item) => item.device)))
-      await notifyGrants(deviceId, scope);
+    for (const item of removed) {
+      if (isDeviceSubject(item.subject))
+        await notifyGrants(item.subject.slice("device:".length), scope);
+      else if (isGroupSubject(item.subject))
+        await notifyGroupMembers(item.subject.slice("group:".length), [scope]);
+    }
     await notifyLinks(scope);
   }
 
   async function revokeDevice(id: string): Promise<boolean> {
     const device = devices.find((item) => item.id === id);
     if (!device) return false;
+    const sub = deviceSubject(id);
+    const nextDevices = devices.filter((item) => item.id !== id);
+    const nextGrants = grants.filter((item) => item.subject !== sub);
+    const nextGroups = groups.map((group) => ({
+      ...group,
+      members: group.members.filter((m) => m !== sub),
+    }));
+    if (hasAnyAdmin() && !hasAnyAdminIn(nextDevices, nextGrants, nextGroups))
+      throw Object.assign(new Error("last_admin"), { status: 409 });
     const previousDevices = devices;
     const previousGrants = grants;
     const previousLinks = links;
-    const removed = grants.filter((item) => item.device === id);
-    devices = devices.filter((item) => item.id !== id);
-    grants = grants.filter((item) => item.device !== id);
+    const previousGroups = groups;
+    const removed = grants.filter((item) => item.subject === sub);
+    devices = nextDevices;
+    grants = nextGrants;
+    groups = nextGroups;
     links = links.map((item) => ({
       ...item,
-      redeemedBy: item.redeemedBy.filter((deviceId) => deviceId !== id),
+      redeemedBy: item.redeemedBy.filter((subject) => subject !== sub),
     }));
     try {
       await save();
@@ -1275,6 +2181,7 @@ export async function createDeviceAuth(
       devices = previousDevices;
       grants = previousGrants;
       links = previousLinks;
+      groups = previousGroups;
       throw error;
     }
     for (const scope of new Set(removed.map((item) => item.scope)))
@@ -1321,10 +2228,23 @@ export async function createDeviceAuth(
     return rights;
   }
 
+  function errorStatus(error: unknown): number {
+    return typeof error === "object" && error && "status" in error
+      ? Number((error as { status: unknown }).status)
+      : 500;
+  }
+
+  function errorMessage(error: unknown, status: number): string {
+    return status === 500 ? "internal_error" : String((error as Error).message);
+  }
+
   async function handle(
     req: IncomingMessage,
     res: ServerResponse,
+    overridePrincipal?: Principal,
   ): Promise<boolean> {
+    const resolvePrincipal = async () =>
+      overridePrincipal ?? (await principalOf(req));
     const url = new URL(req.url ?? "/", "http://localhost");
     const method = req.method ?? "GET";
     const pathname = url.pathname;
@@ -1347,7 +2267,10 @@ export async function createDeviceAuth(
         return true;
       }
       try {
-        writeJson(res, 201, await createDevice(payload.name), true);
+        const created = await createDevice(payload.name);
+        writeJson(res, 201, created, true, {
+          "Set-Cookie": deviceCookieHeader(req, created.token),
+        });
       } catch {
         writeJson(res, 500, { error: "internal_error" }, true);
       }
@@ -1355,21 +2278,19 @@ export async function createDeviceAuth(
     }
 
     if (pathname === "/api/auth/device" && method === "GET") {
-      const principal = await principalOfToken(bearer(req));
-      if (principal.kind !== "device") {
+      const principal = await resolvePrincipal();
+      if (!principal.device) {
         writeJson(res, 401, { error: "unauthorized" }, true);
         return true;
       }
+      const sub = deviceSubject(principal.device.id);
       writeJson(
         res,
         200,
         {
           device: principal.device,
           grants: grants
-            .filter(
-              (item) =>
-                item.device === principal.device.id && !isExpired(item.expires),
-            )
+            .filter((item) => item.subject === sub && !isExpired(item.expires))
             .map(({ scope, rights, expires }) => ({
               scope,
               rights,
@@ -1383,8 +2304,8 @@ export async function createDeviceAuth(
     }
 
     if (pathname === "/api/auth/device" && method === "PATCH") {
-      const principal = await principalOfToken(bearer(req));
-      if (principal.kind !== "device") {
+      const principal = await resolvePrincipal();
+      if (!principal.device) {
         writeJson(res, 401, { error: "unauthorized" }, true);
         return true;
       }
@@ -1412,12 +2333,8 @@ export async function createDeviceAuth(
       return true;
     }
 
-    if (pathname === "/api/auth/links/redeem" && method === "POST") {
-      const principal = await principalOfToken(bearer(req));
-      if (principal.kind !== "device") {
-        writeJson(res, 401, { error: "unauthorized" }, true);
-        return true;
-      }
+    if (pathname === "/api/auth/links/preview" && method === "POST") {
+      const principal = await resolvePrincipal();
       const body = await readBody(req, LINK_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
@@ -1431,15 +2348,9 @@ export async function createDeviceAuth(
       }
       const secret =
         typeof payload?.secret === "string" ? payload.secret : undefined;
-      const result =
-        secret !== undefined
-          ? await redeem(secret, principal.device.id).catch(() => undefined)
-          : undefined;
-      if (!result) {
-        if (
-          secret !== undefined &&
-          !attemptsAllowed(redeemFailures, remote, 5)
-        ) {
+      const preview = secret ? previewLink(secret, principal) : undefined;
+      if (!preview) {
+        if (secret && !attemptsAllowed(redeemFailures, remote, 5)) {
           writeJson(res, 429, { error: "rate_limited" }, true);
           return true;
         }
@@ -1447,11 +2358,68 @@ export async function createDeviceAuth(
         return true;
       }
       redeemFailures.delete(remote);
-      writeJson(res, 200, result, true);
+      writeJson(res, 200, preview, true);
       return true;
     }
 
-    const principal = await principalOf(req);
+    if (pathname === "/api/auth/links/redeem" && method === "POST") {
+      const principal = await resolvePrincipal();
+      const body = await readBody(req, LINK_BODY_LIMIT);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        writeJson(res, 413, { error: "body_too_large" }, true);
+        return true;
+      }
+      const payload = parseObject(body);
+      if (attemptsOverLimit(redeemFailures, remote, 5)) {
+        writeJson(res, 429, { error: "rate_limited" }, true);
+        return true;
+      }
+      const secret =
+        typeof payload?.secret === "string" ? payload.secret : undefined;
+      const requestedTarget =
+        payload?.target === "device" || payload?.target === "user"
+          ? payload.target
+          : undefined;
+      if (payload?.target !== undefined && requestedTarget === undefined) {
+        writeJson(res, 400, { error: "invalid_request" }, true);
+        return true;
+      }
+      if (!secret) {
+        writeJson(res, 401, { error: "invalid_link" }, true);
+        return true;
+      }
+      let outcome: Awaited<ReturnType<typeof redeem>>;
+      try {
+        outcome = await redeem(secret, principal, requestedTarget);
+      } catch {
+        writeJson(res, 500, { error: "persistence_failed" }, true);
+        return true;
+      }
+      if (!outcome.ok) {
+        if (
+          outcome.error === "invalid_link" &&
+          !attemptsAllowed(redeemFailures, remote, 5)
+        ) {
+          writeJson(res, 429, { error: "rate_limited" }, true);
+          return true;
+        }
+        writeJson(res, outcome.status, { error: outcome.error }, true);
+        return true;
+      }
+      redeemFailures.delete(remote);
+      const extraHeaders: Record<string, string> = {};
+      if (outcome.result.reconnected && outcome.result.token) {
+        extraHeaders["Set-Cookie"] = deviceCookieHeader(
+          req,
+          outcome.result.token,
+        );
+      }
+      writeJson(res, 200, outcome.result, true, extraHeaders);
+      return true;
+    }
+
+    const principal = await resolvePrincipal();
 
     if (pathname === "/api/auth/links" && method === "POST") {
       const body = await readBody(req, LINK_BODY_LIMIT);
@@ -1461,14 +2429,21 @@ export async function createDeviceAuth(
         return true;
       }
       const payload = parseObject(body);
-      const linkGrants = normalizedLinkGrants(payload?.grants);
+      const linkGroups = normalizedLinkGroups(payload?.groups);
+      const linkGrants =
+        payload && linkGroups
+          ? normalizedLinkGrants(payload.grants ?? [], linkGroups.length > 0)
+          : undefined;
       if (
         !payload ||
+        !linkGroups ||
         !linkGrants ||
         (payload.label !== undefined && typeof payload.label !== "string") ||
         (payload.expiresInMinutes !== undefined &&
           typeof payload.expiresInMinutes !== "number") ||
-        (payload.maxUses !== undefined && typeof payload.maxUses !== "number")
+        (payload.maxUses !== undefined &&
+          typeof payload.maxUses !== "number") ||
+        (payload.target !== undefined && !validLinkTarget(payload.target))
       ) {
         writeJson(res, 400, { error: "invalid_request" }, true);
         return true;
@@ -1484,24 +2459,15 @@ export async function createDeviceAuth(
           ...(typeof payload.maxUses === "number"
             ? { maxUses: payload.maxUses }
             : {}),
+          ...(linkGroups.length ? { groups: linkGroups } : {}),
+          ...(validLinkTarget(payload.target)
+            ? { target: payload.target }
+            : {}),
         });
         writeJson(res, 201, result, true);
       } catch (error) {
-        const status =
-          typeof error === "object" && error && "status" in error
-            ? Number((error as { status: unknown }).status)
-            : 500;
-        writeJson(
-          res,
-          status,
-          {
-            error:
-              status === 500
-                ? "internal_error"
-                : String((error as Error).message),
-          },
-          true,
-        );
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
       }
       return true;
     }
@@ -1536,15 +2502,33 @@ export async function createDeviceAuth(
           return true;
         }
         const payload = parseObject(body);
+        const linkGroups =
+          payload?.groups === undefined
+            ? undefined
+            : normalizedLinkGroups(payload.groups);
         const linkGrants =
           payload?.grants === undefined
             ? undefined
-            : normalizedLinkGrants(payload.grants);
+            : normalizedLinkGrants(
+                payload.grants,
+                (linkGroups?.length ?? 0) > 0 ||
+                  (linkGroups === undefined &&
+                    (links.find((item) => item.id === id)?.groups.length ?? 0) >
+                      0),
+              );
         if (
           !payload ||
-          (payload.label === undefined && payload.grants === undefined) ||
+          (payload.label === undefined &&
+            payload.grants === undefined &&
+            payload.groups === undefined &&
+            payload.target === undefined &&
+            payload.disabled === undefined) ||
           (payload.label !== undefined && typeof payload.label !== "string") ||
-          (payload.grants !== undefined && !linkGrants)
+          (payload.grants !== undefined && !linkGrants) ||
+          (payload.groups !== undefined && !linkGroups) ||
+          (payload.target !== undefined && !validLinkTarget(payload.target)) ||
+          (payload.disabled !== undefined &&
+            typeof payload.disabled !== "boolean")
         ) {
           writeJson(res, 400, { error: "invalid_request" }, true);
           return true;
@@ -1554,7 +2538,14 @@ export async function createDeviceAuth(
             ...(typeof payload.label === "string"
               ? { label: payload.label }
               : {}),
-            ...(linkGrants ? { grants: linkGrants } : {}),
+            ...(linkGrants !== undefined ? { grants: linkGrants } : {}),
+            ...(linkGroups !== undefined ? { groups: linkGroups } : {}),
+            ...(validLinkTarget(payload.target)
+              ? { target: payload.target }
+              : {}),
+            ...(typeof payload.disabled === "boolean"
+              ? { disabled: payload.disabled }
+              : {}),
           });
           if (!link) {
             writeJson(res, 404, { error: "not_found" }, true);
@@ -1562,16 +2553,8 @@ export async function createDeviceAuth(
           }
           writeJson(res, 200, { link }, true);
         } catch (error) {
-          const status =
-            typeof error === "object" && error && "status" in error
-              ? Number((error as { status: unknown }).status)
-              : 500;
-          writeJson(
-            res,
-            status,
-            { error: status === 500 ? "internal_error" : String(error) },
-            true,
-          );
+          const status = errorStatus(error);
+          writeJson(res, status, { error: errorMessage(error, status) }, true);
         }
         return true;
       }
@@ -1611,6 +2594,165 @@ export async function createDeviceAuth(
       return true;
     }
 
+    if (pathname === "/api/auth/groups" && method === "GET") {
+      if (!isSuperuser(principal)) {
+        writeJson(res, 403, { error: "forbidden" }, true);
+        return true;
+      }
+      writeJson(res, 200, listGroups(principal), true);
+      return true;
+    }
+
+    if (pathname === "/api/auth/groups" && method === "POST") {
+      if (!isSuperuser(principal)) {
+        writeJson(res, 403, { error: "forbidden" }, true);
+        return true;
+      }
+      const body = await readBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        writeJson(res, 413, { error: "body_too_large" }, true);
+        return true;
+      }
+      const payload = parseObject(body);
+      if (!payload || typeof payload.name !== "string") {
+        writeJson(res, 400, { error: "invalid_request" }, true);
+        return true;
+      }
+      try {
+        writeJson(res, 201, await createGroup(principal, payload.name), true);
+      } catch (error) {
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
+      }
+      return true;
+    }
+
+    const groupPrefix = "/api/auth/groups/";
+    if (pathname.startsWith(groupPrefix)) {
+      const suffix = pathname.slice(groupPrefix.length);
+      if (suffix.endsWith("/grants") && method === "PATCH") {
+        let id = "";
+        try {
+          id = decodeURIComponent(suffix.slice(0, -"/grants".length));
+        } catch {
+          writeJson(res, 404, { error: "not_found" }, true);
+          return true;
+        }
+        const body = await readBody(req);
+        if (body === "aborted") return true;
+        if (body === "too_large") {
+          writeJson(res, 413, { error: "body_too_large" }, true);
+          return true;
+        }
+        const payload = parseObject(body);
+        const scope = payload?.scope;
+        const add =
+          payload?.add === undefined
+            ? []
+            : typeof scope === "string"
+              ? rightsValidForRequest(payload.add, scope)
+              : undefined;
+        const remove =
+          payload?.remove === undefined
+            ? []
+            : typeof scope === "string"
+              ? rightsValidForRequest(payload.remove, scope)
+              : undefined;
+        if (
+          !payload ||
+          typeof scope !== "string" ||
+          (payload.add === undefined && payload.remove === undefined) ||
+          !add ||
+          !remove
+        ) {
+          writeJson(res, 400, { error: "invalid_request" }, true);
+          return true;
+        }
+        try {
+          await editSubjectGrant(principal, groupSubject(id), scope, {
+            add,
+            remove,
+          });
+          res.writeHead(204, { "Cache-Control": "no-store" }).end();
+        } catch (error) {
+          const status = errorStatus(error);
+          writeJson(res, status, { error: errorMessage(error, status) }, true);
+        }
+        return true;
+      }
+      let id = "";
+      try {
+        id = decodeURIComponent(suffix);
+      } catch {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      if (!id || id.includes("/")) {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      if (method === "PATCH") {
+        const body = await readBody(req);
+        if (body === "aborted") return true;
+        if (body === "too_large") {
+          writeJson(res, 413, { error: "body_too_large" }, true);
+          return true;
+        }
+        const payload = parseObject(body);
+        if (
+          !payload ||
+          (payload.name === undefined &&
+            payload.addMembers === undefined &&
+            payload.removeMembers === undefined) ||
+          (payload.name !== undefined && typeof payload.name !== "string") ||
+          (payload.addMembers !== undefined &&
+            (!Array.isArray(payload.addMembers) ||
+              !payload.addMembers.every((m) => typeof m === "string"))) ||
+          (payload.removeMembers !== undefined &&
+            (!Array.isArray(payload.removeMembers) ||
+              !payload.removeMembers.every((m) => typeof m === "string")))
+        ) {
+          writeJson(res, 400, { error: "invalid_request" }, true);
+          return true;
+        }
+        try {
+          const updated = await updateGroup(principal, id, {
+            ...(typeof payload.name === "string" ? { name: payload.name } : {}),
+            ...(Array.isArray(payload.addMembers)
+              ? { addMembers: payload.addMembers as string[] }
+              : {}),
+            ...(Array.isArray(payload.removeMembers)
+              ? { removeMembers: payload.removeMembers as string[] }
+              : {}),
+          });
+          if (!updated) {
+            writeJson(res, 404, { error: "not_found" }, true);
+            return true;
+          }
+          writeJson(res, 200, updated, true);
+        } catch (error) {
+          const status = errorStatus(error);
+          writeJson(res, status, { error: errorMessage(error, status) }, true);
+        }
+        return true;
+      }
+      if (method === "DELETE") {
+        try {
+          if (!(await deleteGroup(principal, id))) {
+            writeJson(res, 404, { error: "not_found" }, true);
+            return true;
+          }
+          res.writeHead(204, { "Cache-Control": "no-store" }).end();
+        } catch (error) {
+          const status = errorStatus(error);
+          writeJson(res, status, { error: errorMessage(error, status) }, true);
+        }
+        return true;
+      }
+      return false;
+    }
+
     if (pathname === "/api/auth/devices" && method === "GET") {
       writeJson(
         res,
@@ -1623,6 +2765,7 @@ export async function createDeviceAuth(
       );
       return true;
     }
+
     const devicePrefix = "/api/auth/devices/";
     if (
       pathname.startsWith(devicePrefix) &&
@@ -1672,19 +2815,81 @@ export async function createDeviceAuth(
         await editGrant(principal, id, scope, { add, remove });
         res.writeHead(204, { "Cache-Control": "no-store" }).end();
       } catch (error) {
-        const status =
-          typeof error === "object" && error && "status" in error
-            ? Number((error as { status: unknown }).status)
-            : 500;
-        writeJson(
-          res,
-          status,
-          { error: String((error as Error).message) },
-          true,
-        );
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
       }
       return true;
     }
+
+    if (
+      pathname.startsWith(devicePrefix) &&
+      pathname.endsWith("/reconnect") &&
+      method === "POST"
+    ) {
+      let id = "";
+      try {
+        id = decodeURIComponent(
+          pathname.slice(devicePrefix.length, -"/reconnect".length),
+        );
+      } catch {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      if (!id || id.includes("/")) {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      try {
+        const created = await createReconnectLink(principal, id);
+        if (!created) {
+          writeJson(res, 404, { error: "not_found" }, true);
+          return true;
+        }
+        writeJson(res, 201, created, true);
+      } catch (error) {
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
+      }
+      return true;
+    }
+
+    if (pathname.startsWith(devicePrefix) && method === "PATCH") {
+      let id = "";
+      try {
+        id = decodeURIComponent(pathname.slice(devicePrefix.length));
+      } catch {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      if (!id || id.includes("/")) {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      const body = await readBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        writeJson(res, 413, { error: "body_too_large" }, true);
+        return true;
+      }
+      const payload = parseObject(body);
+      if (!payload || typeof payload.label !== "string") {
+        writeJson(res, 400, { error: "invalid_request" }, true);
+        return true;
+      }
+      try {
+        const updated = await setDeviceLabel(principal, id, payload.label);
+        if (!updated) {
+          writeJson(res, 404, { error: "not_found" }, true);
+          return true;
+        }
+        writeJson(res, 200, { device: updated }, true);
+      } catch (error) {
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
+      }
+      return true;
+    }
+
     if (pathname.startsWith(devicePrefix) && method === "DELETE") {
       if (!isSuperuser(principal)) {
         writeJson(res, 403, { error: "forbidden" }, true);
@@ -1707,8 +2912,9 @@ export async function createDeviceAuth(
           return true;
         }
         res.writeHead(204, { "Cache-Control": "no-store" }).end();
-      } catch {
-        writeJson(res, 500, { error: "internal_error" }, true);
+      } catch (error) {
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
       }
       return true;
     }
@@ -1727,33 +2933,48 @@ export async function createDeviceAuth(
     listDevices() {
       return devices.map(publicInfo);
     },
+    setDeviceLabel,
+    createReconnectLink,
     revokeDevice,
     principalOf,
     principalOfToken,
     has,
+    hasAnyAdmin,
+    seedAdmins,
     rightsForDevice,
     effectiveRightsForDevice,
+    rightsForSubject,
     grant,
+    grantSubject,
     editGrant,
+    editSubjectGrant,
     listVisibleDevices,
     listGrants(principal, scope) {
       if (!requireManage(principal, scope))
         throw Object.assign(new Error("forbidden"), { status: 403 });
       return grantInfo(principal, scope);
     },
+    listGroups,
+    createGroup,
+    updateGroup,
+    deleteGroup,
     createLink,
+    createSystemLink,
     listLinks,
     updateLink,
     rotateLink,
     revokeLink,
     removeScope,
     scopesOf(deviceId, prefix) {
+      const device = devices.find((item) => item.id === deviceId);
+      if (!device) return [];
+      const subjects = new Set(subjectsOf({ device: publicInfo(device) }));
       return [
         ...new Set(
           grants
             .filter(
               (item) =>
-                item.device === deviceId &&
+                subjects.has(item.subject) &&
                 item.scope.startsWith(prefix) &&
                 !isExpired(item.expires),
             )
@@ -1761,8 +2982,8 @@ export async function createDeviceAuth(
         ),
       ];
     },
-    async handle(req, res) {
-      return handle(req, res);
+    async handle(req, res, overridePrincipal) {
+      return handle(req, res, overridePrincipal);
     },
   };
 }

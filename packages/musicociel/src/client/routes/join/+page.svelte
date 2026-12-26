@@ -1,10 +1,16 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
-  import { ensureDevice } from "#lib/api";
+  import {
+    ensureDevice,
+    updateCurrentDevice,
+    type DeviceIdentity,
+  } from "#lib/api";
   import * as m from "#lib/paraglide/messages.js";
 
   let joinState = $state<"joining" | "success" | "error">("joining");
+  let errorMessage = $state("");
+  let successMessage = $state("");
   let targetPath = $state("/");
   let redirectTimer: number | undefined;
 
@@ -23,6 +29,7 @@
       `${url.pathname}${url.search}`,
     );
     if (!secret) {
+      errorMessage = m.invalidJoinLink();
       joinState = "error";
       return;
     }
@@ -33,11 +40,39 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ secret }),
       });
-      if (!response.ok) throw new Error(m.invalidJoinLink());
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        if (body.error === "link_disabled")
+          errorMessage = m.linkDisabledError();
+        else if (body.error === "sign_in_required")
+          errorMessage = m.signInRequiredError();
+        else errorMessage = m.invalidJoinLink();
+        joinState = "error";
+        return;
+      }
       const result = (await response.json()) as {
         grants: { scope: string }[];
+        groups?: string[];
+        reconnected?: boolean;
+        device?: DeviceIdentity;
+        token?: string;
       };
-      if (!result.grants.length) throw new Error(m.invalidJoinLink());
+      if (result.reconnected && result.device) {
+        updateCurrentDevice(result.device, result.token);
+        successMessage = m.displayReconnected();
+        targetPath =
+          display === "obs" ? "/display?mode=obs" : "/display?mode=projector";
+        joinState = "success";
+        redirectTimer = window.setTimeout(continueToTarget, 1800);
+        return;
+      }
+      if (!result.grants.length && !result.groups?.length) {
+        errorMessage = m.invalidJoinLink();
+        joinState = "error";
+        return;
+      }
       const sessionGrant = result.grants.find((grant) =>
         grant.scope.startsWith("session:"),
       );
@@ -57,9 +92,11 @@
               ? "/display?mode=projector"
               : "/";
       }
+      successMessage = m.joinSuccess();
       joinState = "success";
       redirectTimer = window.setTimeout(continueToTarget, 1800);
     } catch {
+      errorMessage = m.invalidJoinLink();
       joinState = "error";
     }
   }
@@ -94,7 +131,7 @@
         <h1
           class="text-lg font-semibold text-emerald-950 dark:text-emerald-100"
         >
-          {m.joinSuccess()}
+          {successMessage || m.joinSuccess()}
         </h1>
         <p class="text-sm text-emerald-900 dark:text-emerald-200" role="status">
           {m.joining()}…
@@ -108,7 +145,7 @@
           {m.joinError()}
         </h1>
         <p class="text-sm text-red-800 dark:text-red-200" role="alert">
-          {m.invalidJoinLink()}
+          {errorMessage || m.invalidJoinLink()}
         </p>
         <a
           href="/"

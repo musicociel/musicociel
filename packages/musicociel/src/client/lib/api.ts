@@ -3,7 +3,9 @@ export const deviceNameKey = "musicociel.deviceName";
 
 export interface DeviceIdentity {
   id: string;
+  code: string;
   name: string;
+  label?: string;
   created: string;
   lastSeen: string;
 }
@@ -12,21 +14,39 @@ const fetchWithoutAuth = globalThis.fetch.bind(globalThis);
 let currentDevice: DeviceIdentity | undefined;
 let deviceBootstrap: Promise<DeviceIdentity | undefined> | undefined;
 
+export function updateCurrentDevice(
+  device: DeviceIdentity,
+  token?: string,
+): void {
+  currentDevice = device;
+  if (typeof localStorage !== "undefined") {
+    if (token) localStorage.setItem(deviceTokenKey, token);
+    localStorage.setItem(deviceNameKey, device.name);
+  }
+  if (typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent("musicociel:device", { detail: currentDevice }),
+    );
+}
+
 async function bootstrapDevice(): Promise<DeviceIdentity | undefined> {
   if (typeof localStorage === "undefined") return undefined;
   let token = localStorage.getItem(deviceTokenKey) ?? "";
+  const probeHeaders: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : {};
+  const probe = await fetchWithoutAuth("/api/auth/device", {
+    headers: probeHeaders,
+    cache: "no-store",
+  });
+  if (probe.ok) {
+    const result = (await probe.json()) as { device: DeviceIdentity };
+    currentDevice = result.device;
+    localStorage.setItem(deviceNameKey, currentDevice.name);
+    return currentDevice;
+  }
+  if (probe.status !== 401) throw new Error("Could not load device");
   if (token) {
-    const response = await fetchWithoutAuth("/api/auth/device", {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    if (response.ok) {
-      const result = (await response.json()) as { device: DeviceIdentity };
-      currentDevice = result.device;
-      localStorage.setItem(deviceNameKey, currentDevice.name);
-      return currentDevice;
-    }
-    if (response.status !== 401) throw new Error("Could not load device");
     localStorage.removeItem(deviceTokenKey);
     token = "";
   }
@@ -41,13 +61,7 @@ async function bootstrapDevice(): Promise<DeviceIdentity | undefined> {
     token: string;
     device: DeviceIdentity;
   };
-  localStorage.setItem(deviceTokenKey, result.token);
-  localStorage.setItem(deviceNameKey, result.device.name);
-  currentDevice = result.device;
-  if (typeof window !== "undefined")
-    window.dispatchEvent(
-      new CustomEvent("musicociel:device", { detail: currentDevice }),
-    );
+  updateCurrentDevice(result.device, result.token);
   return currentDevice;
 }
 

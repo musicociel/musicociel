@@ -69,7 +69,10 @@ async function createAuth(
               ? ["use"]
               : [];
       if (server.has("admin") || (scope === "server" && direct.has("admin")))
-        for (const right of available) result.add(right);
+        for (const right of available) {
+          if (scope === "server" && right === "display") continue;
+          result.add(right);
+        }
       if (scope.startsWith("session:")) {
         if (direct.has("admin"))
           for (const right of available) result.add(right);
@@ -89,7 +92,6 @@ async function createAuth(
       if (scope === "server" && direct.has("admin")) {
         result.add("edit");
         result.add("createSessions");
-        result.add("display");
       }
       return result;
     },
@@ -240,9 +242,9 @@ describe("device authentication and scoped access", () => {
     const result = await register(baseUrl, "Tablet");
 
     expect(result.device.id).toMatch(/^[0-9a-f]{16}$/);
+    expect(result.device.code).toMatch(/^[0-9A-F]{4}-[0-9A-F]{2}$/);
     expect(result.device.name).toBe("Tablet");
     expect(await auth.principalOfToken(result.token)).toMatchObject({
-      kind: "device",
       device: { id: result.device.id },
     });
     const stored = await readFile(join(dataDir, "auth/devices.json"), "utf8");
@@ -301,7 +303,7 @@ describe("device authentication and scoped access", () => {
       JSON.stringify([
         {
           id: "grant",
-          device: "stored-device",
+          subject: "device:stored-device",
           scope: "session:room",
           rights: ["view", "share", "manageRights"],
           created: now,
@@ -317,7 +319,7 @@ describe("device authentication and scoped access", () => {
           grants: [{ scope: "session:room", rights: ["view", "share"] }],
           secret: "secret",
           created: now,
-          createdBy: "localhost",
+          createdBy: "system",
           uses: 0,
           revoked: false,
           redeemedBy: [],
@@ -330,11 +332,12 @@ describe("device authentication and scoped access", () => {
       isValidRight: (_scope, right) => right === "view" || right === "admin",
     });
     authInstances.push(auth);
+    const admin = await grantOwner(auth, "server", ["admin"]);
 
     expect(auth.rightsForDevice("stored-device", "session:room")).toEqual(
       new Set(["view"]),
     );
-    expect(await auth.listLinks({ kind: "localhost" })).toMatchObject([
+    expect(await auth.listLinks(admin.principal)).toMatchObject([
       { grants: [{ scope: "session:room", rights: ["view"] }] },
     ]);
   });
@@ -492,7 +495,9 @@ describe("device authentication and scoped access", () => {
     const dataDir = await createDataDir();
     const auth = await createAuth(dataDir);
     const admin = await auth.createDevice("Stale admin");
+    const backup = await auth.createDevice("Backup admin");
     await auth.grant(admin.device.id, "server", ["admin"]);
+    await auth.grant(backup.device.id, "server", ["admin"]);
     const stalePrincipal = await auth.principalOfToken(admin.token);
     await auth.revokeDevice(admin.device.id);
     await writeFile(
@@ -500,7 +505,7 @@ describe("device authentication and scoped access", () => {
       JSON.stringify([
         {
           id: "orphaned-admin",
-          device: admin.device.id,
+          subject: `device:${admin.device.id}`,
           scope: "server",
           rights: ["admin"],
           created: new Date().toISOString(),
@@ -538,9 +543,10 @@ describe("device authentication and scoped access", () => {
       allRights,
     );
 
+    const serverAdmin = await grantOwner(auth, "server", ["admin"]);
     const listed = await auth.listLinks(coLeader.principal, scope);
     expect(listed).toEqual([]);
-    expect(await auth.listLinks({ kind: "localhost" }, scope)).toMatchObject([
+    expect(await auth.listLinks(serverAdmin.principal, scope)).toMatchObject([
       { id: created.link.id, secret: created.secret },
     ]);
     await expect(
@@ -556,8 +562,9 @@ describe("device authentication and scoped access", () => {
     const auth = await createAuth(dataDir);
     const session = "session:room";
     const library = "library:private";
+    const serverAdmin = await grantOwner(auth, "server", ["admin"]);
     const sharer = await grantOwner(auth, session, ["view", "view"]);
-    const mixed = await auth.createLink({ kind: "localhost" }, [
+    const mixed = await auth.createLink(serverAdmin.principal, [
       { scope: session, rights: ["view"] },
       { scope: library, rights: ["view"] },
     ]);
@@ -732,7 +739,7 @@ describe("device authentication and scoped access", () => {
       token: follower.token,
       body: { secret: link.secret },
     });
-    expect(failed.status).toBe(401);
+    expect(failed.status).toBe(500);
     expect(await auth.listLinks(owner.principal, scope)).toMatchObject([
       { id: link.link.id, uses: 0 },
     ]);
@@ -774,7 +781,7 @@ describe("device authentication and scoped access", () => {
       body: { secret: link.secret },
     });
 
-    expect(failed.status).toBe(401);
+    expect(failed.status).toBe(500);
     const persistedLinks = JSON.parse(
       await readFile(join(dataDir, "auth/links.json"), "utf8"),
     ) as Array<{ id: string; uses: number; redeemedBy: string[] }>;
@@ -782,7 +789,7 @@ describe("device authentication and scoped access", () => {
       persistedLinks.find((item) => item.id === link.link.id),
     ).toMatchObject({
       uses: 1,
-      redeemedBy: [follower.device.id],
+      redeemedBy: [`device:${follower.device.id}`],
     });
     expect(auth.rightsForDevice(follower.device.id, scope)).toEqual(new Set());
 
@@ -1002,11 +1009,12 @@ describe("device authentication and scoped access", () => {
       await auth.revokeLink(managerWithoutShare.principal, managerLink.link.id),
     ).toBe(true);
 
+    const serverAdmin = await grantOwner(auth, "server", ["admin"]);
     const superuserLink = await createScopedLink(auth, owner.principal, scope, [
       "view",
     ]);
     expect(
-      await auth.revokeLink({ kind: "localhost" }, superuserLink.link.id),
+      await auth.revokeLink(serverAdmin.principal, superuserLink.link.id),
     ).toBe(true);
   });
 
@@ -1211,7 +1219,7 @@ describe("device authentication and scoped access", () => {
     expect(auth.has(owner.principal, "session:room", "admin")).toBe(true);
   });
 
-  it("supports localhost and server-admin superusers", async () => {
+  it("does not grant implicit localhost rights and supports server-admin superusers", async () => {
     const dataDir = await createDataDir();
     const auth = await createAuth(dataDir);
     const { baseUrl } = await listen(auth);
@@ -1222,13 +1230,15 @@ describe("device authentication and scoped access", () => {
       socket: { remoteAddress: "127.0.0.1" },
     } as unknown as IncomingMessage;
     const local = await auth.principalOf(localRequest);
-    expect(local.kind).toBe("localhost");
-    expect(auth.has(local, "session:any", "whatever")).toBe(true);
+    expect(local).toEqual({});
+    expect(auth.has(local, "session:any", "whatever")).toBe(false);
+    expect(auth.has(local, "server", "admin")).toBe(false);
 
     const admin = await register(baseUrl, "Admin");
     await auth.grant(admin.device.id, "server", ["admin"]);
     const principal = await auth.principalOfToken(admin.token);
     expect(auth.has(principal, "session:any", "whatever")).toBe(true);
+    expect(auth.has(principal, "server", "display")).toBe(false);
     expect(
       (await call(baseUrl, "/api/auth/devices", { token: admin.token })).status,
     ).toBe(200);
@@ -1298,14 +1308,14 @@ describe("device authentication and scoped access", () => {
     const records = JSON.parse(
       await readFile(join(dataDir, "auth", "grants.json"), "utf8"),
     ) as Array<{
-      device: string;
+      subject: string;
       scope: string;
       grantedBy: string;
       link?: string;
     }>;
     expect(records).toContainEqual(
       expect.objectContaining({
-        device: otherAdmin.device.id,
+        subject: `device:${otherAdmin.device.id}`,
         scope,
         grantedBy: owner.device.id,
         link: link.link.id,
@@ -1398,16 +1408,20 @@ describe("device authentication and scoped access", () => {
     const storedGrants = JSON.parse(
       await readFile(join(dataDir, "auth", "grants.json"), "utf8"),
     ) as Array<{
-      device: string;
+      subject: string;
       scope: string;
       grantedBy: string;
       link?: string;
     }>;
     expect(
-      storedGrants.find(({ device }) => device === directGrant.device.id),
+      storedGrants.find(
+        ({ subject }) => subject === `device:${directGrant.device.id}`,
+      ),
     ).toMatchObject({ grantedBy: editor.device.id, link: link.link.id });
     expect(
-      storedGrants.find(({ device }) => device === redeemer.device.id),
+      storedGrants.find(
+        ({ subject }) => subject === `device:${redeemer.device.id}`,
+      ),
     ).toMatchObject({ grantedBy: editor.device.id, link: link.link.id });
     const principal = await auth.principalOfToken(redeemer.token);
     await expect(
@@ -1462,9 +1476,7 @@ describe("device authentication and scoped access", () => {
     expect(
       savedLinks.find(({ id }) => id === link.link.id)?.redeemedBy,
     ).toEqual([]);
-    expect(await auth.principalOfToken(granted.token)).toEqual({
-      kind: "anonymous",
-    });
+    expect(await auth.principalOfToken(granted.token)).toEqual({});
     expect(changes).toContain(`${granted.device.id}:session:room`);
   });
 
@@ -1554,5 +1566,270 @@ describe("device authentication and scoped access", () => {
     socket.destroy();
     await new Promise<void>((resolve) => setTimeout(resolve, 10));
     expect(auth.listDevices()).toEqual([]);
+  });
+
+  it("supports groups for devices and users, including group-only links", async () => {
+    const dataDir = await createDataDir();
+    const auth = await createAuth(dataDir);
+    const { baseUrl } = await listen(auth);
+    const admin = await register(baseUrl, "Admin");
+    await auth.grant(admin.device.id, "server", ["admin"]);
+    const guest = await register(baseUrl, "Singer");
+
+    const createdGroup = await call(baseUrl, "/api/auth/groups", {
+      method: "POST",
+      token: admin.token,
+      body: { name: "Choir" },
+    });
+    expect(createdGroup.status).toBe(201);
+    const group = (await createdGroup.json()) as {
+      id: string;
+      name: string;
+    };
+
+    const granted = await call(
+      baseUrl,
+      `/api/auth/groups/${encodeURIComponent(group.id)}/grants`,
+      {
+        method: "PATCH",
+        token: admin.token,
+        body: { scope: "library:hymns", add: ["view"] },
+      },
+    );
+    expect(granted.status).toBe(204);
+
+    const groupLink = await call(baseUrl, "/api/auth/links", {
+      method: "POST",
+      token: admin.token,
+      body: {
+        label: "Join choir",
+        grants: [],
+        groups: [group.id],
+      },
+    });
+    expect(groupLink.status).toBe(201);
+    const { secret } = (await groupLink.json()) as { secret: string };
+
+    expect(
+      auth.has(
+        await auth.principalOfToken(guest.token),
+        "library:hymns",
+        "view",
+      ),
+    ).toBe(false);
+
+    const redeemed = await call(baseUrl, "/api/auth/links/redeem", {
+      method: "POST",
+      token: guest.token,
+      body: { secret },
+    });
+    expect(redeemed.status).toBe(200);
+    expect(
+      auth.has(
+        await auth.principalOfToken(guest.token),
+        "library:hymns",
+        "view",
+      ),
+    ).toBe(true);
+
+    expect(
+      auth.has(
+        { user: { id: "alice", name: "Alice", groups: [group.id] } },
+        "library:hymns",
+        "view",
+      ),
+    ).toBe(true);
+
+    const deleted = await call(
+      baseUrl,
+      `/api/auth/groups/${encodeURIComponent(group.id)}`,
+      { method: "DELETE", token: admin.token },
+    );
+    expect(deleted.status).toBe(204);
+    expect(
+      auth.has(
+        await auth.principalOfToken(guest.token),
+        "library:hymns",
+        "view",
+      ),
+    ).toBe(false);
+  });
+
+  it("supports link targets (any, device, user) and temporarily disabling links", async () => {
+    const dataDir = await createDataDir();
+    const auth = await createAuth(dataDir);
+    const { baseUrl } = await listen(auth);
+    const admin = await register(baseUrl, "Admin");
+    await auth.grant(admin.device.id, "server", ["admin"]);
+    const guest = await register(baseUrl, "Guest");
+
+    const userOnly = await call(baseUrl, "/api/auth/links", {
+      method: "POST",
+      token: admin.token,
+      body: {
+        label: "User invite",
+        grants: [{ scope: "library:choir", rights: ["view"] }],
+        target: "user",
+      },
+    });
+    expect(userOnly.status).toBe(201);
+    const userLink = (await userOnly.json()) as {
+      link: { id: string; target: string };
+      secret: string;
+    };
+    expect(userLink.link.target).toBe("user");
+    const rejected = await call(baseUrl, "/api/auth/links/redeem", {
+      method: "POST",
+      token: guest.token,
+      body: { secret: userLink.secret },
+    });
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toMatchObject({ error: "sign_in_required" });
+
+    const displayLinkRes = await call(baseUrl, "/api/auth/links", {
+      method: "POST",
+      token: admin.token,
+      body: {
+        label: "Projector",
+        grants: [{ scope: "server", rights: ["display"] }],
+        target: "user",
+      },
+    });
+    expect(displayLinkRes.status).toBe(201);
+    const displayLink = (await displayLinkRes.json()) as {
+      link: { id: string; target: string; disabled: boolean };
+      secret: string;
+    };
+    expect(displayLink.link.target).toBe("device");
+
+    const disabled = await call(
+      baseUrl,
+      `/api/auth/links/${encodeURIComponent(displayLink.link.id)}`,
+      {
+        method: "PATCH",
+        token: admin.token,
+        body: { disabled: true },
+      },
+    );
+    expect(disabled.status).toBe(200);
+    const blocked = await call(baseUrl, "/api/auth/links/redeem", {
+      method: "POST",
+      token: guest.token,
+      body: { secret: displayLink.secret },
+    });
+    expect(blocked.status).toBe(403);
+    expect(await blocked.json()).toMatchObject({ error: "link_disabled" });
+
+    const enabled = await call(
+      baseUrl,
+      `/api/auth/links/${encodeURIComponent(displayLink.link.id)}`,
+      {
+        method: "PATCH",
+        token: admin.token,
+        body: { disabled: false },
+      },
+    );
+    expect(enabled.status).toBe(200);
+    const ok = await call(baseUrl, "/api/auth/links/redeem", {
+      method: "POST",
+      token: guest.token,
+      body: { secret: displayLink.secret },
+    });
+    expect(ok.status).toBe(200);
+    expect(
+      auth.has(await auth.principalOfToken(guest.token), "server", "display"),
+    ).toBe(true);
+  });
+
+  it("supports HttpOnly device cookies, trusted admin labels, reconnect links, and last-admin protection", async () => {
+    const dataDir = await createDataDir();
+    const auth = await createAuth(dataDir);
+    const { baseUrl } = await listen(auth);
+    const admin = await register(baseUrl, "Admin");
+    await auth.grant(admin.device.id, "server", ["admin"]);
+
+    const revokeLast = await call(
+      baseUrl,
+      `/api/auth/devices/${encodeURIComponent(admin.device.id)}`,
+      { method: "DELETE", token: admin.token },
+    );
+    expect(revokeLast.status).toBe(409);
+
+    const createdRes = await fetch(`${baseUrl}/api/auth/device`, {
+      method: "POST",
+      headers: {
+        Host: "musicociel.test",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: "Spoofed Name" }),
+    });
+    expect(createdRes.status).toBe(201);
+    const setCookie = createdRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("musicociel_device=");
+    expect(setCookie).toContain("HttpOnly");
+    const cookiePair = setCookie.split(";")[0]!;
+    const created = (await createdRes.json()) as {
+      token: string;
+      device: { id: string; code: string; name: string; label?: string };
+    };
+    expect(created.device.code).toMatch(/^[0-9A-F]{4}-[0-9A-F]{2}$/);
+
+    const viaCookie = await fetch(`${baseUrl}/api/auth/device`, {
+      headers: { Host: "musicociel.test", Cookie: cookiePair },
+    });
+    expect(viaCookie.status).toBe(200);
+
+    const labeled = await call(
+      baseUrl,
+      `/api/auth/devices/${encodeURIComponent(created.device.id)}`,
+      {
+        method: "PATCH",
+        token: admin.token,
+        body: { label: "Main Projector" },
+      },
+    );
+    expect(labeled.status).toBe(200);
+    expect(await labeled.json()).toMatchObject({
+      device: { id: created.device.id, label: "Main Projector" },
+    });
+    await call(baseUrl, "/api/auth/device", {
+      method: "PATCH",
+      token: created.token,
+      body: { name: "Still Spoofed" },
+    });
+    expect(auth.getDevice(created.device.id)?.label).toBe("Main Projector");
+
+    await auth.grant(created.device.id, "server", ["display"]);
+    const reconnectRes = await call(
+      baseUrl,
+      `/api/auth/devices/${encodeURIComponent(created.device.id)}/reconnect`,
+      { method: "POST", token: admin.token },
+    );
+    expect(reconnectRes.status).toBe(201);
+    const { secret } = (await reconnectRes.json()) as { secret: string };
+
+    const freshBrowser = await register(baseUrl, "Fresh Browser");
+    const reconnectedRes = await call(baseUrl, "/api/auth/links/redeem", {
+      method: "POST",
+      token: freshBrowser.token,
+      body: { secret },
+    });
+    expect(reconnectedRes.status).toBe(200);
+    const reconnected = (await reconnectedRes.json()) as {
+      reconnected: boolean;
+      device: { id: string; label?: string };
+      token: string;
+    };
+    expect(reconnected.reconnected).toBe(true);
+    expect(reconnected.device.id).toBe(created.device.id);
+    expect(reconnected.device.label).toBe("Main Projector");
+    expect(await auth.principalOfToken(created.token)).toEqual({});
+    expect(
+      auth.has(
+        await auth.principalOfToken(reconnected.token),
+        "server",
+        "display",
+      ),
+    ).toBe(true);
   });
 });

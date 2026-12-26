@@ -32,7 +32,13 @@ function expandModel(
     : scope.startsWith("session:")
       ? rights.session
       : rights.server;
-  if (server.has("admin")) return new Set(available);
+  if (server.has("admin")) {
+    for (const right of available) {
+      if (scope === "server" && right === "display") continue;
+      result.add(right);
+    }
+    return result;
+  }
   if (scope.startsWith("library:")) {
     if (server.has("edit") || direct.has("admin")) result.add("edit");
     if (server.has("edit") || direct.has("admin") || direct.has("edit"))
@@ -232,8 +238,7 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
           } catch {
             // Includes the expected self-lockout and rights-subset denials.
           }
-          const actorId =
-            principal.kind === "device" ? principal.device.id : undefined;
+          const actorId = principal.device?.id;
           if (
             edited &&
             actorId !== target.id &&
@@ -257,9 +262,10 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
             const canManage = item.grants.every(
               (grant) =>
                 auth.has(principal, grant.scope, "admin") &&
-                grant.rights.every((right) =>
-                  auth.has(principal, grant.scope, right),
-                ),
+                (auth.has(principal, "server", "admin") ||
+                  grant.rights.every((right) =>
+                    auth.has(principal, grant.scope, right),
+                  )),
             );
             expect(item.manageable).toBe(canManage);
             expect(Boolean(item.secret)).toBe(canManage);
@@ -284,9 +290,7 @@ it("checks access invariants after 200 seeded sequences of 30 operations", async
                 ? "library"
                 : "session"
           ])
-            expect(auth.has({ kind: "anonymous" }, checkScope, right)).toBe(
-              false,
-            );
+            expect(auth.has({}, checkScope, right)).toBe(false);
 
         if (staleSecretChanged && !staleSecretChecked && staleSecrets.size) {
           const probe = await auth.createDevice("Stale secret probe");

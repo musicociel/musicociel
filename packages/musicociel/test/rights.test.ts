@@ -45,10 +45,12 @@ describe("access rights", () => {
     expect(impliedRights("server", "admin")).toEqual([
       "edit",
       "createSessions",
-      "display",
     ]);
     expect(impliedRights("server", "display")).toEqual([]);
     expect(rightsForScope("display:device-id")).toEqual(["use"]);
+    expect(
+      expandRights("server", new Set(["admin"]), () => new Set(["admin"])),
+    ).toEqual(new Set(["admin", "edit", "createSessions"]));
   });
 
   it("expands direct and server-level rights without crossing unrelated scopes", () => {

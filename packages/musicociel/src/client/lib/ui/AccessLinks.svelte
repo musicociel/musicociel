@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { MAX_LINK_GRANTS } from "@musicociel/auth";
+  import { MAX_LINK_GRANTS, type LinkTarget } from "@musicociel/auth";
   import { onMount, tick } from "svelte";
   import {
     Copy,
     CopyPlus,
+    Pause,
     Pencil,
+    Play,
     Plus,
     QrCode,
     RotateCw,
@@ -36,6 +38,9 @@
     id: string;
     label: string;
     grants: LinkGrant[];
+    groups?: string[];
+    target?: LinkTarget;
+    disabled?: boolean;
     createdBy: string;
     secret?: string;
     manageable: boolean;
@@ -44,6 +49,11 @@
     maxUses?: number;
     uses: number;
     revoked: boolean;
+  }
+
+  interface GroupSummary {
+    id: string;
+    name: string;
   }
 
   interface Props {
@@ -63,6 +73,7 @@
   }: Props = $props();
   let apiConfig = $state<ApiConfig>();
   let scopeOptions = $state<ScopeOption[]>([]);
+  let groups = $state<GroupSummary[]>([]);
   let links = $state<AccessLink[]>([]);
   let detectedServerBaseUrl = $state("");
   let filterScope = $state("");
@@ -75,6 +86,8 @@
   let editingLink = $state<AccessLink>();
   let draftLabel = $state("");
   let draftGrants = $state<LinkGrant[]>([]);
+  let draftGroups = $state<string[]>([]);
+  let draftTarget = $state<LinkTarget>("any");
   let expiryMinutes = $state("0");
   let maxUses = $state<number>();
   let maxUsesInput = $state<HTMLInputElement | null>(null);
@@ -109,6 +122,31 @@
     return scopeOptions.find((option) => option.scope === scope);
   }
 
+  const draftIncludesDisplay = $derived(
+    draftGrants.some(
+      (grant) => grant.scope === "server" && grant.rights.includes("display"),
+    ),
+  );
+  const canManageGroups = $derived(
+    Boolean(apiConfig?.superuser || apiConfig?.rights.server.includes("admin")),
+  );
+
+  function groupName(id: string): string {
+    return groups.find((group) => group.id === id)?.name ?? id;
+  }
+
+  function targetLabel(target?: LinkTarget): string {
+    if (target === "device") return m.linkTargetDevice();
+    if (target === "user") return m.linkTargetUser();
+    return m.linkTargetAny();
+  }
+
+  function toggleDraftGroup(groupId: string) {
+    draftGroups = draftGroups.includes(groupId)
+      ? draftGroups.filter((id) => id !== groupId)
+      : [...draftGroups, groupId];
+  }
+
   function startCreate() {
     const selectedScope =
       (filterScope && optionFor(filterScope) ? filterScope : "") ||
@@ -118,6 +156,8 @@
     editingLink = undefined;
     draftLabel = defaultLabel(selectedScope);
     draftGrants = [{ scope: selectedScope, rights: [] }];
+    draftGroups = [];
+    draftTarget = "any";
     expiryMinutes = "0";
     maxUses = undefined;
     error = "";
@@ -139,6 +179,8 @@
           ? rights.filter((right) => optionFor(scope)?.rights.includes(right))
           : [...rights],
     }));
+    draftGroups = [...(link.groups ?? [])];
+    draftTarget = link.target ?? "any";
     expiryMinutes = "0";
     maxUses = mode === "duplicate" ? link.maxUses : undefined;
     error = "";
@@ -191,6 +233,17 @@
     }
   }
 
+  async function loadGroups() {
+    if (!canManageGroups) {
+      groups = [];
+      return;
+    }
+    const response = await fetch("/api/auth/groups", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = (await response.json()) as GroupSummary[];
+    groups = data.map((item) => ({ id: item.id, name: item.name }));
+  }
+
   async function refresh() {
     loading = true;
     error = "";
@@ -199,6 +252,7 @@
       const [options] = await Promise.all([
         loadScopeOptions(apiConfig!),
         loadLinks(),
+        loadGroups(),
       ]);
       scopeOptions = options;
       if (firstLoad)
@@ -222,14 +276,18 @@
       error = m.invalidMaxUses();
       return;
     }
-    const availableGrants = draftGrants.filter((grant) =>
-      optionFor(grant.scope),
+    const availableGrants = draftGrants.filter(
+      (grant) => optionFor(grant.scope) && grant.rights.length > 0,
+    );
+    const hasInvalidGrant = draftGrants.some(
+      (grant) =>
+        optionFor(grant.scope) && !grant.rights.length && !draftGroups.length,
     );
     if (
       busy ||
       !draftLabel.trim() ||
-      !availableGrants.length ||
-      availableGrants.some((grant) => !grant.rights.length) ||
+      (!availableGrants.length && !draftGroups.length) ||
+      hasInvalidGrant ||
       new Set(availableGrants.map((grant) => grant.scope)).size !==
         availableGrants.length
     )
@@ -238,6 +296,9 @@
     error = "";
     status = "";
     const grants = directGrantsForRequest(availableGrants);
+    const effectiveTarget: LinkTarget = draftIncludesDisplay
+      ? "device"
+      : draftTarget;
     try {
       const editingId = editorMode === "edit" ? editingLink?.id : undefined;
       const updating = editingId !== undefined;
@@ -252,6 +313,8 @@
             updating
               ? {
                   label: draftLabel.trim(),
+                  target: effectiveTarget,
+                  ...(canManageGroups ? { groups: draftGroups } : {}),
                   ...(editingLink &&
                   !isExpired(editingLink) &&
                   !sameLinkGrants(grants, editingLink.grants)
@@ -261,6 +324,10 @@
               : {
                   label: draftLabel.trim(),
                   grants,
+                  ...(canManageGroups && draftGroups.length
+                    ? { groups: draftGroups }
+                    : {}),
+                  target: effectiveTarget,
                   ...(expiryMinutes !== "0"
                     ? { expiresInMinutes: Number(expiryMinutes) }
                     : {}),
@@ -279,6 +346,29 @@
       editorOpen = false;
       status = editorMode === "edit" ? m.linkUpdated() : m.linkCreated();
       await loadLinks();
+    } catch {
+      error = m.error();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function toggleDisabled(link: AccessLink) {
+    if (!link.manageable || busy) return;
+    busy = true;
+    error = "";
+    try {
+      const response = await fetch(
+        `/api/auth/links/${encodeURIComponent(link.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ disabled: !link.disabled }),
+        },
+      );
+      if (!response.ok) throw new Error("Could not update access link");
+      await loadLinks();
+      status = m.linkUpdated();
     } catch {
       error = m.error();
     } finally {
@@ -534,8 +624,26 @@
           class="grid min-w-0 gap-1 rounded-lg border border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-neutral-900"
         >
           <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <p class="min-w-[8rem] flex-1 break-words text-sm font-semibold">
-              {link.label}
+            <p
+              class="flex min-w-[8rem] flex-1 flex-wrap items-center gap-1.5 break-words text-sm font-semibold"
+            >
+              <span class={link.disabled ? "line-through opacity-60" : ""}>
+                {link.label}
+              </span>
+              {#if link.disabled}
+                <span
+                  class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+                >
+                  {m.linkDisabled()}
+                </span>
+              {/if}
+              {#if link.target && link.target !== "any"}
+                <span
+                  class="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                >
+                  {targetLabel(link.target)}
+                </span>
+              {/if}
             </p>
             <div class="ml-auto flex shrink-0 flex-nowrap items-center gap-0.5">
               {#if link.secret}
@@ -558,6 +666,11 @@
                 onclick={() => startEdit(link, "duplicate")}
               />
               {#if link.manageable}
+                <IconButton
+                  icon={link.disabled ? Play : Pause}
+                  label={link.disabled ? m.enableLink() : m.disableLink()}
+                  onclick={() => void toggleDisabled(link)}
+                />
                 {#if !isExpired(link)}
                   <IconButton
                     icon={RotateCw}
@@ -620,6 +733,17 @@
             </div>
           {/if}
           <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            {#if link.groups?.length}
+              <div class="flex flex-wrap items-center gap-1">
+                {#each link.groups as groupId (groupId)}
+                  <span
+                    class="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-medium text-brand-800 dark:bg-brand-950 dark:text-brand-200"
+                  >
+                    {groupName(groupId)}
+                  </span>
+                {/each}
+              </div>
+            {/if}
             {#each link.grants as grant (grant.scope)}
               <div
                 class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
@@ -740,11 +864,53 @@
         {scopeOptions}
         grants={draftGrants}
         onchange={(next) => (draftGrants = next)}
-        minGrants={1}
+        minGrants={draftGroups.length ? 0 : 1}
         maxGrants={MAX_LINK_GRANTS}
         initialPreset={editorMode === "create" ? "first" : "custom"}
         disabled={editingLink !== undefined && isExpired(editingLink)}
       />
+      {#if canManageGroups && groups.length}
+        <fieldset class="grid gap-1.5">
+          <legend
+            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+          >
+            {m.groups()}
+          </legend>
+          <div class="flex flex-wrap gap-2">
+            {#each groups as group (group.id)}
+              <label
+                class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs dark:border-neutral-700"
+              >
+                <input
+                  type="checkbox"
+                  checked={draftGroups.includes(group.id)}
+                  onchange={() => toggleDraftGroup(group.id)}
+                  disabled={busy}
+                />
+                <span>{group.name}</span>
+              </label>
+            {/each}
+          </div>
+        </fieldset>
+      {/if}
+      <label class="grid min-w-0 gap-1 text-sm">
+        <span
+          class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+        >
+          {m.linkTarget()}
+        </span>
+        <select
+          value={draftIncludesDisplay ? "device" : draftTarget}
+          onchange={(event) =>
+            (draftTarget = event.currentTarget.value as LinkTarget)}
+          disabled={draftIncludesDisplay || busy}
+          class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+        >
+          <option value="any">{m.linkTargetAny()}</option>
+          <option value="device">{m.linkTargetDevice()}</option>
+          <option value="user">{m.linkTargetUser()}</option>
+        </select>
+      </label>
       {#if editorMode !== "edit"}
         <div class="grid min-w-0 grid-cols-2 gap-3">
           <label class="grid min-w-0 gap-1 text-sm">
@@ -802,10 +968,14 @@
         <Button
           disabled={busy ||
             !draftLabel.trim() ||
-            !draftGrants.some((grant) => optionFor(grant.scope)) ||
-            draftGrants.some(
-              (grant) => optionFor(grant.scope) && !grant.rights.length,
-            )}
+            (!draftGrants.some(
+              (grant) => optionFor(grant.scope) && grant.rights.length > 0,
+            ) &&
+              !draftGroups.length) ||
+            (!draftGroups.length &&
+              draftGrants.some(
+                (grant) => optionFor(grant.scope) && !grant.rights.length,
+              ))}
           onclick={() => void submitEditor()}
         >
           {editorMode === "edit" ? m.save() : m.create()}

@@ -225,6 +225,18 @@
       {@attach dismissDialogOnEscape(() => (nameDialogOpen = false))}
     >
       <h2 class="text-base font-semibold">{m.yourName()}</h2>
+      {#if deviceIdentity()?.code}
+        <p
+          class="flex items-center justify-between rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+        >
+          <span>{m.deviceCode()}</span>
+          <code
+            class="font-mono text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+          >
+            {deviceIdentity()?.code}
+          </code>
+        </p>
+      {/if}
       <label class="grid gap-1 text-sm">
         <span
           class="text-xs font-medium text-neutral-600 dark:text-neutral-300"

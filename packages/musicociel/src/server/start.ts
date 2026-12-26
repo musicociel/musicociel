@@ -122,6 +122,8 @@ export interface ServerConfig {
   dataDir?: string;
   port?: number;
   host?: string;
+  admins?: string[];
+  bootstrap?: boolean;
 }
 
 export interface ServerLibraryFile {
@@ -160,6 +162,8 @@ export interface RunningServer {
   readonly port: number;
   readonly host: string;
   readonly libraries: ReadonlyMap<string, ServerLibrary>;
+  readonly bootstrapLink?: string;
+  hasAnyAdmin(): boolean;
   createAccessLink(rights?: string[]): Promise<string>;
   close(): Promise<void>;
 }
@@ -405,17 +409,8 @@ export function advertisedUrls(
   return [...urls];
 }
 
-export function adminAccessMessage(host: string, port: number): string {
-  const normalizedHost = host.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    normalizedHost === "localhost" ||
-    normalizedHost === "127.0.0.1" ||
-    normalizedHost === "::1" ||
-    normalizedHost === "0.0.0.0" ||
-    normalizedHost === "::"
-  )
-    return `Open http://localhost:${port} to manage access, or use --pair.`;
-  return `Localhost admin is unavailable on bind ${host}; use --pair=admin to create an admin link.`;
+export function adminAccessMessage(_host: string, _port: number): string {
+  return "Use --pair=admin to create a one-use admin link, or --admin <subject> to configure admins.";
 }
 
 async function bodyBytes(
@@ -730,6 +725,7 @@ export async function startServer(
         );
     },
   });
+  if (config.admins?.length) await auth.seedAdmins(config.admins);
   function canAssignDisplayToSession(
     principal: Principal,
     roomId: string,
@@ -757,18 +753,21 @@ export async function startServer(
     name: string;
     email: string;
   } {
-    const device =
-      principal.kind === "device" || principal.kind === "localhost"
-        ? principal.device
-        : undefined;
+    if (principal.user) {
+      const name =
+        principal.user.name.replace(/[<>\p{Cc}]/gu, "").trim() ||
+        principal.user.id;
+      return { name, email: `${principal.user.id}@musicociel.invalid` };
+    }
+    const device = principal.device;
     if (!device)
       return {
-        name: "Musicociel (localhost)",
-        email: "localhost@musicociel.invalid",
+        name: "Musicociel",
+        email: "musicociel@musicociel.invalid",
       };
     const name =
-      device.name.replace(/[<>\p{Cc}]/gu, "").trim() ||
-      `Device ${device.id.slice(0, 8)}`;
+      (device.label ?? device.name).replace(/[<>\p{Cc}]/gu, "").trim() ||
+      `Device ${device.code}`;
     return { name, email: `${device.id}@musicociel.invalid` };
   }
   const libraries = new Map<string, GitWorkingCopy>();
@@ -858,34 +857,38 @@ export async function startServer(
     },
     participantOf: (principalValue) => {
       const principal = principalValue as Principal;
-      if (principal.kind === "device") {
+      if (principal.device) {
         const device = auth.getDevice(principal.device.id) ?? principal.device;
         return {
           id: device.id,
-          name: sanitizeDeviceName(device.name),
+          name: sanitizeDeviceName(
+            principal.user?.name ?? device.label ?? device.name,
+          ),
         };
       }
-      if (principal.kind === "localhost" && principal.device) {
-        const device = auth.getDevice(principal.device.id) ?? principal.device;
+      if (principal.user) {
         return {
-          id: device.id,
-          name: sanitizeDeviceName(device.name),
+          id: `user:${principal.user.id}`,
+          name: sanitizeDeviceName(principal.user.name),
         };
       }
-      return { id: "localhost", name: "Host" };
+      return { id: "anonymous", name: "Guest" };
     },
     onCreate: async (principalValue, roomId) => {
       const principal = principalValue as Principal;
-      const deviceId =
-        principal.kind === "device"
-          ? principal.device.id
-          : principal.kind === "localhost"
-            ? principal.device?.id
-            : undefined;
-      if (deviceId)
-        await auth.grant(deviceId, `session:${roomId}`, [...sessionRights], {
-          grantedBy: principal.kind === "localhost" ? "localhost" : deviceId,
+      const scope = `session:${roomId}`;
+      if (principal.user) {
+        await auth.grantSubject(
+          `user:${principal.user.id}`,
+          scope,
+          [...sessionRights],
+          { grantedBy: `user:${principal.user.id}` },
+        );
+      } else if (principal.device) {
+        await auth.grant(principal.device.id, scope, [...sessionRights], {
+          grantedBy: principal.device.id,
         });
+      }
     },
     onEnd: async (_principal, roomId) => {
       await mutateDisplays((current) => ({
@@ -1198,7 +1201,10 @@ export async function startServer(
       return;
     }
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (await auth.handle(req, res)) return;
+    const overridePrincipal = principalResolver
+      ? await principalResolver(req)
+      : undefined;
+    if (await auth.handle(req, res, overridePrincipal)) return;
     if (url.pathname === "/server.json" && req.method === "GET") {
       writeJson(res, 200, {
         app: "musicociel",
@@ -1211,12 +1217,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/config" && req.method === "GET") {
       const principal = await getPrincipal(req, auth, principalResolver);
-      const device =
-        principal.kind === "device"
-          ? principal.device
-          : principal.kind === "localhost"
-            ? principal.device
-            : undefined;
+      const device = principal.device;
       const rights = {
         server: serverRights.filter((right) =>
           auth.has(principal, "server", right),
@@ -1242,9 +1243,8 @@ export async function startServer(
           .some((room) => auth.has(principal, `session:${room.id}`, "admin"));
       writeJson(res, 200, {
         ...(device ? { device } : {}),
-        superuser:
-          principal.kind === "localhost" ||
-          auth.has(principal, "server", "admin"),
+        ...(principal.user ? { user: principal.user } : {}),
+        superuser: auth.has(principal, "server", "admin"),
         canManageAccess,
         rights,
       });
@@ -1264,15 +1264,16 @@ export async function startServer(
         res,
         200,
         availableDisplays.map((device) => {
+          const displayName = device.label ?? device.code;
           const roomId = displays.assignments[device.id];
           const mode = displays.modes[device.id] ?? "projector";
-          if (!roomId) return { id: device.id, name: device.name, mode };
+          if (!roomId) return { id: device.id, name: displayName, mode };
           const room = rooms.get(roomId);
           if (!room || !auth.has(principal, `session:${roomId}`, "view"))
-            return { id: device.id, name: device.name, mode, busy: true };
+            return { id: device.id, name: displayName, mode, busy: true };
           return {
             id: device.id,
-            name: device.name,
+            name: displayName,
             mode,
             room: roomId,
             sessionTitle:
@@ -1285,10 +1286,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/displays/me" && req.method === "GET") {
       const principal = await getPrincipal(req, auth, principalResolver);
-      const device =
-        principal.kind === "device" || principal.kind === "localhost"
-          ? principal.device
-          : undefined;
+      const device = principal.device;
       const registeredDevice = device
         ? (auth.getDevice(device.id) ?? device)
         : undefined;
@@ -1300,7 +1298,9 @@ export async function startServer(
       );
       writeJson(res, 200, {
         display: isDisplay,
-        name: registeredDevice?.name ?? "",
+        name: registeredDevice
+          ? (registeredDevice.label ?? registeredDevice.code)
+          : "",
         mode: registeredDevice
           ? (displays.modes[registeredDevice.id] ?? "projector")
           : "projector",
@@ -1312,10 +1312,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/displays/me" && req.method === "PATCH") {
       const principal = await getPrincipal(req, auth, principalResolver);
-      const device =
-        principal.kind === "device" || principal.kind === "localhost"
-          ? principal.device
-          : undefined;
+      const device = principal.device;
       if (!device) {
         writeJson(res, 401, { error: "unauthorized" });
         return;
@@ -1411,12 +1408,9 @@ export async function startServer(
         return;
       }
       await auth.grant(deviceId, `session:${roomId}`, ["view"], {
-        grantedBy:
-          principal.kind === "localhost"
-            ? "localhost"
-            : principal.kind === "device"
-              ? principal.device.id
-              : "localhost",
+        grantedBy: principal.user
+          ? `user:${principal.user.id}`
+          : (principal.device?.id ?? "system"),
       });
       await mutateDisplays((current) => ({
         ...current,
@@ -1430,9 +1424,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/sessions" && req.method === "GET") {
       const principal = await getPrincipal(req, auth, principalResolver);
-      const superuser =
-        principal.kind === "localhost" ||
-        auth.has(principal, "server", "admin");
+      const superuser = auth.has(principal, "server", "admin");
       const rooms = live.listRooms(
         (roomId) =>
           superuser || auth.has(principal, `session:${roomId}`, "view"),
@@ -1844,11 +1836,25 @@ export async function startServer(
       throw cause;
     }
   }
+  const baseUrl =
+    advertisedUrls(host, serverPort)[0] ?? `http://localhost:${serverPort}`;
+  let bootstrapLink: string | undefined;
+  if (config.bootstrap !== false && !auth.hasAnyAdmin()) {
+    const created = await auth.createSystemLink(
+      [{ scope: "server", rights: ["admin"] }],
+      { label: "Initial admin", maxUses: 1, expiresInMinutes: 15 },
+    );
+    bootstrapLink = `${baseUrl}/join#s=${created.secret}`;
+  }
   return {
     server,
     port,
     host,
     libraries,
+    ...(bootstrapLink ? { bootstrapLink } : {}),
+    hasAnyAdmin() {
+      return auth.hasAnyAdmin();
+    },
     async createAccessLink(rights = ["edit", "createSessions"]) {
       const uniqueRights = [...new Set(rights)];
       if (
@@ -1856,13 +1862,10 @@ export async function startServer(
         uniqueRights.some((right) => !serverRightsSet.has(right))
       )
         throw new Error("Access link rights must be server rights");
-      const created = await auth.createLink(
-        { kind: "localhost" },
+      const created = await auth.createSystemLink(
         [{ scope: "server", rights: uniqueRights }],
         { label: "Server access", maxUses: 1, expiresInMinutes: 15 },
       );
-      const baseUrl =
-        advertisedUrls(host, serverPort)[0] ?? `http://localhost:${serverPort}`;
       return `${baseUrl}/join#s=${created.secret}`;
     },
     async close() {
@@ -1940,6 +1943,11 @@ export function parseCliArgs(args: string[]): {
       const value = args[++i];
       if (!value) throw new Error("--host requires a value");
       config.host = value;
+    } else if (arg === "--admin") {
+      const value = args[++i];
+      if (!value)
+        throw new Error("--admin requires a subject (e.g. user:alice)");
+      config.admins = [...(config.admins ?? []), value];
     } else if (arg === "--data") {
       const value = args[++i];
       if (!value) throw new Error("--data requires a path");
@@ -1981,6 +1989,7 @@ export function cliUsageText(): string {
     "  --data path           Set the server data directory",
     "  --host host           Set the bind address",
     "  --port port           Set the listen port",
+    "  --admin subject       Grant server admin to a subject (repeatable)",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
     "",
@@ -2021,6 +2030,15 @@ export async function runCli(
       "No libraries configured. Add one from the web interface or use --lib.",
     );
   log(adminAccessMessage(running.host, running.port));
+  if (running.bootstrapLink) {
+    log(`Initial admin link: ${running.bootstrapLink}`);
+    log(
+      await QRCode.toString(running.bootstrapLink, {
+        type: "terminal",
+        small: true,
+      }),
+    );
+  }
   if (parsed.pairRights) {
     const accessUrl = await running.createAccessLink(parsed.pairRights);
     log(`Access link: ${accessUrl}`);

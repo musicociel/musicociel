@@ -1,16 +1,58 @@
 export interface DeviceInfo {
   id: string;
+  code: string;
   name: string;
+  label?: string;
   created: string;
   lastSeen: string;
 }
 
-export const MAX_LINK_GRANTS = 16;
+export interface UserInfo {
+  id: string;
+  name: string;
+  groups: string[];
+}
 
-export type Principal =
-  | { kind: "localhost"; device?: DeviceInfo }
-  | { kind: "device"; device: DeviceInfo }
-  | { kind: "anonymous" };
+export interface GroupInfo {
+  id: string;
+  name: string;
+  members: string[];
+  created: string;
+}
+
+export type LinkTarget = "any" | "user" | "device";
+
+export const MAX_LINK_GRANTS = 16;
+export const MAX_LINK_GROUPS = 16;
+
+export interface Principal {
+  device?: DeviceInfo;
+  user?: UserInfo;
+}
+
+export function deviceSubject(deviceId: string): string {
+  return `device:${deviceId}`;
+}
+
+export function userSubject(userId: string): string {
+  return `user:${userId}`;
+}
+
+export function groupSubject(groupId: string): string {
+  return `group:${groupId}`;
+}
+
+export function isDeviceSubject(subject: string): boolean {
+  return subject.startsWith("device:") && subject.length > "device:".length;
+}
+
+export function isUserSubject(subject: string): boolean {
+  return subject.startsWith("user:") && subject.length > "user:".length;
+}
+
+export function isGroupSubject(subject: string): boolean {
+  return subject.startsWith("group:") && subject.length > "group:".length;
+}
 
 export interface TokenStore {
   get(): Promise<string | undefined>;

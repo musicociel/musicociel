@@ -77,8 +77,7 @@ function testPrincipalResolver(
   >,
 ) {
   return (req: IncomingMessage, token?: string) => {
-    if (req.headers["x-test-principal"] === "anonymous")
-      return { kind: "anonymous" as const };
+    if (req.headers["x-test-principal"] === "anonymous") return {};
     const authorization = req.headers.authorization;
     const bearer =
       typeof authorization === "string" && authorization.startsWith("Bearer ")
@@ -94,15 +93,17 @@ function testPrincipalResolver(
             ?.slice("musicociel.bearer.".length)
         : undefined;
     const principal = devices.get(token ?? bearer ?? socketBearer ?? "");
-    if (!principal) return { kind: "localhost" as const };
+    const testAdmin = { id: "test-admin", name: "Host", groups: [] };
+    if (!principal) return { user: testAdmin };
     const device = {
       ...principal.device,
+      code: "TEST-01",
       created: "",
       lastSeen: "",
     };
     return principal.kind === "localhost"
-      ? { kind: "localhost" as const, device }
-      : { kind: "device" as const, device };
+      ? { user: testAdmin, device }
+      : { device };
   };
 }
 
@@ -223,10 +224,11 @@ describe("Musicociel server", () => {
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["user:test-admin"],
       testPrincipalOf: (req: IncomingMessage) =>
         req.headers["x-test-principal"] === "anonymous"
-          ? { kind: "anonymous" as const }
-          : { kind: "localhost" as const },
+          ? {}
+          : { user: { id: "test-admin", name: "Host", groups: [] } },
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -401,6 +403,7 @@ describe("Musicociel server", () => {
       dataDir,
       port: 0,
       host: "127.0.0.1",
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -461,6 +464,7 @@ describe("Musicociel server", () => {
       dataDir,
       port: 0,
       host: "127.0.0.1",
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -490,6 +494,7 @@ describe("Musicociel server", () => {
       dataDir,
       port: 0,
       host: "127.0.0.1",
+      admins: ["user:test-admin"],
       testPrincipalOf: testPrincipalResolver(principals),
     });
     runningServers.push(server);
@@ -622,6 +627,7 @@ describe("Musicociel server", () => {
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -696,12 +702,25 @@ describe("Musicociel server", () => {
       dataDir,
       port: 0,
       host: "127.0.0.1",
+      admins: ["user:test-admin"],
       testPrincipalOf: testPrincipalResolver(principals),
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
     const device = await registerDevice(baseUrl, "Band keyboard");
-    principals.set(device.token, { kind: "localhost", device: device.device });
+    principals.set(device.token, { kind: "device", device: device.device });
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/auth/devices/${encodeURIComponent(device.device.id)}/grants`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scope: "server", add: ["admin"] }),
+          },
+        )
+      ).status,
+    ).toBe(204);
     const headers = {
       Authorization: `Bearer ${device.token}`,
       "Content-Type": "application/json",
@@ -774,19 +793,15 @@ describe("Musicociel server", () => {
         ],
         { encoding: "utf8" },
       ).trim(),
-    ).toBe("Musicociel (localhost) <localhost@musicociel.invalid>");
+    ).toBe("Host <test-admin@musicociel.invalid>");
   });
 
-  it("does not advertise localhost admin access on a specific network bind", () => {
-    expect(adminAccessMessage("192.168.1.12", 8080)).toBe(
-      "Localhost admin is unavailable on bind 192.168.1.12; use --pair=admin to create an admin link.",
-    );
-    expect(adminAccessMessage("0.0.0.0", 8080)).toBe(
-      "Open http://localhost:8080 to manage access, or use --pair.",
-    );
-    expect(adminAccessMessage("[::]", 8080)).toBe(
-      "Open http://localhost:8080 to manage access, or use --pair.",
-    );
+  it("never advertises implicit localhost admin access", () => {
+    const expected =
+      "Use --pair=admin to create a one-use admin link, or --admin <subject> to configure admins.";
+    expect(adminAccessMessage("192.168.1.12", 8080)).toBe(expected);
+    expect(adminAccessMessage("0.0.0.0", 8080)).toBe(expected);
+    expect(adminAccessMessage("[::]", 8080)).toBe(expected);
   });
 
   it("binds a bracketed IPv6 host while retaining its URL form", async (context) => {
@@ -868,7 +883,7 @@ describe("Musicociel server", () => {
     ).toEqual([]);
   });
 
-  it("prints no link normally and one single-use, expiring link with --pair", async () => {
+  it("prints a one-use bootstrap admin link on first run, none when admins exist, and one link with --pair", async () => {
     const libraryPath = await createLibrary();
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-cli-access-"));
     directories.push(dataDir);
@@ -882,21 +897,34 @@ describe("Musicociel server", () => {
       "--port",
       "0",
     ];
-    const normalOutput: string[] = [];
-    const normal = await runCli(args, (line) => normalOutput.push(line));
-    runningServers.push(normal);
-    expect(normalOutput.some((line) => line.startsWith("Access link:"))).toBe(
+    const firstRunOutput: string[] = [];
+    const firstRun = await runCli(args, (line) => firstRunOutput.push(line));
+    runningServers.push(firstRun);
+    expect(
+      firstRunOutput.some((line) => line.startsWith("Initial admin link: ")),
+    ).toBe(true);
+    expect(firstRunOutput.some((line) => line.includes("▀"))).toBe(true);
+    await firstRun.close();
+    runningServers.splice(runningServers.indexOf(firstRun), 1);
+
+    const seededOutput: string[] = [];
+    const seeded = await runCli([...args, "--admin", "user:alice"], (line) =>
+      seededOutput.push(line),
+    );
+    runningServers.push(seeded);
+    expect(
+      seededOutput.some((line) => line.startsWith("Initial admin link:")),
+    ).toBe(false);
+    expect(seededOutput.some((line) => line.startsWith("Access link:"))).toBe(
       false,
     );
-    expect(normalOutput.some((line) => line.startsWith("Pair a device:"))).toBe(
-      false,
-    );
-    await normal.close();
-    runningServers.splice(runningServers.indexOf(normal), 1);
+    await seeded.close();
+    runningServers.splice(runningServers.indexOf(seeded), 1);
 
     const pairOutput: string[] = [];
-    const paired = await runCli([...args, "--pair=edit,edit"], (line) =>
-      pairOutput.push(line),
+    const paired = await runCli(
+      [...args, "--admin", "user:alice", "--pair=edit,edit"],
+      (line) => pairOutput.push(line),
     );
     runningServers.push(paired);
     const links = pairOutput.filter((line) => line.startsWith("Access link: "));
@@ -912,14 +940,18 @@ describe("Musicociel server", () => {
       created: string;
       expires: string;
     }>;
-    expect(linkState).toHaveLength(1);
-    expect(linkState[0]).toMatchObject({
+    const pairLink = linkState.find((link) =>
+      link.grants.some(
+        (g) => g.scope === "server" && g.rights.includes("edit"),
+      ),
+    );
+    expect(pairLink).toMatchObject({
       grants: [{ scope: "server", rights: ["edit"] }],
       maxUses: 1,
     });
     expect(
-      new Date(linkState[0]!.expires).getTime() -
-        new Date(linkState[0]!.created).getTime(),
+      new Date(pairLink!.expires).getTime() -
+        new Date(pairLink!.created).getTime(),
     ).toBe(15 * 60 * 1000);
   });
 
@@ -1247,10 +1279,11 @@ describe("Musicociel server", () => {
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["user:test-admin"],
       testPrincipalOf: (req: IncomingMessage) =>
         req.headers["x-test-principal"] === "anonymous"
-          ? { kind: "anonymous" as const }
-          : { kind: "localhost" as const },
+          ? {}
+          : { user: { id: "test-admin", name: "Host", groups: [] } },
     };
     const server = await startServer(serverConfig);
     runningServers.push(server);
@@ -1270,7 +1303,7 @@ describe("Musicociel server", () => {
     expect(await (await fetch(`${baseUrl}/api/config`)).json()).toMatchObject({
       superuser: true,
       canManageAccess: true,
-      rights: { server: ["admin", "edit", "createSessions", "display"] },
+      rights: { server: ["admin", "edit", "createSessions"] },
     });
     const listed = (await (
       await fetch(`${baseUrl}/api/libraries`)
@@ -1847,6 +1880,7 @@ describe("Musicociel server", () => {
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -2087,6 +2121,12 @@ describe("Musicociel server", () => {
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
+    const admin = await registerDevice(baseUrl, "Admin");
+    const adminUrl = new URL(await server.createAccessLink(["admin"]));
+    const adminSecret = new URLSearchParams(adminUrl.hash.slice(1)).get("s")!;
+    expect(
+      (await redeemAccessLink(baseUrl, admin.token, adminSecret)).status,
+    ).toBe(200);
     const editor = await registerDevice(baseUrl, "Editor");
     const editUrl = new URL(await server.createAccessLink(["edit"]));
     const editSecret = new URLSearchParams(editUrl.hash.slice(1)).get("s");
@@ -2146,7 +2186,7 @@ describe("Musicociel server", () => {
     await writeWaiting;
     const revoked = await fetch(
       `${baseUrl}/api/auth/devices/${editor.device.id}`,
-      { method: "DELETE" },
+      { method: "DELETE", headers: { Authorization: `Bearer ${admin.token}` } },
     );
     expect(revoked.status).toBe(204);
     releaseLock();
@@ -2165,6 +2205,7 @@ describe("Musicociel server", () => {
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     await new Promise<void>((resolve) => setTimeout(resolve, 2200));
@@ -2309,6 +2350,7 @@ describe("Musicociel server", () => {
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const libraries = (await (
@@ -2852,6 +2894,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -2969,6 +3012,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -3082,6 +3126,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const library = server.libraries.get("choir")!;
@@ -3154,6 +3199,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -3292,6 +3338,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
 
@@ -3343,6 +3390,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
 
@@ -3369,6 +3417,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const url = `http://127.0.0.1:${server.port}/api/libraries/choir/files/folder`;
@@ -3416,21 +3465,44 @@ The water answers in a hush
         method,
         payload === undefined ? undefined : JSON.stringify(payload),
       );
+    const admin = await registerDevice(baseUrl, "Display admin");
+    const adminLinkUrl = new URL(
+      await server.createAccessLink(["admin", "createSessions"]),
+    );
+    const adminSecret = new URLSearchParams(adminLinkUrl.hash.slice(1)).get(
+      "s",
+    );
+    expect(adminSecret).toBeTruthy();
+    expect(
+      (await redeemAccessLink(baseUrl, admin.token, adminSecret!)).status,
+    ).toBe(200);
+    // server:admin does not automatically make the device a named display
+    const adminDisplayState = await deviceRequest(
+      "/api/displays/me",
+      admin.token,
+    );
+    expect(adminDisplayState.status).toBe(200);
+    expect(await adminDisplayState.json()).toMatchObject({ display: false });
+    const adminAuthHeaders = {
+      ...jsonHeaders,
+      Authorization: `Bearer ${admin.token}`,
+    };
     const grant = async (device: string, scope: string, rights: string[]) => {
       const current = await fetch(
         `${baseUrl}/api/auth/grants?scope=${encodeURIComponent(scope)}`,
+        { headers: { Authorization: `Bearer ${admin.token}` } },
       );
       const grants = (await current.json()) as Array<{
-        device: { id: string };
+        device?: { id: string };
         rights: string[];
       }>;
       const previous =
-        grants.find((item) => item.device.id === device)?.rights ?? [];
+        grants.find((item) => item.device?.id === device)?.rights ?? [];
       return fetch(
         `${baseUrl}/api/auth/devices/${encodeURIComponent(device)}/grants`,
         {
           method: "PATCH",
-          headers: jsonHeaders,
+          headers: adminAuthHeaders,
           body: JSON.stringify({
             scope,
             add: rights.filter((right) => !previous.includes(right)),
@@ -3450,17 +3522,6 @@ The water answers in a hush
       await joined;
       return room;
     };
-    const admin = await registerDevice(baseUrl, "Display admin");
-    const adminLinkUrl = new URL(
-      await server.createAccessLink(["admin", "createSessions"]),
-    );
-    const adminSecret = new URLSearchParams(adminLinkUrl.hash.slice(1)).get(
-      "s",
-    );
-    expect(adminSecret).toBeTruthy();
-    expect(
-      (await redeemAccessLink(baseUrl, admin.token, adminSecret!)).status,
-    ).toBe(200);
     const adminSocket = await connectBearerSocket(server.port, admin.token);
     const firstRoom = await createRoom(adminSocket, "First room");
     const secondRoom = await createRoom(adminSocket, "Second room");
@@ -3550,6 +3611,31 @@ The water answers in a hush
     );
     expect(refusedTakeover.status).toBe(403);
     expect(await refusedTakeover.json()).toEqual({ error: "display_busy" });
+    // Unlabelled display uses its verification code, never its self-chosen name
+    const unlabelledDisplays = (await (
+      await deviceRequest("/api/displays", secondSharer.token)
+    ).json()) as Array<{
+      id: string;
+      name: string;
+      mode: string;
+      busy: boolean;
+    }>;
+    expect(unlabelledDisplays).toHaveLength(1);
+    expect(unlabelledDisplays[0]).toMatchObject({
+      id: display.device.id,
+      mode: "obs",
+      busy: true,
+    });
+    expect(unlabelledDisplays[0]!.name).toMatch(/^[0-9A-F]{4}-[0-9A-F]{2}$/);
+
+    // Once admin sets a trusted label, the display uses that trusted label
+    const labeledDisplay = await deviceRequest(
+      `/api/auth/devices/${encodeURIComponent(display.device.id)}`,
+      admin.token,
+      "PATCH",
+      { label: "Hall display" },
+    );
+    expect(labeledDisplay.status).toBe(200);
     expect(
       await (await deviceRequest("/api/displays", secondSharer.token)).json(),
     ).toEqual([
@@ -3674,6 +3760,7 @@ The water answers in a hush
       port: 0,
       host: "127.0.0.1",
       libraries: { choir: libraryPath },
+      admins: ["anonymous"],
     });
     runningServers.push(server);
     const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);

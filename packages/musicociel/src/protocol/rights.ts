@@ -61,8 +61,7 @@ export function impliedRights(scope: string, right: string): string[] {
     if (SESSION_RIGHTS.includes(right as (typeof SESSION_RIGHTS)[number]))
       return right === "view" ? [] : ["view"];
   }
-  if (kind === "server" && right === "admin")
-    return ["edit", "createSessions", "display"];
+  if (kind === "server" && right === "admin") return ["edit", "createSessions"];
   return [];
 }
 
@@ -79,9 +78,12 @@ export function expandRights(
     for (const implied of impliedRights(scope, right)) effective.add(implied);
 
   const serverRights = directIn("server");
-  if (serverRights.has("admin"))
-    for (const right of rightsForScope(scope)) effective.add(right);
-  else if (kind === "library" && serverRights.has("edit")) {
+  if (serverRights.has("admin")) {
+    for (const right of rightsForScope(scope)) {
+      if (kind === "server" && right === "display") continue;
+      effective.add(right);
+    }
+  } else if (kind === "library" && serverRights.has("edit")) {
     effective.add("edit");
     effective.add("view");
   }
