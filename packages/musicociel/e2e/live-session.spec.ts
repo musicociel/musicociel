@@ -2,16 +2,15 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
 import {
+  authenticateAsAdmin,
   addSongToSessionPlan,
   closeSessionPanel,
-  createAccessLink,
+  createGuestPass,
   desktopViewport,
   expectPageFits,
   joinSession,
-  openAccessLinks,
   openSessionPanel,
   phoneViewport,
-  redeemServerLink,
   setPseudo,
   startSession,
   waitForConnection,
@@ -22,12 +21,7 @@ test("empty sessions reset key and capo before the first song", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E empty-session reset admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await page.goto(`${server.localUrl}/session/new?library=e2e`);
   await setPseudo(page, "Empty-session reset leader");
   await waitForConnection(page, true);
@@ -92,12 +86,7 @@ test("a newer current-song choice wins over a delayed plan acknowledgement", asy
     };
   });
 
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E delayed plan acknowledgement admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Delayed plan acknowledgement");
   await waitForCurrentSong(page);
   await openSessionPanel(page);
@@ -137,12 +126,7 @@ test("sets the slide line limit before a live song exists", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E empty session admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
 
   await page.goto(`${server.localUrl}/session/new?library=e2e`);
   await setPseudo(page, "Empty session leader");
@@ -168,12 +152,7 @@ test("unlabeled paragraphs use numbered section-title fallbacks", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E paragraph session admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(
     page,
     server,
@@ -193,12 +172,7 @@ test("builds sessions from the pinned setlist revision", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E pinned setlist admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
 
   let mutableSetlistRead = false;
   await page.route(
@@ -235,20 +209,9 @@ test("live song and slide controls update followers", async ({
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E live session admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
+  const leader = page;
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    await authenticateAsAdmin(leader, server);
     await startSession(
       leader,
       server,
@@ -299,13 +262,13 @@ test("live song and slide controls update followers", async ({
 
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
-    const followLink = await createAccessLink(leader, {
+    const followLink = await createGuestPass(leader, {
       label: "E2E live follow",
-      preset: "follow",
+      roles: ["follower"],
     });
-    const slidesLink = await createAccessLink(leader, {
+    const slidesLink = await createGuestPass(leader, {
       label: "E2E live slides",
-      preset: "slides",
+      roles: ["operator"],
     });
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",
@@ -655,6 +618,11 @@ test("live song and slide controls update followers", async ({
           .getAttribute("data-viewed-entry"),
       )
       .not.toBe(liveEntryBeforeControllerBrowse);
+    const controllerViewedEntry = await slideController
+      .locator(".session-song")
+      .getAttribute("data-viewed-entry");
+    if (!controllerViewedEntry)
+      throw new Error("Slide controller did not browse to a plan entry");
     await expect(
       slideController.locator(".session-song .song-section").first(),
     ).toBeVisible();
@@ -665,32 +633,27 @@ test("live song and slide controls update followers", async ({
     await slideControllerSections.first().locator(".song-line").first().click();
     await expect(
       slideController.getByRole("button", {
-        name: "Not following — tap to follow",
+        name: "Following",
         exact: true,
       }),
     ).toBeVisible();
     await expect(
-      slideController.locator(".session-song .song-section.active"),
-    ).toHaveCount(0);
-    await expect(
       slideController.locator(
         ".session-song .song-section[aria-current='true']",
       ),
-    ).toHaveCount(0);
-    await expect(slideController.locator(".session-song")).toHaveAttribute(
-      "data-live-entry",
-      liveEntryBeforeControllerBrowse ?? "",
-    );
+    ).toHaveCount(1);
+    const controllerCurrentSectionId = await slideController
+      .locator(".session-song .song-section[aria-current='true']")
+      .getAttribute("id");
+    if (!controllerCurrentSectionId)
+      throw new Error("Slide controller did not select a live section");
     await expect(leader.locator(".session-song")).toHaveAttribute(
       "data-live-entry",
-      liveEntryBeforeControllerBrowse ?? "",
+      controllerViewedEntry,
     );
-    await slideController
-      .getByRole("button", {
-        name: "Not following — tap to follow",
-        exact: true,
-      })
-      .click();
+    await expect(
+      leader.locator(".session-song .song-section[aria-current='true']"),
+    ).toHaveAttribute("id", controllerCurrentSectionId);
 
     await leader.evaluate(() =>
       (document.activeElement as HTMLElement | null)?.blur(),
@@ -779,12 +742,7 @@ test("session navigation uses pages, songs, and live-slide boundaries", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E session navigation admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(
     page,
     server,
@@ -968,12 +926,7 @@ test("the session header sync button follows the live song after browsing", asyn
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E header sync admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(
     page,
     server,
@@ -1037,12 +990,7 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E setSong slide tap admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   const room = await startSession(
     page,
     server,
@@ -1055,15 +1003,15 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
   await page.getByRole("tab", { name: "Songs", exact: true }).click();
   await addSongToSessionPlan(page, "Swing Low");
   await page.getByRole("tab", { name: "Share", exact: true }).click();
-  const songAndSlideLink = await createAccessLink(page, {
+  const songAndSlideLink = await createGuestPass(page, {
     label: "E2E song and slide control",
-    rights: ["setSong", "setSlide"],
+    roles: ["operator"],
   });
   expect(songAndSlideLink.grants).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         scope: `session:${room}`,
-        rights: expect.arrayContaining(["setSong"]),
+        roles: expect.arrayContaining(["operator"]),
       }),
     ]),
   );
@@ -1084,12 +1032,12 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
     const response = await fetch("/api/sessions", { cache: "no-store" });
     const sessions = (await response.json()) as Array<{
       id: string;
-      rights: string[];
+      roles: string[];
     }>;
-    return sessions.find(({ id }) => id === roomId)?.rights ?? [];
+    return sessions.find(({ id }) => id === roomId)?.roles ?? [];
   }, room);
   expect(effectiveRights).toEqual(
-    expect.arrayContaining(["setSong", "setSlide"]),
+    expect.arrayContaining(["follower", "operator"]),
   );
   const liveEntry = await follower
     .locator(".session-song")
@@ -1191,12 +1139,7 @@ test("plan row popovers remain hittable on live and last rows", async ({
   server,
 }) => {
   await page.setViewportSize(phoneViewport);
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E plan popover admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Plan popover");
   await openSessionPanel(page);
   const panel = page.getByRole("dialog", { name: "Session" });
@@ -1256,12 +1199,7 @@ test("plan row popovers remain hittable on live and last rows", async ({
 
 test("session plan rows save key and capo", async ({ page, server }) => {
   await page.setViewportSize(phoneViewport);
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E key capo admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Key and capo");
   await openSessionPanel(page);
 
@@ -1306,12 +1244,7 @@ test("reset session display key and capo survive song browsing", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E session display reset",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Session display reset");
   await openSessionPanel(page);
 
@@ -1380,30 +1313,20 @@ test("reset session display key and capo survive song browsing", async ({
   await expect(capo).toHaveText("0");
 });
 
-test("Escape closes the access-link dialog without closing the session panel", async ({
+test("inline Guest QR and plan menus stay within the session panel", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E nested dialog escape admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Nested dialog Escape");
   await openSessionPanel(page);
 
   const panel = page.getByRole("dialog", { name: "Session", exact: true });
   await panel.getByRole("tab", { name: "Share", exact: true }).click();
-  await panel.getByRole("button", { name: "Create access link" }).click();
-  const createLinkDialog = page.getByRole("dialog", {
-    name: "Create access link",
-    exact: true,
-  });
-  await expect(createLinkDialog).toBeVisible();
-
-  await page.keyboard.press("Escape");
-  await expect(createLinkDialog).toHaveCount(0);
+  await panel.getByRole("button", { name: "Create Guest QR" }).click();
+  await expect(
+    panel.getByRole("img", { name: "Guest pass QR code" }),
+  ).toBeVisible();
   await expect(panel).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 640 });
@@ -1421,16 +1344,11 @@ test("Escape closes the access-link dialog without closing the session panel", a
   await expect(planActions).toBeFocused();
 });
 
-test("session people controls keep their positions while rights load", async ({
+test("session role controls keep their positions while grants load", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E stable people controls",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   const roomId = await startSession(page, server, "Stable people controls");
 
   let releaseLoad = () => {};
@@ -1477,19 +1395,18 @@ test("session people controls keep their positions while rights load", async ({
     expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
 
     const people = panel.locator("#session-people-tab");
-    const rightsControl = people.getByLabel("Administer session", {
+    const hostRole = people.getByRole("checkbox", {
+      name: "Host",
       exact: true,
     });
-    await expect(rightsControl).toBeVisible();
-    await expect(people.getByRole("status")).toBeVisible();
-    const during = await rightsControl.boundingBox();
+    await expect(hostRole).toBeVisible();
+    const during = await hostRole.boundingBox();
     expect(during).not.toBeNull();
 
     releaseLoad();
-    await expect(people.getByRole("status")).toHaveCount(0);
     await expect(peopleTab).toBeEnabled();
-    await expect(rightsControl).toBeDisabled();
-    const after = await rightsControl.boundingBox();
+    await expect(hostRole).toBeEnabled();
+    const after = await hostRole.boundingBox();
     expect(after).not.toBeNull();
     expect(after!.x).toBeCloseTo(during!.x, 1);
     expect(after!.y).toBeCloseTo(during!.y, 1);
@@ -1513,12 +1430,7 @@ test("minor key options preserve an unset capo override", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E minor key capo admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   const roomId = await startSession(page, server, "Minor key and capo");
   await openSessionPanel(page);
   await page.getByRole("button", { name: "Add song" }).click();
@@ -1579,12 +1491,7 @@ test("global search finds lyric words and adds a song to the session plan", asyn
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E global search admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Global search");
   await openSessionPanel(page);
   await page.getByRole("button", { name: "Add song" }).click();
@@ -1642,12 +1549,7 @@ test("global search does not send slide shortcuts to the session", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E search shortcut admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(page, server, "Search shortcut");
   const activeSection = page.locator(
     ".session-song .song-section[aria-current='true']",

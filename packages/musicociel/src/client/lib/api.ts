@@ -74,6 +74,26 @@ export async function renameDevice(name: string): Promise<DeviceIdentity> {
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(deviceNameKey, trimmed);
   }
+  if (typeof fetch !== "undefined") {
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          user?: { id?: string; name?: string };
+        };
+        return {
+          id: data.user?.id ?? "",
+          name: data.user?.name ?? trimmed,
+        };
+      }
+    } catch {
+      // Offline or unauthenticated guest pass — keep localStorage name.
+    }
+  }
   return { id: "", name: trimmed };
 }
 

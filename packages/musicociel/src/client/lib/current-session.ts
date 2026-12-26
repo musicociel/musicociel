@@ -443,12 +443,16 @@ export async function addToCurrentSession(
           finish(new Error(m.currentSessionPermission()));
           return;
         }
-        if (makeCurrent && !current.rights.includes("setSong")) {
+        const canSetSong = (rights: readonly string[]) =>
+          rights.includes("operator") ||
+          rights.includes("host") ||
+          rights.includes("setSong");
+        if (makeCurrent && !canSetSong(current.rights)) {
           finish(new Error(m.reconnectToMakeCurrent()));
           return;
         }
         const selectEntry = (entryId: string) => {
-          if (!current.rights.includes("setSong")) {
+          if (!canSetSong(current.rights)) {
             finish(new Error(m.reconnectToMakeCurrent()));
             return;
           }
@@ -551,7 +555,11 @@ export async function makeCurrentInSession(entryId: string): Promise<void> {
     throw error;
   }
   try {
-    if (!current.rights.includes("setSong"))
+    if (
+      !current.rights.includes("operator") &&
+      !current.rights.includes("host") &&
+      !current.rights.includes("setSong")
+    )
       throw new Error(m.reconnectToMakeCurrent());
     await withJoinedSession<void>(
       current.room,

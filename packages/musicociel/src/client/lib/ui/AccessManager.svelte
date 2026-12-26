@@ -38,6 +38,8 @@
     lastSeen?: string;
   }
 
+  type ClientListRow = ClientRow | { client: ClientRow };
+
   interface DisplayGroupRow {
     id: string;
     name: string;
@@ -45,7 +47,7 @@
     castRoom?: string;
   }
 
-  let section = $state<"people" | "devices">("people");
+  let section = $state<"users" | "groups" | "invites" | "devices">("users");
   let config = $state<ApiConfig | undefined>(undefined);
   let scopeOptions = $state<ScopeOption[]>([]);
   let loading = $state(true);
@@ -110,26 +112,29 @@
         fetch("/api/display-groups", { cache: "no-store" }),
       ]);
       if (uRes.ok) {
-        const data = (await uRes.json()) as { users: UserRow[] };
-        users = data.users ?? [];
+        const data = (await uRes.json()) as UserRow[] | { users?: UserRow[] };
+        users = Array.isArray(data) ? data : (data.users ?? []);
       }
       if (gRes.ok) {
-        const data = (await gRes.json()) as { groups: GroupRow[] };
-        groups = data.groups ?? [];
+        const data = (await gRes.json()) as
+          GroupRow[] | { groups?: GroupRow[] };
+        groups = Array.isArray(data) ? data : (data.groups ?? []);
       }
       if (iRes.ok) {
-        const data = (await iRes.json()) as { invites: InviteRow[] };
-        invites = data.invites ?? [];
+        const data = (await iRes.json()) as
+          InviteRow[] | { invites?: InviteRow[] };
+        invites = Array.isArray(data) ? data : (data.invites ?? []);
       }
       if (cRes.ok) {
-        const data = (await cRes.json()) as { clients: ClientRow[] };
-        clients = data.clients ?? [];
+        const data = (await cRes.json()) as
+          ClientListRow[] | { clients?: ClientListRow[] };
+        const rows = Array.isArray(data) ? data : (data.clients ?? []);
+        clients = rows.map((row) => ("client" in row ? row.client : row));
       }
       if (dgRes.ok) {
-        const data = (await dgRes.json()) as {
-          displayGroups: DisplayGroupRow[];
-        };
-        displayGroups = data.displayGroups ?? [];
+        const data = (await dgRes.json()) as
+          DisplayGroupRow[] | { displayGroups?: DisplayGroupRow[] };
+        displayGroups = Array.isArray(data) ? data : (data.displayGroups ?? []);
       }
     } catch {
       error = "Could not load access management data.";
@@ -248,23 +253,37 @@
   async function addGroupMember(group: GroupRow) {
     const member = (groupMemberInput[group.id] ?? "").trim();
     if (!member) return;
-    const next = [...new Set([...group.members, member])];
-    await fetch(`/api/auth/groups/${encodeURIComponent(group.id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ members: next }),
-    });
+    const res = await fetch(
+      `/api/auth/groups/${encodeURIComponent(group.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ addMembers: [member] }),
+      },
+    );
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error = data.error || "Could not add member.";
+      return;
+    }
     groupMemberInput = { ...groupMemberInput, [group.id]: "" };
     await refresh();
   }
 
   async function removeGroupMember(group: GroupRow, member: string) {
-    const next = group.members.filter((m) => m !== member);
-    await fetch(`/api/auth/groups/${encodeURIComponent(group.id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ members: next }),
-    });
+    const res = await fetch(
+      `/api/auth/groups/${encodeURIComponent(group.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ removeMembers: [member] }),
+      },
+    );
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error = data.error || "Could not remove member.";
+      return;
+    }
     await refresh();
   }
 
@@ -387,7 +406,7 @@
   });
 </script>
 
-<main class="mx-auto grid max-w-4xl gap-5 p-4 pb-16">
+<div class="mx-auto grid max-w-4xl gap-5 p-4 pb-16">
   {#if loading}
     <p class="text-sm text-neutral-500">Loading access settings…</p>
   {:else if !config?.isAdmin}
@@ -410,14 +429,17 @@
     <SegmentedControl
       ariaLabel="Access section"
       options={[
-        { value: "people", label: "People & Groups" },
+        { value: "users", label: "Users" },
+        { value: "groups", label: "Groups" },
+        { value: "invites", label: "Invites" },
         { value: "devices", label: "Devices" },
       ]}
       value={section}
-      onChange={(next) => (section = next as "people" | "devices")}
+      onChange={(next) =>
+        (section = next as "users" | "groups" | "invites" | "devices")}
     />
 
-    {#if section === "people"}
+    {#if section === "users"}
       <section
         class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
       >
@@ -499,7 +521,7 @@
           {/each}
         </ul>
       </section>
-
+    {:else if section === "groups"}
       <section
         class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
       >
@@ -584,7 +606,7 @@
           {/each}
         </ul>
       </section>
-
+    {:else if section === "invites"}
       <section
         class="grid gap-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
       >
@@ -827,4 +849,4 @@
       </section>
     {/if}
   {/if}
-</main>
+</div>

@@ -28,6 +28,12 @@
   );
 
   $effect(() => {
+    if (!selectedScope && scopeOptions[0]) {
+      selectedScope = scopeOptions[0].scope;
+    }
+  });
+
+  $effect(() => {
     const scope = currentOption?.scope;
     if (scope) {
       draftRoles = [...(grantsByScope[scope] ?? [])];

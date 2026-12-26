@@ -22,7 +22,7 @@
 </script>
 
 <div
-  class={`inline-flex min-h-10 items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800 ${compactOnSmallScreen ? "max-sm:min-h-8 max-sm:gap-0 max-sm:p-0" : ""}`}
+  class={`inline-flex min-h-10 max-w-full flex-wrap items-center gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800 ${compactOnSmallScreen ? "max-sm:min-h-8 max-sm:gap-0 max-sm:p-0" : ""}`}
   role="group"
   aria-label={ariaLabel}
 >

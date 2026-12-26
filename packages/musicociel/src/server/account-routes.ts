@@ -457,6 +457,97 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       return true;
     }
 
+    // Update current signed-in user's display name
+    if (pathname === "/api/auth/me" && method === "PATCH") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (typeof body === "string" || typeof body.name !== "string") {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const trimmed = body.name.trim().slice(0, 64);
+      if (!trimmed) {
+        ctx.writeJson(res, 400, { error: "invalid_name" });
+        return true;
+      }
+      const updated = await accounts.updateUser(principal.user.id, {
+        name: trimmed,
+      });
+      if (!updated) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      ctx.onSessionChange?.();
+      ctx.writeJson(
+        res,
+        200,
+        { user: updated },
+        { "Cache-Control": "no-store" },
+      );
+      return true;
+    }
+
+    // Set or update local username/password on the signed-in user's account
+    if (pathname === "/api/auth/me/local" && method === "POST") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (
+        typeof body === "string" ||
+        typeof body.username !== "string" ||
+        typeof body.password !== "string"
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      try {
+        const updated = await accounts.setLocalCredential(
+          principal.user.id,
+          body.username,
+          body.password,
+        );
+        ctx.onSessionChange?.();
+        ctx.writeJson(
+          res,
+          200,
+          { user: updated },
+          { "Cache-Control": "no-store" },
+        );
+      } catch (error) {
+        const status =
+          typeof error === "object" && error && "status" in error
+            ? Number((error as { status: unknown }).status)
+            : 400;
+        ctx.writeJson(res, status, {
+          error: error instanceof Error ? error.message : "error",
+        });
+      }
+      return true;
+    }
+
     // Unlink an OIDC identity from the signed-in user's account
     if (
       pathname.startsWith("/api/auth/me/identities/") &&
@@ -464,6 +555,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     ) {
       if (!principal.user) {
         ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
         return true;
       }
       const rest = pathname.slice("/api/auth/me/identities/".length);

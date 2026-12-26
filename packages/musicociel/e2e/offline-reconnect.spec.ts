@@ -1,13 +1,10 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  authenticateAsAdmin,
   closeSessionPanel,
-  createAccessLink,
   desktopViewport,
-  joinSession,
-  openAccessLinks,
   openSessionPanel,
-  redeemServerLink,
   startSession,
   waitForConnection,
   waitForServiceWorkerControl,
@@ -25,6 +22,7 @@ test("cached sessions reopen offline and reconnect after a server restart", asyn
   contexts.push(sessionContext);
 
   try {
+    await server.authenticateContext(sessionContext);
     const sessionPage = await sessionContext.newPage();
     await startSession(sessionPage, server, "Offline leader", server.localUrl);
     await waitForServiceWorkerControl(sessionPage);
@@ -94,40 +92,21 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E plan conflict admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
-    await startSession(leader, server, "Plan leader");
-    await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Share", exact: true }).click();
-    const coLeaderLink = await createAccessLink(leader, {
-      label: "E2E plan co-leader",
-      preset: "custom",
-      rights: ["view", "setSong", "setSlide", "editPlan", "admin"],
-    });
+    const leader = page;
+    await authenticateAsAdmin(leader, server);
+    const roomId = await startSession(leader, server, "Plan leader");
     const coLeaderContext = await browser.newContext({
       serviceWorkers: "allow",
       viewport: desktopViewport,
     });
     contexts.push(coLeaderContext);
-    const coLeader = await joinSession(
-      coLeaderContext,
-      server,
-      coLeaderLink.secret,
-      "Plan co-leader",
-      { baseUrl: server.localUrl },
+    await server.authenticateContext(coLeaderContext);
+    const coLeader = await coLeaderContext.newPage();
+    await coLeader.goto(
+      `${server.localUrl}/session/${encodeURIComponent(roomId)}`,
     );
+    await waitForConnection(coLeader, true);
     await waitForServiceWorkerControl(coLeader);
     await openSessionPanel(coLeader);
     await coLeader.getByRole("tab", { name: "Songs", exact: true }).click();

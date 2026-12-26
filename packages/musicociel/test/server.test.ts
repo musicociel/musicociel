@@ -91,6 +91,87 @@ afterEach(async () => {
 });
 
 describe("Musicociel server", () => {
+  it("updates the current account and rejects PAT access to profile changes", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-account-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+    const cookieHeaders = {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    };
+
+    const renamed = await fetch(`${baseUrl}/api/auth/me`, {
+      method: "PATCH",
+      headers: cookieHeaders,
+      body: JSON.stringify({ name: "  New Display Name  " }),
+    });
+    expect(renamed.status).toBe(200);
+    expect(
+      ((await renamed.json()) as { user: { name: string } }).user.name,
+    ).toBe("New Display Name");
+
+    const emptyName = await fetch(`${baseUrl}/api/auth/me`, {
+      method: "PATCH",
+      headers: cookieHeaders,
+      body: JSON.stringify({ name: "   " }),
+    });
+    expect(emptyName.status).toBe(400);
+    expect(await emptyName.json()).toEqual({ error: "invalid_name" });
+
+    const createdPat = await fetch(`${baseUrl}/api/auth/tokens`, {
+      method: "POST",
+      headers: cookieHeaders,
+      body: JSON.stringify({ label: "account route test" }),
+    });
+    expect(createdPat.status).toBe(201);
+    const { token } = (await createdPat.json()) as { token: string };
+    const patHeaders = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    };
+
+    const patRename = await fetch(`${baseUrl}/api/auth/me`, {
+      method: "PATCH",
+      headers: patHeaders,
+      body: JSON.stringify({ name: "PAT change" }),
+    });
+    expect(patRename.status).toBe(403);
+
+    const localCredential = await fetch(`${baseUrl}/api/auth/me/local`, {
+      method: "POST",
+      headers: cookieHeaders,
+      body: JSON.stringify({
+        username: "route-local-user",
+        password: "local-password-123",
+      }),
+    });
+    expect(localCredential.status).toBe(200);
+    expect(
+      (
+        (await localCredential.json()) as {
+          user: { localUsername?: string };
+        }
+      ).user.localUsername,
+    ).toBe("route-local-user");
+
+    const patLocalCredential = await fetch(`${baseUrl}/api/auth/me/local`, {
+      method: "POST",
+      headers: patHeaders,
+      body: JSON.stringify({
+        username: "blocked-local-user",
+        password: "local-password-123",
+      }),
+    });
+    expect(patLocalCredential.status).toBe(403);
+  });
+
   it("creates, protects, archives, and reuses managed libraries", async () => {
     const libraryPath = await createLibrary();
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-managed-"));

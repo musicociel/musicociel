@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { onMount } from "svelte";
-  import HeaderStart from "#lib/HeaderStart.svelte";
+  import { getContext, onMount } from "svelte";
+  import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { loadApiConfig, logoutAccount, type ApiConfig } from "#lib/api";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
@@ -44,8 +44,8 @@
       if (config.user) {
         const res = await fetch("/api/auth/tokens", { cache: "no-store" });
         if (res.ok) {
-          const data = (await res.json()) as { tokens: PatItem[] };
-          pats = data.tokens ?? [];
+          const data = (await res.json()) as PatItem[] | { tokens?: PatItem[] };
+          pats = Array.isArray(data) ? data : (data.tokens ?? []);
         }
       }
     } catch {
@@ -106,7 +106,7 @@
     event.preventDefault();
     error = "";
     notice = "";
-    const res = await fetch("/api/auth/account/local", {
+    const res = await fetch("/api/auth/me/local", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -129,7 +129,7 @@
     error = "";
     notice = "";
     const res = await fetch(
-      `/api/auth/account/identities/${encodeURIComponent(provider)}/${encodeURIComponent(subject)}`,
+      `/api/auth/me/identities/${encodeURIComponent(provider)}/${encodeURIComponent(subject)}`,
       { method: "DELETE" },
     );
     if (!res.ok) {
@@ -173,20 +173,19 @@
     });
     await refresh();
   }
+  const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
+
+  $effect(() => {
+    appHeader.setTitle(config?.user ? "Personal Account" : "Sign in");
+    return () => appHeader.setTitle();
+  });
 </script>
 
 <svelte:head>
   <title>{config?.user ? "Account" : "Sign in"} — Musicociel</title>
 </svelte:head>
 
-<header class="app-header">
-  <HeaderStart />
-  <div class="header-title">
-    <h1>{config?.user ? "Personal Account" : "Sign in"}</h1>
-  </div>
-</header>
-
-<main class="account-page">
+<div class="account-page">
   {#if error}
     <p class="status error" role="alert">{error}</p>
   {/if}
@@ -230,7 +229,7 @@
           {#each config.oidcProviders as provider (provider.id)}
             <a
               class="oidc-link"
-              href={`/api/auth/oidc/${encodeURIComponent(provider.id)}/login?returnTo=${encodeURIComponent(returnTo)}`}
+              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(returnTo)}`}
             >
               Continue with {provider.name}
             </a>
@@ -285,7 +284,7 @@
             {#each config.oidcProviders as provider (provider.id)}
               <a
                 class="oidc-link"
-                href={`/api/auth/oidc/${encodeURIComponent(provider.id)}/login?link=1&returnTo=${encodeURIComponent("/login?manage=1")}`}
+                href={`/auth/link?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent("/login?manage=1")}`}
               >
                 Link {provider.name}
               </a>
@@ -379,7 +378,7 @@
       {/if}
     </section>
   {/if}
-</main>
+</div>
 
 <style>
   .account-page {

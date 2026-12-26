@@ -240,14 +240,7 @@
     string,
     { sourceKey: string; promise: Promise<void> }
   >();
-  const sessionRightNames = [
-    "view",
-    "setSong",
-    "setSlide",
-    "editPlan",
-    "listParticipants",
-    "admin",
-  ];
+  const sessionRightNames = ["follower", "operator", "host"];
 
   const activeEntry = $derived(
     snapshot.plan.find(
@@ -2095,14 +2088,14 @@
       fullScreen
       onClose={() => (sessionPanelOpen = false)}
     >
-      <div id="session-panel" class="grid gap-5">
+      <div id="session-panel" class="grid min-w-0 gap-5">
         {#if message}
           <div class="relative h-0">
             <StatusOverlay error={message} />
           </div>
         {/if}
         <div
-          class={`grid gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
+          class={`grid min-w-0 gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
             canListParticipants && canShare && !sessionEnded
               ? "grid-cols-3"
               : (canListParticipants || canShare) && !sessionEnded
@@ -2118,7 +2111,7 @@
             role="tab"
             aria-selected={sessionPanelTab === "songs"}
             aria-controls="session-songs-tab"
-            class={`min-h-10 rounded-md px-3 text-sm font-medium transition-colors ${
+            class={`min-h-10 min-w-0 rounded-md px-2 text-sm font-medium transition-colors ${
               sessionPanelTab === "songs"
                 ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
                 : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -2134,7 +2127,7 @@
               role="tab"
               aria-selected={sessionPanelTab === "people"}
               aria-controls="session-people-tab"
-              class={`min-h-10 rounded-md px-3 text-sm font-medium transition-colors ${
+              class={`min-h-10 min-w-0 rounded-md px-2 text-sm font-medium transition-colors ${
                 sessionPanelTab === "people"
                   ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
                   : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -2151,7 +2144,7 @@
               role="tab"
               aria-selected={sessionPanelTab === "share"}
               aria-controls="session-share-tab"
-              class={`min-h-10 rounded-md px-3 text-sm font-medium transition-colors ${
+              class={`min-h-10 min-w-0 rounded-md px-2 text-sm font-medium transition-colors ${
                 sessionPanelTab === "share"
                   ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
                   : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -2165,7 +2158,7 @@
         {#if sessionPanelTab === "share" && canShare && !sessionEnded}
           <div
             id="session-share-tab"
-            class="grid gap-4"
+            class="grid min-w-0 gap-4"
             role="tabpanel"
             aria-labelledby="session-share-button"
           >

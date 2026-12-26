@@ -8,6 +8,7 @@
     name: string;
     displayClientIds: string[];
     castRoom?: string;
+    room?: string;
     canCast?: boolean;
   }
 
@@ -29,8 +30,13 @@
     try {
       const res = await fetch("/api/display-groups", { cache: "no-store" });
       if (res.ok) {
-        const data = (await res.json()) as { displayGroups: DisplayGroupRow[] };
-        groups = data.displayGroups ?? [];
+        const data = (await res.json()) as
+          DisplayGroupRow[] | { displayGroups?: DisplayGroupRow[] };
+        const rows = Array.isArray(data) ? data : (data.displayGroups ?? []);
+        groups = rows.map((group) => ({
+          ...group,
+          castRoom: group.castRoom ?? group.room,
+        }));
       }
     } catch {
       error = "Could not load display groups.";

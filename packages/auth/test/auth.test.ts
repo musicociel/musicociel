@@ -94,6 +94,45 @@ function userPrincipal(id: string, groups: string[] = []): Principal {
 }
 
 describe("@musicociel/auth generic engine", () => {
+  it("restricts subject grant lookup to server admins", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    await auth.grantSystem(userSubject("bob"), "library:hymns", ["viewer"]);
+
+    const server = createServer(async (req, res) => {
+      const actor =
+        req.headers["x-test-actor"] === "admin" ? admin : userPrincipal("bob");
+      await auth.handle(req, res, actor);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const url = `http://127.0.0.1:${port}/api/auth/grants?subject=${encodeURIComponent(userSubject("bob"))}`;
+
+    try {
+      const allowed = await fetch(url, {
+        headers: { "X-Test-Actor": "admin" },
+      });
+      expect(allowed.status).toBe(200);
+      expect(await allowed.json()).toEqual({
+        grants: [{ scope: "library:hymns", roles: ["viewer"] }],
+      });
+
+      const forbidden = await fetch(url);
+      expect(forbidden.status).toBe(403);
+      expect(await forbidden.json()).toEqual({ error: "forbidden" });
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+
   it("enforces Invariant 1: Passes are temporary, never admin, never in groups, and O(1)-revoked", async () => {
     let clock = Date.parse("2026-01-01T10:00:00Z");
     const auth = await createAuth({
