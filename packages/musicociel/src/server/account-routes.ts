@@ -38,7 +38,6 @@ export interface AccountRoutesContext {
   accounts: unknown;
   oidc: unknown;
   publicUrl?: string;
-  trustProxy?: boolean;
   clientAddress?: (req: IncomingMessage) => string;
   /** Declarative provider-scoped admin identities (`local:<username>` or `oidc:<provider>:<subOrUsername>`). */
   adminIdentities?: readonly string[];
@@ -176,8 +175,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     const pathname = url.pathname;
     const remote =
       ctx.clientAddress?.(req) ?? req.socket.remoteAddress ?? "unknown";
-    const addressIsTrustworthy =
-      ctx.trustProxy === true || req.headers["x-forwarded-for"] === undefined;
     const secure = ctx.isSecureRequest(req);
 
     // PATs are restricted to data/git APIs and may never mutate auth, accounts, or tokens.
@@ -208,8 +205,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       const normalizedUsername = normalizeUsername(body.username);
       if (
-        (addressIsTrustworthy &&
-          !allowAttempt(`login-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS)) ||
+        !allowAttempt(`login-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS) ||
         !allowAttempt(`login:${remote}:${normalizedUsername}`)
       ) {
         ctx.writeJson(res, 429, { error: "rate_limited" });
@@ -264,11 +260,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       const normalizedUsername = normalizeUsername(body.username);
       if (
-        (addressIsTrustworthy &&
-          !allowAttempt(
-            `signup-ip:${remote}`,
-            MAX_AUTH_ATTEMPTS_PER_ADDRESS,
-          )) ||
+        !allowAttempt(`signup-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS) ||
         !allowAttempt(`signup:${remote}:${normalizedUsername}`)
       ) {
         ctx.writeJson(res, 429, { error: "rate_limited" });
