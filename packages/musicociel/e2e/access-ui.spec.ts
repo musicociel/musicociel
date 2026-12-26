@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
 import { openAccessPage, selectSubjectByName } from "./helpers.js";
 
-const screenshots = process.env.CI
-  ? join(process.cwd(), "test-results", "ui-shots")
-  : join(process.env.HOME ?? process.cwd(), "ui-shots");
+const screenshots = process.env.MUSICOCIEL_UI_SHOTS;
 
 async function capture(page: import("@playwright/test").Page, name: string) {
+  if (!screenshots) return;
+  await mkdir(screenshots, { recursive: true });
   await page.screenshot({ path: join(screenshots, name) });
 }
 
@@ -16,7 +16,6 @@ test("named access management, pagination, and Band Tablet pairing", async ({
   page,
   server,
 }) => {
-  await mkdir(screenshots, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 800 });
   await openAccessPage(page, server);
 
@@ -395,13 +394,9 @@ test("named access management, pagination, and Band Tablet pairing", async ({
       libraryDrawer.getByText("Access Page User 58", { exact: true }),
     ).toBeVisible();
     await ownerPage.evaluate(() => window.scrollTo(0, 0));
-    await ownerPage.screenshot({
-      path: join(screenshots, "library-access-owner-1280x800.png"),
-    });
+    await capture(ownerPage, "library-access-owner-1280x800.png");
     await ownerPage.setViewportSize({ width: 390, height: 844 });
-    await ownerPage.screenshot({
-      path: join(screenshots, "library-access-owner-390x844.png"),
-    });
+    await capture(ownerPage, "library-access-owner-390x844.png");
   } finally {
     await ownerContext.close();
   }
