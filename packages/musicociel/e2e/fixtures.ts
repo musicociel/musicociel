@@ -146,7 +146,7 @@ async function authenticateAdmin(page: Page, server: E2EServer): Promise<void> {
   const secret = server.bootstrapSecret;
   if (!secret) return;
   const registered = await page.request.post(
-    `${server.localUrl}/api/auth/devices`,
+    `${server.localUrl}/api/auth/device`,
     { data: { name: "E2E Admin" } },
   );
   expect(registered.status()).toBe(201);
