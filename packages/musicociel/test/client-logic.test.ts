@@ -11,6 +11,7 @@ import {
   commitFromWriteResponse,
   getCurrentLibraryHead,
   hasLibraryRight,
+  loadApiConfig,
   loadLibraries,
   putNewLibraryFile,
   readLibraryFileAtHead,
@@ -362,6 +363,36 @@ describe("client helpers", () => {
       hasLibraryRight({ constructor: ["edit"] }, "constructor", "edit"),
     ).toBe(true);
     expect(hasLibraryRight({}, "constructor", "edit")).toBe(false);
+  });
+
+  it("maps server rights and scope-management status into API config", async () => {
+    const config = await loadApiConfig(
+      async () =>
+        new Response(
+          JSON.stringify({
+            canManageAccess: true,
+            rights: {
+              server: [],
+              libraries: { choir: ["viewer", "editor"] },
+              displayGroups: { stage: ["cast"] },
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+
+    expect(config.roles).toEqual({
+      server: [],
+      libraries: { choir: ["viewer", "editor"] },
+      displayGroups: { stage: ["cast"] },
+    });
+    expect(config.rights).toEqual({
+      server: [],
+      libraries: { choir: ["viewer", "editor"] },
+      displayGroups: { stage: ["cast"] },
+    });
+    expect(config.canManageAccess).toBe(true);
+    expect(config.superuser).toBe(false);
   });
 
   it("uses phone and desktop defaults for song font size", () => {
