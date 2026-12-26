@@ -619,7 +619,23 @@ export async function createAccountStore(
           updated: new Date(now()).toISOString(),
         };
         users = users.map((u) => (u.id === userId ? updated : u));
+        const prevSessions = sessions.length;
+        const prevPats = pats.length;
+        sessions = sessions.filter(
+          (s) =>
+            !(
+              s.userId === userId &&
+              (s.provider === provider ||
+                s.groups.some((g) => g.startsWith(`oidc:${provider}:`)))
+            ),
+        );
+        pats = pats.filter(
+          (p) => !(p.userId === userId && p.sessionGroups !== undefined),
+        );
         await atomicWriteJson(paths.users, users);
+        if (sessions.length !== prevSessions)
+          await atomicWriteJson(paths.sessions, sessions);
+        if (pats.length !== prevPats) await atomicWriteJson(paths.pats, pats);
         return publicUser(updated);
       });
     },
