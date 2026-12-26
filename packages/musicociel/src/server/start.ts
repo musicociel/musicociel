@@ -1584,6 +1584,8 @@ export async function startServer(
           writeJson(res, 404, { error: "not_found" });
           return;
         }
+        const castRoom = displayGroups.getCastRoom(groupId);
+        if (castRoom) void live.refreshAccess(castRoom);
         writeJson(res, 200, { displayGroup: updated });
         return;
       }

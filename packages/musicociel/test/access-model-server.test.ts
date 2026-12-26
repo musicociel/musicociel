@@ -330,6 +330,47 @@ describe("musicociel server access model & Display Groups", () => {
     expect(techSessionsDuring[0]!.roles).toContain("follower");
     expect(techSessionsDuring[0]!.roles).not.toContain("host");
 
+    const displaySocket = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, {
+      headers: { Cookie: displayCookie },
+    });
+    const displayJoined = new Promise<void>((resolve, reject) => {
+      displaySocket.on("error", reject);
+      displaySocket.on("open", () => {
+        displaySocket.send(JSON.stringify({ type: "join", room: roomId }));
+      });
+      displaySocket.on("message", (raw) => {
+        const message = JSON.parse(raw.toString("utf8")) as { type: string };
+        if (message.type === "joined") resolve();
+        if (message.type === "error")
+          reject(new Error("Display could not join the cast session"));
+      });
+    });
+    await displayJoined;
+    const displayClosed = new Promise<number>((resolve) => {
+      displaySocket.once("close", (code) => resolve(code));
+    });
+    const updateGroupRes = await fetch(
+      `${base}/api/display-groups/${displayGroup.id}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({ displayClientIds: [] }),
+      },
+    );
+    expect(updateGroupRes.status).toBe(200);
+    let closeTimeout: ReturnType<typeof setTimeout> | undefined;
+    const displayCloseCode = await Promise.race([
+      displayClosed,
+      new Promise<number>((resolve) => {
+        closeTimeout = setTimeout(() => resolve(-1), 1_000);
+      }),
+    ]);
+    if (closeTimeout) clearTimeout(closeTimeout);
+    expect(displayCloseCode).toBe(4003);
+
     // Booth tech can uncast -> immediately loses `operator`
     const uncastRes = await fetch(
       `${base}/api/display-groups/${displayGroup.id}/session`,
