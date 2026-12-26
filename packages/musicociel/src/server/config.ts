@@ -22,6 +22,7 @@ export interface OidcProviderConfig {
 
 export interface ServerConfig {
   publicUrl?: string;
+  trustProxy?: boolean;
   admins: string[];
   auth: {
     oidc: OidcProviderConfig[];
@@ -112,6 +113,7 @@ export function normalizePublicUrl(
 
 export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const empty: ServerConfig = {
+    trustProxy: false,
     admins: [],
     auth: { oidc: [] },
   };
@@ -129,6 +131,8 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const publicUrl = normalizePublicUrl(
     asString(root.publicUrl ?? root.public_url),
   );
+  const rawTrustProxy = root.trustProxy ?? root.trust_proxy;
+  const trustProxy = typeof rawTrustProxy === "boolean" ? rawTrustProxy : false;
   const admins = asStringArray(root.admins);
   const authObj =
     root.auth && typeof root.auth === "object"
@@ -140,6 +144,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
     .filter((item): item is OidcProviderConfig => item !== undefined);
   return {
     ...(publicUrl ? { publicUrl } : {}),
+    trustProxy,
     admins,
     auth: { oidc },
   };

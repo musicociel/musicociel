@@ -142,6 +142,7 @@ export interface ServerConfig {
   port?: number;
   host?: string;
   publicUrl?: string;
+  trustProxy?: boolean;
   admins?: string[];
   oidc?: OidcProviderConfig[];
   allowPublicLibraries?: boolean;
@@ -860,11 +861,24 @@ export async function startServer(
       return true;
     return Boolean((req.socket as { encrypted?: boolean }).encrypted);
   }
+  function clientAddress(req: IncomingMessage): string {
+    const forwardedFor = req.headers["x-forwarded-for"];
+    if (config.trustProxy && forwardedFor) {
+      const value = Array.isArray(forwardedFor)
+        ? forwardedFor.join(",")
+        : forwardedFor;
+      const address = value.split(",").at(-1)?.trim();
+      if (address) return address;
+    }
+    return req.socket.remoteAddress ?? "unknown";
+  }
   const handleAccountRoutes = createAccountRouteHandler({
     auth,
     accounts,
     oidc,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+    trustProxy: config.trustProxy ?? false,
+    clientAddress,
     adminIdentities,
     onSessionChange: () => {
       void liveServerRef.current?.refreshAccess();
@@ -2209,6 +2223,8 @@ export function parseCliArgs(args: string[]): {
       const value = args[++i];
       if (!value) throw new Error("--public-url requires a URL");
       config.publicUrl = value;
+    } else if (arg === "--trust-proxy") {
+      config.trustProxy = true;
     } else if (arg === "--config") {
       const value = args[++i];
       if (!value) throw new Error("--config requires a path");
@@ -2274,6 +2290,7 @@ export function cliUsageText(): string {
     "  --data path           Set the server data directory",
     "  --host host           Set the bind address",
     "  --port port           Set the listen port",
+    "  --trust-proxy         Trust X-Forwarded-For from the configured proxy",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
     "",
@@ -2308,9 +2325,14 @@ export async function runCli(
   const publicUrl = normalizePublicUrl(
     parsed.config.publicUrl ?? fileConfig.publicUrl,
   );
+  const trustProxy =
+    parsed.config.trustProxy === true ||
+    process.env.MUSICOCIEL_TRUST_PROXY === "1" ||
+    fileConfig.trustProxy === true;
   const mergedConfig: ServerConfig = {
     ...parsed.config,
     ...(publicUrl ? { publicUrl } : {}),
+    trustProxy,
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
     admins: [...fileConfig.admins, ...(parsed.config.admins ?? [])],
   };

@@ -12,6 +12,7 @@ import {
   startServer,
   type RunningServer,
 } from "../src/server/start.js";
+import { loadServerConfig } from "../src/server/config.js";
 
 const directories: string[] = [];
 const runningServers: RunningServer[] = [];
@@ -49,6 +50,40 @@ async function bootstrapAdmin(
   const cookie = res.headers.get("set-cookie")?.split(";")[0];
   if (!cookie) throw new Error("Missing session cookie");
   return { cookie };
+}
+
+async function postLoginAttempt(
+  baseUrl: string,
+  username: string,
+  forwardedFor?: string,
+): Promise<number> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (forwardedFor !== undefined) headers["X-Forwarded-For"] = forwardedFor;
+  const response = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ username, password: "wrong-password" }),
+  });
+  return response.status;
+}
+
+async function postSignupAttempt(
+  baseUrl: string,
+  username: string,
+  forwardedFor?: string,
+): Promise<number> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (forwardedFor !== undefined) headers["X-Forwarded-For"] = forwardedFor;
+  const response = await fetch(`${baseUrl}/api/auth/signup`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ username, password: "signup-password-123" }),
+  });
+  return response.status;
 }
 
 function connectCookieSocket(port: number, cookie: string): Promise<WebSocket> {
@@ -394,6 +429,104 @@ describe("Musicociel server", () => {
     expect(signupA.status).toBe(429);
   });
 
+  it("does not aggregate forwarded addresses when trustProxy is disabled", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-untrusted-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      trustProxy: false,
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    for (let attempt = 0; attempt < 61; attempt += 1) {
+      expect(
+        await postLoginAttempt(baseUrl, `untrusted-${attempt}`, "1.2.3.4"),
+      ).toBe(401);
+    }
+  });
+
+  it("applies separate aggregate limits to trusted forwarded login and signup addresses", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-proxy-"));
+    directories.push(dataDir);
+    const previousTrustProxy = process.env.MUSICOCIEL_TRUST_PROXY;
+    process.env.MUSICOCIEL_TRUST_PROXY = "1";
+    let server: RunningServer | undefined;
+    try {
+      server = await runCli(
+        ["--data", dataDir, "--host", "127.0.0.1", "--port", "0"],
+        () => {},
+      );
+    } finally {
+      if (previousTrustProxy === undefined)
+        delete process.env.MUSICOCIEL_TRUST_PROXY;
+      else process.env.MUSICOCIEL_TRUST_PROXY = previousTrustProxy;
+    }
+    if (!server) throw new Error("CLI server failed to start");
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      expect(
+        await postLoginAttempt(
+          baseUrl,
+          `proxy-login-${attempt}`,
+          `203.0.113.1, 1.2.3.4`,
+        ),
+      ).toBe(401);
+    }
+    expect(
+      await postLoginAttempt(
+        baseUrl,
+        "proxy-login-over",
+        "198.51.100.2, 1.2.3.4",
+      ),
+    ).toBe(429);
+    expect(
+      await postLoginAttempt(baseUrl, "proxy-login-other", "5.6.7.8"),
+    ).toBe(401);
+
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      expect(
+        await postSignupAttempt(
+          baseUrl,
+          `proxy-signup-${attempt}`,
+          `203.0.113.1, 1.2.3.4`,
+        ),
+      ).toBe(403);
+    }
+    expect(
+      await postSignupAttempt(
+        baseUrl,
+        "proxy-signup-over",
+        "198.51.100.2, 1.2.3.4",
+      ),
+    ).toBe(429);
+    expect(
+      await postSignupAttempt(baseUrl, "proxy-signup-other", "5.6.7.8"),
+    ).toBe(403);
+  });
+
+  it("aggregates direct authentication attempts by socket address", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-direct-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      trustProxy: false,
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      expect(await postLoginAttempt(baseUrl, `direct-${attempt}`)).toBe(401);
+    }
+    expect(await postLoginAttempt(baseUrl, "direct-over")).toBe(429);
+  });
+
   it("prunes stale login throttle buckets after the rate window", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-prune-"));
     directories.push(dataDir);
@@ -690,8 +823,24 @@ describe("Musicociel server", () => {
       "createSessions",
     ]);
     expect(() => parseCliArgs(["--pair=unknown"])).toThrow();
+    expect(parseCliArgs(["--trust-proxy"]).config.trustProxy).toBe(true);
     expect(cliUsageText()).toContain("the server starts empty");
     expect(cliUsageText()).toContain("data/libraries/<name>");
+  });
+
+  it("loads trustProxy from camelCase and snake_case server config", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-config-proxy-"));
+    directories.push(dataDir);
+    const configPath = join(dataDir, "config.yml");
+
+    await writeFile(configPath, "trustProxy: true\n");
+    expect((await loadServerConfig(dataDir)).trustProxy).toBe(true);
+
+    await writeFile(configPath, "trust_proxy: true\n");
+    expect((await loadServerConfig(dataDir)).trustProxy).toBe(true);
+
+    await writeFile(configPath, "\n");
+    expect((await loadServerConfig(dataDir)).trustProxy).toBe(false);
   });
 
   it("serves read APIs, protects edits, commits song updates, and creates live rooms", async () => {
