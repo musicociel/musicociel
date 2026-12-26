@@ -9,6 +9,7 @@
     disabled?: boolean;
     onclick?: (event: MouseEvent) => void;
     ariaLabel?: string;
+    ariaPressed?: boolean;
     title?: string;
     class?: string;
     children: Snippet;
@@ -22,6 +23,7 @@
     disabled = false,
     onclick,
     ariaLabel,
+    ariaPressed,
     title,
     class: className = "",
     children,
@@ -49,6 +51,7 @@
   {disabled}
   {onclick}
   aria-label={ariaLabel}
+  aria-pressed={ariaPressed}
   {title}
   class={`inline-flex min-w-10 items-center justify-center gap-2 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 ${variants[variant]} ${sizes[size]} ${className}`}
 >

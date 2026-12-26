@@ -28,6 +28,7 @@ import {
 } from "../src/client/lib/session-links.js";
 import { toggleDirectRight } from "../src/client/lib/access-links.js";
 import { rightLabel } from "../src/client/lib/rights-labels.js";
+import { buildPagedListUrl } from "../src/client/lib/paged-list.svelte.js";
 import {
   DEFAULT_OBS_OPTIONS,
   DEFAULT_PROJECTOR_SETTINGS,
@@ -162,6 +163,23 @@ import {
 import { cacheOnlineSetlistContent } from "../src/client/lib/setlist-loading.js";
 
 describe("client helpers", () => {
+  it("builds paged query URLs without mutating the source URL", () => {
+    expect(buildPagedListUrl("/api/auth/users?active=1", "Zoë", 50, 200)).toBe(
+      "/api/auth/users?active=1&q=Zo%C3%AB&offset=50&limit=200",
+    );
+  });
+
+  it("replaces existing paging parameters and preserves URL fragments", () => {
+    expect(
+      buildPagedListUrl(
+        "/api/auth/users?active=1&q=old&offset=8&limit=10#first",
+        "last name",
+        50,
+        200,
+      ),
+    ).toBe("/api/auth/users?active=1&q=last%20name&offset=50&limit=200#first");
+  });
+
   it("validates projector settings from local storage", () => {
     expect(parseProjectorSettings("{broken")).toEqual(
       DEFAULT_PROJECTOR_SETTINGS,
@@ -228,14 +246,25 @@ describe("client helpers", () => {
   it("labels roles by scope in English and French", () => {
     const labels = [
       ["admin", "server", "Administer server", "Administrer le serveur"],
+      [
+        "createLibraries",
+        "server",
+        "Create libraries",
+        "Créer des bibliothèques",
+      ],
       ["createSessions", "server", "Create sessions", "Créer des sessions"],
-      ["viewer", "library:private", "Viewer", "Viewer"],
-      ["editor", "library:private", "Editor", "Editor"],
-      ["owner", "library:private", "Owner", "Owner"],
-      ["follower", "session:room", "Follower", "Follower"],
-      ["operator", "session:room", "Operator", "Operator"],
-      ["host", "session:room", "Host", "Host"],
-      ["cast", "displayGroup:g1", "Cast to displays", "Cast to displays"],
+      ["viewer", "library:private", "Viewer", "Lecteur"],
+      ["editor", "library:private", "Editor", "Éditeur"],
+      ["owner", "library:private", "Owner", "Propriétaire"],
+      ["follower", "session:room", "Follower", "Participant"],
+      ["operator", "session:room", "Operator", "Opérateur"],
+      ["host", "session:room", "Host", "Responsable"],
+      [
+        "cast",
+        "displayGroup:g1",
+        "Cast to displays",
+        "Diffuser vers les écrans",
+      ],
     ] as const;
     const storedLocale = getLocale();
     try {

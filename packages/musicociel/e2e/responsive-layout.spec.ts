@@ -18,11 +18,12 @@ test("phone home and Guest QR fit a 390px viewport", async ({
   const usersResponse = await page.request.get(
     `${server.localUrl}/api/auth/users`,
   );
-  const userPayload = (await usersResponse.json()) as
-    | Array<{ id: string; localUsername?: string }>
-    | { users: Array<{ id: string; localUsername?: string }> };
-  const users = Array.isArray(userPayload) ? userPayload : userPayload.users;
-  const admin = users.find((user) => user.localUsername === "admin");
+  const userPayload = (await usersResponse.json()) as {
+    items: Array<{ id: string; localUsername?: string }>;
+  };
+  const admin = userPayload.items.find(
+    (user) => user.localUsername === "admin",
+  );
   if (!admin) throw new Error("Admin fixture did not create a local user");
   const serverRoles = await page.request.put(
     `${server.localUrl}/api/auth/grants`,
@@ -133,11 +134,12 @@ test("small-phone routes fit at 320px and 360px", async ({
   const usersResponse = await page.request.get(
     `${server.localUrl}/api/auth/users`,
   );
-  const userPayload = (await usersResponse.json()) as
-    | Array<{ id: string; localUsername?: string }>
-    | { users: Array<{ id: string; localUsername?: string }> };
-  const users = Array.isArray(userPayload) ? userPayload : userPayload.users;
-  const admin = users.find((user) => user.localUsername === "admin");
+  const userPayload = (await usersResponse.json()) as {
+    items: Array<{ id: string; localUsername?: string }>;
+  };
+  const admin = userPayload.items.find(
+    (user) => user.localUsername === "admin",
+  );
   if (!admin) throw new Error("Admin fixture did not create a local user");
   const serverRoles = await page.request.put(
     `${server.localUrl}/api/auth/grants`,

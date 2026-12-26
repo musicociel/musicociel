@@ -5,25 +5,25 @@ export function rightLabel(role: string, _scope = ""): string {
     case "admin":
       return m.rightAdmin();
     case "createLibraries":
-      return "Create libraries";
+      return m.rightCreateLibraries();
     case "createSessions":
       return m.rightCreateSessions();
     case "viewer":
-      return "Viewer";
+      return m.rightViewer();
     case "editor":
-      return "Editor";
+      return m.rightEditor();
     case "owner":
-      return "Owner";
+      return m.rightOwner();
     case "follower":
-      return "Follower";
+      return m.rightFollower();
     case "operator":
-      return "Operator";
+      return m.rightOperator();
     case "host":
-      return "Host";
+      return m.rightHost();
     case "output":
-      return "Display output";
+      return m.rightDisplayOutput();
     case "cast":
-      return "Cast to displays";
+      return m.rightCast();
     default:
       return role;
   }
@@ -42,6 +42,8 @@ export function scopeLabel(scope: string, name = ""): string {
   if (scope.startsWith("display:"))
     return m.scopeDisplayName({ name: name || scope.slice("display:".length) });
   if (scope.startsWith("displayGroup:"))
-    return `Display group: ${name || scope.slice("displayGroup:".length)}`;
+    return m.scopeDisplayGroupName({
+      name: name || scope.slice("displayGroup:".length),
+    });
   return scope;
 }

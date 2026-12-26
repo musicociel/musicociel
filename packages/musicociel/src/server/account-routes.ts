@@ -1,12 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { userSubject, type PatScope, type Principal } from "@musicociel/auth";
+import {
+  paginate,
+  parsePageParams,
+  userSubject,
+  type PatScope,
+  type Principal,
+} from "@musicociel/auth";
 import {
   clearSessionCookieHeader,
+  createDirectory,
   normalizeUsername,
   sessionCookieHeader,
   sessionTokenFromCookie,
   type AccountStore,
   type AuthEngine,
+  type DirectoryKind,
   type OidcManager,
 } from "@musicociel/auth/server";
 import { rolesForScope } from "../protocol/rights.js";
@@ -111,6 +119,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   const auth = ctx.auth as AuthEngine;
   const accounts = ctx.accounts as AccountStore;
   const oidc = ctx.oidc as OidcManager;
+  const directory = createDirectory({ auth, accounts });
   const adminIdentities = new Set(ctx.adminIdentities ?? []);
   const attempts = new Map<string, number[]>();
 
@@ -704,12 +713,60 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "forbidden" });
         return true;
       }
-      const result = accounts.listUsers().map((u) => ({
-        ...u,
-        local: Boolean(u.localUsername),
-        grants: auth.listSubjectGrants(userSubject(u.id)),
-      }));
-      ctx.writeJson(res, 200, result, { "Cache-Control": "no-store" });
+      const result = accounts
+        .listUsers()
+        .map((u) => ({
+          ...u,
+          local: Boolean(u.localUsername),
+          grants: auth.listSubjectGrants(userSubject(u.id)),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      ctx.writeJson(
+        res,
+        200,
+        paginate(
+          result,
+          parsePageParams(url.searchParams),
+          (user) =>
+            `${user.name} ${user.localUsername ?? ""} ${user.identities.map((identity) => `${identity.provider} ${identity.subject} ${identity.email ?? ""}`).join(" ")}`,
+        ),
+        { "Cache-Control": "no-store" },
+      );
+      return true;
+    }
+
+    if (pathname === "/api/auth/directory" && method === "GET") {
+      if (!auth.isAuthActor(principal) || !auth.canManageAnyScope(principal)) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      const subjectsParam = url.searchParams.get("subjects");
+      if (subjectsParam !== null) {
+        const subjects = subjectsParam.split(",").filter(Boolean);
+        if (subjects.length > 200) {
+          ctx.writeJson(res, 400, { error: "too_many_subjects" });
+          return true;
+        }
+        ctx.writeJson(
+          res,
+          200,
+          { items: directory.resolve(principal, subjects) },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      const kinds = (url.searchParams.get("kind") ?? "user,group,client")
+        .split(",")
+        .filter(
+          (kind): kind is DirectoryKind =>
+            kind === "user" || kind === "group" || kind === "client",
+        );
+      ctx.writeJson(
+        res,
+        200,
+        directory.list(principal, kinds, parsePageParams(url.searchParams)),
+        { "Cache-Control": "no-store" },
+      );
       return true;
     }
 

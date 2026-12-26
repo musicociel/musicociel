@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clientSubject,
   groupSubject,
@@ -393,6 +393,135 @@ describe("@musicociel/auth generic engine", () => {
       auth.listInvites(firstAdmin).find((invite) => invite.id === bootstrap!.id)
         ?.disabled,
     ).toBe(true);
+  });
+
+  it("reports pairing status as pending, redeemed, and expired", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("admin");
+    await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+    const device = userPrincipal("device");
+    const server = createServer(async (req, res) => {
+      const actor = req.headers["x-test-actor"] === "device" ? device : admin;
+      await auth.handle(req, res, actor);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const created = await fetch(`${base}/api/auth/clients/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Band Tablet", kind: "tablet" }),
+      });
+      expect(created.status).toBe(201);
+      const { pairing } = (await created.json()) as {
+        pairing: { id: string; secret: string };
+      };
+      expect(pairing.id).toBeTruthy();
+      const pending = await fetch(
+        `${base}/api/auth/clients/pair/${pairing.id}`,
+      ).then((response) => response.json());
+      expect(pending).toMatchObject({ status: "pending" });
+
+      const redeemed = await fetch(`${base}/api/auth/clients/pair/redeem`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Test-Actor": "device",
+        },
+        body: JSON.stringify({ secret: pairing.secret }),
+      });
+      expect(redeemed.status).toBe(200);
+      const redeemedStatus = await fetch(
+        `${base}/api/auth/clients/pair/${pairing.id}`,
+      ).then((response) => response.json());
+      expect(redeemedStatus).toMatchObject({
+        status: "redeemed",
+        client: { label: "Band Tablet" },
+      });
+
+      const expiring = (await fetch(`${base}/api/auth/clients/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Expiring Tablet", kind: "tablet" }),
+      }).then((response) => response.json())) as {
+        pairing: { id: string };
+      };
+      vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+      const expiredStatus = await fetch(
+        `${base}/api/auth/clients/pair/${expiring.pairing.id}`,
+      ).then((response) => response.json());
+      expect(expiredStatus).toEqual({ status: "expired" });
+    } finally {
+      vi.useRealTimers();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+
+  it("returns uniform Page shapes for admin group, invite, and client lists", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("admin");
+    await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+    await auth.createGroup(admin, "Choir");
+    await auth.createInvite(admin, {
+      label: "Choir invite",
+      allowLocalSignup: true,
+    });
+    await auth.createClientAsSystem("Band Tablet", "tablet");
+
+    const server = createServer(async (req, res) => {
+      await auth.handle(req, res, admin);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}/api/auth`;
+
+    try {
+      for (const [path, expectedName] of [
+        ["/groups?q=choir", "Choir"],
+        ["/invites?q=choir", "Choir invite"],
+        ["/clients?q=tablet", "Band Tablet"],
+      ]) {
+        const response = await fetch(`${base}${path}`);
+        expect(response.status).toBe(200);
+        const page = (await response.json()) as {
+          items: Array<Record<string, unknown>>;
+          total: number;
+          offset: number;
+          limit: number;
+        };
+        expect(page).toMatchObject({
+          total: 1,
+          offset: 0,
+          limit: 50,
+        });
+        expect(page.items).toHaveLength(1);
+        const row = page.items[0]!;
+        expect(
+          (row.name as string | undefined) ??
+            (row.label as string | undefined) ??
+            (row.client as { label?: string } | undefined)?.label,
+        ).toBe(expectedName);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   });
 
   it("enforces Invariant 6: Display Group cast grants temporary operator (never host) only while cast", async () => {

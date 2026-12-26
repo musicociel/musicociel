@@ -1344,7 +1344,7 @@ test("inline Guest QR and plan menus stay within the session panel", async ({
   await expect(planActions).toBeFocused();
 });
 
-test("session role controls keep their positions while grants load", async ({
+test("session access section stays stable while grants load", async ({
   page,
   server,
 }) => {
@@ -1395,18 +1395,23 @@ test("session role controls keep their positions while grants load", async ({
     expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
 
     const people = panel.locator("#session-people-tab");
-    const hostRole = people.getByRole("checkbox", {
-      name: "Host",
+    const rolesHeading = people.getByRole("heading", {
+      name: "Session roles",
       exact: true,
     });
-    await expect(hostRole).toBeVisible();
-    const during = await hostRole.boundingBox();
+    const subjectPicker = people.getByRole("combobox", {
+      name: "Find a person, group, or device",
+      exact: true,
+    });
+    await expect(rolesHeading).toBeVisible();
+    await expect(subjectPicker).toBeVisible();
+    const during = await rolesHeading.boundingBox();
     expect(during).not.toBeNull();
 
     releaseLoad();
     await expect(peopleTab).toBeEnabled();
-    await expect(hostRole).toBeEnabled();
-    const after = await hostRole.boundingBox();
+    await expect(subjectPicker).toBeEnabled();
+    const after = await rolesHeading.boundingBox();
     expect(after).not.toBeNull();
     expect(after!.x).toBeCloseTo(during!.x, 1);
     expect(after!.y).toBeCloseTo(during!.y, 1);
