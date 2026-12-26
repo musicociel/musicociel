@@ -3,7 +3,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(e2eDir, "../../..");
@@ -15,6 +15,7 @@ export interface E2EServer {
   readonly port: number;
   readonly url: string;
   readonly dataDir: string;
+  readonly bootstrapSecret: string | undefined;
   output(): string;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -46,6 +47,7 @@ function createServer(
   const libraryPath = join(tempDir, "library");
   const dataPath = join(tempDir, "data");
   let advertisedUrl = localUrl;
+  let bootstrapSecret: string | undefined;
   let output = "";
   let serverProcess: ChildProcess | undefined;
 
@@ -56,9 +58,14 @@ function createServer(
     get url() {
       return advertisedUrl;
     },
+    get bootstrapSecret() {
+      return bootstrapSecret;
+    },
     output: () => output,
     async start() {
       if (serverProcess) throw new Error("E2E server is already running");
+      output = "";
+      bootstrapSecret = undefined;
       const args = [
         cliPath,
         "--data",
@@ -106,6 +113,8 @@ function createServer(
       advertisedUrl =
         manifest.urls?.find((candidate) => hasRemoteInterface(candidate)) ??
         localUrl;
+      const bootstrapMatch = output.match(/Initial admin link: .*#s=([^\s]+)/);
+      bootstrapSecret = bootstrapMatch?.[1];
     },
     async stop() {
       const child = serverProcess;
@@ -133,11 +142,26 @@ function createServer(
   };
 }
 
+async function authenticateAdmin(page: Page, server: E2EServer): Promise<void> {
+  const secret = server.bootstrapSecret;
+  if (!secret) return;
+  const registered = await page.request.post(
+    `${server.localUrl}/api/auth/devices`,
+    { data: { name: "E2E Admin" } },
+  );
+  expect(registered.status()).toBe(201);
+  const redeemed = await page.request.post(
+    `${server.localUrl}/api/auth/links/redeem`,
+    { data: { secret } },
+  );
+  expect(redeemed.status()).toBe(200);
+}
+
 export const test = base.extend<{
   server: E2EServer;
   emptyServer: E2EServer;
 }>({
-  server: async ({ browserName: _browserName }, use, testInfo) => {
+  server: async ({ page }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-"));
     const libraryPath = join(tempDir, "library");
     try {
@@ -168,6 +192,7 @@ export const test = base.extend<{
       const server = createServer(tempDir, testInfo.workerIndex * 2);
       try {
         await server.start();
+        await authenticateAdmin(page, server);
         await use(server);
       } finally {
         await server.stop();
@@ -176,11 +201,12 @@ export const test = base.extend<{
       await rm(tempDir, { recursive: true, force: true });
     }
   },
-  emptyServer: async ({ browserName: _browserName }, use, testInfo) => {
+  emptyServer: async ({ page }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-empty-e2e-"));
     const server = createServer(tempDir, testInfo.workerIndex * 2 + 1, false);
     try {
       await server.start();
+      await authenticateAdmin(page, server);
       await use(server);
     } finally {
       await server.stop();

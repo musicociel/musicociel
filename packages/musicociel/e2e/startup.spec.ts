@@ -1,11 +1,12 @@
 import { expect, test } from "./fixtures.js";
 
-test("normal server startup does not print an access link", async ({
+test("first server startup prints a bootstrap admin link and subsequent startups do not", async ({
   server,
 }) => {
-  expect(/pair a device|access link|#s=|qr code/iu.test(server.output())).toBe(
-    false,
-  );
+  expect(/Initial admin link:.*#s=/u.test(server.output())).toBe(true);
+  await server.stop();
+  await server.start();
+  expect(/Initial admin link:|#s=/u.test(server.output())).toBe(false);
 });
 
 test("a fresh server without libraries shows the empty admin state", async ({
