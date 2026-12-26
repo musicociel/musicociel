@@ -2,8 +2,8 @@ import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
   authenticateAsAdmin,
+  createGuestPassFromUi,
   joinSession,
-  openSessionPanel,
   startSession,
 } from "./helpers.js";
 
@@ -19,38 +19,14 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
     const roomId = new URL(page.url()).pathname.split("/").at(-1);
     if (!roomId) throw new Error("Session did not receive a room id");
 
-    await openSessionPanel(page);
-    await page.getByRole("tab", { name: "Share", exact: true }).click();
-    const share = page.getByRole("dialog", { name: "Session", exact: true });
     const label = "E2E guest pass lifecycle";
-    await share.getByPlaceholder("Label (optional)").fill(label);
-    await share.getByLabel("Guest role").selectOption("operator");
-    const createButton = share.getByRole("button", {
-      name: "Create Guest QR",
-      exact: true,
+    const { pass, share } = await createGuestPassFromUi(page, {
+      label,
+      role: "operator",
     });
-    const [createdResponse] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === "/api/auth/passes" &&
-          response.request().method() === "POST",
-      ),
-      createButton.click(),
-    ]);
-    expect(createdResponse.status()).toBe(201);
-    const { pass } = (await createdResponse.json()) as {
-      pass: {
-        id: string;
-        secret: string;
-        grants: Array<{ scope: string; roles: string[] }>;
-      };
-    };
     expect(pass.grants).toEqual([
       { scope: `session:${roomId}`, roles: ["operator"] },
     ]);
-    await expect(
-      share.getByRole("img", { name: "Guest pass QR code" }),
-    ).toBeVisible();
 
     guestContext = await browser.newContext({ serviceWorkers: "allow" });
     const guest = await joinSession(

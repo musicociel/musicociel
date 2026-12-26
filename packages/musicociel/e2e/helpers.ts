@@ -16,6 +16,11 @@ export interface CreatedGuestPass {
   secret: string;
 }
 
+export interface CreatedGuestPassFromUi {
+  pass: CreatedGuestPass;
+  share: Locator;
+}
+
 export function guestPassUrl(
   server: E2EServer,
   secret: string,
@@ -35,6 +40,72 @@ export async function authenticateAsAdmin(
 ): Promise<void> {
   await server.authenticateContext(page.context());
   await page.goto(baseUrl);
+}
+
+export async function createAdminViaBootstrap(
+  page: Page,
+  server: E2EServer,
+  {
+    username,
+    name,
+    password,
+  }: { username: string; name: string; password: string },
+): Promise<void> {
+  const bootstrapUrl = server.bootstrapUrl();
+  if (!bootstrapUrl) throw new Error("Bootstrap invite not found");
+  await page.goto(bootstrapUrl);
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Display name").fill(name);
+  await page.getByLabel("Password").fill(password);
+  await page
+    .getByRole("button", { name: "Create admin account", exact: true })
+    .click();
+  await expect(
+    page.getByText("Account created and access granted.", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Continue", exact: true }).click();
+  const origin = new URL(bootstrapUrl).origin;
+  await page.waitForURL((url) => url.origin === origin && url.pathname === "/");
+}
+
+export async function signIn(
+  page: Page,
+  baseUrl: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  await page.goto(`${baseUrl}/login`);
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+export async function openMoreMenu(page: Page): Promise<Locator> {
+  const toggle = page.getByRole("button", { name: "More", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true")
+    await toggle.click();
+  const menu = page.locator("#header-more-menu");
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+export async function addUserViaAccess(
+  page: Page,
+  server: E2EServer,
+  {
+    username,
+    name,
+    password,
+  }: { username: string; name: string; password: string },
+): Promise<void> {
+  await openAccessPage(page, server);
+  await page.getByRole("button", { name: "Add user", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Add a user" });
+  await drawer.getByLabel("Username").fill(username);
+  await drawer.getByLabel("Display name").fill(name);
+  await drawer.getByLabel("Password (at least 8 characters)").fill(password);
+  await drawer.getByRole("button", { name: "Add user", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
 }
 
 export async function redeemGuestPass(
@@ -132,11 +203,27 @@ export async function openAccessPage(
   server: E2EServer,
 ): Promise<void> {
   await page.goto(server.localUrl);
-  await page.getByRole("button", { name: "More" }).click();
-  await page.getByRole("link", { name: "Access", exact: true }).click();
+  const menu = await openMoreMenu(page);
+  await menu.getByRole("link", { name: "Access", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Users", exact: true }),
   ).toBeVisible();
+}
+
+export async function openLibraryActions(
+  page: Page,
+  name: string,
+): Promise<void> {
+  const librariesButton = page.getByRole("button", {
+    name: "Libraries",
+    exact: true,
+  });
+  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
+    await librariesButton.click();
+  await page
+    .locator("summary")
+    .filter({ hasText: `Actions for ${name}` })
+    .click();
 }
 
 export async function selectSubjectByName(
@@ -216,6 +303,46 @@ export async function createGuestPass(
     label,
     secret: data.pass.secret,
     grants: data.pass.grants,
+  };
+}
+
+export async function createGuestPassFromUi(
+  page: Page,
+  { label, role }: { label: string; role: string },
+): Promise<CreatedGuestPassFromUi> {
+  await openSessionPanel(page);
+  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  const share = page.getByRole("dialog", { name: "Session", exact: true });
+  await share.getByPlaceholder("Label (optional)").fill(label);
+  await share.getByLabel("Guest role").selectOption(role);
+  const createdResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/auth/passes" &&
+      response.request().method() === "POST",
+  );
+  await share
+    .getByRole("button", { name: "Create Guest QR", exact: true })
+    .click();
+  const response = await createdResponse;
+  expect(response.status()).toBe(201);
+  const data = (await response.json()) as {
+    pass: {
+      id: string;
+      secret: string;
+      grants: Array<{ scope: string; roles: string[] }>;
+    };
+  };
+  await expect(
+    share.getByRole("img", { name: "Guest pass QR code" }),
+  ).toBeVisible();
+  return {
+    pass: {
+      id: data.pass.id,
+      label,
+      grants: data.pass.grants,
+      secret: data.pass.secret,
+    },
+    share,
   };
 }
 
