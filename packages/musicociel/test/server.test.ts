@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyPlanRefresh,
   advertisedUrls,
@@ -362,6 +362,71 @@ describe("Musicociel server", () => {
       }),
     });
     expect(signupA.status).toBe(429);
+  });
+
+  it("prunes stale login throttle buckets after the rate window", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-prune-"));
+    directories.push(dataDir);
+    let now = Date.now();
+    const dateNowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const mapDeleteSpy = vi.spyOn(Map.prototype, "delete");
+    try {
+      const server = await startServer({
+        dataDir,
+        port: 0,
+        host: "127.0.0.1",
+      });
+      runningServers.push(server);
+      const baseUrl = `http://127.0.0.1:${server.port}`;
+      const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+      const created = await fetch(`${baseUrl}/api/auth/users`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({
+          username: "a",
+          password: "a-password-123",
+        }),
+      });
+      expect(created.status).toBe(201);
+
+      let loginAStatus = 0;
+      for (
+        let attempt = 0;
+        attempt < 20 && loginAStatus !== 429;
+        attempt += 1
+      ) {
+        const response = await fetch(`${baseUrl}/api/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "A", password: "wrong-password" }),
+        });
+        loginAStatus = response.status;
+        if (loginAStatus !== 429) expect(loginAStatus).toBe(401);
+      }
+      expect(loginAStatus).toBe(429);
+
+      now += 60_001;
+      const retry = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "a", password: "wrong-password" }),
+      });
+      expect(retry.status).toBe(401);
+      expect(
+        mapDeleteSpy.mock.calls.some(
+          ([key]) =>
+            typeof key === "string" &&
+            key.startsWith("login:") &&
+            key.endsWith(":a"),
+        ),
+      ).toBe(true);
+    } finally {
+      mapDeleteSpy.mockRestore();
+      dateNowSpy.mockRestore();
+    }
   });
 
   it("updates the current account and rejects PAT access to profile changes", async () => {

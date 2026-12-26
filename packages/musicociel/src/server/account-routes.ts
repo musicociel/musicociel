@@ -30,6 +30,7 @@ function isValidRight(scope: string, right: string): boolean {
 const BODY_LIMIT = 32 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const MAX_AUTH_ATTEMPTS = 15;
+const MAX_AUTH_ATTEMPT_KEYS = 10_000;
 
 export interface AccountRoutesContext {
   auth: unknown;
@@ -122,15 +123,30 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   const directory = createDirectory({ auth, accounts });
   const adminIdentities = new Set(ctx.adminIdentities ?? []);
   const attempts = new Map<string, number[]>();
+  let lastPrune = Number.NEGATIVE_INFINITY;
 
   function allowAttempt(key: string): boolean {
     const now = Date.now();
+    if (now - lastPrune >= RATE_WINDOW_MS) {
+      for (const [attemptKey, timestamps] of attempts) {
+        if (timestamps.every((ts) => now - ts >= RATE_WINDOW_MS))
+          attempts.delete(attemptKey);
+      }
+      lastPrune = now;
+    }
     const recent = (attempts.get(key) ?? []).filter(
       (ts) => now - ts < RATE_WINDOW_MS,
     );
     if (recent.length >= MAX_AUTH_ATTEMPTS) {
       attempts.set(key, recent);
       return false;
+    }
+    if (!attempts.has(key)) {
+      while (attempts.size >= MAX_AUTH_ATTEMPT_KEYS) {
+        const oldestKey = attempts.keys().next().value;
+        if (oldestKey === undefined) break;
+        attempts.delete(oldestKey);
+      }
     }
     recent.push(now);
     attempts.set(key, recent);
