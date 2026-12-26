@@ -105,7 +105,7 @@ describe("Two-way peer sync", () => {
       expect(putSongRes.status).toBe(200);
 
       // Boot local peer pointing to primary.
-      local = await startServer({
+      const localOptions: Parameters<typeof startServer>[0] = {
         dataDir: localDir,
         port: 0,
         host: "127.0.0.1",
@@ -117,7 +117,8 @@ describe("Two-way peer sync", () => {
           token: peerToken,
           syncIntervalSec: 300,
         },
-      });
+      };
+      local = await startServer(localOptions);
       const localUrl = `http://127.0.0.1:${String(local.port)}`;
       expect(await local.getBootstrapUrl()).toBeUndefined();
 
@@ -152,13 +153,15 @@ describe("Two-way peer sync", () => {
       );
       expect(await primaryReadAfterPush.text()).toContain("local edit");
 
-      // Create a true same-file conflict: edit the same line on both primary and local directly via WorkingCopy.
+      // Edit the same line on both sides while disconnected: otherwise the first
+      // edit could reach the venue before the second one.
       const primaryLib = primary.libraries.get("songs");
       const localLib = local.libraries.get("songs");
       expect(primaryLib).toBeDefined();
       expect(localLib).toBeDefined();
       if (!primaryLib || !localLib) return;
 
+      await local.close();
       await primaryLib.commitChanges(
         [
           {
@@ -184,6 +187,7 @@ describe("Two-way peer sync", () => {
         },
       );
 
+      local = await startServer({ ...localOptions, port: local.port });
       const conflictStatus = await local.syncPeerNow?.();
       expect(conflictStatus?.conflicts.length).toBe(1);
       const conflictBranch = conflictStatus?.conflicts[0]?.branch ?? "";
@@ -368,6 +372,14 @@ describe("Two-way peer sync", () => {
       await call(localUrl, "DELETE", "libraries/songs-booth");
       await local.syncPeerNow?.();
       expect([...primary.libraries.keys()]).toEqual(["songs"]);
+
+      let syncing = true;
+      void local.syncPeerNow?.().finally(() => {
+        syncing = false;
+      });
+      await local.close();
+      expect(syncing).toBe(false);
+      local = undefined;
     } finally {
       if (local) await local.close();
       await primary.close();

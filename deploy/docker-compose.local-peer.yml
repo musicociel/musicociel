@@ -1,0 +1,69 @@
+services:
+  traefik:
+    image: traefik:v3.8.3
+    restart: unless-stopped
+    command:
+      # A fixed route rather than the Docker provider: the Docker socket gives control of the host.
+      - --providers.file.filename=/etc/traefik/routes.yml
+      - --entrypoints.websecure.address=:443
+      # DNS-01 obtains a valid public TLS cert for the shared hostname without
+      # opening any inbound port to the internet; the cert stays valid offline.
+      - --certificatesresolvers.dns01.acme.dnschallenge=true
+      - --certificatesresolvers.dns01.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:?Set ACME_DNS_PROVIDER}
+      - --certificatesresolvers.dns01.acme.email=${ACME_EMAIL:?Set ACME_EMAIL}
+      - --certificatesresolvers.dns01.acme.storage=/letsencrypt/acme.json
+    ports:
+      # Bind only to the venue LAN interface if desired (e.g. "192.168.1.50:443:443").
+      - "${LAN_BIND_IP:-0.0.0.0}:443:443"
+    environment:
+      # For another DNS provider, use its own variable with the _FILE suffix.
+      - CF_DNS_API_TOKEN_FILE=/run/secrets/dns-api-token
+    secrets:
+      - dns-api-token
+    volumes:
+      - traefik_acme:/letsencrypt
+    configs:
+      - source: traefik-routes
+        target: /etc/traefik/routes.yml
+
+  musicociel:
+    image: ${MUSICOCIEL_IMAGE:-ghcr.io/musicociel/musicociel:latest}
+    restart: unless-stopped
+    environment:
+      - MUSICOCIEL_TRUST_PROXY=1
+    secrets:
+      - cookie-secret
+      - peer-token
+    volumes:
+      - musicociel_data:/data
+      - ./config.local-peer.yml:/data/config.yml:ro
+    command: ["--data", "/data", "--host", "0.0.0.0", "--port", "8080"]
+
+configs:
+  traefik-routes:
+    content: |
+      http:
+        routers:
+          musicociel:
+            rule: Host(`${MUSICOCIEL_HOST:?Set shared hostname e.g. songs.example.org}`)
+            entryPoints: [websecure]
+            service: musicociel
+            tls:
+              certResolver: dns01
+        services:
+          musicociel:
+            loadBalancer:
+              servers:
+                - url: http://musicociel:8080
+
+secrets:
+  cookie-secret:
+    file: ./secrets/cookie-secret
+  peer-token:
+    file: ./secrets/peer-token
+  dns-api-token:
+    file: ./secrets/dns-api-token
+
+volumes:
+  traefik_acme:
+  musicociel_data:

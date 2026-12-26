@@ -123,7 +123,8 @@ export interface PeerSyncService {
   syncNow(): Promise<PeerSyncStatus>;
   scheduleSync(): void;
   getStatus(): PeerSyncStatus;
-  stop(): void;
+  /** Resolves once no sync is writing to the repositories any more. */
+  stop(): Promise<void>;
 }
 
 export function sanitizePeerError(error: unknown, token?: string): string {
@@ -175,6 +176,7 @@ export function createPeerSyncService(
     conflicts: [],
   };
   let stopped = false;
+  const abort = new AbortController();
   let activeSync: Promise<PeerSyncStatus> | undefined;
   let queuedSync: Promise<PeerSyncStatus> | undefined;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -186,6 +188,7 @@ export function createPeerSyncService(
           remoteUrl: `${baseUrl}/api/peer/git/admin`,
           authHeader,
           peerId: options.peerId,
+          signal: abort.signal,
           mergeFiles: (base, ours, theirs) =>
             mergeAdminRepositories(base, ours, theirs, options.peerId),
         });
@@ -195,6 +198,7 @@ export function createPeerSyncService(
 
       const res = await fetch(`${baseUrl}/api/peer/manifest`, {
         headers: { Authorization: `Bearer ${options.token}` },
+        signal: abort.signal,
       });
       if (!res.ok) {
         throw new Error(`Peer manifest returned HTTP ${String(res.status)}`);
@@ -213,6 +217,7 @@ export function createPeerSyncService(
             remoteUrl,
             authHeader,
             peerId: options.peerId,
+            signal: abort.signal,
           });
           if (result.status === "conflict") {
             nextConflicts.push({
@@ -292,13 +297,15 @@ export function createPeerSyncService(
     syncNow,
     scheduleSync,
     getStatus: () => ({ ...status, conflicts: [...status.conflicts] }),
-    stop() {
+    async stop() {
       stopped = true;
+      abort.abort();
       clearInterval(timer);
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = undefined;
       }
+      await (queuedSync ?? activeSync)?.catch(() => undefined);
     },
   };
 }

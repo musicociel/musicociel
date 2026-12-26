@@ -188,6 +188,7 @@ test("song creation keeps edits typed during the first save", async ({
     releaseCreate = resolveGate;
   });
   let fileChecks = 0;
+  let fileChecksAtUpdate = 0;
   let putRequests = 0;
   let sentCreate = "";
   let sentUpdate = "";
@@ -214,6 +215,8 @@ test("song creation keeps edits typed during the first save", async ({
         await responseGate;
       } else {
         sentUpdate = route.request().postData() ?? "";
+        // The song page opened after this save reads the file too.
+        fileChecksAtUpdate = fileChecks;
       }
       await route.fulfill({
         status: 200,
@@ -251,7 +254,7 @@ test("song creation keeps edits typed during the first save", async ({
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await updateResponse;
   expect(putRequests).toBe(2);
-  expect(fileChecks).toBe(1);
+  expect(fileChecksAtUpdate).toBe(1);
   expect(sentUpdate).toBe(updated);
 });
 

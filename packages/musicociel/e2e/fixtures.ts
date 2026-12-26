@@ -47,7 +47,8 @@ function createServer(
   smtpPort?: number,
   uiText?: string,
 ): E2EServer {
-  const portBase = Number(process.env.MUSICOCIEL_E2E_PORT_BASE ?? 34000);
+  // Below the Linux ephemeral range, so outgoing connections cannot hold a port.
+  const portBase = Number(process.env.MUSICOCIEL_E2E_PORT_BASE ?? 24000);
   if (!Number.isInteger(portBase) || portBase < 1024 || portBase > 64000)
     throw new Error("MUSICOCIEL_E2E_PORT_BASE must be an available TCP port");
   const port = portBase + portIndex;

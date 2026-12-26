@@ -2771,8 +2771,8 @@ export async function startServer(
     ...(peerSync ? { syncPeerNow: () => peerSync!.syncNow() } : {}),
     async close() {
       clearInterval(liveAccessRefreshTimer);
-      peerSync?.stop();
       peerLiveClient?.close();
+      await peerSync?.stop();
       await peerLiveHub?.close().catch(() => undefined);
       for (const stop of stopWatching) stop();
       let liveFailure: unknown;

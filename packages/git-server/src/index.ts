@@ -1584,6 +1584,8 @@ export async function syncRepoWithRemote(
     peerId: string;
     author?: { name: string; email: string };
     mergeFiles?: RepoFilesMerger;
+    /** Stops waiting for the remote; local steps still run to their end. */
+    signal?: AbortSignal;
   },
 ): Promise<PeerRepoSyncResult> {
   const realDir = await realPathOrResolved(resolve(repoDir));
@@ -1594,6 +1596,7 @@ export async function syncRepoWithRemote(
         env,
         maxBuffer: 64 * 1024 * 1024,
         windowsHide: true,
+        ...(options.signal ? { signal: options.signal } : {}),
       }),
     );
   const author = options.author ?? {

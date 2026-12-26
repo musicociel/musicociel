@@ -14,3 +14,4 @@ docs
 *.tgz
 .env
 .env.*
+deploy/secrets/
