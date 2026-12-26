@@ -410,6 +410,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       const id = decodeURIComponent(pathname.slice("/api/auth/tokens/".length));
+      if (principal.patId !== undefined && principal.patId !== id) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
       const isAdmin = auth.has(principal, "server", "admin");
       const revoked = await accounts.revokePat(
         id,
