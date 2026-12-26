@@ -238,6 +238,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "signup_disabled" });
         return true;
       }
+      const normalizedUsername = normalizeUsername(body.username);
+      if (adminIdentities.has(`local:${normalizedUsername}`)) {
+        ctx.writeJson(res, 409, { error: "username_reserved" });
+        return true;
+      }
       try {
         const created = await accounts.createUser({
           username: body.username,
@@ -270,10 +275,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           }
           redeemed = true;
         }
-        const normalizedUsername = normalizeUsername(body.username);
-        await applyDeclarativeAdminSeed(created.id, [
-          `local:${normalizedUsername}`,
-        ]);
         const session = await accounts.createSession(user, "local");
         ctx.writeJson(
           res,
