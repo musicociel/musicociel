@@ -91,6 +91,120 @@ afterEach(async () => {
 });
 
 describe("Musicociel server", () => {
+  it("paginates users and resolves named directory entries for scope owners", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-directory-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    const created = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: "owner",
+        name: "Library Owner",
+        password: "owner-password-123",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const owner = (await created.json()) as { id: string };
+
+    const grant = await fetch(`${baseUrl}/api/auth/grants`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        subject: `user:${owner.id}`,
+        scope: "library:hymns",
+        roles: ["owner"],
+      }),
+    });
+    expect(grant.status).toBe(200);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "owner",
+        password: "owner-password-123",
+      }),
+    });
+    expect(login.status).toBe(200);
+    const ownerCookie = login.headers.get("set-cookie")?.split(";")[0];
+    expect(ownerCookie).toBeTruthy();
+
+    const users = await fetch(`${baseUrl}/api/auth/users?q=owner&limit=1`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(users.status).toBe(200);
+    expect(users.headers.get("cache-control")).toBe("no-store");
+    expect(await users.json()).toMatchObject({
+      items: [{ name: "Library Owner", local: true }],
+      total: 1,
+      offset: 0,
+      limit: 1,
+    });
+
+    const directoryQuery = new URLSearchParams({
+      kind: "user",
+      q: "owner",
+      limit: "10",
+    });
+    const directory = await fetch(
+      `${baseUrl}/api/auth/directory?${directoryQuery}`,
+      { headers: { Cookie: ownerCookie! } },
+    );
+    expect(directory.status).toBe(200);
+    expect(directory.headers.get("cache-control")).toBe("no-store");
+    expect(await directory.json()).toMatchObject({
+      items: [
+        {
+          subject: `user:${owner.id}`,
+          kind: "user",
+          name: "Library Owner",
+        },
+      ],
+      total: 1,
+      offset: 0,
+      limit: 10,
+    });
+    const ownerEntry = (
+      (await fetch(
+        `${baseUrl}/api/auth/directory?${new URLSearchParams({ subjects: `user:${owner.id},anonymous,user:missing` })}`,
+        { headers: { Cookie: ownerCookie! } },
+      ).then((response) => response.json())) as {
+        items: Array<{
+          subject: string;
+          kind: string;
+          name: string;
+          detail?: string;
+        }>;
+      }
+    ).items;
+    expect(ownerEntry).toEqual([
+      {
+        subject: `user:${owner.id}`,
+        kind: "user",
+        name: "Library Owner",
+      },
+      {
+        subject: "anonymous",
+        kind: "anonymous",
+        name: "Everyone (public)",
+      },
+      { subject: "user:missing", kind: "user", name: "Unknown" },
+    ]);
+  });
+
   it("rejects reserved local usernames for non-admin account updates", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-reserved-"));
     directories.push(dataDir);

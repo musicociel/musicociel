@@ -78,6 +78,11 @@ export interface PatInfo {
   revoked?: boolean;
 }
 
+export * from "./pagination.js";
+export type { DirectoryEntry, DirectoryKind } from "./directory.js";
+
+export * from "./pagination.js";
+
 export interface Principal {
   user?: UserInfo;
   client?: ClientInfo;

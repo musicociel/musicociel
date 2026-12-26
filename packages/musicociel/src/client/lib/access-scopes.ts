@@ -51,5 +51,24 @@ export async function loadScopeOptions(
       });
     }
   }
+  if (config.isAdmin) {
+    const response = await fetch("/api/sessions", { cache: "no-store" });
+    if (response.ok) {
+      const data = (await response.json()) as
+        | Array<{ id: string; title?: string; name?: string }>
+        | {
+            sessions?: Array<{ id: string; title?: string; name?: string }>;
+          };
+      const sessions = Array.isArray(data) ? data : (data.sessions ?? []);
+      for (const session of sessions) {
+        const scope = `session:${session.id}`;
+        options.push({
+          scope,
+          label: scopeLabel(scope, session.title ?? session.name ?? ""),
+          roles: [...rolesForScope(scope)],
+        });
+      }
+    }
+  }
   return options;
 }

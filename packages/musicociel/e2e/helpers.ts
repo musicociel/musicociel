@@ -139,6 +139,18 @@ export async function openAccessPage(
   ).toBeVisible();
 }
 
+export async function selectSubjectByName(
+  page: Page,
+  placeholder: string,
+  name: string,
+): Promise<void> {
+  const picker = page.getByPlaceholder(placeholder, { exact: true });
+  await picker.fill(name);
+  const option = page.getByRole("option").filter({ hasText: name }).first();
+  await expect(option).toBeVisible();
+  await option.click();
+}
+
 export async function startSession(
   page: Page,
   server: E2EServer,

@@ -78,3 +78,13 @@ Users can mint Personal Access Tokens on their Personal Account page (`/login?ma
 4. PATs can never mutate auth, accounts, groups, invites, Pass Links, Clients, or Display Group assignments.
 5. The last active `server:admin` `User` cannot be removed, disabled, or demoted.
 6. `displayGroup:<id>:cast` grants temporary `operator` (never `host`) only while a session is cast to that Display Group.
+
+## 7. Access management UI
+
+The server-admin Access page has four sections: Users, Groups, Invites, and Devices. The user, group, invite, and client lists share server-side filtering and pagination, with one client-side paged-list implementation. Permission forms select named subjects from the directory rather than asking people to enter subject IDs.
+
+The directory resolves users, groups, clients, and `anonymous`. Non-admin permission managers see names and subject kinds only; server admins may also see account and device details. Disabled users are omitted from search results but remain resolvable in existing grants.
+
+Device pairing distinguishes a Display, which can show output but cannot control a session, from a Band Tablet, whose library, session-creation, Display Group casting, and group-membership access is selected explicitly before pairing. Pairing status is checked until redemption or expiry; the selected Display Group is applied after a Display redeems its code.
+
+Library and session sharing reuse the same named-subject access list. Session roles are presented as follower, operator, and host; library roles as viewer, editor, and owner.

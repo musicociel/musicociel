@@ -30,10 +30,13 @@ import {
   type PatScope,
   type Principal,
 } from "./index.js";
+import { paginate, parsePageParams } from "./pagination.js";
 
 export * from "./cookies.js";
 export * from "./accounts.js";
+export * from "./directory.js";
 export * from "./oidc.js";
+export * from "./pagination.js";
 
 export const CLIENT_COOKIE_NAME = "musicociel_client";
 export const PASS_COOKIE_NAME = "musicociel_pass";
@@ -87,6 +90,7 @@ export interface PairingRecord {
   label: string;
   kind?: string;
   reconnectClientId?: string;
+  redeemedClientId?: string;
   grants: PassGrant[];
   groups: string[];
   expires: string;
@@ -166,6 +170,7 @@ export interface AuthEngine {
   effectiveRoles(principal: Principal, scope: string): Set<string>;
   isAdmin(principal: Principal): boolean;
   isAuthActor(principal: Principal): boolean;
+  canManageAnyScope(principal: Principal): boolean;
   hasAnyAdminUser(): boolean;
   ensureBootstrapInvite(): Promise<InviteRecord | undefined>;
   allowsLocalSignupForInvite(secret: string): boolean;
@@ -186,6 +191,7 @@ export interface AuthEngine {
   removeScope(scope: string): Promise<void>;
   // Groups
   listGroups(actor: Principal): ListedGroup[];
+  listGroupsAsSystem(): ListedGroup[];
   createGroup(actor: Principal, name: string): Promise<ListedGroup>;
   updateGroup(
     actor: Principal,
@@ -490,7 +496,11 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         await atomicWriteJson(paths.groups, groups);
         await atomicWriteJson(paths.invites, invites);
         await atomicWriteJson(paths.passes, passes);
-        pairings = pairings.filter((p) => !p.used && !isExpired(p.expires));
+        pairings = pairings.map((pairing) =>
+          pairing.used || isExpired(pairing.expires)
+            ? { ...pairing, secret: "", grants: [], groups: [] }
+            : pairing,
+        );
         await atomicWriteJson(paths.pairings, pairings);
       });
     saveQueue = next;
@@ -690,6 +700,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const role = manageRoleForScope(policy, scope);
     if (!role) return false;
     return can(principal, scope, role);
+  }
+
+  function canManageAnyScope(principal: Principal): boolean {
+    if (isPat(principal)) return false;
+    if (isUserGlobalAdmin(principal)) return true;
+    return grants.some((grant) => canManageScope(principal, grant.scope));
   }
 
   function actorIdOf(principal: Principal): string {
@@ -1138,6 +1154,10 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
   function listGroups(actor: Principal): ListedGroup[] {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return groups.map(listedGroupOf);
+  }
+
+  function listGroupsAsSystem(): ListedGroup[] {
     return groups.map(listedGroupOf);
   }
 
@@ -1692,9 +1712,11 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       };
       // Consume this pairing and invalidate any other pending reconnect pairings for the same client.
       pairings = pairings.map((p) =>
-        p.id === pairing.id || p.reconnectClientId === target.id
-          ? { ...p, used: true }
-          : p,
+        p.id === pairing.id
+          ? { ...p, used: true, redeemedClientId: target.id }
+          : p.reconnectClientId === target.id
+            ? { ...p, used: true }
+            : p,
       );
       clients = clients.map((c) => (c.id === target.id ? rotated : c));
       await save();
@@ -1714,7 +1736,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       lastSeen: now,
     };
     pairings = pairings.map((p) =>
-      p.id === pairing.id ? { ...p, used: true } : p,
+      p.id === pairing.id
+        ? { ...p, used: true, redeemedClientId: record.id }
+        : p,
     );
     clients = [...clients, record];
     const sub = clientSubject(record.id);
@@ -1814,7 +1838,19 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       // --- Invites ---
       if (pathname === "/api/auth/invites" && method === "GET") {
         const principal = await getPrincipal();
-        writeJson(res, 200, { invites: listInvites(principal) });
+        const invites = listInvites(principal).sort((a, b) =>
+          b.created.localeCompare(a.created),
+        );
+        writeJson(
+          res,
+          200,
+          paginate(
+            invites,
+            parsePageParams(url.searchParams),
+            (invite) => invite.label,
+          ),
+          { "Cache-Control": "no-store" },
+        );
         return true;
       }
       if (pathname === "/api/auth/invites" && method === "POST") {
@@ -2035,7 +2071,20 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       // --- Paired Clients ---
       if (pathname === "/api/auth/clients" && method === "GET") {
         const principal = await getPrincipal();
-        writeJson(res, 200, { clients: listClients(principal) });
+        const clients = listClients(principal).sort((a, b) =>
+          a.client.label.localeCompare(b.client.label),
+        );
+        writeJson(
+          res,
+          200,
+          paginate(
+            clients,
+            parsePageParams(url.searchParams),
+            ({ client }) =>
+              `${client.label} ${client.code} ${client.kind ?? ""}`,
+          ),
+          { "Cache-Control": "no-store" },
+        );
         return true;
       }
       if (pathname === "/api/auth/clients/pair" && method === "POST") {
@@ -2063,6 +2112,37 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
             : {}),
         });
         writeJson(res, 201, { pairing });
+        return true;
+      }
+      const pairingStatusMatch = /^\/api\/auth\/clients\/pair\/([^/]+)$/u.exec(
+        pathname,
+      );
+      if (pairingStatusMatch && method === "GET") {
+        const principal = await getPrincipal();
+        if (!isAuthAdmin(principal)) throw httpError(403, "forbidden");
+        const id = decodeURIComponent(pairingStatusMatch[1]!);
+        const pairing = pairings.find((candidate) => candidate.id === id);
+        if (!pairing) {
+          writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        const status = pairing.redeemedClientId
+          ? "redeemed"
+          : pairing.used || isExpired(pairing.expires)
+            ? "expired"
+            : "pending";
+        const client = pairing.redeemedClientId
+          ? getClient(pairing.redeemedClientId)
+          : undefined;
+        writeJson(
+          res,
+          200,
+          {
+            status,
+            ...(client ? { client } : {}),
+          },
+          { "Cache-Control": "no-store" },
+        );
         return true;
       }
       if (pathname === "/api/auth/clients/pair/preview" && method === "POST") {
@@ -2194,7 +2274,19 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       // --- Groups ---
       if (pathname === "/api/auth/groups" && method === "GET") {
         const principal = await getPrincipal();
-        writeJson(res, 200, { groups: listGroups(principal) });
+        const groups = listGroups(principal).sort((a, b) =>
+          a.name.localeCompare(b.name),
+        );
+        writeJson(
+          res,
+          200,
+          paginate(
+            groups,
+            parsePageParams(url.searchParams),
+            (group) => group.name,
+          ),
+          { "Cache-Control": "no-store" },
+        );
         return true;
       }
       if (pathname === "/api/auth/groups" && method === "POST") {
@@ -2275,6 +2367,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     effectiveRoles,
     isAdmin,
     isAuthActor,
+    canManageAnyScope,
     hasAnyAdminUser,
     ensureBootstrapInvite,
     allowsLocalSignupForInvite,
@@ -2289,6 +2382,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     removeSubjectAsSystem,
     removeScope,
     listGroups,
+    listGroupsAsSystem,
     createGroup,
     updateGroup,
     deleteGroup,

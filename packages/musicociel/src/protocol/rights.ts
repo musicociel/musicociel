@@ -59,6 +59,17 @@ export function displayGroupScope(groupId: string): string {
   return `displayGroup:${groupId}`;
 }
 
+export function clientAllowed(scope: string, role: string): boolean {
+  const kind = scopeKind(scope);
+  if (kind === "server") return role === "createSessions";
+  if (kind === "library") return role === "viewer" || role === "editor";
+  if (kind === "session")
+    return role === "follower" || role === "operator" || role === "host";
+  if (kind === "display") return role === "output";
+  if (kind === "displayGroup") return role === "cast";
+  return false;
+}
+
 export interface MusicocielPolicyOptions {
   /** Whether library owners (non-admin) may grant `anonymous` viewer access. */
   isPublicLibrariesAllowed?: () => boolean;
@@ -87,14 +98,7 @@ export function createMusicocielAuthPolicy(
       return false;
     },
     clientAllowed(scope: string, role: string): boolean {
-      const kind = scopeKind(scope);
-      if (kind === "server") return role === "createSessions";
-      if (kind === "library") return role === "viewer" || role === "editor";
-      if (kind === "session")
-        return role === "follower" || role === "operator" || role === "host";
-      if (kind === "display") return role === "output";
-      if (kind === "displayGroup") return role === "cast";
-      return false;
+      return clientAllowed(scope, role);
     },
     canAssignSubject<P>(
       actor: P,

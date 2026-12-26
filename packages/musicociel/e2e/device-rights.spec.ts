@@ -94,16 +94,16 @@ test("paired tablet receives scoped roles and admins manage library access", asy
       .getByRole("listitem")
       .filter({ hasText: "E2E scoped tablet" });
     await deviceCard
-      .getByRole("button", { name: "Roles", exact: true })
+      .getByRole("button", { name: "Access", exact: true })
       .click();
-    const scope = deviceCard.locator("select");
-    await scope.selectOption("library:e2e");
-    const roleCheckboxes = deviceCard.getByRole("checkbox");
-    await expect(roleCheckboxes.nth(0)).toBeChecked();
-    await expect(roleCheckboxes.nth(1)).not.toBeChecked();
-    await roleCheckboxes.nth(1).check();
-    await deviceCard
-      .getByRole("button", { name: "Save roles", exact: true })
+    const viewer = deviceCard.getByRole("checkbox", { name: "Viewer" });
+    const editor = deviceCard.getByRole("checkbox", { name: "Editor" });
+    await expect(viewer).toBeChecked();
+    await expect(editor).not.toBeChecked();
+    await editor.check();
+    await editor
+      .locator("xpath=ancestor::li[1]")
+      .getByRole("button", { name: "Save", exact: true })
       .click();
     const updatedGrants = await page.request.get(
       `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`client:${client.id}`)}`,
@@ -128,18 +128,17 @@ test("paired tablet receives scoped roles and admins manage library access", asy
   }
 });
 
-test("user role scope defaults to the first available scope", async ({
+test("user access management shows named scope and role labels", async ({
   page,
   server,
 }) => {
   await authenticateAsAdmin(page, server);
   const response = await page.request.get(`${server.localUrl}/api/auth/users`);
   expect(response.status()).toBe(200);
-  const payload = (await response.json()) as
-    | Array<{ id: string; name: string }>
-    | { users: Array<{ id: string; name: string }> };
-  const users = Array.isArray(payload) ? payload : payload.users;
-  const user = users[0];
+  const payload = (await response.json()) as {
+    items: Array<{ id: string; name: string }>;
+  };
+  const user = payload.items[0];
   if (!user) throw new Error("Admin fixture did not create a user");
 
   await openAccessPage(page, server);
@@ -147,7 +146,9 @@ test("user role scope defaults to the first available scope", async ({
     .getByRole("listitem")
     .filter({ hasText: user.name })
     .first();
-  await card.getByRole("button", { name: "Roles", exact: true }).click();
-  const scope = card.locator("select");
-  await expect(scope).toHaveValue("server");
+  await card.getByRole("button", { name: "Access", exact: true }).click();
+  await expect(card.getByText("Server", { exact: true })).toBeVisible();
+  await expect(
+    card.getByText("Administer server", { exact: true }),
+  ).toBeVisible();
 });
