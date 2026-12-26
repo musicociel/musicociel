@@ -2034,6 +2034,8 @@ export async function createDeviceAuth(
     | { ok: true; result: RedeemResult }
     | { ok: false; status: number; error: string }
   > {
+    if (principal.patId !== undefined || principal.patScopes !== undefined)
+      return { ok: false, status: 403, error: "forbidden" };
     const link = links.find((item) => item.secret === secret);
     if (!link || link.revoked || isExpired(link.expires))
       return { ok: false, status: 401, error: "invalid_link" };
