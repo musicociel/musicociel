@@ -1027,11 +1027,13 @@ describe("Musicociel server", () => {
         "  host: file-smtp.example.test",
         "  port: 2525",
         "  secure: false",
+        "  require_tls: false",
         "  user: file-user",
         "  from: file@example.test",
         "  password: forbidden-file-password",
       ].join("\n"),
     );
+    vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "");
     vi.stubEnv("MUSICOCIEL_SMTP_HOST", "env-smtp.example.test");
     vi.stubEnv("MUSICOCIEL_SMTP_PORT", "2526");
     vi.stubEnv("MUSICOCIEL_SMTP_SECURE", "true");
@@ -1039,15 +1041,31 @@ describe("Musicociel server", () => {
     vi.stubEnv("MUSICOCIEL_SMTP_FROM", "env@example.test");
     vi.stubEnv("MUSICOCIEL_SMTP_PASSWORD", "env-only-password");
     try {
+      const fileConfigured = await loadServerConfig(dataDir);
+      expect(fileConfigured.smtp?.requireTls).toBe(false);
+
+      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "1");
       const loaded = await loadServerConfig(dataDir);
       expect(loaded.smtp).toEqual({
         host: "env-smtp.example.test",
         port: 2526,
         secure: true,
+        requireTls: true,
         user: "env-user",
         from: "env@example.test",
       });
       expect(loaded.smtp).not.toHaveProperty("password");
+
+      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "0");
+      expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(false);
+
+      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "");
+      const configText = await readFile(configPath, "utf8");
+      await writeFile(
+        configPath,
+        configText.replace("require_tls: false", "requireTls: true"),
+      );
+      expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(true);
     } finally {
       vi.unstubAllEnvs();
     }

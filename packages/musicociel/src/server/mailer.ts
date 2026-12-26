@@ -28,6 +28,7 @@ export function createSmtpMailer(
     host: smtp.host,
     port: smtp.port,
     secure: smtp.secure,
+    requireTLS: !smtp.secure && smtp.requireTls !== false,
     ...(smtp.user && password
       ? { auth: { user: smtp.user, pass: password } }
       : {}),

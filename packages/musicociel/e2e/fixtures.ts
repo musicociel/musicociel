@@ -124,11 +124,12 @@ function createServer(
         await mkdir(dataPath, { recursive: true });
         await writeFile(
           join(dataPath, "config.yml"),
-          `publicUrl: ${localUrl}\n`,
+          `publicUrl: ${localUrl}\nsmtp:\n  requireTls: false\n`,
         );
         serverEnv.MUSICOCIEL_SMTP_HOST = "127.0.0.1";
         serverEnv.MUSICOCIEL_SMTP_PORT = String(smtpPort);
         serverEnv.MUSICOCIEL_SMTP_SECURE = "false";
+        serverEnv.MUSICOCIEL_SMTP_REQUIRE_TLS = "0";
         serverEnv.MUSICOCIEL_SMTP_FROM = "Musicociel E2E <mail@example.test>";
       }
       const args = [

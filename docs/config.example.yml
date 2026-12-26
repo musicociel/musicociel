@@ -4,8 +4,10 @@ smtp:
   host: smtp.example.org
   port: 587
   secure: false
+  requireTls: true
   user: musicociel
   from: "Musicociel <no-reply@example.org>"
 
+# Set requireTls: false only for a trusted local plaintext SMTP relay.
 # Set MUSICOCIEL_SMTP_PASSWORD in the server environment; passwords in this
 # file are ignored.
