@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version (semver, e.g. 0.1.0) for the git tag, the npm package and the container image
+        required: true
+      update_latest:
+        description: Also update the latest npm dist-tag and image tag (ignored for prereleases)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      IMAGE_REPO: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
+            echo "Invalid version: $TAG (expected semver, e.g. 0.1.0)" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Set package version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: npm --workspace musicociel version "$TAG" --no-git-tag-version
+
+      - run: npm run test:package
+
+      - name: Build image
+        env:
+          TAG: ${{ inputs.tag }}
+        run: podman build --format docker --tag "$IMAGE_REPO:$TAG" .
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | podman login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Tag the repository
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          remote_sha=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" |
+            awk -v ref="refs/tags/$TAG" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : tag) }')
+          if [ -n "$remote_sha" ] && [ "$remote_sha" != "$(git rev-parse HEAD)" ]; then
+            echo "Tag $TAG already exists on the remote; refusing to move it." >&2
+            exit 1
+          fi
+          if [ -z "$remote_sha" ]; then
+            git tag "$TAG"
+            git push origin "refs/tags/$TAG"
+          else
+            echo "Tag $TAG already points at this commit; skipping."
+          fi
+
+      - name: Publish npm package
+        env:
+          TAG: ${{ inputs.tag }}
+          UPDATE_LATEST: ${{ inputs.update_latest }}
+        run: |
+          set -euo pipefail
+          if [ "$UPDATE_LATEST" = "true" ] && [[ "$TAG" != *-* ]]; then
+            npm --workspace musicociel publish --access public --tag latest
+          else
+            npm --workspace musicociel publish --access public --tag next
+          fi
+
+      - name: Push image
+        env:
+          TAG: ${{ inputs.tag }}
+          UPDATE_LATEST: ${{ inputs.update_latest }}
+        run: |
+          set -euo pipefail
+          podman push "$IMAGE_REPO:$TAG"
+          if [ "$UPDATE_LATEST" = "true" ] && [[ "$TAG" != *-* ]]; then
+            podman tag "$IMAGE_REPO:$TAG" "$IMAGE_REPO:latest"
+            podman push "$IMAGE_REPO:latest"
+          fi

@@ -15,14 +15,21 @@ to expose an existing directory as a public CLI library. Libraries created in
 the web interface are managed under `data/libraries/<name>` and never accept a
 filesystem path from the UI. Run `musicociel --help` for all CLI options.
 
-The CLI does not print access links during normal startup. Open the localhost
-interface to manage devices and create scoped links, or run `musicociel --pair`
-to print one server-access link and terminal QR. `--pair=edit` and
-`--pair=edit,createSessions` select the rights on that single-use link; it
-expires after 15 minutes.
+On first start, while no admin account exists, the server prints a single-use
+first-admin link to create one. It expires after 15 minutes. Afterwards, admins
+manage users, groups, devices, Display Groups and Guest QR links from
+**Access**.
 
-Devices authenticate with a per-server token. Scoped grants come from
-multi-use access links or the localhost rights editor. Revoking a grant or
-device refreshes connected live-session access. Loopback clients are trusted
-as `localhost`; do not run Musicociel behind a reverse proxy because proxying
-can make non-local clients appear trusted.
+Users sign in with local accounts and/or configured OIDC providers. Devices are
+paired and use a per-server token carried in a signed cookie; guests use
+temporary pass links. Localhost has no implicit rights. Revoking a grant or
+device refreshes connected live-session access.
+
+Behind a reverse proxy, set `trustProxy: true` in `config.yml` or
+`MUSICOCIEL_TRUST_PROXY=1` so sign-in throttling uses the client IP from
+`X-Forwarded-For`. The CLI's `--pair` option prints a one-use access link and
+terminal QR.
+
+Releases are made manually with the GitHub Actions **Release** workflow using
+a semver version such as `0.1.0`. See the repository README for package and
+image publishing details.

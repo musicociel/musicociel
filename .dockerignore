@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+packages/*/node_modules
+packages/*/dist
+packages/musicociel/lib
+packages/musicociel/build
+packages/musicociel/.svelte-kit
+**/*.tsbuildinfo
+playwright-report
+test-results
+deploy
+docs
+*.tgz
+.env
+.env.*

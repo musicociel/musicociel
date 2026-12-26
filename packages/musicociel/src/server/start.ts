@@ -214,6 +214,8 @@ export async function scanWorkingCopy(
 }
 
 export function defaultDataDir(): string {
+  const fromEnv = process.env.MUSICOCIEL_DATA?.trim();
+  if (fromEnv) return resolve(fromEnv);
   return join(
     process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
     "musicociel",
@@ -1531,7 +1533,13 @@ export async function startServer(
       if (!handled) res.writeHead(404).end("Not found");
       return;
     }
-    if (url.pathname.startsWith("/api/auth/")) {
+    if (
+      url.pathname.startsWith("/api/auth/") ||
+      (req.method === "GET" &&
+        (url.pathname === "/auth/login" ||
+          url.pathname === "/auth/link" ||
+          url.pathname === "/auth/callback"))
+    ) {
       const principal = await resolveRequestPrincipal(req);
       if (url.pathname === "/api/auth/settings" && req.method === "GET") {
         writeJson(res, 200, serverSettings);

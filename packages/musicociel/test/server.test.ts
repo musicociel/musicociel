@@ -147,6 +147,65 @@ afterEach(async () => {
 });
 
 describe("Musicociel server", () => {
+  it("dispatches the public OIDC login, link, and callback routes", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-oidc-"));
+    directories.push(dataDir);
+    const publicUrl = "https://music.example.com";
+    const issuer = "https://auth.example.com";
+    const realFetch = globalThis.fetch;
+    const discovery = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) =>
+        input === `${issuer}/.well-known/openid-configuration`
+          ? Response.json({
+              issuer,
+              authorization_endpoint: `${issuer}/authorize`,
+              token_endpoint: `${issuer}/token`,
+              jwks_uri: `${issuer}/jwks`,
+            })
+          : realFetch(input, init),
+      );
+    try {
+      const server = await startServer({
+        dataDir,
+        port: 0,
+        host: "127.0.0.1",
+        publicUrl,
+        oidc: [{ id: "authelia", clientId: "musicociel", issuer }],
+      });
+      runningServers.push(server);
+      const base = `http://127.0.0.1:${server.port}`;
+      const login = await fetch(`${base}/auth/login?provider=authelia`, {
+        redirect: "manual",
+      });
+      expect(login.status).toBe(302);
+      const location = new URL(login.headers.get("location") ?? "");
+      expect(location.origin).toBe(issuer);
+      expect(location.searchParams.get("redirect_uri")).toBe(
+        `${publicUrl}/auth/callback`,
+      );
+      expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+
+      const link = await fetch(`${base}/auth/link`, { redirect: "manual" });
+      expect(link.status).toBe(302);
+      expect(link.headers.get("location")).toContain("error=sign_in_required");
+
+      const callback = await fetch(`${base}/auth/callback`, {
+        redirect: "manual",
+      });
+      expect(callback.status).toBe(302);
+      expect(callback.headers.get("location")).toContain("error=oidc_failed");
+
+      const unknown = await fetch(`${base}/auth/login?provider=unknown`, {
+        redirect: "manual",
+      });
+      expect(unknown.status).toBe(404);
+      expect(await unknown.json()).toEqual({ error: "unknown_provider" });
+    } finally {
+      discovery.mockRestore();
+    }
+  });
+
   it("paginates users and resolves named directory entries for scope owners", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-directory-"));
     directories.push(dataDir);

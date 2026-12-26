@@ -22,14 +22,10 @@
     "typecheck:e2e": "tsc -p packages/musicociel/tsconfig.e2e.json --pretty false",
     "typecheck:client": "npm --workspace musicociel run typecheck:client",
     "typecheck": "npm run typecheck:e2e && npm run typecheck:client",
-    "changeset": "changeset",
-    "version-packages": "changeset version",
-    "release": "npm run build && changeset publish",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "@changesets/cli": "^2.28.1",
     "@eslint/js": "^9.21.0",
     "@inlang/paraglide-js": "^3.5.1",
     "@inlang/plugin-message-format": "^4.6.4",

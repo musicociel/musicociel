@@ -7,6 +7,11 @@
     "#lib/*": "./src/client/lib/*"
   },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/musicociel/musicociel.git",
+    "directory": "packages/musicociel"
+  },
   "engines": {
     "node": ">=26"
   },
@@ -52,16 +57,6 @@
     "@sveltejs/kit": "^3.7.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@types/qrcode": "^1.5.6",
-    "@musicociel/auth": "*",
-    "@musicociel/chordpro": "*",
-    "@musicociel/format": "*",
-    "@musicociel/git-server": "*",
-    "@musicociel/live": "*",
-    "@musicociel/multitrack": "*",
-    "@musicociel/opensong": "*",
-    "@musicociel/paginate": "*",
-    "@musicociel/plain-yaml": "*",
-    "@musicociel/publication": "*",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "vite": "^8.4.5"
