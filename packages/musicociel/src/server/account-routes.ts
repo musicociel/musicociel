@@ -581,6 +581,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
                 : {}),
             },
           );
+          ctx.onSessionChange?.();
           ctx.writeJson(
             res,
             200,
