@@ -4,9 +4,15 @@ import { join } from "node:path";
 import {
   cloneRepoFromRemote,
   syncRepoWithRemote,
-  type PeerRepoSyncResult,
 } from "@musicociel/git-server";
 import type { PeerRole } from "./config.js";
+
+export type PeerSyncOutcome =
+  | { status: "up-to-date"; head: string }
+  | { status: "updated"; head: string }
+  | { status: "pushed"; head: string }
+  | { status: "merged"; head: string }
+  | { status: "conflict"; head: string; conflictBranch: string };
 
 export interface PeerManifestLibrary {
   name: string;
@@ -124,7 +130,7 @@ export interface PeerSyncServiceOptions {
   getLibraryDir: (name: string) => string | undefined;
   onAdminUpdated: () => Promise<void>;
   onLibraryAdded: (entry: PeerManifestLibrary, dir: string) => Promise<void>;
-  onLibraryUpdated: (name: string, result: PeerRepoSyncResult) => Promise<void>;
+  onLibraryUpdated: (name: string, result: PeerSyncOutcome) => Promise<void>;
 }
 
 export interface PeerSyncService {

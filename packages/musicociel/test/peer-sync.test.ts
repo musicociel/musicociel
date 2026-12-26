@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAccountStore, createAuth } from "@musicociel/auth/server";
 import { createMusicocielAuthPolicy } from "../src/protocol/rights.js";
 import { createGitAdminStore } from "../src/server/admin-store.js";
+import { sanitizePeerError, validatePrimaryUrl } from "../src/server/peer.js";
 import { startServer } from "../src/server/start.js";
 
 const exec = promisify(execFile);
@@ -249,5 +250,23 @@ describe("Peer smart-HTTP Git sync & local-peer auth guard", () => {
       if (local) await local.close();
       await primary.close();
     }
+  });
+
+  it("redacts peer tokens in errors and rejects cleartext non-loopback primaryUrl", () => {
+    expect(
+      sanitizePeerError(
+        new Error("git failed with Authorization: Bearer supersecret123"),
+        "supersecret123",
+      ),
+    ).not.toContain("supersecret123");
+    expect(() =>
+      validatePrimaryUrl("http://primary.songs.example.org"),
+    ).toThrow(/https:\/\//u);
+    expect(validatePrimaryUrl("https://primary.songs.example.org/")).toBe(
+      "https://primary.songs.example.org",
+    );
+    expect(validatePrimaryUrl("http://127.0.0.1:8080/")).toBe(
+      "http://127.0.0.1:8080",
+    );
   });
 });
