@@ -134,6 +134,14 @@ export interface PeerSyncService {
   stop(): void;
 }
 
+export function sanitizePeerError(error: unknown, token?: string): string {
+  let message = error instanceof Error ? error.message : String(error);
+  if (token) {
+    message = message.split(token).join("[REDACTED]");
+  }
+  return message.replace(/Bearer\s+\S+/giu, "Bearer [REDACTED]");
+}
+
 export function createPeerSyncService(
   options: PeerSyncServiceOptions,
 ): PeerSyncService {
@@ -219,7 +227,7 @@ export function createPeerSyncService(
       status = {
         ...status,
         connected: false,
-        lastError: error instanceof Error ? error.message : String(error),
+        lastError: sanitizePeerError(error, options.token),
       };
     }
     return { ...status, conflicts: [...status.conflicts] };
