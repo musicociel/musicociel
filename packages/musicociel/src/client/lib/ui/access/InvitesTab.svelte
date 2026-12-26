@@ -132,6 +132,7 @@
     list={invites}
     placeholder={m.searchInvites()}
     emptyText={m.noInvites()}
+    key={(invite) => invite.id}
   >
     {#snippet row(invite: InviteRow)}
       <article
@@ -178,7 +179,9 @@
           <img src={inviteQr} alt={m.inviteQrAlt()} class="h-44 w-44" />
         {/if}
         <code class="break-all text-xs">{inviteUrl}</code>
-        <Button size="sm" onclick={copyInvite}>{m.copyInviteLink()}</Button>
+        <Button size="sm" variant="secondary" onclick={copyInvite}>
+          {m.copyInviteLink()}
+        </Button>
       </div>
     {/if}
     <label class="grid gap-1 text-sm">
@@ -224,7 +227,13 @@
       </select>
     </label>
     <div class="flex justify-end gap-2">
-      <Button onclick={() => (drawerOpen = false)}>{m.cancel()}</Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        onclick={() => (drawerOpen = false)}
+      >
+        {m.cancel()}
+      </Button>
       <Button type="submit" variant="primary">{m.createInvite()}</Button>
     </div>
   </form>

@@ -44,6 +44,7 @@ export const PASS_COOKIE_NAME = "musicociel_pass";
 const DEFAULT_PASS_MINUTES = 24 * 60;
 const MAX_PASS_MINUTES = 365 * 24 * 60;
 const PAIRING_TTL_MINUTES = 10;
+const PAIRING_STATUS_RETENTION_MS = 60 * 60_000;
 const BOOTSTRAP_TTL_MINUTES = 15;
 const MAX_PASSES_PER_COOKIE = 8;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -496,11 +497,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         await atomicWriteJson(paths.groups, groups);
         await atomicWriteJson(paths.invites, invites);
         await atomicWriteJson(paths.passes, passes);
-        pairings = pairings.map((pairing) =>
-          pairing.used || isExpired(pairing.expires)
-            ? { ...pairing, secret: "", grants: [], groups: [] }
-            : pairing,
-        );
+        const now = nowMs();
+        pairings = pairings
+          .filter(
+            (pairing) =>
+              Date.parse(pairing.expires) + PAIRING_STATUS_RETENTION_MS > now,
+          )
+          .map((pairing) =>
+            pairing.used || isExpired(pairing.expires)
+              ? { ...pairing, secret: "", grants: [], groups: [] }
+              : pairing,
+          );
         await atomicWriteJson(paths.pairings, pairings);
       });
     saveQueue = next;

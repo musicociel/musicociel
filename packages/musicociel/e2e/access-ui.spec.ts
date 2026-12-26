@@ -77,7 +77,7 @@ test("named access management, pagination, and Band Tablet pairing", async ({
   const usersPage = (await (
     await page.request.get(`${server.localUrl}/api/auth/users?limit=200`)
   ).json()) as {
-    items: Array<{ id: string; localUsername?: string }>;
+    items: Array<{ id: string; name: string; localUsername?: string }>;
   };
   const admin = usersPage.items.find((user) => user.localUsername === "admin");
   expect(admin).toBeDefined();
@@ -116,12 +116,23 @@ test("named access management, pagination, and Band Tablet pairing", async ({
   await expect(
     page.getByText("Showing 62 of 62", { exact: true }),
   ).toBeVisible();
-  await page
-    .getByPlaceholder("Search users", { exact: true })
-    .fill("Access Page User 59");
+  const adminRow = page.getByRole("listitem").filter({ hasText: admin!.name });
+  await expect(adminRow.getByText("Admin", { exact: true })).toBeVisible();
+  const ownerRow = page
+    .getByRole("listitem")
+    .filter({ hasText: "Access Owner" });
+  await expect(ownerRow.getByText("Admin", { exact: true })).toHaveCount(0);
+
+  const userSearch = page.getByPlaceholder("Search users", { exact: true });
+  await expect(userSearch).toBeVisible();
+  expect((await userSearch.boundingBox())?.width ?? 0).toBeGreaterThan(100);
+  await userSearch.fill("Access Page User 59");
   await expect(
     page.getByText("Access Page User 59", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Access Page User 58" }),
+  ).toHaveCount(0);
 
   const editorUserRow = page
     .getByRole("listitem")

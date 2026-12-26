@@ -289,9 +289,9 @@ describe("@musicociel/auth generic engine", () => {
     const redeemed = await auth.redeemPairing(pairing.secret, {});
     expect(redeemed.ok).toBe(true);
     if (!redeemed.ok) return;
-    expect(
-      auth.can({ client: redeemed.client }, "library:x", "viewer"),
-    ).toBe(false);
+    expect(auth.can({ client: redeemed.client }, "library:x", "viewer")).toBe(
+      false,
+    );
   });
 
   it("enforces Invariant 3: anonymous grants are gated by canAssignSubject", async () => {
@@ -446,7 +446,7 @@ describe("@musicociel/auth generic engine", () => {
       });
       expect(created.status).toBe(201);
       const { pairing } = (await created.json()) as {
-        pairing: { id: string; secret: string };
+        pairing: { id: string; secret: string; expires: string };
       };
       expect(pairing.id).toBeTruthy();
       const pending = await fetch(
@@ -483,6 +483,36 @@ describe("@musicociel/auth generic engine", () => {
         `${base}/api/auth/clients/pair/${expiring.pairing.id}`,
       ).then((response) => response.json());
       expect(expiredStatus).toEqual({ status: "expired" });
+
+      vi.setSystemTime(Date.parse(pairing.expires) + 60 * 60 * 1000 + 1);
+      const next = await fetch(`${base}/api/auth/clients/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Recent Tablet", kind: "tablet" }),
+      });
+      const { pairing: recentPairing } = (await next.json()) as {
+        pairing: { id: string; secret: string };
+      };
+      expect(
+        (await fetch(`${base}/api/auth/clients/pair/${pairing.id}`)).status,
+      ).toBe(404);
+
+      const recentRedeemed = await fetch(
+        `${base}/api/auth/clients/pair/redeem`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Test-Actor": "device",
+          },
+          body: JSON.stringify({ secret: recentPairing.secret }),
+        },
+      );
+      expect(recentRedeemed.status).toBe(200);
+      const recentStatus = await fetch(
+        `${base}/api/auth/clients/pair/${recentPairing.id}`,
+      ).then((response) => response.json());
+      expect(recentStatus).toMatchObject({ status: "redeemed" });
     } finally {
       vi.useRealTimers();
       await new Promise<void>((resolve, reject) =>

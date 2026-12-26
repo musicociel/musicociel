@@ -140,6 +140,7 @@
     list={groups}
     placeholder={m.searchGroups()}
     emptyText={m.noGroups()}
+    key={(group) => group.id}
   >
     {#snippet row(group: GroupRow)}
       <article
@@ -148,11 +149,16 @@
         <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <span class="min-w-0 truncate font-medium">{group.name}</span>
           <div class="flex flex-wrap gap-2">
-            <Button size="sm" onclick={() => void toggleGroup(group)}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onclick={() => void toggleGroup(group)}
+            >
               {expandedGroup === group.id ? m.close() : m.members()}
             </Button>
             <Button
               size="sm"
+              variant="secondary"
               onclick={() =>
                 (expandedAccess =
                   expandedAccess === group.id ? undefined : group.id)}
