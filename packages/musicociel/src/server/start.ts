@@ -25,7 +25,15 @@ import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
-import { createDeviceAuth, sanitizeDeviceName } from "@musicociel/auth/server";
+import { clientSubject, userSubject, type Principal } from "@musicociel/auth";
+import {
+  createAccountStore,
+  createAuth,
+  createOidcManager,
+  patFromAuthHeader,
+  sessionTokenFromCookie,
+  type AuthEngine,
+} from "@musicociel/auth/server";
 import {
   ConflictError,
   createReadApi,
@@ -40,8 +48,6 @@ import {
 import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
 import { createLiveServer } from "@musicociel/live/server";
 import type { LiveServer } from "@musicociel/live/server";
-import type { Principal } from "@musicociel/auth";
-import type { DeviceAuth } from "@musicociel/auth/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
 import {
@@ -50,15 +56,27 @@ import {
   sessionMaxSlideLines,
 } from "../protocol/index.js";
 import {
-  DISPLAY_ASSIGNMENT_SESSION_RIGHT,
-  LIBRARY_RIGHTS,
-  SERVER_RIGHTS,
-  SESSION_RIGHTS,
-  expandRights,
-  rightsForScope,
+  DISPLAY_GROUP_ROLES,
+  LIBRARY_ROLES,
+  SERVER_ROLES,
+  SESSION_ROLES,
+  createMusicocielAuthPolicy,
+  displayGroupScope,
+  displayScope,
+  libraryScope,
+  sessionScope,
 } from "../protocol/rights.js";
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
+import { createAccountRouteHandler } from "./account-routes.js";
+import {
+  loadServerConfig,
+  normalizePublicUrl,
+  type OidcProviderConfig,
+} from "./config.js";
+import { createDisplayGroupStore } from "./display-groups.js";
+
+export { runUsersCli } from "./users-cli.js";
 
 export interface LibraryConfig {
   name: string;
@@ -122,6 +140,11 @@ export interface ServerConfig {
   dataDir?: string;
   port?: number;
   host?: string;
+  publicUrl?: string;
+  admins?: string[];
+  oidc?: OidcProviderConfig[];
+  allowPublicLibraries?: boolean;
+  configPath?: string;
 }
 
 export interface ServerLibraryFile {
@@ -150,10 +173,11 @@ interface ServerHandle {
   address(): { address: string; port: number } | string | null;
 }
 
-const sessionRights = SESSION_RIGHTS;
-const serverRights = SERVER_RIGHTS;
-const serverRightsSet = new Set<string>(serverRights);
-const libraryRights = LIBRARY_RIGHTS;
+const sessionRoles = SESSION_ROLES;
+const serverRoles = SERVER_ROLES;
+const serverRolesSet = new Set<string>(serverRoles);
+const libraryRoles = LIBRARY_ROLES;
+const displayGroupRoles = DISPLAY_GROUP_ROLES;
 
 export interface RunningServer {
   readonly server: ServerHandle;
@@ -161,6 +185,7 @@ export interface RunningServer {
   readonly host: string;
   readonly libraries: ReadonlyMap<string, ServerLibrary>;
   createAccessLink(rights?: string[]): Promise<string>;
+  getBootstrapUrl(): Promise<string | undefined>;
   close(): Promise<void>;
 }
 
@@ -176,7 +201,7 @@ export async function scanWorkingCopy(
   });
 }
 
-function defaultDataDir(): string {
+export function defaultDataDir(): string {
   return join(
     process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
     "musicociel",
@@ -327,16 +352,6 @@ function testPrincipalResolver(
   if (process.env.NODE_ENV !== "test") return undefined;
   return (config as ServerConfig & { testPrincipalOf?: PrincipalResolver })
     .testPrincipalOf;
-}
-
-async function getPrincipal(
-  req: IncomingMessage,
-  auth: DeviceAuth,
-  principalResolver: PrincipalResolver | undefined,
-  token?: string,
-): Promise<Principal> {
-  if (principalResolver) return principalResolver(req, token);
-  return auth.principalOf(req, token);
 }
 
 function webSocketBearerToken(req: IncomingMessage): string | undefined {
@@ -668,108 +683,209 @@ export async function startServer(
       );
   }
   const liveServerRef: { current?: LiveServer } = {};
-  const auth = await createDeviceAuth({
-    dataDir,
-    expandRights,
-    manageRightFor: (scope) =>
-      scope.startsWith("display:")
-        ? { scope: "server", right: "admin" }
-        : { scope, right: "admin" },
-    isValidRight: (scope, right) => rightsForScope(scope).includes(right),
-    isProtected: (scope, deviceId) => {
-      if (!scope.startsWith("session:")) return false;
-      const roomId = scope.slice("session:".length);
-      return (
-        liveServerRef.current
-          ?.listRooms()
-          .some((room) => room.id === roomId && room.createdBy === deviceId) ??
-        false
-      );
-    },
-    visibleDeviceIds: (principal) =>
-      liveServerRef.current
-        ?.listRooms()
-        .filter((room) =>
-          auth.has(principal, `session:${room.id}`, "listParticipants"),
-        )
-        .flatMap(
-          (room) =>
-            liveServerRef.current
-              ?.listParticipants(room.id)
-              .map((participant) => participant.id) ?? [],
-        ) ?? [],
-    onDeviceChanged: (device) => {
-      void liveServerRef.current?.renameParticipant(
-        device.id,
-        sanitizeDeviceName(device.name),
-      );
-    },
-    onGrantsChanged: (deviceId, scope) => {
-      if (
-        scope === "server" &&
-        !auth.effectiveRightsForDevice(deviceId, "server").has("display")
-      )
-        void mutateDisplays((current) => {
-          const assignments = { ...current.assignments };
-          delete assignments[deviceId];
-          return { ...current, assignments };
-        }).catch(() => undefined);
-      if (scope.startsWith("session:"))
-        void liveServerRef.current?.refreshAccess(
-          scope.slice("session:".length),
-          deviceId,
-        );
-      else void liveServerRef.current?.refreshAccess(undefined, deviceId);
-    },
-    onLinksChanged: (scope) => {
-      if (scope.startsWith("session:"))
-        void liveServerRef.current?.notifyRoom(
-          scope.slice("session:".length),
-          "linksChanged",
-          (principal) => auth.has(principal as Principal, scope, "admin"),
-        );
-    },
-  });
-  function canAssignDisplayToSession(
-    principal: Principal,
-    roomId: string,
-  ): boolean {
-    return auth.has(
-      principal,
-      `session:${roomId}`,
-      DISPLAY_ASSIGNMENT_SESSION_RIGHT,
+  const accounts = await createAccountStore(join(dataDir, "auth"));
+  const displayGroups = await createDisplayGroupStore(dataDir);
+
+  const settingsPath = join(dataDir, "auth", "settings.json");
+  let serverSettings = {
+    allowPublicLibraries: Boolean(config.allowPublicLibraries),
+  };
+  try {
+    const rawSettings = await readFile(settingsPath, "utf8");
+    const parsed = JSON.parse(rawSettings) as {
+      allowPublicLibraries?: boolean;
+    };
+    if (typeof parsed.allowPublicLibraries === "boolean") {
+      serverSettings = { allowPublicLibraries: parsed.allowPublicLibraries };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  async function saveServerSettings(): Promise<void> {
+    await mkdir(join(dataDir, "auth"), { recursive: true, mode: 0o700 });
+    await writeFile(
+      settingsPath,
+      `${JSON.stringify(serverSettings, null, 2)}\n`,
+      { mode: 0o600 },
     );
   }
+
+  const authRef: { current?: AuthEngine } = {};
+  const auth = await createAuth({
+    dataDir,
+    policy: createMusicocielAuthPolicy({
+      isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
+      getDisplayGroupsForRoom: (room) => displayGroups.getGroupsForRoom(room),
+    }),
+    isUserActive: (userId) => {
+      const u = accounts.getUser(userId);
+      return Boolean(u && !u.disabled);
+    },
+    resolveUser: async (req) => {
+      const pat = patFromAuthHeader(req.headers.authorization);
+      if (pat) {
+        const resolved = await accounts.resolvePat(pat);
+        return resolved?.user;
+      }
+      const signer = authRef.current?.cookieSigner;
+      if (!signer) return undefined;
+      const token = sessionTokenFromCookie(req.headers.cookie, signer);
+      if (!token) return undefined;
+      return accounts.resolveSession(token);
+    },
+    onAccessChanged: (subject, scope) => {
+      if (subject.startsWith("client:") && scope.startsWith("display:")) {
+        const clientId = subject.slice("client:".length);
+        if (!auth.can({ client: auth.getClient(clientId)! }, scope, "output")) {
+          void displayGroups.removeDisplay(clientId).catch(() => undefined);
+        }
+      }
+      if (scope.startsWith("session:")) {
+        void liveServerRef.current?.refreshAccess(
+          scope.slice("session:".length),
+        );
+      } else {
+        void liveServerRef.current?.refreshAccess();
+      }
+    },
+    onClientChanged: (client) => {
+      void liveServerRef.current?.renameParticipant(client.id, client.label);
+    },
+  });
+  authRef.current = auth;
+
+  // Wrap principalOf so PAT requests also carry patId + patScopes on the Principal.
+  async function resolveRequestPrincipal(
+    req: IncomingMessage,
+    tokenFromQuery?: string,
+  ): Promise<Principal> {
+    if (principalResolver) return principalResolver(req, tokenFromQuery);
+    const pat = patFromAuthHeader(req.headers.authorization);
+    if (pat) {
+      const resolved = await accounts.resolvePat(pat);
+      if (!resolved) return {};
+      return {
+        user: resolved.user,
+        patId: resolved.pat.id,
+        ...(resolved.pat.scopes ? { patScopes: resolved.pat.scopes } : {}),
+      };
+    }
+    return auth.principalOf(req, tokenFromQuery);
+  }
+
+  // Declarative admin seeding from config / CLI
+  const adminIdentities: string[] = [];
+  const adminSubjectsToSeed: string[] = [];
+  for (const raw of config.admins ?? []) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("group:")) {
+      adminSubjectsToSeed.push(trimmed);
+    } else if (trimmed.startsWith("user:")) {
+      const id = trimmed.slice("user:".length);
+      if (id.includes(":")) {
+        adminIdentities.push(id);
+      } else {
+        adminIdentities.push(`local:${id}`);
+        const existing =
+          accounts.findUserByLocalUsername(id) ?? accounts.getUser(id);
+        if (existing) adminSubjectsToSeed.push(userSubject(existing.id));
+      }
+    } else {
+      adminIdentities.push(`local:${trimmed}`);
+      const existing =
+        accounts.findUserByLocalUsername(trimmed) ?? accounts.getUser(trimmed);
+      if (existing) adminSubjectsToSeed.push(userSubject(existing.id));
+    }
+  }
+  if (adminSubjectsToSeed.length > 0) {
+    await auth.seedAdmins(adminSubjectsToSeed);
+  }
+
+  const oidc = createOidcManager(config.oidc ?? [], {
+    signer: auth.cookieSigner,
+  });
+  function baseUrlOf(req: IncomingMessage): string {
+    if (config.publicUrl) return config.publicUrl.replace(/\/+$/u, "");
+    const proto =
+      typeof req.headers["x-forwarded-proto"] === "string"
+        ? req.headers["x-forwarded-proto"].split(",")[0]?.trim()
+        : (req.socket as { encrypted?: boolean }).encrypted
+          ? "https"
+          : "http";
+    const hostHeader = req.headers.host ?? `localhost:${serverPort}`;
+    return `${proto}://${hostHeader}`;
+  }
+  function isSecureReq(req: IncomingMessage): boolean {
+    if (config.publicUrl?.startsWith("https://")) return true;
+    const proto = req.headers["x-forwarded-proto"];
+    if (typeof proto === "string" && proto.split(",")[0]?.trim() === "https")
+      return true;
+    return Boolean((req.socket as { encrypted?: boolean }).encrypted);
+  }
+  const handleAccountRoutes = createAccountRouteHandler({
+    auth,
+    accounts,
+    oidc,
+    ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+    adminIdentities,
+    onSessionChange: () => {
+      void liveServerRef.current?.refreshAccess();
+    },
+    baseUrlOf,
+    isSecureRequest: isSecureReq,
+    writeJson,
+  });
+
   function libraryRightsFor(
     principal: Principal,
     name: string,
-  ): { view: boolean; edit: boolean; admin: boolean } {
+  ): {
+    viewer: boolean;
+    editor: boolean;
+    owner: boolean;
+    view: boolean;
+    edit: boolean;
+    admin: boolean;
+  } {
     const metadata = libraryMetadata.get(name);
-    if (!metadata) return { view: false, edit: false, admin: false };
-    const scope = `library:${name}`;
-    return {
-      view: metadata.public || auth.has(principal, scope, "view"),
-      edit: auth.has(principal, scope, "edit"),
-      admin: auth.has(principal, scope, "admin"),
-    };
+    if (!metadata) {
+      return {
+        viewer: false,
+        editor: false,
+        owner: false,
+        view: false,
+        edit: false,
+        admin: false,
+      };
+    }
+    const scope = libraryScope(name);
+    const viewer = metadata.public || auth.can(principal, scope, "viewer");
+    const editor = auth.can(principal, scope, "editor");
+    const owner = auth.can(principal, scope, "owner");
+    return { viewer, editor, owner, view: viewer, edit: editor, admin: owner };
   }
   function apiCommitAuthor(principal: Principal): {
     name: string;
     email: string;
   } {
-    const device =
-      principal.kind === "device" || principal.kind === "localhost"
-        ? principal.device
-        : undefined;
-    if (!device)
-      return {
-        name: "Musicociel (localhost)",
-        email: "localhost@musicociel.invalid",
-      };
-    const name =
-      device.name.replace(/[<>\p{Cc}]/gu, "").trim() ||
-      `Device ${device.id.slice(0, 8)}`;
-    return { name, email: `${device.id}@musicociel.invalid` };
+    if (principal.user) {
+      const name =
+        principal.user.name.replace(/[<>\p{Cc}]/gu, "").trim() ||
+        principal.user.localUsername ||
+        `User ${principal.user.id.slice(0, 8)}`;
+      const email =
+        principal.user.email?.replace(/[<>\p{Cc}]/gu, "").trim() ||
+        `${principal.user.id}@musicociel.invalid`;
+      return { name, email };
+    }
+    if (principal.client) {
+      const name =
+        principal.client.label.replace(/[<>\p{Cc}]/gu, "").trim() ||
+        `Client ${principal.client.code}`;
+      return { name, email: `${principal.client.id}@musicociel.invalid` };
+    }
+    return { name: "Musicociel", email: "musicociel@musicociel.invalid" };
   }
   const libraries = new Map<string, GitWorkingCopy>();
   for (const library of libraryConfigs) {
@@ -782,15 +898,15 @@ export async function startServer(
   const readApi = createReadApi(
     libraries,
     async (req, name, route, path, commit) => {
-      const principal = await getPrincipal(req, auth, principalResolver);
-      if (libraryRightsFor(principal, name).view) return true;
+      const principal = await resolveRequestPrincipal(req);
+      if (libraryRightsFor(principal, name).viewer) return true;
       if (route !== "at" || !path || !commit) return false;
       return Boolean(
         liveServerRef.current
           ?.listRooms()
           .some(
             (room) =>
-              auth.has(principal, `session:${room.id}`, "view") &&
+              auth.can(principal, sessionScope(room.id), "follower") &&
               isSessionPlan(room.plan) &&
               room.plan.some(
                 (entry) =>
@@ -837,66 +953,53 @@ export async function startServer(
   const live = await createLiveServer({
     dataDir,
     canCreate: (principal) =>
-      auth.has(principal as Principal, "server", "createSessions"),
+      auth.can(principal as Principal, "server", "createSessions"),
     authorize: (principalValue, roomId, action) => {
       const principal = principalValue as Principal;
-      const scope = `session:${roomId}`;
-      if (action === "join") return auth.has(principal, scope, "view");
+      const scope = sessionScope(roomId);
+      if (action === "join") return auth.can(principal, scope, "follower");
       if (action === "listParticipants")
-        return auth.has(principal, scope, "listParticipants");
-      if (action === "setPlan") return auth.has(principal, scope, "editPlan");
-      if (action === "end") return auth.has(principal, scope, "admin");
+        return auth.can(principal, scope, "host");
+      if (action === "setPlan") return auth.can(principal, scope, "host");
+      if (action === "end") return auth.can(principal, scope, "host");
       const required = [
-        ...(Object.hasOwn(action.patch, "entry") ? ["setSong"] : []),
-        ...(Object.hasOwn(action.patch, "slide") ? ["setSlide"] : []),
-        ...(Object.hasOwn(action.patch, "maxSlideLines") ? ["editPlan"] : []),
+        ...(Object.hasOwn(action.patch, "entry") ? ["operator"] : []),
+        ...(Object.hasOwn(action.patch, "slide") ? ["operator"] : []),
+        ...(Object.hasOwn(action.patch, "maxSlideLines") ? ["host"] : []),
       ];
       return (
         required.length > 0 &&
-        required.every((right) => auth.has(principal, scope, right))
+        required.every((role) => auth.can(principal, scope, role))
       );
     },
     participantOf: (principalValue) => {
       const principal = principalValue as Principal;
-      if (principal.kind === "device") {
-        const device = auth.getDevice(principal.device.id) ?? principal.device;
+      if (principal.user) {
         return {
-          id: device.id,
-          name: sanitizeDeviceName(device.name),
+          id: userSubject(principal.user.id),
+          name: principal.user.name,
         };
       }
-      if (principal.kind === "localhost" && principal.device) {
-        const device = auth.getDevice(principal.device.id) ?? principal.device;
-        return {
-          id: device.id,
-          name: sanitizeDeviceName(device.name),
-        };
+      if (principal.client) {
+        const c = auth.getClient(principal.client.id) ?? principal.client;
+        return { id: clientSubject(c.id), name: c.label };
       }
-      return { id: "localhost", name: "Host" };
+      return { id: "guest", name: "Guest" };
     },
     onCreate: async (principalValue, roomId) => {
       const principal = principalValue as Principal;
-      const deviceId =
-        principal.kind === "device"
-          ? principal.device.id
-          : principal.kind === "localhost"
-            ? principal.device?.id
-            : undefined;
-      if (deviceId)
-        await auth.grant(deviceId, `session:${roomId}`, [...sessionRights], {
-          grantedBy: principal.kind === "localhost" ? "localhost" : deviceId,
-        });
+      const subject = principal.user
+        ? userSubject(principal.user.id)
+        : principal.client
+          ? clientSubject(principal.client.id)
+          : undefined;
+      if (subject) {
+        await auth.grantSystem(subject, sessionScope(roomId), ["host"]);
+      }
     },
     onEnd: async (_principal, roomId) => {
-      await mutateDisplays((current) => ({
-        ...current,
-        assignments: Object.fromEntries(
-          Object.entries(current.assignments).filter(
-            ([, assignedRoom]) => assignedRoom !== roomId,
-          ),
-        ),
-      }));
-      await auth.removeScope(`session:${roomId}`);
+      displayGroups.clearRoom(roomId);
+      await auth.removeScope(sessionScope(roomId));
     },
     validatePlan: async (value, context) => {
       if (!isSessionPlan(value)) return false;
@@ -1024,29 +1127,11 @@ export async function startServer(
       return state;
     },
     principalOf: (req) =>
-      getPrincipal(req, auth, principalResolver, webSocketBearerToken(req)),
+      resolveRequestPrincipal(req, webSocketBearerToken(req)),
   });
   liveServerRef.current = live;
   try {
     await live.ready;
-    const activeRooms = new Set(live.listRooms().map((room) => room.id));
-    const validAssignments = Object.fromEntries(
-      Object.entries(displays.assignments).filter(
-        ([deviceId, roomId]) =>
-          activeRooms.has(roomId) &&
-          auth.getDevice(deviceId) !== undefined &&
-          auth.effectiveRightsForDevice(deviceId, "server").has("display"),
-      ),
-    );
-    if (
-      Object.keys(validAssignments).length !==
-      Object.keys(displays.assignments).length
-    ) {
-      await mutateDisplays((current) => ({
-        ...current,
-        assignments: validAssignments,
-      }));
-    }
   } catch (cause) {
     await live.close().catch(() => undefined);
     throw cause;
@@ -1198,125 +1283,300 @@ export async function startServer(
       return;
     }
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (await auth.handle(req, res)) return;
+    if (url.pathname.startsWith("/api/auth/")) {
+      const principal = await resolveRequestPrincipal(req);
+      if (url.pathname === "/api/auth/settings" && req.method === "GET") {
+        writeJson(res, 200, serverSettings);
+        return;
+      }
+      if (url.pathname === "/api/auth/settings" && req.method === "PATCH") {
+        if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
+        const payload = await requestObject(req);
+        if (!payload || typeof payload.allowPublicLibraries !== "boolean") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return;
+        }
+        serverSettings = {
+          allowPublicLibraries: payload.allowPublicLibraries,
+        };
+        await saveServerSettings();
+        writeJson(res, 200, serverSettings);
+        return;
+      }
+      if (await handleAccountRoutes(req, res, url, principal)) return;
+      if (await auth.handle(req, res, principal)) return;
+    }
     if (url.pathname === "/server.json" && req.method === "GET") {
       writeJson(res, 200, {
         app: "musicociel",
         version: "0.0.0",
         capabilities: { edit: true, sessions: true },
-        auth: { deviceTokens: true, accessLinks: true },
+        auth: {
+          localAccounts: accounts.hasLocalUsers(),
+          oidcProviders: oidc.listProviders(),
+          passes: true,
+          clients: true,
+        },
         urls: advertisedUrls(host, serverPort),
       });
       return;
     }
     if (url.pathname === "/api/config" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
-      const device =
-        principal.kind === "device"
-          ? principal.device
-          : principal.kind === "localhost"
-            ? principal.device
-            : undefined;
+      const principal = await resolveRequestPrincipal(req);
       const rights = {
-        server: serverRights.filter((right) =>
-          auth.has(principal, "server", right),
+        server: serverRoles.filter((role) =>
+          auth.can(principal, "server", role),
         ),
         libraries: Object.fromEntries(
           [...libraries.keys()]
-            .filter((name) => libraryRightsFor(principal, name).view)
+            .filter((name) => libraryRightsFor(principal, name).viewer)
             .map((name) => [
               name,
-              libraryRights.filter(
-                (right) => libraryRightsFor(principal, name)[right],
+              libraryRoles.filter(
+                (role) => libraryRightsFor(principal, name)[role],
+              ),
+            ]),
+        ),
+        displayGroups: Object.fromEntries(
+          displayGroups
+            .list()
+            .filter((g) => auth.can(principal, displayGroupScope(g.id), "cast"))
+            .map((g) => [
+              g.id,
+              displayGroupRoles.filter((role) =>
+                auth.can(principal, displayGroupScope(g.id), role),
               ),
             ]),
         ),
       };
+      const isAdmin = auth.isAdmin(principal);
       const canManageAccess =
-        auth.has(principal, "server", "admin") ||
+        (auth.isAuthActor(principal) && isAdmin) ||
         [...libraries.keys()].some((name) =>
-          auth.has(principal, `library:${name}`, "admin"),
+          auth.can(principal, libraryScope(name), "owner"),
         ) ||
         live
           .listRooms(() => true)
-          .some((room) => auth.has(principal, `session:${room.id}`, "admin"));
+          .some((room) => auth.can(principal, sessionScope(room.id), "host"));
       writeJson(res, 200, {
-        ...(device ? { device } : {}),
-        superuser:
-          principal.kind === "localhost" ||
-          auth.has(principal, "server", "admin"),
+        ...(principal.user ? { user: principal.user } : {}),
+        ...(principal.client ? { client: principal.client } : {}),
+        ...(principal.passes ? { passes: principal.passes } : {}),
+        hasLocalUsers: accounts.hasLocalUsers(),
+        oidcProviders: oidc.listProviders(),
+        allowPublicLibraries: serverSettings.allowPublicLibraries,
+        needsBootstrap: !auth.hasAnyAdminUser(),
+        isAdmin,
+        superuser: isAdmin,
         canManageAccess,
         rights,
       });
       return;
     }
-    if (url.pathname === "/api/displays" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+    // --- Display Groups & Casting ---
+    if (url.pathname === "/api/display-groups" && req.method === "GET") {
+      const principal = await resolveRequestPrincipal(req);
       const rooms = new Map(live.listRooms().map((room) => [room.id, room]));
-      const availableDisplays = auth.listDevices().filter((device) => {
-        const displayScope = `display:${device.id}`;
-        return (
-          auth.effectiveRightsForDevice(device.id, "server").has("display") &&
-          auth.has(principal, displayScope, "use")
-        );
-      });
+      const visible = displayGroups
+        .list()
+        .filter((g) => auth.can(principal, displayGroupScope(g.id), "cast"));
       writeJson(
         res,
         200,
-        availableDisplays.map((device) => {
-          const roomId = displays.assignments[device.id];
-          const mode = displays.modes[device.id] ?? "projector";
-          if (!roomId) return { id: device.id, name: device.name, mode };
-          const room = rooms.get(roomId);
-          if (!room || !auth.has(principal, `session:${roomId}`, "view"))
-            return { id: device.id, name: device.name, mode, busy: true };
+        visible.map((g) => {
+          const roomId = displayGroups.getCastRoom(g.id);
+          const room = roomId ? rooms.get(roomId) : undefined;
+          const memberDisplays = g.displayClientIds
+            .map((cid) => auth.getClient(cid))
+            .filter((c): c is NonNullable<typeof c> => Boolean(c))
+            .map((c) => ({
+              id: c.id,
+              code: c.code,
+              label: c.label,
+              mode: displays.modes[c.id] ?? "projector",
+            }));
           return {
-            id: device.id,
-            name: device.name,
-            mode,
-            room: roomId,
-            sessionTitle:
-              room.title ??
-              `Session ${new Date(room.created).toLocaleString()}`,
+            id: g.id,
+            name: g.name,
+            displays: memberDisplays,
+            displayClientIds: g.displayClientIds,
+            ...(roomId && room
+              ? {
+                  room: roomId,
+                  sessionTitle:
+                    room.title ??
+                    `Session ${new Date(room.created).toLocaleString()}`,
+                }
+              : {}),
           };
         }),
       );
       return;
     }
+    if (url.pathname === "/api/display-groups" && req.method === "POST") {
+      const principal = await resolveRequestPrincipal(req);
+      if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
+      const payload = await requestObject(req);
+      if (
+        !payload ||
+        typeof payload.name !== "string" ||
+        !payload.name.trim()
+      ) {
+        writeJson(res, 400, { error: "invalid_request" });
+        return;
+      }
+      const ids = Array.isArray(payload.displayClientIds)
+        ? payload.displayClientIds.filter(
+            (id): id is string => typeof id === "string",
+          )
+        : [];
+      const created = await displayGroups.create(payload.name, ids);
+      writeJson(res, 201, { displayGroup: created });
+      return;
+    }
+    const dgMatch = /^\/api\/display-groups\/([^/]+)(\/session)?$/u.exec(
+      url.pathname,
+    );
+    if (dgMatch) {
+      const groupId = decodeURIComponent(dgMatch[1]!);
+      const isSessionSubroute = Boolean(dgMatch[2]);
+      const principal = await resolveRequestPrincipal(req);
+      if (isSessionSubroute && req.method === "PUT") {
+        if (!auth.isAuthActor(principal)) {
+          writeJson(res, 403, { error: "pat_auth_mutation_forbidden" });
+          return;
+        }
+        const group = displayGroups.get(groupId);
+        if (!group) {
+          writeJson(res, 404, { error: "not_found" });
+          return;
+        }
+        const payload = await requestObject(req);
+        if (
+          !payload ||
+          (payload.room !== null && typeof payload.room !== "string")
+        ) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return;
+        }
+        const canCast = auth.can(principal, displayGroupScope(groupId), "cast");
+        const oldRoom = displayGroups.getCastRoom(groupId);
+        if (payload.room === null) {
+          const canUncast =
+            canCast ||
+            (oldRoom !== undefined &&
+              auth.can(principal, sessionScope(oldRoom), "host"));
+          if (!canUncast) {
+            writeJson(res, 403, { error: "forbidden" });
+            return;
+          }
+          displayGroups.setCastRoom(groupId, undefined);
+          if (oldRoom) void live.refreshAccess(oldRoom);
+          writeJson(res, 200, { id: groupId, room: null });
+          return;
+        }
+        const roomId = payload.room;
+        const room = live.listRooms().find((r) => r.id === roomId);
+        if (!room) {
+          writeJson(res, 404, { error: "session_not_found" });
+          return;
+        }
+        if (!canCast || !auth.can(principal, sessionScope(roomId), "host")) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
+        // Grant follower to every display client in the group so each screen joins the session.
+        for (const cid of group.displayClientIds) {
+          await auth.grantSystem(clientSubject(cid), sessionScope(roomId), [
+            "follower",
+          ]);
+        }
+        displayGroups.setCastRoom(groupId, roomId);
+        if (oldRoom && oldRoom !== roomId) void live.refreshAccess(oldRoom);
+        void live.refreshAccess(roomId);
+        writeJson(res, 200, { id: groupId, room: roomId });
+        return;
+      }
+      if (!isSessionSubroute && req.method === "PATCH") {
+        if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
+        const payload = await requestObject(req);
+        if (!payload) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return;
+        }
+        const updated = await displayGroups.update(groupId, {
+          ...(typeof payload.name === "string" ? { name: payload.name } : {}),
+          ...(Array.isArray(payload.displayClientIds)
+            ? {
+                displayClientIds: payload.displayClientIds.filter(
+                  (id): id is string => typeof id === "string",
+                ),
+              }
+            : {}),
+        });
+        if (!updated) {
+          writeJson(res, 404, { error: "not_found" });
+          return;
+        }
+        writeJson(res, 200, { displayGroup: updated });
+        return;
+      }
+      if (!isSessionSubroute && req.method === "DELETE") {
+        if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
+        const oldRoom = displayGroups.getCastRoom(groupId);
+        const removed = await displayGroups.remove(groupId);
+        if (!removed) {
+          writeJson(res, 404, { error: "not_found" });
+          return;
+        }
+        await auth.removeScope(displayGroupScope(groupId));
+        if (oldRoom) void live.refreshAccess(oldRoom);
+        res.writeHead(204).end();
+        return;
+      }
+    }
     if (url.pathname === "/api/displays/me" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
-      const device =
-        principal.kind === "device" || principal.kind === "localhost"
-          ? principal.device
-          : undefined;
-      const registeredDevice = device
-        ? (auth.getDevice(device.id) ?? device)
+      const principal = await resolveRequestPrincipal(req);
+      const client = principal.client
+        ? (auth.getClient(principal.client.id) ?? principal.client)
         : undefined;
       const isDisplay = Boolean(
-        registeredDevice &&
-        auth
-          .effectiveRightsForDevice(registeredDevice.id, "server")
-          .has("display"),
+        client && auth.can(principal, displayScope(client.id), "output"),
       );
+      const group = client
+        ? displayGroups.groupOfDisplay(client.id)
+        : undefined;
+      const room = client
+        ? displayGroups.getCastRoomForDisplay(client.id)
+        : undefined;
       writeJson(res, 200, {
         display: isDisplay,
-        name: registeredDevice?.name ?? "",
-        mode: registeredDevice
-          ? (displays.modes[registeredDevice.id] ?? "projector")
-          : "projector",
-        ...(isDisplay && displays.assignments[registeredDevice!.id]
-          ? { room: displays.assignments[registeredDevice!.id] }
+        name: client?.label ?? "",
+        code: client?.code ?? "",
+        ...(group
+          ? { displayGroupId: group.id, displayGroupName: group.name }
           : {}),
+        mode: client ? (displays.modes[client.id] ?? "projector") : "projector",
+        ...(isDisplay && room ? { room } : {}),
       });
       return;
     }
     if (url.pathname === "/api/displays/me" && req.method === "PATCH") {
-      const principal = await getPrincipal(req, auth, principalResolver);
-      const device =
-        principal.kind === "device" || principal.kind === "localhost"
-          ? principal.device
-          : undefined;
-      if (!device) {
+      const principal = await resolveRequestPrincipal(req);
+      const client = principal.client;
+      if (!client) {
         writeJson(res, 401, { error: "unauthorized" });
         return;
       }
@@ -1330,120 +1590,31 @@ export async function startServer(
         return;
       }
       const mode: DisplayMode = payload.mode === "obs" ? "obs" : "projector";
-      if (!auth.effectiveRightsForDevice(device.id, "server").has("display")) {
+      if (!auth.can(principal, displayScope(client.id), "output")) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
       await mutateDisplays((current) => ({
         ...current,
-        modes: { ...current.modes, [device.id]: mode },
+        modes: { ...current.modes, [client.id]: mode },
       }));
       writeJson(res, 200, { mode });
       return;
     }
-    const displayRouteParts = url.pathname.split("/").filter(Boolean);
-    if (
-      displayRouteParts[0] === "api" &&
-      displayRouteParts[1] === "displays" &&
-      displayRouteParts.length === 3 &&
-      req.method === "PUT"
-    ) {
-      let deviceId: string;
-      try {
-        deviceId = decodeURIComponent(displayRouteParts[2]!);
-      } catch {
-        writeJson(res, 400, { error: "invalid_id" });
-        return;
-      }
-      const principal = await getPrincipal(req, auth, principalResolver);
-      const payload = await requestObject(req);
-      if (
-        !payload ||
-        Object.keys(payload).some((key) => key !== "room") ||
-        (payload.room !== null && typeof payload.room !== "string")
-      ) {
-        writeJson(res, 400, { error: "invalid_request" });
-        return;
-      }
-      const displayScope = `display:${deviceId}`;
-      const displayDevice = auth.getDevice(deviceId);
-      if (
-        !displayDevice ||
-        !auth.effectiveRightsForDevice(deviceId, "server").has("display")
-      ) {
-        writeJson(res, 404, { error: "not_found" });
-        return;
-      }
-      if (!auth.has(principal, displayScope, "use")) {
-        writeJson(res, 403, { error: "forbidden" });
-        return;
-      }
-      const oldRoom = displays.assignments[deviceId];
-      if (payload.room === null) {
-        if (oldRoom && !canAssignDisplayToSession(principal, oldRoom)) {
-          writeJson(res, 403, { error: "forbidden" });
-          return;
-        }
-        await mutateDisplays((current) => {
-          const assignments = { ...current.assignments };
-          delete assignments[deviceId];
-          return { ...current, assignments };
-        });
-        writeJson(res, 200, { id: deviceId, room: null });
-        return;
-      }
-      const roomId = payload.room;
-      const room = live.listRooms().find((item) => item.id === roomId);
-      if (!room) {
-        writeJson(res, 404, { error: "session_not_found" });
-        return;
-      }
-      if (!canAssignDisplayToSession(principal, roomId)) {
-        writeJson(res, 403, { error: "forbidden" });
-        return;
-      }
-      if (
-        oldRoom &&
-        oldRoom !== roomId &&
-        !canAssignDisplayToSession(principal, oldRoom)
-      ) {
-        writeJson(res, 403, { error: "display_busy" });
-        return;
-      }
-      await auth.grant(deviceId, `session:${roomId}`, ["view"], {
-        grantedBy:
-          principal.kind === "localhost"
-            ? "localhost"
-            : principal.kind === "device"
-              ? principal.device.id
-              : "localhost",
-      });
-      await mutateDisplays((current) => ({
-        ...current,
-        assignments: {
-          ...current.assignments,
-          [deviceId]: roomId,
-        },
-      }));
-      writeJson(res, 200, { id: deviceId, room: roomId });
-      return;
-    }
     if (url.pathname === "/api/sessions" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
-      const superuser =
-        principal.kind === "localhost" ||
-        auth.has(principal, "server", "admin");
+      const principal = await resolveRequestPrincipal(req);
+      const isAdmin = auth.isAdmin(principal);
       const rooms = live.listRooms(
         (roomId) =>
-          superuser || auth.has(principal, `session:${roomId}`, "view"),
+          isAdmin || auth.can(principal, sessionScope(roomId), "follower"),
       );
       writeJson(
         res,
         200,
         rooms.map((room) => {
-          const scope = `session:${room.id}`;
-          const rights = sessionRights.filter((right) =>
-            auth.has(principal, scope, right),
+          const scope = sessionScope(room.id);
+          const roles = sessionRoles.filter((role) =>
+            auth.can(principal, scope, role),
           );
           const plan = Array.isArray(room.plan)
             ? (room.plan as SessionPlanEntry[])
@@ -1461,17 +1632,18 @@ export async function startServer(
             participants: room.participants,
             ...(room.currentEntry ? { currentEntry: room.currentEntry } : {}),
             ...(currentSong?.title ? { currentSong: currentSong.title } : {}),
-            rights,
+            roles,
+            rights: roles,
           };
         }),
       );
       return;
     }
     if (url.pathname === "/api/libraries" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolveRequestPrincipal(req);
       const result = await Promise.all(
         [...libraries]
-          .filter(([name]) => libraryRightsFor(principal, name).view)
+          .filter(([name]) => libraryRightsFor(principal, name).viewer)
           .map(async ([name, library]) => {
             const metadata = libraryMetadata.get(name)!;
             return {
@@ -1487,8 +1659,8 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/libraries" && req.method === "POST") {
-      const principal = await getPrincipal(req, auth, principalResolver);
-      if (!auth.has(principal, "server", "admin")) {
+      const principal = await resolveRequestPrincipal(req);
+      if (!auth.can(principal, "server", "createLibraries")) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
@@ -1559,6 +1731,18 @@ export async function startServer(
             public: record.public,
             createdAt: record.createdAt,
           });
+          if (principal.user) {
+            await auth.grantSystem(
+              userSubject(principal.user.id),
+              libraryScope(record.name),
+              ["owner"],
+            );
+          }
+          if (record.public) {
+            await auth.grantSystem("anonymous", libraryScope(record.name), [
+              "viewer",
+            ]);
+          }
           stopWatching.push(stop);
           stopWatchingByLibrary.set(record.name, stop);
           void scheduleLibraryRefresh(record.name, createdHead).catch(
@@ -1587,8 +1771,17 @@ export async function startServer(
         writeJson(res, 400, { error: "invalid_name" });
         return;
       }
-      const principal = await getPrincipal(req, auth, principalResolver);
-      if (!auth.has(principal, "server", "admin")) {
+      const principal = await resolveRequestPrincipal(req);
+      const isLibraryOwner = auth.can(principal, libraryScope(name), "owner");
+      if (!isLibraryOwner) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
+      if (
+        req.method === "PATCH" &&
+        !auth.isAdmin(principal) &&
+        !serverSettings.allowPublicLibraries
+      ) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
@@ -1708,8 +1901,8 @@ export async function startServer(
           return;
         }
         if (req.method === "PUT" || req.method === "DELETE") {
-          const principal = await getPrincipal(req, auth, principalResolver);
-          if (!libraryRightsFor(principal, name).edit) {
+          const principal = await resolveRequestPrincipal(req);
+          if (!libraryRightsFor(principal, name).editor) {
             writeJson(res, 403, { error: "forbidden" });
             return;
           }
@@ -1724,12 +1917,8 @@ export async function startServer(
           const content = req.method === "PUT" ? await bodyBytes(req) : null;
           const verb = req.method === "PUT" ? "Update" : "Delete";
           try {
-            const currentPrincipal = await getPrincipal(
-              req,
-              auth,
-              principalResolver,
-            );
-            if (!libraryRightsFor(currentPrincipal, name).edit) {
+            const currentPrincipal = await resolveRequestPrincipal(req);
+            if (!libraryRightsFor(currentPrincipal, name).editor) {
               writeJson(res, 403, { error: "forbidden" });
               return;
             }
@@ -1742,12 +1931,8 @@ export async function startServer(
               {
                 ...(baseCommit ? { baseCommit: String(baseCommit) } : {}),
                 beforeCommit: async () => {
-                  const commitPrincipal = await getPrincipal(
-                    req,
-                    auth,
-                    principalResolver,
-                  );
-                  if (!libraryRightsFor(commitPrincipal, name).edit)
+                  const commitPrincipal = await resolveRequestPrincipal(req);
+                  if (!libraryRightsFor(commitPrincipal, name).editor)
                     throw Object.assign(new Error("forbidden"), {
                       statusCode: 403,
                     });
@@ -1849,21 +2034,42 @@ export async function startServer(
     port,
     host,
     libraries,
-    async createAccessLink(rights = ["edit", "createSessions"]) {
+    async createAccessLink(rights = ["admin"]) {
       const uniqueRights = [...new Set(rights)];
       if (
         !uniqueRights.length ||
-        uniqueRights.some((right) => !serverRightsSet.has(right))
+        uniqueRights.some((right) => !serverRolesSet.has(right))
       )
-        throw new Error("Access link rights must be server rights");
-      const created = await auth.createLink(
-        { kind: "localhost" },
-        [{ scope: "server", rights: uniqueRights }],
-        { label: "Server access", maxUses: 1, expiresInMinutes: 15 },
-      );
+        throw new Error("Access link rights must be server roles");
+      const bootstrap = await auth.ensureBootstrapInvite();
+      if (bootstrap && uniqueRights.includes("admin")) {
+        const baseUrl =
+          config.publicUrl?.replace(/\/+$/u, "") ??
+          advertisedUrls(host, serverPort)[0] ??
+          `http://localhost:${serverPort}`;
+        return `${baseUrl}/join#i=${bootstrap.secret}`;
+      }
+      const created = await auth.createSystemInvite({
+        label: "Server invite",
+        grants: [{ scope: "server", roles: uniqueRights }],
+        allowLocalSignup: true,
+        maxUses: 1,
+        expiresInMinutes: 15,
+      });
       const baseUrl =
-        advertisedUrls(host, serverPort)[0] ?? `http://localhost:${serverPort}`;
-      return `${baseUrl}/join#s=${created.secret}`;
+        config.publicUrl?.replace(/\/+$/u, "") ??
+        advertisedUrls(host, serverPort)[0] ??
+        `http://localhost:${serverPort}`;
+      return `${baseUrl}/join#i=${created.secret}`;
+    },
+    async getBootstrapUrl() {
+      const invite = await auth.ensureBootstrapInvite();
+      if (!invite) return undefined;
+      const baseUrl =
+        config.publicUrl?.replace(/\/+$/u, "") ??
+        advertisedUrls(host, serverPort)[0] ??
+        `http://localhost:${serverPort}`;
+      return `${baseUrl}/join#i=${invite.secret}`;
     },
     async close() {
       for (const stop of stopWatching) stop();
@@ -1905,12 +2111,13 @@ export function parseCliArgs(args: string[]): {
 } {
   const config: ServerConfig = {};
   const libraries: LibraryConfig[] = [];
+  const admins: string[] = [];
   let positional: string | undefined;
   let pairRights: string[] | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "--pair") {
-      pairRights = ["edit", "createSessions"];
+      pairRights = ["admin"];
     } else if (arg.startsWith("--pair=")) {
       pairRights = arg
         .slice("--pair=".length)
@@ -1918,9 +2125,25 @@ export function parseCliArgs(args: string[]): {
         .map((right) => right.trim());
       if (
         !pairRights.length ||
-        pairRights.some((right) => !right || !serverRightsSet.has(right))
+        pairRights.some((right) => !right || !serverRolesSet.has(right))
       )
-        throw new Error("--pair rights must be admin,edit,createSessions");
+        throw new Error(
+          "--pair roles must be admin,createLibraries,createSessions",
+        );
+    } else if (arg === "--admin") {
+      const value = args[++i];
+      if (!value) throw new Error("--admin requires a subject");
+      admins.push(value);
+    } else if (arg.startsWith("--admin=")) {
+      admins.push(arg.slice("--admin=".length));
+    } else if (arg === "--public-url") {
+      const value = args[++i];
+      if (!value) throw new Error("--public-url requires a URL");
+      config.publicUrl = value;
+    } else if (arg === "--config") {
+      const value = args[++i];
+      if (!value) throw new Error("--config requires a path");
+      config.configPath = resolve(value);
     } else if (arg === "--lib") {
       const value = args[++i];
       if (!value) throw new Error("--lib requires name=path");
@@ -1965,6 +2188,7 @@ export function parseCliArgs(args: string[]): {
       throw new Error(`Invalid library name: ${library.name}`);
   assertUniqueLibraryNames(libraries);
   if (libraries.length) config.libraries = libraries;
+  if (admins.length) config.admins = admins;
   return {
     config,
     noticePaths: libraries.map(({ path }) => path),
@@ -2011,7 +2235,17 @@ export async function runCli(
       log(`Notice: ${path} is not a git working copy; initializing it.`);
     }
   }
-  const running = await startServer(parsed.config);
+  const fileConfig = await loadServerConfig(parsed.config.dataDir);
+  const publicUrl = normalizePublicUrl(
+    parsed.config.publicUrl ?? fileConfig.publicUrl,
+  );
+  const mergedConfig: ServerConfig = {
+    ...parsed.config,
+    ...(publicUrl ? { publicUrl } : {}),
+    ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
+    admins: [...fileConfig.admins, ...(parsed.config.admins ?? [])],
+  };
+  const running = await startServer(mergedConfig);
   const urls = advertisedUrls(running.host, running.port);
   for (const url of urls) log(`Musicociel: ${url}`);
   if (!urls.length)
@@ -2020,10 +2254,14 @@ export async function runCli(
     log(
       "No libraries configured. Add one from the web interface or use --lib.",
     );
-  log(adminAccessMessage(running.host, running.port));
+  const bootstrapUrl = await running.getBootstrapUrl();
+  if (bootstrapUrl) {
+    log(`First-run admin bootstrap (1-use, 15m): ${bootstrapUrl}`);
+    log(await QRCode.toString(bootstrapUrl, { type: "terminal", small: true }));
+  }
   if (parsed.pairRights) {
     const accessUrl = await running.createAccessLink(parsed.pairRights);
-    log(`Access link: ${accessUrl}`);
+    log(`Access invite: ${accessUrl}`);
     log(await QRCode.toString(accessUrl, { type: "terminal", small: true }));
   }
   return running;

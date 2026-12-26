@@ -1,165 +1,123 @@
 <script lang="ts">
-  import { Monitor, MonitorPlay } from "@lucide/svelte";
   import { onMount } from "svelte";
-  import * as m from "#lib/paraglide/messages.js";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
-  import { hasDisplayAssignmentSessionRight } from "../../../protocol/rights.js";
+  import Badge from "./Badge.svelte";
+  import Button from "./Button.svelte";
 
-  interface Display {
+  interface DisplayGroupRow {
     id: string;
     name: string;
-    mode?: "projector" | "obs";
-    room?: string;
-    sessionTitle?: string;
-    busy?: boolean;
+    displayClientIds: string[];
+    castRoom?: string;
+    canCast?: boolean;
   }
 
-  interface Session {
-    id: string;
-    rights: string[];
+  interface Props {
+    room: string;
+    active?: boolean;
   }
 
-  let { room, active }: { room: string; active: boolean } = $props();
-  let displays = $state<Display[]>([]);
-  let sessions = $state<Session[]>([]);
+  let { room, active = true }: Props = $props();
+
+  let groups = $state<DisplayGroupRow[]>([]);
   let loading = $state(false);
   let error = $state("");
-  let busyDisplay = $state("");
 
-  async function load() {
+  async function refresh() {
     if (!active) return;
     loading = true;
     error = "";
     try {
-      const [displaysResponse, sessionsResponse] = await Promise.all([
-        fetch("/api/displays", { cache: "no-store" }),
-        fetch("/api/sessions", { cache: "no-store" }),
-      ]);
-      if (!displaysResponse.ok || !sessionsResponse.ok)
-        throw new Error("Could not load displays");
-      displays = (await displaysResponse.json()) as Display[];
-      sessions = (await sessionsResponse.json()) as Session[];
+      const res = await fetch("/api/display-groups", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as { displayGroups: DisplayGroupRow[] };
+        groups = data.displayGroups ?? [];
+      }
     } catch {
-      error = m.displaysLoadFailed();
+      error = "Could not load display groups.";
     } finally {
       loading = false;
     }
   }
 
-  function canTakeOver(display: Display): boolean {
-    if (display.busy) return false;
-    if (!display.room || display.room === room) return true;
-    const session = sessions.find((item) => item.id === display.room);
-    return Boolean(session && hasDisplayAssignmentSessionRight(session.rights));
-  }
-
-  async function toggle(display: Display) {
-    if (!canTakeOver(display) || busyDisplay) return;
-    busyDisplay = display.id;
+  async function cast(groupId: string, targetRoom: string | null) {
     error = "";
-    try {
-      const response = await fetch(
-        `/api/displays/${encodeURIComponent(display.id)}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            room: display.room === room ? null : room,
-          }),
-        },
-      );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        error =
-          body.error === "display_busy"
-            ? m.displayBusy()
-            : m.displayAssignmentFailed();
-        return;
-      }
-      await load();
-    } catch {
-      error = m.displayAssignmentFailed();
-    } finally {
-      busyDisplay = "";
+    const res = await fetch(
+      `/api/display-groups/${encodeURIComponent(groupId)}/session`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: targetRoom }),
+      },
+    );
+    if (!res.ok) {
+      error = "You need session host and display group cast rights.";
+      return;
     }
+    await refresh();
   }
-
-  onMount(() => {
-    const refresh = () => void load();
-    window.addEventListener("online", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.removeEventListener("online", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  });
 
   $effect(() => {
-    if (active) void load();
+    if (active) void refresh();
+  });
+
+  onMount(() => {
+    if (active) void refresh();
   });
 </script>
 
-<section class="grid gap-2" aria-labelledby="session-displays-heading">
-  <h2
-    id="session-displays-heading"
-    class="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
-  >
-    {m.displays()}
-  </h2>
-  <div class="relative min-h-8">
-    <StatusOverlay loading={loading && !displays.length} {error} />
-    {#if displays.length}
-      <ul class="grid gap-2">
-        {#each displays as display (display.id)}
-          <li
-            class="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900"
-          >
-            <div class="min-w-0">
-              <p class="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-                {#if display.mode === "obs"}
-                  <MonitorPlay size={15} aria-label={m.obs()} />
-                {:else}
-                  <Monitor size={15} aria-label={m.projector()} />
-                {/if}
-                <span class="truncate">{display.name}</span>
-              </p>
-              {#if display.room && display.room !== room}
-                <p
-                  class="truncate text-xs text-neutral-500 dark:text-neutral-400"
-                >
-                  {display.sessionTitle ?? m.anotherSession()}
-                </p>
-              {:else if display.busy}
-                <p class="text-xs text-neutral-500 dark:text-neutral-400">
-                  {m.anotherSession()}
-                </p>
-              {/if}
-              {#if !canTakeOver(display) && display.room !== room}
-                <p class="text-xs text-amber-700 dark:text-amber-300">
-                  {m.displayBusy()}
-                </p>
+<section
+  class="grid gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+>
+  <div>
+    <h3 class="text-sm font-semibold">Display Groups</h3>
+    <p class="text-xs text-neutral-500">
+      Cast this live session to a Display Group. Booth operators with cast
+      access automatically get temporary slide control while cast.
+    </p>
+  </div>
+
+  {#if error}
+    <p class="text-xs text-red-600" role="alert">{error}</p>
+  {/if}
+
+  {#if loading}
+    <p class="text-xs text-neutral-500">Loading display groups…</p>
+  {:else if groups.length === 0}
+    <p class="text-xs text-neutral-500">
+      No display groups configured yet. Pair displays under Access → Devices.
+    </p>
+  {:else}
+    <ul class="grid gap-2">
+      {#each groups as group (group.id)}
+        <li
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700"
+        >
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-medium">{group.name}</span>
+              <Badge>{group.displayClientIds.length} screens</Badge>
+              {#if group.castRoom === room}
+                <Badge>Casting</Badge>
               {/if}
             </div>
-            <label class="flex shrink-0 items-center gap-2 text-xs">
-              <span>{m.showThisSession()}</span>
-              <input
-                type="checkbox"
-                checked={display.room === room}
-                disabled={!canTakeOver(display) || Boolean(busyDisplay)}
-                aria-label={`${m.showThisSession()}: ${display.name}`}
-                onchange={() => void toggle(display)}
-                class="h-4 w-4 accent-brand-700"
-              />
-            </label>
-          </li>
-        {/each}
-      </ul>
-    {:else if !loading && !error}
-      <p class="text-sm text-neutral-500 dark:text-neutral-400">
-        {m.noDisplaysAvailable()}
-      </p>
-    {/if}
-  </div>
+          </div>
+          <div>
+            {#if group.castRoom === room}
+              <Button size="sm" onclick={() => cast(group.id, null)}>
+                Uncast / Blank
+              </Button>
+            {:else}
+              <Button
+                size="sm"
+                variant="primary"
+                onclick={() => cast(group.id, room)}
+              >
+                Cast here
+              </Button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </section>

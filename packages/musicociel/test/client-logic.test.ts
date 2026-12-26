@@ -26,12 +26,7 @@ import {
   onlyLoopbackServerUrls,
   usableServerUrls,
 } from "../src/client/lib/session-links.js";
-import {
-  directGrantsForRequest,
-  invalidMaxUses,
-  rightsForPreset,
-  toggleDirectRight,
-} from "../src/client/lib/access-links.js";
+import { toggleDirectRight } from "../src/client/lib/access-links.js";
 import { rightLabel } from "../src/client/lib/rights-labels.js";
 import {
   DEFAULT_OBS_OPTIONS,
@@ -212,84 +207,35 @@ describe("client helpers", () => {
     );
   });
 
-  it("sends direct preset rights without implied display rights", () => {
-    expect(rightsForPreset("library:private", "read")).toEqual(["view"]);
-    expect(rightsForPreset("library:private", "edit")).toEqual(["edit"]);
-    expect(rightsForPreset("server", "display")).toEqual(["display"]);
-    expect(rightsForPreset("session:room", "projector")).toEqual(["view"]);
-    expect(rightsForPreset("session:room", "slides")).toEqual(["setSlide"]);
+  it("toggles ordered role tiers cleanly", () => {
     expect(
-      toggleDirectRight("library:private", ["admin"], "admin", false),
-    ).toEqual(["edit"]);
+      toggleDirectRight("library:private", ["owner"], "owner", false),
+    ).toEqual(["editor"]);
     expect(
-      toggleDirectRight("library:private", ["edit"], "edit", false),
-    ).toEqual(["view"]);
+      toggleDirectRight("library:private", ["editor"], "editor", false),
+    ).toEqual(["viewer"]);
     expect(
-      toggleDirectRight("library:private", ["view"], "view", false),
+      toggleDirectRight("library:private", ["viewer"], "viewer", false),
     ).toEqual([]);
     expect(
-      toggleDirectRight("session:room", ["setSlide"], "setSlide", false),
-    ).toEqual(["view"]);
-    expect(invalidMaxUses("", false)).toBe(false);
-    expect(invalidMaxUses("", true)).toBe(true);
-    expect(invalidMaxUses(" ", false)).toBe(true);
-    expect(invalidMaxUses("1.5", false)).toBe(true);
-    expect(invalidMaxUses("0", false)).toBe(true);
-    expect(invalidMaxUses("2", false)).toBe(false);
+      toggleDirectRight("session:room", ["operator"], "operator", false),
+    ).toEqual(["follower"]);
     expect(
-      toggleDirectRight("library:private", ["admin", "view"], "admin", false),
-    ).toEqual(["view", "edit"]);
-    expect(
-      directGrantsForRequest([
-        { scope: "library:private", rights: ["view"] },
-        { scope: "session:room", rights: ["setSlide"] },
-        { scope: "library:other", rights: ["admin", "view"] },
-      ]),
-    ).toEqual([
-      { scope: "library:private", rights: ["view"] },
-      { scope: "session:room", rights: ["setSlide"] },
-      { scope: "library:other", rights: ["admin", "view"] },
-    ]);
+      toggleDirectRight("library:private", ["owner", "viewer"], "owner", false),
+    ).toEqual(["viewer", "editor"]);
   });
 
-  it("labels rights by scope in English and French", () => {
+  it("labels roles by scope in English and French", () => {
     const labels = [
-      [
-        "edit",
-        "server",
-        "Edit all libraries",
-        "Modifier toutes les bibliothèques",
-      ],
       ["admin", "server", "Administer server", "Administrer le serveur"],
       ["createSessions", "server", "Create sessions", "Créer des sessions"],
-      [
-        "admin",
-        "library:private",
-        "Administer library",
-        "Administrer la bibliothèque",
-      ],
-      ["edit", "library:private", "Edit library", "Modifier la bibliothèque"],
-      ["view", "library:private", "View", "Consulter"],
-      [
-        "setSong",
-        "session:room",
-        "Set current song",
-        "Définir le chant actuel",
-      ],
-      [
-        "setSlide",
-        "session:room",
-        "Set current slide",
-        "Définir la section actuelle",
-      ],
-      ["editPlan", "session:room", "Edit plan", "Modifier le programme"],
-      [
-        "listParticipants",
-        "session:room",
-        "List participants",
-        "Voir les participants",
-      ],
-      ["admin", "session:room", "Administer session", "Administrer la session"],
+      ["viewer", "library:private", "Viewer", "Viewer"],
+      ["editor", "library:private", "Editor", "Editor"],
+      ["owner", "library:private", "Owner", "Owner"],
+      ["follower", "session:room", "Follower", "Follower"],
+      ["operator", "session:room", "Operator", "Operator"],
+      ["host", "session:room", "Host", "Host"],
+      ["cast", "displayGroup:g1", "Cast to displays", "Cast to displays"],
     ] as const;
     const storedLocale = getLocale();
     try {

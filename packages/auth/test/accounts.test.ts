@@ -1,0 +1,406 @@
+import { createSign, generateKeyPairSync } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { oidcGroupId, userSubject } from "../src/index.js";
+import {
+  clearSessionCookieHeader,
+  createAccountStore,
+  createCookieSigner,
+  createAuth,
+  createOidcManager,
+  hashPassword,
+  patFromAuthHeader,
+  sanitizeReturnTo,
+  sessionCookieHeader,
+  sessionTokenFromCookie,
+  verifyPasswordHash,
+} from "../src/server.js";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "musicociel-auth-accounts-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("local accounts, sessions, and PATs", () => {
+  it("hashes and verifies passwords with scrypt and enforces minimum length", async () => {
+    await expect(hashPassword("short")).rejects.toThrow(/at least 8/);
+    const hash = await hashPassword("correct-horse-battery");
+    expect(hash.startsWith("scrypt$")).toBe(true);
+    expect(await verifyPasswordHash("correct-horse-battery", hash)).toBe(true);
+    expect(await verifyPasswordHash("wrong-password", hash)).toBe(false);
+    expect(await verifyPasswordHash("anything", "bad-format")).toBe(false);
+  });
+
+  it("manages local users, sessions, password changes, and disabling", async () => {
+    const dir = await makeTempDir();
+    let clock = Date.parse("2026-01-01T00:00:00Z");
+    const store = await createAccountStore(dir, { now: () => clock });
+
+    expect(store.hasLocalUsers()).toBe(false);
+    const alice = await store.createUser({
+      username: "Alice",
+      name: "Alice Martin",
+      email: "alice@example.com",
+      password: "secret-password-1",
+    });
+    expect(alice.localUsername).toBe("alice");
+    expect(alice.id).toBeTruthy();
+    expect(store.hasLocalUsers()).toBe(true);
+
+    const verified = await store.verifyLocalCredentials(
+      "alice",
+      "secret-password-1",
+    );
+    expect(verified?.id).toBe(alice.id);
+    expect(verified?.localUsername).toBe("alice");
+    expect(
+      await store.verifyLocalCredentials("alice", "wrong-password"),
+    ).toBeUndefined();
+    expect(
+      await store.verifyLocalCredentials("nobody", "secret-password-1"),
+    ).toBeUndefined();
+
+    const session = await store.createSession(verified!, "local", 60_000);
+    const resolved = await store.resolveSession(session.token);
+    expect(resolved?.id).toBe(alice.id);
+
+    // Changing password invalidates existing sessions.
+    await store.setPassword(alice.id, "new-password-2");
+    expect(await store.resolveSession(session.token)).toBeUndefined();
+    expect(
+      await store.verifyLocalCredentials("alice", "new-password-2"),
+    ).toBeDefined();
+
+    // Disabling user blocks login and invalidates sessions.
+    const session2 = await store.createSession(verified!, "local", 60_000);
+    await store.updateUser(alice.id, { disabled: true });
+    expect(await store.resolveSession(session2.token)).toBeUndefined();
+    expect(
+      await store.verifyLocalCredentials("alice", "new-password-2"),
+    ).toBeUndefined();
+
+    // Session expiry works.
+    await store.updateUser(alice.id, { disabled: false });
+    const session3 = await store.createSession(verified!, "local", 1_000);
+    clock += 2_000;
+    expect(await store.resolveSession(session3.token)).toBeUndefined();
+  });
+
+  it("auto-provisions OIDC users and supports multi-provider linking without auto-merge", async () => {
+    const dir = await makeTempDir();
+    const store = await createAccountStore(dir);
+
+    const oidcUser = await store.findOrProvisionOidcUser({
+      provider: "authelia",
+      subject: "sub-1",
+      username: "alice",
+      name: "Alice",
+      email: "alice@example.com",
+    });
+    expect(oidcUser.identities).toHaveLength(1);
+    expect(oidcUser.localUsername).toBeUndefined();
+
+    // Same email on a second provider creates a distinct user (never auto-merged).
+    const otherUser = await store.findOrProvisionOidcUser({
+      provider: "keycloak",
+      subject: "kc-99",
+      username: "alice",
+      name: "Alice KC",
+      email: "alice@example.com",
+    });
+    expect(otherUser.id).not.toBe(oidcUser.id);
+
+    // Linking an already-claimed identity fails with identity_already_linked.
+    await expect(
+      store.linkOidcIdentity(oidcUser.id, {
+        provider: "keycloak",
+        subject: "kc-99",
+      }),
+    ).rejects.toThrow("identity_already_linked");
+
+    // Linking an unclaimed second provider succeeds.
+    const linked = await store.linkOidcIdentity(oidcUser.id, {
+      provider: "github",
+      subject: "gh-42",
+      username: "alice-gh",
+    });
+    expect(linked.identities).toHaveLength(2);
+    expect(store.findUserByOidcIdentity("github", "gh-42")?.id).toBe(
+      oidcUser.id,
+    );
+
+    // Unlinking one provider works, but unlinking the last login method fails.
+    const afterUnlink = await store.unlinkOidcIdentity(
+      oidcUser.id,
+      "github",
+      "gh-42",
+    );
+    expect(afterUnlink.identities).toHaveLength(1);
+    await expect(
+      store.unlinkOidcIdentity(oidcUser.id, "authelia", "sub-1"),
+    ).rejects.toThrow("last_login_method");
+  });
+
+  it("signs and verifies session cookies, rejecting forged values, and parses PAT headers", () => {
+    const signer = createCookieSigner("test-cookie-secret");
+    const cookie = sessionCookieHeader("tok-123", signer, { secure: true });
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    expect(cookie).toContain("Secure");
+    expect(sessionTokenFromCookie(cookie.split(";")[0], signer)).toBe(
+      "tok-123",
+    );
+    // Forged / tampered / wrong-secret cookies are rejected immediately.
+    expect(
+      sessionTokenFromCookie("musicociel_session=tok-123", signer),
+    ).toBeUndefined();
+    expect(
+      sessionTokenFromCookie(cookie.split(";")[0]!.slice(0, -2) + "xx", signer),
+    ).toBeUndefined();
+    const otherSigner = createCookieSigner("different-secret");
+    expect(
+      sessionTokenFromCookie(cookie.split(";")[0], otherSigner),
+    ).toBeUndefined();
+    expect(clearSessionCookieHeader({ secure: true })).toContain("Max-Age=0");
+
+    expect(patFromAuthHeader("Bearer mcpat_abc123")).toBe("mcpat_abc123");
+    expect(patFromAuthHeader("Bearer not_a_pat")).toBeUndefined();
+    const basic = Buffer.from("alice:mcpat_gitsecret").toString("base64");
+    expect(patFromAuthHeader(`Basic ${basic}`)).toBe("mcpat_gitsecret");
+    const badBasic = Buffer.from("alice:plainpassword").toString("base64");
+    expect(patFromAuthHeader(`Basic ${badBasic}`)).toBeUndefined();
+  });
+
+  it("intersects scoped PAT rights with the user's effective rights", async () => {
+    const dir = await makeTempDir();
+    const accounts = await createAccountStore(dir);
+    const auth = await createAuth({
+      dataDir: dir,
+      policy: {
+        roles: {
+          server: { flat: ["admin"] },
+          "library:": { ordered: ["viewer", "editor", "owner"] },
+        },
+        admin: { scope: "server", role: "admin" },
+        passAllowed: () => false,
+        clientAllowed: () => false,
+      },
+    });
+    const alice = await accounts.createUser({
+      username: "alice",
+      password: "password-1234",
+    });
+    await auth.seedAdmins([userSubject(alice.id)]);
+
+    const { token: scopedToken } = await accounts.createPat({
+      user: {
+        id: alice.id,
+        name: alice.name,
+        localUsername: alice.localUsername,
+        identities: alice.identities,
+        groups: [],
+      },
+      label: "CI sync for hymns",
+      scopes: [{ scope: "library:hymns", rights: ["editor"] }],
+    });
+    const resolved = await accounts.resolvePat(scopedToken);
+    expect(resolved).toBeDefined();
+
+    const patPrincipal = {
+      user: resolved!.user,
+      patId: resolved!.pat.id,
+      ...(resolved!.pat.scopes ? { patScopes: resolved!.pat.scopes } : {}),
+    };
+    expect(auth.can(patPrincipal, "library:hymns", "editor")).toBe(true);
+    expect(auth.can(patPrincipal, "library:hymns", "viewer")).toBe(true);
+    expect(auth.can(patPrincipal, "library:hymns", "owner")).toBe(false);
+    expect(auth.can(patPrincipal, "library:other", "viewer")).toBe(false);
+    expect(auth.can(patPrincipal, "server", "admin")).toBe(false);
+    // PATs cannot grant rights or mutate auth state even if unscoped.
+    await expect(
+      auth.createGroup(
+        { user: resolved!.user, patId: resolved!.pat.id },
+        "Sneaky",
+      ),
+    ).rejects.toThrow(/forbidden/i);
+
+    // Revoking PAT invalidates it immediately.
+    expect(await accounts.revokePat(resolved!.pat.id, "bob")).toBe(false);
+    expect(await accounts.revokePat(resolved!.pat.id, alice.id)).toBe(true);
+    expect(await accounts.resolvePat(scopedToken)).toBeUndefined();
+  });
+});
+
+describe("OIDC confidential client with PKCE and JWKS verification", () => {
+  function signJwt(
+    header: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    privateKey: ReturnType<typeof generateKeyPairSync>["privateKey"],
+    alg: "RSA-SHA256" | "SHA256",
+  ): string {
+    const h = Buffer.from(JSON.stringify(header)).toString("base64url");
+    const p = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signer = createSign(alg);
+    signer.update(`${h}.${p}`);
+    const sig =
+      alg === "SHA256"
+        ? signer.sign({ key: privateKey, dsaEncoding: "ieee-p1363" })
+        : signer.sign(privateKey);
+    return `${h}.${p}.${sig.toString("base64url")}`;
+  }
+
+  it("completes discovery, PKCE, state cookie validation, RSA JWKS verification, and claim mapping", async () => {
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const publicJwk = {
+      ...publicKey.export({ format: "jwk" }),
+      kid: "key-1",
+      use: "sig",
+      alg: "RS256",
+    };
+
+    const issuer = "https://auth.example.test";
+    let capturedNonce = "";
+    let capturedChallenge = "";
+    let tokenExchangeHeaders: Record<string, string> = {};
+    let tokenExchangeBody = "";
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === `${issuer}/.well-known/openid-configuration`) {
+        return new Response(
+          JSON.stringify({
+            issuer,
+            authorization_endpoint: `${issuer}/api/oidc/authorization`,
+            token_endpoint: `${issuer}/api/oidc/token`,
+            userinfo_endpoint: `${issuer}/api/oidc/userinfo`,
+            jwks_uri: `${issuer}/jwks.json`,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === `${issuer}/jwks.json`) {
+        return new Response(JSON.stringify({ keys: [publicJwk] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === `${issuer}/api/oidc/token`) {
+        tokenExchangeHeaders = Object.fromEntries(
+          Object.entries(
+            (init?.headers as Record<string, string> | undefined) ?? {},
+          ),
+        );
+        tokenExchangeBody = String(init?.body ?? "");
+        const idToken = signJwt(
+          { alg: "RS256", kid: "key-1", typ: "JWT" },
+          {
+            iss: issuer,
+            sub: "sub-alice",
+            aud: "musicociel-client",
+            exp: Math.floor(Date.now() / 1000) + 300,
+            nonce: capturedNonce,
+            preferred_username: "alice",
+            name: "Alice Authelia",
+            email: "alice@example.test",
+            groups: ["admins", "choir"],
+          },
+          privateKey,
+          "RSA-SHA256",
+        );
+        return new Response(
+          JSON.stringify({ id_token: idToken, access_token: "at-123" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const oidcSigner = createCookieSigner("oidc-test-secret");
+    const oidc = createOidcManager(
+      [
+        {
+          id: "authelia",
+          name: "Authelia",
+          issuer,
+          clientId: "musicociel-client",
+          clientSecret: "super-secret",
+        },
+      ],
+      { signer: oidcSigner, fetchImpl: mockFetch },
+    );
+
+    expect(oidc.listProviders()).toEqual([
+      { id: "authelia", name: "Authelia" },
+    ]);
+    expect(sanitizeReturnTo("/access")).toBe("/access");
+    expect(sanitizeReturnTo("//evil.com")).toBe("/");
+    expect(sanitizeReturnTo("https://evil.com")).toBe("/");
+
+    const started = await oidc.startLogin({
+      providerId: "authelia",
+      redirectUri: "https://music.example.test/auth/callback",
+      returnTo: "/join",
+      secureCookie: true,
+    });
+    const authUrl = new URL(started.authorizationUrl);
+    capturedNonce = authUrl.searchParams.get("nonce") ?? "";
+    capturedChallenge = authUrl.searchParams.get("code_challenge") ?? "";
+    const state = authUrl.searchParams.get("state") ?? "";
+    expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(capturedChallenge.length).toBeGreaterThan(20);
+    expect(started.stateCookie).toContain("Secure");
+
+    // Rejects mismatched or missing state cookie (login CSRF protection).
+    await expect(
+      oidc.handleCallback({
+        code: "code-1",
+        state,
+        cookieHeader: "musicociel_oidc_state=wrong",
+      }),
+    ).rejects.toThrow(/Invalid or expired OIDC login state/);
+
+    // Start again for valid callback.
+    const started2 = await oidc.startLogin({
+      providerId: "authelia",
+      redirectUri: "https://music.example.test/auth/callback",
+      returnTo: "/access",
+    });
+    const authUrl2 = new URL(started2.authorizationUrl);
+    capturedNonce = authUrl2.searchParams.get("nonce") ?? "";
+    const state2 = authUrl2.searchParams.get("state") ?? "";
+
+    const result = await oidc.handleCallback({
+      code: "code-2",
+      state: state2,
+      cookieHeader: started2.stateCookie.split(";")[0],
+    });
+    expect(tokenExchangeHeaders.Authorization).toMatch(/^Basic /);
+    expect(tokenExchangeBody).toContain("code_verifier=");
+    expect(result.returnTo).toBe("/access");
+    expect(result.identity).toEqual({
+      provider: "authelia",
+      subject: "sub-alice",
+      username: "alice",
+      name: "Alice Authelia",
+      email: "alice@example.test",
+      groups: [
+        oidcGroupId("authelia", "admins"),
+        oidcGroupId("authelia", "choir"),
+      ],
+    });
+  });
+});

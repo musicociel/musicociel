@@ -7,11 +7,12 @@
     Trash2,
   } from "@lucide/svelte";
   import {
-    deviceIdentity,
-    ensureDevice,
+    deviceNameKey,
+    leaveGuestPass,
     loadApiConfig,
+    logoutAccount,
     renameDevice,
-    type DeviceIdentity,
+    type ApiConfig,
   } from "#lib/api";
   import * as m from "../paraglide/messages.js";
   import { getLocale, setLocale } from "../paraglide/runtime.js";
@@ -37,6 +38,7 @@
     rehearsalOpen = false,
   }: Props = $props();
   let open = $state(false);
+  let apiConfig = $state<ApiConfig | undefined>(undefined);
   let canManageAccess = $state(false);
   let deviceName = $state("Guest");
   let nameDraft = $state("");
@@ -79,20 +81,25 @@
     }
   }
 
+  async function handleSignOut() {
+    open = false;
+    await logoutAccount();
+    window.location.reload();
+  }
+
+  async function handleLeavePass() {
+    open = false;
+    await leaveGuestPass();
+    window.location.reload();
+  }
+
   onMount(() => {
-    const updateIdentity = (device?: DeviceIdentity) => {
-      if (device) deviceName = device.name;
-    };
-    const handleDevice = (event: Event) => {
-      updateIdentity((event as Event & { detail: DeviceIdentity }).detail);
-    };
-    window.addEventListener("musicociel:device", handleDevice);
-    void ensureDevice()
-      .then(updateIdentity)
-      .catch(() => {});
+    deviceName = localStorage.getItem(deviceNameKey) || "Guest";
     void loadApiConfig()
       .then((config) => {
+        apiConfig = config;
         canManageAccess = config.canManageAccess;
+        if (config.user?.name) deviceName = config.user.name;
       })
       .catch(() => {
         canManageAccess = false;
@@ -114,7 +121,6 @@
 
     return () => {
       media.removeEventListener("change", updateSystemTheme);
-      window.removeEventListener("musicociel:device", handleDevice);
     };
   });
 </script>
@@ -182,7 +188,7 @@
       <button
         type="button"
         onclick={() => {
-          nameDraft = deviceIdentity()?.name ?? deviceName;
+          nameDraft = deviceName;
           nameError = "";
           nameDialogOpen = true;
           open = false;
@@ -194,6 +200,50 @@
           {deviceName}
         </span>
       </button>
+      {#if apiConfig?.user}
+        <a
+          href="/login?manage=1"
+          onclick={() => (open = false)}
+          class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+        >
+          <span>Account</span>
+          <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
+            {apiConfig.user.name}
+          </span>
+        </a>
+        <button
+          type="button"
+          onclick={handleSignOut}
+          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+        >
+          Sign out
+        </button>
+      {:else}
+        <a
+          href="/login"
+          onclick={() => (open = false)}
+          class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+        >
+          Sign in
+        </a>
+      {/if}
+      {#if apiConfig?.client}
+        <div
+          class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+        >
+          Paired: <strong>{apiConfig.client.label}</strong> ({apiConfig.client
+            .code})
+        </div>
+      {/if}
+      {#if apiConfig?.pass}
+        <button
+          type="button"
+          onclick={handleLeavePass}
+          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
+        >
+          Leave guest pass
+        </button>
+      {/if}
       {#if canManageAccess}
         <a
           href="/devices"
