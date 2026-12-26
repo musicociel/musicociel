@@ -868,6 +868,8 @@ describe("Musicociel server", () => {
       const response = await fetch(`${baseUrl}${path}`);
       expect(response.status).toBe(404);
     }
+    const songRoute = await fetch(`${baseUrl}/lib/e2e/song/amazing-grace.cho`);
+    expect(songRoute.status).toBe(200);
   });
 
   it("serves read APIs, protects edits, commits song updates, and creates live rooms", async () => {
