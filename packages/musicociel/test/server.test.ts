@@ -212,7 +212,7 @@ describe("Musicociel server", () => {
       dataDir,
       port: 0,
       host: "127.0.0.1",
-      admins: ["reserved-user"],
+      admins: ["reserved-user", "Alice"],
     });
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -256,6 +256,36 @@ describe("Musicociel server", () => {
     });
     expect(reserved.status).toBe(409);
     expect(await reserved.json()).toEqual({ error: "username_reserved" });
+
+    const inviteResponse = await fetch(`${baseUrl}/api/auth/invites`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        label: "Reserved Alice",
+        groups: [],
+        allowLocalSignup: true,
+        expiresInMinutes: 60,
+      }),
+    });
+    expect(inviteResponse.status).toBe(201);
+    const { invite } = (await inviteResponse.json()) as {
+      invite: { secret: string };
+    };
+    const aliceSignup = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "alice",
+        name: "Alice",
+        password: "alice-password-123",
+        inviteSecret: invite.secret,
+      }),
+    });
+    expect(aliceSignup.status).toBe(409);
+    expect(await aliceSignup.json()).toEqual({ error: "username_reserved" });
   });
 
   it("throttles login and signup attempts per normalized username", async () => {

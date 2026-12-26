@@ -30,6 +30,7 @@ import {
   createAccountStore,
   createAuth,
   createOidcManager,
+  normalizeUsername,
   patFromAuthHeader,
   sessionTokenFromCookie,
   type AuthEngine,
@@ -822,13 +823,13 @@ export async function startServer(
       if (id.includes(":")) {
         adminIdentities.push(id);
       } else {
-        adminIdentities.push(`local:${id}`);
+        adminIdentities.push(`local:${normalizeUsername(id)}`);
         const existing =
           accounts.findUserByLocalUsername(id) ?? accounts.getUser(id);
         if (existing) adminSubjectsToSeed.push(userSubject(existing.id));
       }
     } else {
-      adminIdentities.push(`local:${trimmed}`);
+      adminIdentities.push(`local:${normalizeUsername(trimmed)}`);
       const existing =
         accounts.findUserByLocalUsername(trimmed) ?? accounts.getUser(trimmed);
       if (existing) adminSubjectsToSeed.push(userSubject(existing.id));
