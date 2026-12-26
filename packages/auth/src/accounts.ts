@@ -562,15 +562,26 @@ export async function createAccountStore(
         ...(scopes && scopes.length > 0 ? { scopes } : {}),
         created: timestamp,
         ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
-        userSnapshot: {
-          id: input.user.id,
-          name: input.user.name,
-          ...(input.user.email ? { email: input.user.email } : {}),
-          groups: [...input.user.groups],
-          ...(input.user.provider ? { provider: input.user.provider } : {}),
-        },
+        ...(input.user.provider !== "local"
+          ? {
+              userSnapshot: {
+                id: input.user.id,
+                name: input.user.name,
+                ...(input.user.email ? { email: input.user.email } : {}),
+                groups: [...input.user.groups],
+                ...(input.user.provider
+                  ? { provider: input.user.provider }
+                  : {}),
+              },
+            }
+          : {}),
       };
       await serialize(async () => {
+        if (input.user.provider === "local") {
+          const owner = users.find((u) => u.id === input.user.id);
+          if (!owner || owner.disabled)
+            throw new Error("Account is no longer active");
+        }
         pats = [...pats, record];
         await atomicWriteJson(paths.pats, pats);
       });
