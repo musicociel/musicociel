@@ -158,6 +158,7 @@ describe("local accounts, sessions, and PATs", () => {
     const store = await createAccountStore(await makeTempDir());
     const alice = await store.createUser({
       username: "alice",
+      email: "alice@example.test",
       password: "original-password",
     });
     const verified = await store.verifyLocalCredentials(
@@ -172,9 +173,12 @@ describe("local accounts, sessions, and PATs", () => {
       expiresInMs: 60_000,
     });
 
-    expect(
-      (await store.resetPassword(reset!.token, "replacement-password"))?.id,
-    ).toBe(alice.id);
+    const resetUser = await store.resetPassword(
+      reset!.token,
+      "replacement-password",
+    );
+    expect(resetUser?.id).toBe(alice.id);
+    expect(resetUser?.emailVerified).toBe(false);
     expect(await store.resolveSession(sessionA.token)).toBeUndefined();
     expect(await store.resolveSession(sessionB.token)).toBeUndefined();
     expect(
@@ -186,6 +190,30 @@ describe("local accounts, sessions, and PATs", () => {
     expect(
       await store.resetPassword(reset!.token, "another-password"),
     ).toBeUndefined();
+  });
+
+  it("verifies the e-mail address only for an e-mailed reset token", async () => {
+    const store = await createAccountStore(await makeTempDir());
+    const alice = await store.createUser({
+      username: "alice",
+      email: "alice@example.test",
+    });
+    const reset = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 60_000,
+      bindEmail: true,
+    });
+
+    const updated = await store.resetPassword(
+      reset!.token,
+      "replacement-password",
+    );
+
+    expect(updated?.emailVerified).toBe(true);
+    expect(
+      await store.verifyLocalCredentials("alice", "replacement-password"),
+    ).toBeDefined();
   });
 
   it("clears email verification on change and binds verification tokens to email", async () => {

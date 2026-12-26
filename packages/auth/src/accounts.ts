@@ -320,6 +320,7 @@ export interface AccountStore {
     userId: string;
     purpose: UserTokenPurpose;
     expiresInMs: number;
+    bindEmail?: boolean;
   }): Promise<CreatedUserToken | undefined>;
   consumeUserToken(
     token: string,
@@ -568,7 +569,10 @@ export async function createAccountStore(
           userId: owner.id,
           purpose: input.purpose,
           tokenHash: sha256Hex(token),
-          ...(owner.email ? { email: owner.email } : {}),
+          ...(owner.email &&
+          (input.bindEmail || input.purpose === "email-verify")
+            ? { email: owner.email }
+            : {}),
           expiresAt,
           used: false,
         });

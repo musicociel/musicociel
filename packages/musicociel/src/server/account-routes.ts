@@ -349,6 +349,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               userId: user.id,
               purpose: "password-reset",
               expiresInMs: PASSWORD_RESET_TTL_MS,
+              bindEmail: true,
             });
             if (!created) return;
             sendPasswordLink(
@@ -1134,6 +1135,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
                 expiresInMs: isSetup
                   ? SET_PASSWORD_TTL_MS
                   : EMAIL_VERIFY_TTL_MS,
+                bindEmail: true,
               });
               if (!createdToken) return;
               if (isSetup) {
@@ -1262,6 +1264,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           userId,
           purpose: "password-reset",
           expiresInMs,
+          bindEmail: true,
         });
         if (!created) {
           ctx.writeJson(res, 409, { error: "account_unavailable" });
