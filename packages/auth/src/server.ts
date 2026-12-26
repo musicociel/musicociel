@@ -47,7 +47,6 @@ export interface AccessLink {
   grants: LinkGrant[];
   groups: string[];
   target: LinkTarget;
-  allowLocalSignup?: boolean;
   disabled: boolean;
   reconnectDevice?: string;
   secret: string;
@@ -123,7 +122,6 @@ export interface CreateLinkOptions {
   maxUses?: number;
   groups?: string[];
   target?: LinkTarget;
-  allowLocalSignup?: boolean;
 }
 
 export interface UpdateLinkOptions {
@@ -131,7 +129,6 @@ export interface UpdateLinkOptions {
   grants?: LinkGrant[];
   groups?: string[];
   target?: LinkTarget;
-  allowLocalSignup?: boolean;
   disabled?: boolean;
 }
 
@@ -902,20 +899,18 @@ export async function createDeviceAuth(
   }
 
   function has(principal: Principal, scope: string, right: string): boolean {
+    const explicitOnlyServerRight =
+      scope === "server" && (right === "display" || right === "localSignup");
     if (principal.patScopes && principal.patScopes.length > 0) {
       const patRights = patAllowedRights(principal.patScopes, scope);
       const patSuper = patAllowedRights(principal.patScopes, "server").has(
         "admin",
       );
-      if (
-        !patRights.has(right) &&
-        !(patSuper && !(scope === "server" && right === "display"))
-      ) {
+      if (!patRights.has(right) && !(patSuper && !explicitOnlyServerRight)) {
         return false;
       }
     }
-    if (isSuperuser(principal) && !(scope === "server" && right === "display"))
-      return true;
+    if (isSuperuser(principal) && !explicitOnlyServerRight) return true;
     const subjects = subjectsOf(principal);
     return effectiveRightsForSubjects(subjects, scope).has(right);
   }
@@ -1710,9 +1705,6 @@ export async function createDeviceAuth(
       })),
       groups: [...normalizedGroups],
       target,
-      ...(target !== "device" && linkOptions.allowLocalSignup
-        ? { allowLocalSignup: true }
-        : {}),
       disabled: false,
       ...(linkOptions.reconnectDevice
         ? { reconnectDevice: linkOptions.reconnectDevice }
@@ -1903,12 +1895,6 @@ export async function createDeviceAuth(
     )
       ? "device"
       : (update.target ?? link.target);
-    const nextAllowLocalSignup =
-      nextTarget === "device"
-        ? false
-        : update.allowLocalSignup !== undefined
-          ? update.allowLocalSignup
-          : Boolean(link.allowLocalSignup);
     const updated: AccessLink = {
       ...link,
       ...(update.label !== undefined
@@ -1919,8 +1905,6 @@ export async function createDeviceAuth(
       grants: updatedGrants,
       groups: nextGroups,
     };
-    if (nextAllowLocalSignup) updated.allowLocalSignup = true;
-    else delete updated.allowLocalSignup;
     const previousLinks = links;
     links = links.map((item) => (item.id === id ? updated : item));
     try {
@@ -1979,6 +1963,21 @@ export async function createDeviceAuth(
     return true;
   }
 
+  function linkGrantsLocalSignup(link: AccessLink): boolean {
+    if (link.target === "device") return false;
+    if (
+      link.grants.some(
+        (g) => g.scope === "server" && g.rights.includes("localSignup"),
+      )
+    )
+      return true;
+    for (const gid of link.groups) {
+      if (rightsForSubject(groupSubject(gid), "server").has("localSignup"))
+        return true;
+    }
+    return false;
+  }
+
   function previewLink(
     secret: string,
     principal: Principal,
@@ -2012,9 +2011,7 @@ export async function createDeviceAuth(
       disabled: link.disabled,
       reconnect: Boolean(link.reconnectDevice),
       requiresSignIn: link.target === "user" && !principal.user,
-      allowLocalSignup: Boolean(
-        link.allowLocalSignup && link.target !== "device",
-      ),
+      allowLocalSignup: linkGrantsLocalSignup(link),
     };
   }
 
@@ -2023,7 +2020,7 @@ export async function createDeviceAuth(
     if (!link || link.revoked || link.disabled || isExpired(link.expires))
       return false;
     if (link.maxUses !== undefined && link.uses >= link.maxUses) return false;
-    return Boolean(link.allowLocalSignup && link.target !== "device");
+    return linkGrantsLocalSignup(link);
   }
 
   async function redeem(
@@ -2558,9 +2555,7 @@ export async function createDeviceAuth(
           typeof payload.expiresInMinutes !== "number") ||
         (payload.maxUses !== undefined &&
           typeof payload.maxUses !== "number") ||
-        (payload.target !== undefined && !validLinkTarget(payload.target)) ||
-        (payload.allowLocalSignup !== undefined &&
-          typeof payload.allowLocalSignup !== "boolean")
+        (payload.target !== undefined && !validLinkTarget(payload.target))
       ) {
         writeJson(res, 400, { error: "invalid_request" }, true);
         return true;
@@ -2579,9 +2574,6 @@ export async function createDeviceAuth(
           ...(linkGroups.length ? { groups: linkGroups } : {}),
           ...(validLinkTarget(payload.target)
             ? { target: payload.target }
-            : {}),
-          ...(typeof payload.allowLocalSignup === "boolean"
-            ? { allowLocalSignup: payload.allowLocalSignup }
             : {}),
         });
         writeJson(res, 201, result, true);
@@ -2642,14 +2634,11 @@ export async function createDeviceAuth(
             payload.grants === undefined &&
             payload.groups === undefined &&
             payload.target === undefined &&
-            payload.allowLocalSignup === undefined &&
             payload.disabled === undefined) ||
           (payload.label !== undefined && typeof payload.label !== "string") ||
           (payload.grants !== undefined && !linkGrants) ||
           (payload.groups !== undefined && !linkGroups) ||
           (payload.target !== undefined && !validLinkTarget(payload.target)) ||
-          (payload.allowLocalSignup !== undefined &&
-            typeof payload.allowLocalSignup !== "boolean") ||
           (payload.disabled !== undefined &&
             typeof payload.disabled !== "boolean")
         ) {
@@ -2665,9 +2654,6 @@ export async function createDeviceAuth(
             ...(linkGroups !== undefined ? { groups: linkGroups } : {}),
             ...(validLinkTarget(payload.target)
               ? { target: payload.target }
-              : {}),
-            ...(typeof payload.allowLocalSignup === "boolean"
-              ? { allowLocalSignup: payload.allowLocalSignup }
               : {}),
             ...(typeof payload.disabled === "boolean"
               ? { disabled: payload.disabled }

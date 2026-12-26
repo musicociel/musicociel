@@ -47,6 +47,7 @@ describe("access rights", () => {
       "createSessions",
     ]);
     expect(impliedRights("server", "display")).toEqual([]);
+    expect(impliedRights("server", "localSignup")).toEqual([]);
     expect(rightsForScope("display:device-id")).toEqual(["use"]);
     expect(
       expandRights("server", new Set(["admin"]), () => new Set(["admin"])),

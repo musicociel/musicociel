@@ -18,6 +18,8 @@ export function rightLabel(right: string, scope = ""): string {
       return m.rightCreateSessions();
     case "display":
       return m.rightDisplay();
+    case "localSignup":
+      return m.rightLocalSignup();
     case "use":
       return m.rightUseDisplay();
     case "admin":

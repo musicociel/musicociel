@@ -210,7 +210,7 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
     ).json()) as { user?: { id: string } };
     expect(afterRevoke.user).toBeUndefined();
 
-    // Signup disabled by default, but allowed via an invite link with allowLocalSignup: true.
+    // Signup disabled by default, but allowed via an invite link granting server:localSignup.
     const blockedSignup = await fetch(`${base}/api/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -227,8 +227,10 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       body: JSON.stringify({
         label: "Band invite",
         target: "user",
-        allowLocalSignup: true,
-        grants: [{ scope: "library:hymns", rights: ["view"] }],
+        grants: [
+          { scope: "server", rights: ["localSignup"] },
+          { scope: "library:hymns", rights: ["view"] },
+        ],
       }),
     });
     expect(inviteRes.status).toBe(201);
@@ -247,6 +249,83 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       }),
     });
     expect(allowedSignup.status).toBe(201);
+    const bobCookie = allowedSignup.headers.get("set-cookie")?.split(";")[0];
+    expect(bobCookie).toBeTruthy();
+
+    // Non-server:admin cannot grant server:localSignup on a link or to a device.
+    const libAdminGrant = await fetch(`${base}/api/auth/users/bob/grants`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: sessionCookie! },
+      body: JSON.stringify({ scope: "library:hymns", add: ["admin"] }),
+    });
+    expect(libAdminGrant.status).toBe(200);
+
+    const bobLinkAttempt = await fetch(`${base}/api/auth/links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: bobCookie! },
+      body: JSON.stringify({
+        label: "Unauthorized signup invite",
+        target: "user",
+        grants: [
+          { scope: "server", rights: ["localSignup"] },
+          { scope: "library:hymns", rights: ["view"] },
+        ],
+      }),
+    });
+    expect(bobLinkAttempt.status).toBe(403);
+
+    const devRes = await fetch(`${base}/api/auth/device`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Phone" }),
+    });
+    expect(devRes.status).toBe(201);
+    const { device: phoneDevice, token: phoneToken } =
+      (await devRes.json()) as {
+        device: { id: string };
+        token: string;
+      };
+
+    const bobDeviceGrantAttempt = await fetch(
+      `${base}/api/auth/devices/${encodeURIComponent(phoneDevice.id)}/grants`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: bobCookie! },
+        body: JSON.stringify({ scope: "server", add: ["localSignup"] }),
+      },
+    );
+    expect(bobDeviceGrantAttempt.status).toBe(403);
+
+    // server:admin can grant server:localSignup to a device, enabling signup for it.
+    const adminDeviceGrant = await fetch(
+      `${base}/api/auth/devices/${encodeURIComponent(phoneDevice.id)}/grants`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: sessionCookie! },
+        body: JSON.stringify({ scope: "server", add: ["localSignup"] }),
+      },
+    );
+    expect(adminDeviceGrant.status).toBe(204);
+
+    const deviceSignup = await fetch(`${base}/api/auth/signup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${phoneToken}`,
+      },
+      body: JSON.stringify({
+        username: "carol",
+        password: "carol-password-1",
+      }),
+    });
+    expect(deviceSignup.status).toBe(201);
+
+    // Deleting non-admin Carol succeeds.
+    const deleteCarol = await fetch(`${base}/api/auth/users/carol`, {
+      method: "DELETE",
+      headers: { Cookie: sessionCookie! },
+    });
+    expect(deleteCarol.status).toBe(200);
 
     // Deleting the last server admin is blocked (Invariant I5).
     const deleteAlice = await fetch(`${base}/api/auth/users/alice`, {

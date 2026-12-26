@@ -3,6 +3,7 @@ export const SERVER_RIGHTS = [
   "edit",
   "createSessions",
   "display",
+  "localSignup",
 ] as const;
 export const LIBRARY_RIGHTS = ["view", "edit", "admin"] as const;
 export const DISPLAY_RIGHTS = ["use"] as const;
@@ -80,7 +81,8 @@ export function expandRights(
   const serverRights = directIn("server");
   if (serverRights.has("admin")) {
     for (const right of rightsForScope(scope)) {
-      if (kind === "server" && right === "display") continue;
+      if (kind === "server" && (right === "display" || right === "localSignup"))
+        continue;
       effective.add(right);
     }
   } else if (kind === "library" && serverRights.has("edit")) {

@@ -201,10 +201,16 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
+      if (principal.patId !== undefined || principal.patScopes !== undefined) {
+        ctx.writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      const hasSignupRight =
+        ctx.allowLocalSignup || auth.has(principal, "server", "localSignup");
       const inviteAllowed =
         typeof body.inviteSecret === "string" &&
         auth.allowsLocalSignupForSecret(body.inviteSecret);
-      if (!ctx.allowLocalSignup && !inviteAllowed) {
+      if (!hasSignupRight && !inviteAllowed) {
         ctx.writeJson(res, 403, { error: "signup_disabled" });
         return true;
       }

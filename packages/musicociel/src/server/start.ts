@@ -1337,7 +1337,10 @@ export async function startServer(
         auth: {
           deviceTokens: true,
           accessLinks: true,
-          localAccounts: accounts.hasLocalUsers() || allowLocalSignup,
+          localAccounts:
+            accounts.hasLocalUsers() ||
+            allowLocalSignup ||
+            auth.has(principal, "server", "localSignup"),
           oidcProviders: oidc.listProviders(),
         },
         urls: publicUrl ? [publicUrl] : advertisedUrls(host, serverPort),
@@ -1377,7 +1380,8 @@ export async function startServer(
         ...(principal.user ? { user: principal.user } : {}),
         auth: {
           hasLocalAccounts: accounts.hasLocalUsers(),
-          allowLocalSignup,
+          allowLocalSignup:
+            allowLocalSignup || auth.has(principal, "server", "localSignup"),
           oidcProviders: oidc.listProviders(),
         },
         superuser: auth.has(principal, "server", "admin"),
