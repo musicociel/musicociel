@@ -76,8 +76,14 @@ type PeerRelayMessage =
       library?: string;
     };
 
+const MAX_PEER_BUFFERED_BYTES = 4 * 1024 * 1024;
+
 function safeSend(socket: WebSocket, message: PeerRelayMessage): void {
   if (socket.readyState !== WebSocket.OPEN) return;
+  if (socket.bufferedAmount > MAX_PEER_BUFFERED_BYTES) {
+    socket.terminate();
+    return;
+  }
   try {
     socket.send(JSON.stringify(message));
   } catch {
