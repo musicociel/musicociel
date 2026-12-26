@@ -37,6 +37,10 @@ describe("LocalTrackStore", () => {
         gain: 1.1,
         mute: true,
         offset: -0.045,
+        clips: [
+          { id: "c1", start: 0.5, trimStart: 0.25, duration: 2.0 },
+          { id: "c2", start: 3.0, trimStart: 2.5, duration: 1.5 },
+        ],
       });
 
       await store.saveMarkers("main", "grace.cho", [
@@ -55,7 +59,11 @@ describe("LocalTrackStore", () => {
         pan: -0.2,
         mute: true,
         solo: false,
-        offset: -0.045,
+        offset: 0.5,
+        clips: [
+          { id: "c1", start: 0.5, trimStart: 0.25, duration: 2.0 },
+          { id: "c2", start: 3.0, trimStart: 2.5, duration: 1.5 },
+        ],
       });
       expect(loaded.tracks[0]?.mimeType).toBe("audio/wav");
       expect(

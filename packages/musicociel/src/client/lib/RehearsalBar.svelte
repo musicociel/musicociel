@@ -2,21 +2,18 @@
   import {
     Bookmark,
     BookOpenCheck,
-    Check,
     Circle,
     Pause,
     Play,
     Repeat,
     SlidersHorizontal,
     Square,
-    Trash2,
     X,
   } from "@lucide/svelte";
   import {
     formatTime,
     type LoopRange,
     type MultitrackState,
-    type RecordedTake,
   } from "@musicociel/multitrack";
   import * as m from "./paraglide/messages.js";
   import Button from "./ui/Button.svelte";
@@ -28,7 +25,6 @@
     followPlayback: boolean;
     markMode: boolean;
     loopDraftStart: number | null;
-    pendingTake: RecordedTake | null;
     nextSectionLabel?: string;
     onPlayPause: () => void;
     onSeek: (time: number) => void;
@@ -40,9 +36,6 @@
     onOpenMixer: () => void;
     onMarkNextSection: () => void;
     onToggleMarkMode: () => void;
-    onPreviewTake: () => void;
-    onSaveTake: () => void;
-    onDiscardTake: () => void;
     onClose: () => void;
   }
 
@@ -52,7 +45,6 @@
     followPlayback,
     markMode,
     loopDraftStart,
-    pendingTake,
     nextSectionLabel,
     onPlayPause,
     onSeek,
@@ -64,9 +56,6 @@
     onOpenMixer,
     onMarkNextSection,
     onToggleMarkMode,
-    onPreviewTake,
-    onSaveTake,
-    onDiscardTake,
     onClose,
   }: Props = $props();
 
@@ -104,42 +93,6 @@
   class="z-20 shrink-0 border-t border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-neutral-900/95"
   data-rehearsal-bar
 >
-  {#if pendingTake && !mt.recording && !mt.countingIn}
-    <div
-      class="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-brand-50/70 px-2 py-1.5 text-xs dark:border-neutral-800 dark:bg-brand-950/40 sm:px-3"
-      data-pending-take-bar
-    >
-      <span class="font-medium text-neutral-800 dark:text-neutral-100">
-        {m.recordedTake()} ({formatTime(pendingTake.duration)})
-      </span>
-      <div class="flex items-center gap-1.5">
-        <Button
-          size="sm"
-          variant="secondary"
-          class="!min-h-8 !px-2.5 !text-xs"
-          onclick={onPreviewTake}
-        >
-          {mt.previewing ? m.stopPreview() : m.previewTake()}
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          icon={Check}
-          class="!min-h-8 !px-2.5 !text-xs"
-          onclick={onSaveTake}
-        >
-          {m.saveTake()}
-        </Button>
-        <IconButton
-          icon={Trash2}
-          label={m.discardTake()}
-          class="!h-8 !min-h-8 !w-8 !min-w-8 text-rose-600 dark:text-rose-400"
-          onclick={onDiscardTake}
-        />
-      </div>
-    </div>
-  {/if}
-
   {#if markMode && !mt.recording && !mt.countingIn}
     <div
       class="flex items-center justify-between gap-2 border-b border-neutral-200 bg-amber-50/80 px-2 py-1.5 text-xs dark:border-neutral-800 dark:bg-amber-950/40 sm:px-3"

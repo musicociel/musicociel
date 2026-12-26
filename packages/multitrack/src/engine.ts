@@ -3,12 +3,14 @@ import {
   clampGain,
   clampOffset,
   clampPan,
+  computeClipSchedule,
   computeLoopWrap,
   computeTotalDuration,
-  computeTrackSchedule,
+  computeWaveformEnvelope,
   computeWaveformPeaks,
   effectiveTrackGains,
   panToHrtfPosition,
+  resolveTrackClips,
   selectRecordingMimeType,
   sortMarkers,
   type LoopRange,
@@ -18,6 +20,7 @@ import {
   type SpatialMode,
   type TrackConfig,
   type TrackState,
+  type WaveformEnvelope,
 } from "./model.js";
 
 export interface RecordingOptions {
@@ -43,10 +46,11 @@ interface LoadedTrack {
   duration: number;
   loaded: boolean;
   peaks: number[];
+  maxPeak: number;
   error?: string;
 }
 
-function extractBufferPeaks(buffer: AudioBuffer): number[] {
+function getBufferChannels(buffer: AudioBuffer): Float32Array[] {
   if (typeof buffer.getChannelData !== "function" || !buffer.numberOfChannels) {
     return [];
   }
@@ -55,11 +59,36 @@ function extractBufferPeaks(buffer: AudioBuffer): number[] {
   for (let i = 0; i < count; i += 1) {
     channels.push(buffer.getChannelData(i));
   }
-  return computeWaveformPeaks(channels, 320);
+  return channels;
+}
+
+function computeBufferMaxPeak(channels: readonly Float32Array[]): number {
+  let maxPeak = 0;
+  for (const data of channels) {
+    const stride =
+      data.length > 200_000 ? Math.floor(data.length / 100_000) : 1;
+    for (let i = 0; i < data.length; i += stride) {
+      const v = Math.abs(data[i] ?? 0);
+      if (v > maxPeak) maxPeak = v;
+    }
+  }
+  return maxPeak;
+}
+
+function extractBufferPeaks(buffer: AudioBuffer): {
+  peaks: number[];
+  maxPeak: number;
+} {
+  const channels = getBufferChannels(buffer);
+  if (channels.length === 0) return { peaks: [], maxPeak: 0 };
+  return {
+    peaks: computeWaveformPeaks(channels, 320),
+    maxPeak: computeBufferMaxPeak(channels),
+  };
 }
 
 interface ActiveTrackNode {
-  source: AudioBufferSourceNode;
+  sources: AudioBufferSourceNode[];
   gain: GainNode;
   stereoPanner?: StereoPannerNode;
   hrtfPanner?: PannerNode;
@@ -139,6 +168,7 @@ export class MultitrackEngine {
         duration: entry.duration,
         loaded: entry.loaded,
         peaks: entry.peaks,
+        clips: resolveTrackClips(entry.config, entry.duration),
         ...(entry.error ? { error: entry.error } : {}),
       }));
     const duration = computeTotalDuration(trackStates);
@@ -170,13 +200,18 @@ export class MultitrackEngine {
       pan: clampPan(config.pan),
       mute: Boolean(config.mute),
       solo: Boolean(config.solo),
-      offset: clampOffset(config.offset),
+      offset:
+        config.clips && config.clips.length > 0
+          ? clampOffset(config.clips[0]!.start)
+          : clampOffset(config.offset),
+      ...(config.clips !== undefined ? { clips: config.clips } : {}),
     };
     const entry: LoadedTrack = {
       config: normalized,
       duration: 0,
       loaded: false,
       peaks: [],
+      maxPeak: 0,
     };
     if (!this.tracks.has(config.id)) this.trackOrder.push(config.id);
     this.tracks.set(config.id, entry);
@@ -186,7 +221,7 @@ export class MultitrackEngine {
       const ctx = this.ensureContext();
       const raw = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
       const buffer = await ctx.decodeAudioData(raw.slice(0));
-      const peaks = extractBufferPeaks(buffer);
+      const { peaks, maxPeak } = extractBufferPeaks(buffer);
       const latest = this.tracks.get(config.id);
       if (!latest || latest !== entry) {
         return {
@@ -194,12 +229,20 @@ export class MultitrackEngine {
           duration: buffer.duration,
           loaded: true,
           peaks,
+          clips: resolveTrackClips(normalized, buffer.duration),
         };
       }
       entry.buffer = buffer;
       entry.duration = buffer.duration;
       entry.loaded = true;
       entry.peaks = peaks;
+      entry.maxPeak = maxPeak;
+      if (entry.config.clips !== undefined) {
+        entry.config = {
+          ...entry.config,
+          clips: resolveTrackClips(entry.config, entry.duration),
+        };
+      }
       delete entry.error;
       if (this.playing) this.restartPlaybackAt(this.computePlayhead());
       this.emit();
@@ -208,6 +251,7 @@ export class MultitrackEngine {
         duration: entry.duration,
         loaded: true,
         peaks: entry.peaks,
+        clips: resolveTrackClips(entry.config, entry.duration),
       };
     } catch (cause) {
       const message =
@@ -220,15 +264,67 @@ export class MultitrackEngine {
         duration: 0,
         loaded: false,
         peaks: [],
+        clips: [],
         error: message,
       };
     }
+  }
+
+  getTrackWaveformEnvelope(
+    id: string,
+    trimStartSec: number,
+    durationSec: number,
+    columnCount: number,
+  ): WaveformEnvelope | null {
+    const entry = this.tracks.get(id);
+    if (!entry?.buffer || entry.duration <= 0) return null;
+    const channels = getBufferChannels(entry.buffer);
+    if (channels.length === 0) return null;
+    const sampleRate = entry.buffer.sampleRate || 44100;
+    const startSample = Math.max(0, Math.floor(trimStartSec * sampleRate));
+    const endSample = Math.min(
+      entry.buffer.length,
+      Math.ceil((trimStartSec + durationSec) * sampleRate),
+    );
+    return computeWaveformEnvelope(
+      channels,
+      startSample,
+      endSample,
+      columnCount,
+      entry.maxPeak,
+    );
   }
 
   setTrackConfig(id: string, patch: Partial<Omit<TrackConfig, "id">>): void {
     const entry = this.tracks.get(id);
     if (!entry) return;
     const previousOffset = entry.config.offset;
+    const hadClipsChange = patch.clips !== undefined;
+    let nextClips = entry.config.clips;
+    let nextOffset =
+      patch.offset !== undefined
+        ? clampOffset(patch.offset)
+        : entry.config.offset;
+
+    if (patch.clips !== undefined) {
+      nextClips =
+        entry.duration > 0
+          ? resolveTrackClips(
+              { ...entry.config, clips: patch.clips },
+              entry.duration,
+            )
+          : patch.clips;
+      if (patch.offset === undefined && nextClips.length > 0) {
+        nextOffset = nextClips[0]!.start;
+      }
+    } else if (patch.offset !== undefined && entry.config.clips !== undefined) {
+      const delta = nextOffset - previousOffset;
+      nextClips = entry.config.clips.map((clip) => ({
+        ...clip,
+        start: clampOffset(clip.start + delta),
+      }));
+    }
+
     entry.config = {
       ...entry.config,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -236,12 +332,14 @@ export class MultitrackEngine {
       ...(patch.pan !== undefined ? { pan: clampPan(patch.pan) } : {}),
       ...(patch.mute !== undefined ? { mute: Boolean(patch.mute) } : {}),
       ...(patch.solo !== undefined ? { solo: Boolean(patch.solo) } : {}),
-      ...(patch.offset !== undefined
-        ? { offset: clampOffset(patch.offset) }
-        : {}),
+      offset: nextOffset,
+      ...(nextClips !== undefined ? { clips: nextClips } : {}),
     };
 
-    if (this.playing && entry.config.offset !== previousOffset) {
+    if (
+      this.playing &&
+      (entry.config.offset !== previousOffset || hadClipsChange)
+    ) {
       this.restartPlaybackAt(this.computePlayhead());
     } else {
       this.applyMixToActiveNodes();
@@ -587,6 +685,7 @@ export class MultitrackEngine {
         .map((entry) => ({
           offset: entry.config.offset,
           duration: entry.duration,
+          clips: resolveTrackClips(entry.config, entry.duration),
         })),
     );
   }
@@ -628,15 +727,11 @@ export class MultitrackEngine {
     for (const id of this.trackOrder) {
       const entry = this.tracks.get(id);
       if (!entry?.buffer) continue;
-      const schedule = computeTrackSchedule(
-        playhead,
-        entry.config.offset,
-        entry.buffer.duration,
-      );
-      if (!schedule) continue;
-
-      const source = ctx.createBufferSource();
-      source.buffer = entry.buffer;
+      const clips = resolveTrackClips(entry.config, entry.buffer.duration);
+      const scheduledClips = clips
+        .map((clip) => computeClipSchedule(playhead, clip))
+        .filter((s): s is NonNullable<typeof s> => s !== null);
+      if (scheduledClips.length === 0) continue;
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(gains.get(id) ?? 0, baseContextTime);
@@ -653,7 +748,6 @@ export class MultitrackEngine {
         hrtfPanner.refDistance = 1;
         hrtfPanner.rolloffFactor = 0.5;
         applyHrtfPosition(hrtfPanner, entry.config.pan, baseContextTime);
-        source.connect(gain);
         gain.connect(hrtfPanner);
         hrtfPanner.connect(ctx.destination);
       } else if (typeof ctx.createStereoPanner === "function") {
@@ -662,21 +756,27 @@ export class MultitrackEngine {
           clampPan(entry.config.pan),
           baseContextTime,
         );
-        source.connect(gain);
         gain.connect(stereoPanner);
         stereoPanner.connect(ctx.destination);
       } else {
-        source.connect(gain);
         gain.connect(ctx.destination);
       }
 
-      source.start(
-        baseContextTime + schedule.delay,
-        schedule.bufferOffset,
-        schedule.duration,
-      );
+      const sources: AudioBufferSourceNode[] = [];
+      for (const schedule of scheduledClips) {
+        const source = ctx.createBufferSource();
+        source.buffer = entry.buffer;
+        source.connect(gain);
+        source.start(
+          baseContextTime + schedule.delay,
+          schedule.bufferOffset,
+          schedule.duration,
+        );
+        sources.push(source);
+      }
+
       this.activeNodes.set(id, {
-        source,
+        sources,
         gain,
         ...(stereoPanner ? { stereoPanner } : {}),
         ...(hrtfPanner ? { hrtfPanner } : {}),
@@ -712,12 +812,14 @@ export class MultitrackEngine {
   }
 
   private stopNode(node: ActiveTrackNode): void {
-    try {
-      node.source.stop();
-    } catch {
-      // Node may already have ended
+    for (const source of node.sources) {
+      try {
+        source.stop();
+      } catch {
+        // Node may already have ended
+      }
+      source.disconnect();
     }
-    node.source.disconnect();
     node.gain.disconnect();
     node.stereoPanner?.disconnect();
     node.hrtfPanner?.disconnect();

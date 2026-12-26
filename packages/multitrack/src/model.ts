@@ -1,3 +1,10 @@
+export interface TrackClip {
+  id: string;
+  start: number;
+  trimStart: number;
+  duration: number;
+}
+
 export interface TrackConfig {
   id: string;
   name: string;
@@ -6,13 +13,21 @@ export interface TrackConfig {
   mute: boolean;
   solo: boolean;
   offset: number;
+  clips?: TrackClip[];
 }
 
 export interface TrackState extends TrackConfig {
   duration: number;
   loaded: boolean;
   peaks: number[];
+  clips: TrackClip[];
   error?: string;
+}
+
+export interface WaveformEnvelope {
+  mins: Float32Array;
+  maxs: Float32Array;
+  rms: Float32Array;
 }
 
 export interface SectionMarker {
@@ -68,6 +83,7 @@ export interface TrackSchedule {
 const MIN_GAIN = 0;
 const MAX_GAIN = 2;
 const MIN_LOOP_LENGTH = 0.05;
+export const MIN_CLIP_DURATION = 0.05;
 const PREFERRED_RECORDING_MIMES = [
   "audio/webm;codecs=opus",
   "audio/ogg;codecs=opus",
@@ -147,11 +163,179 @@ export function computeTrackSchedule(
   };
 }
 
+export function computeClipSchedule(
+  playhead: number,
+  clip: Pick<TrackClip, "start" | "trimStart" | "duration">,
+): TrackSchedule | null {
+  if (
+    !Number.isFinite(playhead) ||
+    !Number.isFinite(clip.start) ||
+    !Number.isFinite(clip.trimStart) ||
+    !Number.isFinite(clip.duration) ||
+    clip.duration <= 0
+  ) {
+    return null;
+  }
+  const safePlayhead = Math.max(0, playhead);
+  const safeTrimStart = Math.max(0, clip.trimStart);
+  const clipEnd = clip.start + clip.duration;
+  if (safePlayhead >= clipEnd) return null;
+  if (safePlayhead < clip.start) {
+    return {
+      delay: clip.start - safePlayhead,
+      bufferOffset: safeTrimStart,
+      duration: clip.duration,
+    };
+  }
+  const innerOffset = safePlayhead - clip.start;
+  const remaining = clip.duration - innerOffset;
+  if (remaining <= 0) return null;
+  return {
+    delay: 0,
+    bufferOffset: safeTrimStart + innerOffset,
+    duration: remaining,
+  };
+}
+
+export function resolveTrackClips(
+  config: Pick<TrackConfig, "id" | "offset" | "clips">,
+  sourceDuration: number,
+): TrackClip[] {
+  if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) return [];
+  const safeSource = Math.round(sourceDuration * 1000) / 1000;
+  if (config.clips === undefined) {
+    return [
+      {
+        id: config.id,
+        start: clampOffset(config.offset),
+        trimStart: 0,
+        duration: safeSource,
+      },
+    ];
+  }
+  const normalized: TrackClip[] = [];
+  for (const clip of config.clips) {
+    if (!clip || typeof clip.id !== "string" || !clip.id) continue;
+    const maxTrim = Math.max(0, safeSource - MIN_CLIP_DURATION);
+    const trimStart = Math.max(
+      0,
+      Math.min(maxTrim, clampOffset(clip.trimStart)),
+    );
+    const maxDur = Math.max(0, safeSource - trimStart);
+    const duration = Math.max(
+      Math.min(MIN_CLIP_DURATION, maxDur),
+      Math.min(maxDur, clampOffset(clip.duration)),
+    );
+    if (duration <= 0) continue;
+    normalized.push({
+      id: clip.id,
+      start: clampOffset(clip.start),
+      trimStart,
+      duration: Math.round(duration * 1000) / 1000,
+    });
+  }
+  return normalized.sort((a, b) => a.start - b.start);
+}
+
+export function trimClipStart(
+  clip: TrackClip,
+  newStart: number,
+  sourceDuration: number,
+): TrackClip {
+  if (!Number.isFinite(newStart) || sourceDuration <= 0) return clip;
+  const rawDelta = newStart - clip.start;
+  const minDelta = -clip.trimStart;
+  const maxDelta = clip.duration - MIN_CLIP_DURATION;
+  const delta = Math.max(minDelta, Math.min(maxDelta, rawDelta));
+  const nextStart = clampOffset(clip.start + delta);
+  const nextTrimStart = Math.max(0, clampOffset(clip.trimStart + delta));
+  const nextDuration = Math.max(
+    MIN_CLIP_DURATION,
+    Math.min(
+      sourceDuration - nextTrimStart,
+      clampOffset(clip.duration - delta),
+    ),
+  );
+  return {
+    ...clip,
+    start: nextStart,
+    trimStart: nextTrimStart,
+    duration: nextDuration,
+  };
+}
+
+export function trimClipEnd(
+  clip: TrackClip,
+  newDuration: number,
+  sourceDuration: number,
+): TrackClip {
+  if (!Number.isFinite(newDuration) || sourceDuration <= 0) return clip;
+  const maxDuration = Math.max(
+    MIN_CLIP_DURATION,
+    sourceDuration - clip.trimStart,
+  );
+  return {
+    ...clip,
+    duration: Math.max(
+      MIN_CLIP_DURATION,
+      Math.min(maxDuration, clampOffset(newDuration)),
+    ),
+  };
+}
+
+export function splitTrackClips(
+  clips: readonly TrackClip[],
+  time: number,
+): TrackClip[] {
+  if (!Number.isFinite(time)) return [...clips];
+  const splitTime = clampOffset(time);
+  const result: TrackClip[] = [];
+  for (const clip of clips) {
+    const leftDur = clampOffset(splitTime - clip.start);
+    const rightDur = clampOffset(clip.start + clip.duration - splitTime);
+    if (leftDur >= MIN_CLIP_DURATION && rightDur >= MIN_CLIP_DURATION) {
+      result.push(
+        {
+          id: clip.id,
+          start: clip.start,
+          trimStart: clip.trimStart,
+          duration: leftDur,
+        },
+        {
+          id: newTrackId(),
+          start: splitTime,
+          trimStart: clampOffset(clip.trimStart + leftDur),
+          duration: rightDur,
+        },
+      );
+    } else {
+      result.push(clip);
+    }
+  }
+  return result.sort((a, b) => a.start - b.start);
+}
+
+export function removeTrackClip(
+  clips: readonly TrackClip[],
+  clipId: string,
+): TrackClip[] {
+  return clips.filter((clip) => clip.id !== clipId);
+}
+
 export function computeTotalDuration(
-  tracks: readonly Pick<TrackState, "offset" | "duration">[],
+  tracks: readonly (Pick<TrackState, "offset" | "duration"> & {
+    clips?: readonly TrackClip[];
+  })[],
 ): number {
   let max = 0;
   for (const track of tracks) {
+    if (track.clips && track.clips.length > 0) {
+      for (const clip of track.clips) {
+        const end = clip.start + clip.duration;
+        if (Number.isFinite(end) && end > max) max = end;
+      }
+      continue;
+    }
     if (!Number.isFinite(track.duration) || track.duration <= 0) continue;
     const end = track.offset + track.duration;
     if (end > max) max = end;
@@ -316,6 +500,80 @@ export function computeWaveformPeaks(
     raw[i] = Math.round(raw[i]! * scale * 1000) / 1000;
   }
   return raw;
+}
+
+export function computeWaveformEnvelope(
+  channels: readonly ArrayLike<number>[],
+  startSample: number,
+  endSample: number,
+  columnCount: number,
+  globalPeak?: number,
+): WaveformEnvelope {
+  const cols = Math.max(1, Math.min(8192, Math.floor(columnCount)));
+  const mins = new Float32Array(cols);
+  const maxs = new Float32Array(cols);
+  const rms = new Float32Array(cols);
+  const totalLen = channels[0]?.length ?? 0;
+  if (channels.length === 0 || totalLen === 0) return { mins, maxs, rms };
+
+  const clampedStart = Math.max(0, Math.min(totalLen, Math.floor(startSample)));
+  const clampedEnd = Math.max(
+    clampedStart,
+    Math.min(totalLen, Math.ceil(endSample)),
+  );
+  const span = clampedEnd - clampedStart;
+  if (span <= 0) return { mins, maxs, rms };
+
+  const samplesPerCol = span / cols;
+  let observedPeak = 0;
+
+  for (let col = 0; col < cols; col += 1) {
+    const colStart = clampedStart + Math.floor(col * samplesPerCol);
+    const colEnd = Math.min(
+      clampedEnd,
+      Math.max(
+        colStart + 1,
+        clampedStart + Math.floor((col + 1) * samplesPerCol),
+      ),
+    );
+    const width = colEnd - colStart;
+    const stride = width > 4096 ? Math.floor(width / 2048) : 1;
+    let minVal = 0;
+    let maxVal = 0;
+    let sumSq = 0;
+    let count = 0;
+
+    for (let ch = 0; ch < channels.length; ch += 1) {
+      const data = channels[ch];
+      if (!data) continue;
+      for (let i = colStart; i < colEnd && i < data.length; i += stride) {
+        const v = data[i] ?? 0;
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+        sumSq += v * v;
+        count += 1;
+      }
+    }
+    mins[col] = minVal;
+    maxs[col] = maxVal;
+    rms[col] = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    const absPeak = Math.max(-minVal, maxVal);
+    if (absPeak > observedPeak) observedPeak = absPeak;
+  }
+
+  const refPeak =
+    globalPeak !== undefined && Number.isFinite(globalPeak) && globalPeak > 1e-4
+      ? globalPeak
+      : observedPeak;
+  if (refPeak > 1e-4) {
+    const scale = 1 / refPeak;
+    for (let i = 0; i < cols; i += 1) {
+      mins[i] = Math.max(-1, mins[i]! * scale);
+      maxs[i] = Math.min(1, maxs[i]! * scale);
+      rms[i] = Math.min(1, rms[i]! * scale);
+    }
+  }
+  return { mins, maxs, rms };
 }
 
 export function normalizeTrackName(name: string, fallback: string): string {

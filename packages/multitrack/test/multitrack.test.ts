@@ -4,10 +4,12 @@ import {
   clampGain,
   clampOffset,
   clampPan,
+  computeClipSchedule,
   computeLoopWrap,
   computeRulerStep,
   computeTotalDuration,
   computeTrackSchedule,
+  computeWaveformEnvelope,
   computeWaveformPeaks,
   effectiveTrackGains,
   formatTime,
@@ -18,8 +20,13 @@ import {
   normalizeTrackName,
   panToHrtfPosition,
   removeSectionMarker,
+  removeTrackClip,
+  resolveTrackClips,
   selectRecordingMimeType,
   sortMarkers,
+  splitTrackClips,
+  trimClipEnd,
+  trimClipStart,
   upsertSectionMarker,
   type TrackConfig,
 } from "../src/index.js";
@@ -84,6 +91,73 @@ describe("multitrack model helpers", () => {
     expect(panToHrtfPosition(0)).toEqual({ x: 0, y: 0, z: -1.6 });
     expect(panToHrtfPosition(-1)).toEqual({ x: -1.6, y: 0, z: -0 });
     expect(panToHrtfPosition(1)).toEqual({ x: 1.6, y: 0, z: -0 });
+
+    const env = computeWaveformEnvelope([left, right], 0, 8, 4, 0.5);
+    expect(Array.from(env.mins)).toEqual([
+      expect.closeTo(-0.4, 3),
+      expect.closeTo(0, 3),
+      expect.closeTo(0, 3),
+      expect.closeTo(-0.8, 3),
+    ]);
+    expect(Array.from(env.maxs)).toEqual([
+      expect.closeTo(0.2, 3),
+      expect.closeTo(1, 3),
+      expect.closeTo(0.5, 3),
+      expect.closeTo(0.4, 3),
+    ]);
+  });
+
+  it("trims, splits, deletes, and schedules non-destructive clips", () => {
+    const initial = resolveTrackClips({ id: "t1", offset: 0 }, 10);
+    expect(initial).toEqual([
+      { id: "t1", start: 0, trimStart: 0, duration: 10 },
+    ]);
+
+    const trimmedStart = trimClipStart(initial[0]!, 1.5, 10);
+    expect(trimmedStart).toEqual({
+      id: "t1",
+      start: 1.5,
+      trimStart: 1.5,
+      duration: 8.5,
+    });
+
+    const trimmedEnd = trimClipEnd(trimmedStart, 6.5, 10);
+    expect(trimmedEnd).toEqual({
+      id: "t1",
+      start: 1.5,
+      trimStart: 1.5,
+      duration: 6.5,
+    });
+
+    const split = splitTrackClips([trimmedEnd], 4.5);
+    expect(split).toHaveLength(2);
+    expect(split[0]).toEqual({
+      id: "t1",
+      start: 1.5,
+      trimStart: 1.5,
+      duration: 3,
+    });
+    expect(split[1]).toMatchObject({
+      start: 4.5,
+      trimStart: 4.5,
+      duration: 3.5,
+    });
+
+    expect(computeClipSchedule(0, split[0]!)).toEqual({
+      delay: 1.5,
+      bufferOffset: 1.5,
+      duration: 3,
+    });
+    expect(computeClipSchedule(2.5, split[0]!)).toEqual({
+      delay: 0,
+      bufferOffset: 2.5,
+      duration: 2,
+    });
+    expect(computeClipSchedule(5, split[0]!)).toBeNull();
+
+    const afterDelete = removeTrackClip(split, split[0]!.id);
+    expect(afterDelete).toHaveLength(1);
+    expect(afterDelete[0]?.start).toBe(4.5);
   });
 
   it("computes track playback schedules for positive, zero, and negative offsets", () => {

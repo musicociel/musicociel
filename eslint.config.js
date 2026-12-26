@@ -66,6 +66,7 @@ export default tseslint.config(
         WebSocket: "readonly",
         Element: "readonly",
         HTMLDivElement: "readonly",
+        HTMLCanvasElement: "readonly",
         PointerEvent: "readonly",
         Blob: "readonly",
         FileList: "readonly",

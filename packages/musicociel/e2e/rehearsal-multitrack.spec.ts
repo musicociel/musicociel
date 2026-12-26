@@ -80,6 +80,7 @@ test.describe("local multitrack rehearsal", () => {
     const tracks = drawer.locator("[data-track-row]");
     await expect(tracks).toHaveCount(2);
     await expect(drawer.locator("[data-track-clip]")).toHaveCount(2);
+    await expect(drawer.locator("[data-waveform-canvas]")).toHaveCount(2);
     await expect(drawer.locator("[data-daw-ruler]")).toBeVisible();
 
     const firstTrack = tracks.nth(0);
@@ -90,6 +91,61 @@ test.describe("local multitrack rehearsal", () => {
     await expect(secondTrack.getByLabel("Track name")).toHaveValue(
       "vocal-harmony",
     );
+
+    // Trim the start and end of the first track's clip using its edge handles
+    const firstClip = firstTrack.locator("[data-track-clip]").first();
+    const initialBox = await firstClip.boundingBox();
+    expect(initialBox).not.toBeNull();
+
+    const trimStartHandle = firstTrack
+      .locator("[data-clip-trim-start]")
+      .first();
+    const startHandleBox = await trimStartHandle.boundingBox();
+    expect(startHandleBox).not.toBeNull();
+    await page.mouse.move(
+      startHandleBox!.x + startHandleBox!.width / 2,
+      startHandleBox!.y + startHandleBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      startHandleBox!.x + startHandleBox!.width / 2 + 24,
+      startHandleBox!.y + startHandleBox!.height / 2,
+      { steps: 4 },
+    );
+    await page.mouse.up();
+
+    const trimEndHandle = firstTrack.locator("[data-clip-trim-end]").first();
+    const endHandleBox = await trimEndHandle.boundingBox();
+    expect(endHandleBox).not.toBeNull();
+    await page.mouse.move(
+      endHandleBox!.x + endHandleBox!.width / 2,
+      endHandleBox!.y + endHandleBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      endHandleBox!.x + endHandleBox!.width / 2 - 24,
+      endHandleBox!.y + endHandleBox!.height / 2,
+      { steps: 4 },
+    );
+    await page.mouse.up();
+
+    const trimmedBox = await firstClip.boundingBox();
+    expect(trimmedBox).not.toBeNull();
+    expect(trimmedBox!.width).toBeLessThan(initialBox!.width - 20);
+
+    // Seek to 1.0s on the ruler and split the first track in the middle
+    const ruler = drawer.locator("[data-daw-ruler]");
+    const rulerBox = await ruler.boundingBox();
+    expect(rulerBox).not.toBeNull();
+    await page.mouse.click(
+      rulerBox!.x + 80,
+      rulerBox!.y + rulerBox!.height / 2,
+    );
+    await firstClip.click();
+    await drawer
+      .getByRole("button", { name: "Split at playhead", exact: true })
+      .click();
+    await expect(firstTrack.locator("[data-track-clip]")).toHaveCount(2);
 
     // Drag the second track's waveform clip horizontally to align it
     const secondClip = secondTrack.locator("[data-track-clip]");
@@ -179,6 +235,9 @@ test.describe("local multitrack rehearsal", () => {
       .click();
     await expect(drawer.locator("[data-track-row]")).toHaveCount(2);
     await expect(
+      drawer.locator("[data-track-row]").nth(0).locator("[data-track-clip]"),
+    ).toHaveCount(2);
+    await expect(
       drawer.getByRole("button", { name: "HRTF 3D", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(
@@ -198,7 +257,7 @@ test.describe("local multitrack rehearsal", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("records a local take with native MediaRecorder and saves it", async ({
+  test("records a local take with native MediaRecorder directly into the track list", async ({
     page,
     server,
   }) => {
@@ -220,8 +279,7 @@ test.describe("local multitrack rehearsal", () => {
 
     await expect(
       bar.getByRole("button", { name: "Save track", exact: true }),
-    ).toBeVisible();
-    await bar.getByRole("button", { name: "Save track", exact: true }).click();
+    ).toHaveCount(0);
 
     await page
       .getByRole("button", { name: "Mixer & tracks", exact: true })

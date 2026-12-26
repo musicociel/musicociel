@@ -3,7 +3,6 @@
   import {
     ArrowLeft,
     Bookmark,
-    Check,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
@@ -15,6 +14,7 @@
     Play,
     Repeat,
     RotateCcw,
+    Scissors,
     Settings2,
     SkipBack,
     Square,
@@ -31,15 +31,22 @@
     formatTime,
     formatTimePrecise,
     markerTimeForSection,
+    MIN_CLIP_DURATION,
+    removeTrackClip,
+    splitTrackClips,
+    trimClipEnd,
+    trimClipStart,
     type MultitrackState,
-    type RecordedTake,
     type SpatialMode,
+    type TrackClip,
     type TrackConfig,
     type TrackState,
+    type WaveformEnvelope,
   } from "@musicociel/multitrack";
   import * as m from "./paraglide/messages.js";
   import Button from "./ui/Button.svelte";
   import IconButton from "./ui/IconButton.svelte";
+  import WaveformCanvas from "./WaveformCanvas.svelte";
 
   export interface AudioInputOption {
     deviceId: string;
@@ -61,11 +68,15 @@
     selectedDeviceId: string;
     countInBeats: number;
     latencyMs: number | undefined;
-    pendingTake: RecordedTake | null;
-    pendingTakeName: string;
     markMode: boolean;
     loopDraftStart: number | null;
     sections: SectionItem[];
+    getWaveformEnvelope: (
+      trackId: string,
+      trimStartSec: number,
+      durationSec: number,
+      columnCount: number,
+    ) => WaveformEnvelope | null;
     onClose: () => void;
     onPlayPause: () => void;
     onSeek: (time: number) => void;
@@ -81,10 +92,6 @@
     ) => void;
     onDeleteTrack: (id: string) => void;
     onDownloadTrack: (id: string) => void;
-    onPreviewTake: () => void;
-    onSaveTake: () => void;
-    onDiscardTake: () => void;
-    onPendingTakeNameChange: (name: string) => void;
     onDeviceChange: (deviceId: string) => void;
     onCountInChange: (beats: number) => void;
     onLatencyChange: (latencyMs: number | undefined) => void;
@@ -104,11 +111,10 @@
     selectedDeviceId,
     countInBeats,
     latencyMs,
-    pendingTake,
-    pendingTakeName,
     markMode,
     loopDraftStart,
     sections,
+    getWaveformEnvelope,
     onClose,
     onPlayPause,
     onSeek,
@@ -121,10 +127,6 @@
     onUpdateTrack,
     onDeleteTrack,
     onDownloadTrack,
-    onPreviewTake,
-    onSaveTake,
-    onDiscardTake,
-    onPendingTakeNameChange,
     onDeviceChange,
     onCountInChange,
     onLatencyChange,
@@ -137,44 +139,52 @@
   const TRACK_PALETTE = [
     {
       accent: "bg-brand-500",
-      clip: "border-brand-500/70 bg-brand-500/15 dark:bg-brand-500/20",
+      clip: "border-brand-500/75 bg-brand-500/12 dark:bg-brand-500/18",
       header: "bg-brand-500/20 text-brand-900 dark:text-brand-100",
-      wave: "text-brand-600 dark:text-brand-300",
+      peakColor: "#9333ea",
+      rmsColor: "#6b21a8",
     },
     {
       accent: "bg-sky-500",
-      clip: "border-sky-500/70 bg-sky-500/15 dark:bg-sky-500/20",
+      clip: "border-sky-500/75 bg-sky-500/12 dark:bg-sky-500/18",
       header: "bg-sky-500/20 text-sky-900 dark:text-sky-100",
-      wave: "text-sky-600 dark:text-sky-300",
+      peakColor: "#0284c7",
+      rmsColor: "#075985",
     },
     {
       accent: "bg-emerald-500",
-      clip: "border-emerald-500/70 bg-emerald-500/15 dark:bg-emerald-500/20",
+      clip: "border-emerald-500/75 bg-emerald-500/12 dark:bg-emerald-500/18",
       header: "bg-emerald-500/20 text-emerald-900 dark:text-emerald-100",
-      wave: "text-emerald-600 dark:text-emerald-300",
+      peakColor: "#059669",
+      rmsColor: "#065f46",
     },
     {
       accent: "bg-amber-500",
-      clip: "border-amber-500/70 bg-amber-500/15 dark:bg-amber-500/20",
+      clip: "border-amber-500/75 bg-amber-500/12 dark:bg-amber-500/18",
       header: "bg-amber-500/20 text-amber-900 dark:text-amber-100",
-      wave: "text-amber-600 dark:text-amber-300",
+      peakColor: "#d97706",
+      rmsColor: "#92400e",
     },
     {
       accent: "bg-rose-500",
-      clip: "border-rose-500/70 bg-rose-500/15 dark:bg-rose-500/20",
+      clip: "border-rose-500/75 bg-rose-500/12 dark:bg-rose-500/18",
       header: "bg-rose-500/20 text-rose-900 dark:text-rose-100",
-      wave: "text-rose-600 dark:text-rose-300",
+      peakColor: "#e11d48",
+      rmsColor: "#9f1239",
     },
     {
       accent: "bg-indigo-500",
-      clip: "border-indigo-500/70 bg-indigo-500/15 dark:bg-indigo-500/20",
+      clip: "border-indigo-500/75 bg-indigo-500/12 dark:bg-indigo-500/18",
       header: "bg-indigo-500/20 text-indigo-900 dark:text-indigo-100",
-      wave: "text-indigo-600 dark:text-indigo-300",
+      peakColor: "#4f46e5",
+      rmsColor: "#3730a3",
     },
   ] as const;
 
   const MIN_PX_PER_SEC = 12;
-  const MAX_PX_PER_SEC = 400;
+  const MAX_PX_PER_SEC = 480;
+
+  type ClipDragMode = "move" | "trim-start" | "trim-end";
 
   let fileInput: HTMLInputElement | undefined = $state();
   let scrollContainer: HTMLDivElement | undefined = $state();
@@ -182,10 +192,15 @@
   let recordingPanelOpen = $state(false);
   let markersPanelOpen = $state(false);
   let pxPerSec = $state(80);
-  let draggingTrackId = $state<string | null>(null);
-  let dragStartX = 0;
-  let dragStartOffset = 0;
-  let dragLiveOffset = $state<number | null>(null);
+  let selectedClip = $state<{ trackId: string; clipId: string } | null>(null);
+  let activeDrag = $state<{
+    trackId: string;
+    clipId: string;
+    mode: ClipDragMode;
+    startX: number;
+    origClip: TrackClip;
+    liveLabel: string;
+  } | null>(null);
   let scrubbingRuler = false;
 
   const sectionRows = $derived(
@@ -198,13 +213,32 @@
   const effectiveGains = $derived(effectiveTrackGains(mt.tracks));
 
   const trackRows = $derived(
-    mt.tracks.map((track, index) => ({
-      track,
-      palette: TRACK_PALETTE[index % TRACK_PALETTE.length]!,
-      audible: (effectiveGains.get(track.id) ?? 0) > 0,
-      clipLeftPx: track.offset * pxPerSec,
-      clipWidthPx: Math.max(24, track.duration * pxPerSec),
-    })),
+    mt.tracks.map((track, index) => {
+      const palette = TRACK_PALETTE[index % TRACK_PALETTE.length]!;
+      return {
+        track,
+        palette,
+        audible: (effectiveGains.get(track.id) ?? 0) > 0,
+        renderedClips: track.clips.map((clip) => {
+          const leftPx = clip.start * pxPerSec;
+          const widthPx = Math.max(16, clip.duration * pxPerSec);
+          const cols = Math.max(16, Math.min(4096, Math.round(widthPx * 2)));
+          return {
+            clip,
+            leftPx,
+            widthPx,
+            envelope: track.loaded
+              ? getWaveformEnvelope(
+                  track.id,
+                  clip.trimStart,
+                  clip.duration,
+                  cols,
+                )
+              : null,
+          };
+        }),
+      };
+    }),
   );
 
   const timelineSeconds = $derived(
@@ -251,6 +285,58 @@
         ? m.setLoopEnd()
         : m.setLoopStart(),
   );
+
+  function clipSpansTime(clip: TrackClip, time: number): boolean {
+    return (
+      time >= clip.start + MIN_CLIP_DURATION &&
+      time <= clip.start + clip.duration - MIN_CLIP_DURATION
+    );
+  }
+
+  const selectedTrackAndClip = $derived.by(() => {
+    if (!selectedClip) return null;
+    const track = mt.tracks.find((t) => t.id === selectedClip!.trackId);
+    if (!track) return null;
+    const clip = track.clips.find((c) => c.id === selectedClip!.clipId);
+    if (!clip) return null;
+    return { track, clip };
+  });
+
+  const canSplitAtPlayhead = $derived.by(() => {
+    const t = mt.currentTime;
+    if (selectedTrackAndClip && clipSpansTime(selectedTrackAndClip.clip, t)) {
+      return true;
+    }
+    return mt.tracks.some((track) =>
+      track.clips.some((clip) => clipSpansTime(clip, t)),
+    );
+  });
+
+  function handleSplitAtPlayhead() {
+    const t = mt.currentTime;
+    if (selectedTrackAndClip && clipSpansTime(selectedTrackAndClip.clip, t)) {
+      const { track } = selectedTrackAndClip;
+      const next = splitTrackClips(track.clips, t);
+      onUpdateTrack(track.id, { clips: next });
+      return;
+    }
+    for (const track of mt.tracks) {
+      if (!track.clips.some((clip) => clipSpansTime(clip, t))) continue;
+      onUpdateTrack(track.id, { clips: splitTrackClips(track.clips, t) });
+    }
+  }
+
+  function handleDeleteSelectedClip() {
+    if (!selectedTrackAndClip) return;
+    const { track, clip } = selectedTrackAndClip;
+    const next = removeTrackClip(track.clips, clip.id);
+    selectedClip = null;
+    if (next.length === 0) {
+      onDeleteTrack(track.id);
+    } else {
+      onUpdateTrack(track.id, { clips: next });
+    }
+  }
 
   function toggleTrackExpanded(id: string) {
     expandedTracks = { ...expandedTracks, [id]: !expandedTracks[id] };
@@ -336,57 +422,99 @@
     (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
   }
 
-  function handleClipPointerDown(event: PointerEvent, track: TrackState) {
+  function startClipDrag(
+    event: PointerEvent,
+    track: TrackState,
+    clip: TrackClip,
+    mode: ClipDragMode,
+  ) {
     if (event.button !== 0) return;
     event.stopPropagation();
+    selectedClip = { trackId: track.id, clipId: clip.id };
     const target = event.currentTarget as HTMLElement;
-    draggingTrackId = track.id;
-    dragStartX = event.clientX;
-    dragStartOffset = track.offset;
-    dragLiveOffset = track.offset;
+    activeDrag = {
+      trackId: track.id,
+      clipId: clip.id,
+      mode,
+      startX: event.clientX,
+      origClip: { ...clip },
+      liveLabel:
+        mode === "move"
+          ? formatOffsetMs(clip.start)
+          : formatTimePrecise(clip.duration),
+    };
     target.setPointerCapture(event.pointerId);
   }
 
-  function handleClipPointerMove(event: PointerEvent, track: TrackState) {
-    if (draggingTrackId !== track.id) return;
-    const deltaPx = event.clientX - dragStartX;
-    const nextOffset = clampOffset(dragStartOffset + deltaPx / pxPerSec);
-    dragLiveOffset = nextOffset;
-    onUpdateTrack(track.id, { offset: nextOffset });
+  function moveClipDrag(
+    event: PointerEvent,
+    track: TrackState,
+    clip: TrackClip,
+  ) {
+    if (
+      !activeDrag ||
+      activeDrag.trackId !== track.id ||
+      activeDrag.clipId !== clip.id
+    ) {
+      return;
+    }
+    const deltaSec = (event.clientX - activeDrag.startX) / pxPerSec;
+    const orig = activeDrag.origClip;
+    let updated: TrackClip;
+    if (activeDrag.mode === "move") {
+      updated = { ...orig, start: clampOffset(orig.start + deltaSec) };
+      activeDrag = { ...activeDrag, liveLabel: formatOffsetMs(updated.start) };
+    } else if (activeDrag.mode === "trim-start") {
+      updated = trimClipStart(orig, orig.start + deltaSec, track.duration);
+      activeDrag = {
+        ...activeDrag,
+        liveLabel: formatTimePrecise(updated.duration),
+      };
+    } else {
+      updated = trimClipEnd(orig, orig.duration + deltaSec, track.duration);
+      activeDrag = {
+        ...activeDrag,
+        liveLabel: formatTimePrecise(updated.duration),
+      };
+    }
+    const nextClips = track.clips.map((c) => (c.id === clip.id ? updated : c));
+    onUpdateTrack(track.id, { clips: nextClips });
   }
 
-  function handleClipPointerUp(event: PointerEvent, track: TrackState) {
-    if (draggingTrackId !== track.id) return;
-    draggingTrackId = null;
-    dragLiveOffset = null;
+  function endClipDrag(
+    event: PointerEvent,
+    track: TrackState,
+    clip: TrackClip,
+  ) {
+    if (
+      !activeDrag ||
+      activeDrag.trackId !== track.id ||
+      activeDrag.clipId !== clip.id
+    ) {
+      return;
+    }
+    activeDrag = null;
     (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
   }
 
-  function handleClipKeydown(event: KeyboardEvent, track: TrackState) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const step = event.shiftKey ? 0.1 : 0.01;
-    const delta = event.key === "ArrowLeft" ? -step : step;
-    onUpdateTrack(track.id, { offset: clampOffset(track.offset + delta) });
-  }
-
-  function waveformPath(peaks: readonly number[]): string {
-    if (peaks.length === 0) {
-      return "M 0 50 L 1000 50";
+  function handleClipKeydown(
+    event: KeyboardEvent,
+    track: TrackState,
+    clip: TrackClip,
+  ) {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const step = event.shiftKey ? 0.1 : 0.01;
+      const delta = event.key === "ArrowLeft" ? -step : step;
+      const nextClips = track.clips.map((c) =>
+        c.id === clip.id ? { ...c, start: clampOffset(c.start + delta) } : c,
+      );
+      onUpdateTrack(track.id, { clips: nextClips });
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      selectedClip = { trackId: track.id, clipId: clip.id };
+      handleDeleteSelectedClip();
     }
-    const width = 1000;
-    const mid = 50;
-    const maxAmp = 44;
-    const step = width / peaks.length;
-    const parts: string[] = [];
-    for (let i = 0; i < peaks.length; i += 1) {
-      const amp = Math.max(1.5, (peaks[i] ?? 0) * maxAmp);
-      const x = (i * step + step * 0.5).toFixed(1);
-      const yTop = (mid - amp).toFixed(1);
-      const yBot = (mid + amp).toFixed(1);
-      parts.push(`M ${x} ${yTop} L ${x} ${yBot}`);
-    }
-    return parts.join(" ");
   }
 
   function handleWindowKeydown(event: KeyboardEvent) {
@@ -394,11 +522,31 @@
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT")
+    ) {
+      return;
+    }
+    if (
+      (event.key === "s" || event.key === "S") &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      canSplitAtPlayhead
+    ) {
+      event.preventDefault();
+      handleSplitAtPlayhead();
     }
   }
 
   onDestroy(() => {
-    draggingTrackId = null;
+    activeDrag = null;
     scrubbingRuler = false;
   });
 </script>
@@ -506,6 +654,30 @@
           <Repeat size={14} aria-hidden="true" />
           <span class="hidden sm:inline">A–B</span>
         </button>
+      </div>
+
+      <!-- Clip edit controls (Split at playhead / Delete selected clip) -->
+      <div
+        class="inline-flex items-center gap-0.5 rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 dark:border-neutral-800 dark:bg-neutral-950"
+      >
+        <IconButton
+          icon={Scissors}
+          label={m.splitAtPlayhead()}
+          title={`${m.splitAtPlayhead()} (S)`}
+          disabled={!canSplitAtPlayhead || mt.recording}
+          class="!h-7 !min-h-7 !w-7 !min-w-7"
+          onclick={handleSplitAtPlayhead}
+        />
+        {#if selectedTrackAndClip}
+          <IconButton
+            icon={Trash2}
+            label={m.deleteClip()}
+            title={m.deleteClip()}
+            disabled={mt.recording}
+            class="!h-7 !min-h-7 !w-7 !min-w-7 !text-rose-600 dark:!text-rose-400"
+            onclick={handleDeleteSelectedClip}
+          />
+        {/if}
       </div>
 
       <!-- Spatial mode (Stereo / HRTF 3D) -->
@@ -780,42 +952,6 @@
       </section>
     {/if}
 
-    <!-- Pending recorded take banner -->
-    {#if pendingTake}
-      <section
-        class="flex shrink-0 flex-wrap items-center gap-2 border-b border-brand-200 bg-brand-50 px-4 py-2 dark:border-brand-800 dark:bg-brand-950/40"
-        data-pending-take-card
-      >
-        <span class="text-xs font-semibold text-brand-900 dark:text-brand-100">
-          {m.recordedTake()} ({formatTime(pendingTake.duration)})
-        </span>
-        <input
-          type="text"
-          value={pendingTakeName}
-          aria-label={m.trackName()}
-          class="w-44 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-          oninput={(event) =>
-            onPendingTakeNameChange(
-              (event.currentTarget as HTMLInputElement).value,
-            )}
-        />
-        <Button
-          size="sm"
-          variant="secondary"
-          icon={mt.previewing ? Square : Play}
-          onclick={onPreviewTake}
-        >
-          {mt.previewing ? m.stopPreview() : m.previewTake()}
-        </Button>
-        <Button size="sm" variant="primary" icon={Check} onclick={onSaveTake}>
-          {m.saveTake()}
-        </Button>
-        <Button size="sm" variant="ghost" icon={X} onclick={onDiscardTake}>
-          {m.discardTake()}
-        </Button>
-      </section>
-    {/if}
-
     <!-- Main DAW arrangement workspace -->
     {#if mt.tracks.length === 0}
       <div
@@ -943,7 +1079,7 @@
           </div>
 
           <!-- Track rows -->
-          {#each trackRows as { track, palette, audible, clipLeftPx, clipWidthPx } (track.id)}
+          {#each trackRows as { track, palette, audible, renderedClips } (track.id)}
             <div
               class="flex border-b border-neutral-200 dark:border-neutral-800/90"
               data-track-row
@@ -1137,7 +1273,7 @@
 
               <!-- Track Waveform Lane -->
               <div
-                class="relative min-h-[88px] shrink-0 overflow-hidden bg-neutral-50 dark:bg-neutral-950"
+                class="relative min-h-[92px] shrink-0 overflow-hidden bg-neutral-50 dark:bg-neutral-950"
                 style={`width: ${timelineWidthPx}px`}
               >
                 <!-- Grid lines -->
@@ -1156,66 +1292,97 @@
                   ></div>
                 {/if}
 
-                <!-- Draggable Audio Waveform Clip -->
-                {#if track.loaded && track.duration > 0}
+                <!-- Draggable & Resizable Audio Waveform Clips -->
+                {#each renderedClips as { clip, leftPx, widthPx, envelope } (clip.id)}
                   <div
                     role="slider"
                     tabindex="0"
                     aria-label={`${m.offsetMs()} ${track.name}`}
                     aria-valuemin={-60000}
                     aria-valuemax={600000}
-                    aria-valuenow={Math.round(track.offset * 1000)}
-                    data-track-clip={track.id}
+                    aria-valuenow={Math.round(clip.start * 1000)}
+                    data-track-clip={clip.id}
+                    data-selected={selectedClip?.trackId === track.id &&
+                    selectedClip?.clipId === clip.id
+                      ? "true"
+                      : undefined}
                     onpointerdown={(event) =>
-                      handleClipPointerDown(event, track)}
-                    onpointermove={(event) =>
-                      handleClipPointerMove(event, track)}
-                    onpointerup={(event) => handleClipPointerUp(event, track)}
-                    onkeydown={(event) => handleClipKeydown(event, track)}
-                    style={`left: ${clipLeftPx}px; width: ${clipWidthPx}px; touch-action: pan-y;`}
-                    class={`absolute top-2 bottom-2 flex cursor-grab flex-col overflow-hidden rounded-lg border select-none active:cursor-grabbing ${palette.clip} ${
+                      startClipDrag(event, track, clip, "move")}
+                    onpointermove={(event) => moveClipDrag(event, track, clip)}
+                    onpointerup={(event) => endClipDrag(event, track, clip)}
+                    onkeydown={(event) => handleClipKeydown(event, track, clip)}
+                    style={`left: ${leftPx}px; width: ${widthPx}px; touch-action: pan-y;`}
+                    class={`group absolute top-2 bottom-2 flex cursor-grab flex-col overflow-hidden rounded-lg border select-none active:cursor-grabbing ${palette.clip} ${
                       audible ? "" : "opacity-40"
                     } ${
-                      draggingTrackId === track.id
+                      (selectedClip?.trackId === track.id &&
+                        selectedClip?.clipId === clip.id) ||
+                      (activeDrag?.trackId === track.id &&
+                        activeDrag?.clipId === clip.id)
                         ? "ring-2 ring-brand-500 shadow-md"
                         : ""
                     }`}
                   >
                     <div
-                      class={`flex items-center justify-between gap-2 px-1.5 py-0.5 text-[10px] font-semibold ${palette.header}`}
+                      class={`flex shrink-0 items-center justify-between gap-2 px-2 py-0.5 text-[10px] font-semibold ${palette.header}`}
                     >
                       <span class="truncate">{track.name}</span>
-                      <span class="shrink-0 font-mono tabular-nums opacity-80">
-                        {draggingTrackId === track.id && dragLiveOffset !== null
-                          ? formatOffsetMs(dragLiveOffset)
-                          : formatTime(track.duration)}
+                      <span class="shrink-0 font-mono tabular-nums opacity-85">
+                        {activeDrag?.trackId === track.id &&
+                        activeDrag?.clipId === clip.id
+                          ? activeDrag.liveLabel
+                          : formatTimePrecise(clip.duration)}
                       </span>
                     </div>
-                    <svg
-                      viewBox="0 0 1000 100"
-                      preserveAspectRatio="none"
-                      class="h-full w-full flex-1"
-                      aria-hidden="true"
+
+                    <div class="relative min-h-0 flex-1">
+                      <WaveformCanvas
+                        {envelope}
+                        {widthPx}
+                        peakColor={palette.peakColor}
+                        rmsColor={palette.rmsColor}
+                      />
+                    </div>
+
+                    <!-- Left trim handle -->
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`${m.trimClipStart()} ${track.name}`}
+                      title={m.trimClipStart()}
+                      data-clip-trim-start={clip.id}
+                      onpointerdown={(event) =>
+                        startClipDrag(event, track, clip, "trim-start")}
+                      onpointermove={(event) =>
+                        moveClipDrag(event, track, clip)}
+                      onpointerup={(event) => endClipDrag(event, track, clip)}
+                      class="absolute top-0 bottom-0 left-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center bg-black/0 transition-colors hover:bg-black/15 dark:hover:bg-white/20"
                     >
-                      <line
-                        x1="0"
-                        y1="50"
-                        x2="1000"
-                        y2="50"
-                        stroke="currentColor"
-                        stroke-opacity="0.18"
-                        stroke-width="1"
-                      />
-                      <path
-                        d={waveformPath(track.peaks)}
-                        stroke="currentColor"
-                        stroke-width="2.5"
-                        stroke-linecap="round"
-                        class={palette.wave}
-                      />
-                    </svg>
+                      <span
+                        class="h-5 w-0.5 rounded-full bg-current opacity-40 group-hover:opacity-80"
+                      ></span>
+                    </div>
+
+                    <!-- Right trim handle -->
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`${m.trimClipEnd()} ${track.name}`}
+                      title={m.trimClipEnd()}
+                      data-clip-trim-end={clip.id}
+                      onpointerdown={(event) =>
+                        startClipDrag(event, track, clip, "trim-end")}
+                      onpointermove={(event) =>
+                        moveClipDrag(event, track, clip)}
+                      onpointerup={(event) => endClipDrag(event, track, clip)}
+                      class="absolute top-0 right-0 bottom-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center bg-black/0 transition-colors hover:bg-black/15 dark:hover:bg-white/20"
+                    >
+                      <span
+                        class="h-5 w-0.5 rounded-full bg-current opacity-40 group-hover:opacity-80"
+                      ></span>
+                    </div>
                   </div>
-                {/if}
+                {/each}
 
                 <!-- Vertical Playhead -->
                 <div
@@ -1233,7 +1400,7 @@
     <footer
       class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-neutral-200 bg-white px-4 py-1.5 text-[11px] text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400"
     >
-      <span>{m.dragToAlignHint()}</span>
+      <span>{m.dawEditHint()}</span>
       <span>{m.localOnlyNotice()}</span>
     </footer>
   </div>

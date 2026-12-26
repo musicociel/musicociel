@@ -19,7 +19,6 @@
     removeSectionMarker,
     upsertSectionMarker,
     type MultitrackState,
-    type RecordedTake,
     type SpatialMode,
     type TrackConfig,
   } from "@musicociel/multitrack";
@@ -113,8 +112,6 @@
   let followPlayback = $state(true);
   let markMode = $state(false);
   let loopDraftStart = $state<number | null>(null);
-  let pendingTake = $state<RecordedTake | null>(null);
-  let pendingTakeName = $state("");
   let rehearsalError = $state("");
   let audioInputs = $state<AudioInputOption[]>([]);
   let selectedDeviceId = $state("");
@@ -298,8 +295,6 @@
     engine.setLoop(null);
     engine.setSpatialMode("stereo");
     trackBlobs = {};
-    pendingTake = null;
-    pendingTakeName = "";
     loopDraftStart = null;
     markMode = false;
     rehearsalError = "";
@@ -372,36 +367,10 @@
     rehearsalError = "";
     const take = await engine.stopRecording();
     if (!take) return;
-    pendingTake = take;
-    pendingTakeName = m.trackDefaultName({
-      number: mtState.tracks.length + 1,
-    });
-  }
-
-  function handleRecordCancel() {
-    engine.cancelRecording();
-  }
-
-  function handlePreviewTake() {
-    if (!pendingTake) return;
-    if (mtState.previewing) {
-      engine.stopPreview();
-      return;
-    }
-    void engine.previewBlob(pendingTake.blob).catch(() => {
-      rehearsalError = m.audioDecodeError();
-    });
-  }
-
-  async function handleSaveTake() {
-    if (!pendingTake) return;
-    rehearsalError = "";
-    engine.stopPreview();
-    const take = pendingTake;
     const config: TrackConfig = {
       id: newTrackId(),
       name: normalizeTrackName(
-        pendingTakeName,
+        "",
         m.trackDefaultName({ number: mtState.tracks.length + 1 }),
       ),
       gain: 1,
@@ -410,8 +379,6 @@
       solo: false,
       offset: take.suggestedOffset,
     };
-    pendingTake = null;
-    pendingTakeName = "";
     trackBlobs[config.id] = take.blob;
     const loaded = await engine.loadTrack(config, take.blob);
     if (loaded.error) {
@@ -425,10 +392,8 @@
       .catch(() => undefined);
   }
 
-  function handleDiscardTake() {
-    engine.stopPreview();
-    pendingTake = null;
-    pendingTakeName = "";
+  function handleRecordCancel() {
+    engine.cancelRecording();
   }
 
   async function handleImportFiles(files: FileList) {
@@ -1015,7 +980,6 @@
       {followPlayback}
       {markMode}
       {loopDraftStart}
-      {pendingTake}
       nextSectionLabel={nextUnmarkedSection?.label}
       onPlayPause={handlePlayPause}
       onSeek={handleSeek}
@@ -1027,9 +991,6 @@
       onOpenMixer={() => (mixerOpen = true)}
       onMarkNextSection={handleMarkNextSection}
       onToggleMarkMode={() => (markMode = !markMode)}
-      onPreviewTake={handlePreviewTake}
-      onSaveTake={() => void handleSaveTake()}
-      onDiscardTake={handleDiscardTake}
       onClose={toggleRehearsal}
     />
   {/if}
@@ -1045,11 +1006,11 @@
   {selectedDeviceId}
   {countInBeats}
   {latencyMs}
-  {pendingTake}
-  {pendingTakeName}
   {markMode}
   {loopDraftStart}
   sections={songSectionItems}
+  getWaveformEnvelope={(id, trimStartSec, durationSec, columnCount) =>
+    engine.getTrackWaveformEnvelope(id, trimStartSec, durationSec, columnCount)}
   onClose={() => (mixerOpen = false)}
   onPlayPause={handlePlayPause}
   onSeek={handleSeek}
@@ -1062,10 +1023,6 @@
   onUpdateTrack={handleUpdateTrack}
   onDeleteTrack={handleDeleteTrack}
   onDownloadTrack={handleDownloadTrack}
-  onPreviewTake={handlePreviewTake}
-  onSaveTake={() => void handleSaveTake()}
-  onDiscardTake={handleDiscardTake}
-  onPendingTakeNameChange={(name) => (pendingTakeName = name)}
   onDeviceChange={(id) => (selectedDeviceId = id)}
   onCountInChange={(beats) => (countInBeats = beats)}
   onLatencyChange={handleLatencyChange}

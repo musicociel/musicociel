@@ -392,5 +392,10 @@
   "spatialAudio": "Mode spatial",
   "spatialStereo": "Stéréo",
   "spatialHrtf": "HRTF 3D",
-  "backToSong": "Retour au chant"
+  "backToSong": "Retour au chant",
+  "splitAtPlayhead": "Couper à la tête de lecture",
+  "deleteClip": "Supprimer le segment",
+  "trimClipStart": "Rogner le début",
+  "trimClipEnd": "Rogner la fin",
+  "dawEditHint": "Glissez les segments pour aligner, les bords pour rogner, ou coupez à la tête de lecture."
 }

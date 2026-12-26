@@ -2,9 +2,11 @@ import {
   clampGain,
   clampOffset,
   clampPan,
+  MIN_CLIP_DURATION,
   sortMarkers,
   type SectionMarker,
   type SpatialMode,
+  type TrackClip,
   type TrackConfig,
 } from "@musicociel/multitrack";
 import { transactionResult } from "./storage.js";
@@ -49,7 +51,34 @@ function blobKey(library: string, path: string, trackId: string): string {
   return `${library}\0${path}\0${trackId}`;
 }
 
+function normalizeClips(
+  clips: readonly TrackClip[] | undefined,
+): TrackClip[] | undefined {
+  if (!Array.isArray(clips)) return undefined;
+  const cleaned = clips
+    .filter(
+      (clip) =>
+        clip &&
+        typeof clip.id === "string" &&
+        Number.isFinite(clip.start) &&
+        Number.isFinite(clip.trimStart) &&
+        Number.isFinite(clip.duration) &&
+        clip.duration >= MIN_CLIP_DURATION,
+    )
+    .map((clip) => ({
+      id: clip.id,
+      start: clampOffset(clip.start),
+      trimStart: Math.max(0, Math.round(clip.trimStart * 1000) / 1000),
+      duration: Math.max(
+        MIN_CLIP_DURATION,
+        Math.round(clip.duration * 1000) / 1000,
+      ),
+    }));
+  return cleaned;
+}
+
 function normalizeTrackConfig(config: TrackConfig): TrackConfig {
+  const clips = normalizeClips(config.clips);
   return {
     id: config.id,
     name: config.name,
@@ -57,7 +86,11 @@ function normalizeTrackConfig(config: TrackConfig): TrackConfig {
     pan: clampPan(config.pan),
     mute: Boolean(config.mute),
     solo: Boolean(config.solo),
-    offset: clampOffset(config.offset),
+    offset:
+      clips && clips.length > 0
+        ? clampOffset(clips[0]!.start)
+        : clampOffset(config.offset),
+    ...(clips !== undefined ? { clips } : {}),
   };
 }
 
@@ -182,6 +215,7 @@ export class LocalTrackStore {
       ...(patch.mute !== undefined ? { mute: patch.mute } : {}),
       ...(patch.solo !== undefined ? { solo: patch.solo } : {}),
       ...(patch.offset !== undefined ? { offset: patch.offset } : {}),
+      ...(patch.clips !== undefined ? { clips: patch.clips } : {}),
     });
     const tracks = [...existing.tracks];
     tracks[index] = updated;

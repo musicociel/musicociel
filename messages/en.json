@@ -392,5 +392,10 @@
   "spatialAudio": "Spatial mode",
   "spatialStereo": "Stereo",
   "spatialHrtf": "HRTF 3D",
-  "backToSong": "Back to song"
+  "backToSong": "Back to song",
+  "splitAtPlayhead": "Split at playhead",
+  "deleteClip": "Delete clip",
+  "trimClipStart": "Trim start",
+  "trimClipEnd": "Trim end",
+  "dawEditHint": "Drag clips to align, drag edges to trim, or split at the playhead."
 }
