@@ -1,0 +1,762 @@
+import {
+  activeMarkerSection,
+  clampGain,
+  clampOffset,
+  clampPan,
+  computeLoopWrap,
+  computeTotalDuration,
+  computeTrackSchedule,
+  effectiveTrackGains,
+  selectRecordingMimeType,
+  sortMarkers,
+  type LoopRange,
+  type MultitrackState,
+  type RecordedTake,
+  type SectionMarker,
+  type TrackConfig,
+  type TrackState,
+} from "./model.js";
+
+export interface RecordingOptions {
+  deviceId?: string;
+  countInBeats?: number;
+  bpm?: number;
+  latencyMs?: number;
+}
+
+export interface MultitrackDependencies {
+  createAudioContext?: () => AudioContext;
+  getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  createMediaRecorder?: (
+    stream: MediaStream,
+    options?: MediaRecorderOptions,
+  ) => MediaRecorder;
+  isMimeTypeSupported?: (mimeType: string) => boolean;
+}
+
+interface LoadedTrack {
+  config: TrackConfig;
+  buffer?: AudioBuffer;
+  duration: number;
+  loaded: boolean;
+  error?: string;
+}
+
+interface ActiveTrackNode {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  panner?: StereoPannerNode;
+}
+
+const START_AHEAD_SECONDS = 0.03;
+const TICK_INTERVAL_MS = 40;
+
+export class MultitrackEngine {
+  private readonly deps: MultitrackDependencies;
+  private context: AudioContext | undefined;
+  private readonly tracks = new Map<string, LoadedTrack>();
+  private readonly trackOrder: string[] = [];
+  private readonly activeNodes = new Map<string, ActiveTrackNode>();
+  private readonly listeners = new Set<(state: MultitrackState) => void>();
+
+  private markers: SectionMarker[] = [];
+  private loop: LoopRange | null = null;
+  private playing = false;
+  private recording = false;
+  private countingIn = false;
+  private countInBeat = 0;
+  private previewing = false;
+  private currentTime = 0;
+  private inputLevel = 0;
+
+  private playbackBaseContextTime = 0;
+  private playbackBasePlayhead = 0;
+  private tickTimer: ReturnType<typeof setInterval> | undefined;
+
+  private mediaStream: MediaStream | undefined;
+  private mediaRecorder: MediaRecorder | undefined;
+  private recordedChunks: Blob[] = [];
+  private recordingMimeType = "";
+  private recordStartPlayhead = 0;
+  private recordStartContextTime = 0;
+  private recordLatencySeconds = 0;
+  private analyser: AnalyserNode | undefined;
+  private micSource: MediaStreamAudioSourceNode | undefined;
+  private countInAbort: { cancelled: boolean } | undefined;
+  private previewSource: AudioBufferSourceNode | undefined;
+
+  constructor(deps: MultitrackDependencies = {}) {
+    this.deps = deps;
+  }
+
+  subscribe(listener: (state: MultitrackState) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.getState());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  getState(): MultitrackState {
+    const trackStates: TrackState[] = this.trackOrder
+      .map((id) => this.tracks.get(id))
+      .filter((entry): entry is LoadedTrack => Boolean(entry))
+      .map((entry) => ({
+        ...entry.config,
+        duration: entry.duration,
+        loaded: entry.loaded,
+        ...(entry.error ? { error: entry.error } : {}),
+      }));
+    const duration = computeTotalDuration(trackStates);
+    return {
+      playing: this.playing,
+      recording: this.recording,
+      countingIn: this.countingIn,
+      countInBeat: this.countInBeat,
+      previewing: this.previewing,
+      currentTime: this.currentTime,
+      duration,
+      loop: this.loop ? { ...this.loop } : null,
+      activeSection: activeMarkerSection(this.markers, this.currentTime),
+      inputLevel: this.inputLevel,
+      tracks: trackStates,
+      markers: this.markers,
+    };
+  }
+
+  async loadTrack(
+    config: TrackConfig,
+    data: Blob | ArrayBuffer,
+  ): Promise<TrackState> {
+    const normalized: TrackConfig = {
+      id: config.id,
+      name: config.name,
+      gain: clampGain(config.gain),
+      pan: clampPan(config.pan),
+      mute: Boolean(config.mute),
+      solo: Boolean(config.solo),
+      offset: clampOffset(config.offset),
+    };
+    const entry: LoadedTrack = {
+      config: normalized,
+      duration: 0,
+      loaded: false,
+    };
+    if (!this.tracks.has(config.id)) this.trackOrder.push(config.id);
+    this.tracks.set(config.id, entry);
+    this.emit();
+
+    try {
+      const ctx = this.ensureContext();
+      const raw = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
+      const buffer = await ctx.decodeAudioData(raw.slice(0));
+      const latest = this.tracks.get(config.id);
+      if (!latest || latest !== entry) {
+        return {
+          ...normalized,
+          duration: buffer.duration,
+          loaded: true,
+        };
+      }
+      entry.buffer = buffer;
+      entry.duration = buffer.duration;
+      entry.loaded = true;
+      delete entry.error;
+      if (this.playing) this.restartPlaybackAt(this.computePlayhead());
+      this.emit();
+      return { ...entry.config, duration: entry.duration, loaded: true };
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : "Could not decode audio";
+      entry.error = message;
+      entry.loaded = false;
+      this.emit();
+      return {
+        ...entry.config,
+        duration: 0,
+        loaded: false,
+        error: message,
+      };
+    }
+  }
+
+  setTrackConfig(id: string, patch: Partial<Omit<TrackConfig, "id">>): void {
+    const entry = this.tracks.get(id);
+    if (!entry) return;
+    const previousOffset = entry.config.offset;
+    entry.config = {
+      ...entry.config,
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.gain !== undefined ? { gain: clampGain(patch.gain) } : {}),
+      ...(patch.pan !== undefined ? { pan: clampPan(patch.pan) } : {}),
+      ...(patch.mute !== undefined ? { mute: Boolean(patch.mute) } : {}),
+      ...(patch.solo !== undefined ? { solo: Boolean(patch.solo) } : {}),
+      ...(patch.offset !== undefined
+        ? { offset: clampOffset(patch.offset) }
+        : {}),
+    };
+
+    if (this.playing && entry.config.offset !== previousOffset) {
+      this.restartPlaybackAt(this.computePlayhead());
+    } else {
+      this.applyMixToActiveNodes();
+    }
+    this.emit();
+  }
+
+  removeTrack(id: string): void {
+    const active = this.activeNodes.get(id);
+    if (active) {
+      this.stopNode(active);
+      this.activeNodes.delete(id);
+    }
+    this.tracks.delete(id);
+    const index = this.trackOrder.indexOf(id);
+    if (index >= 0) this.trackOrder.splice(index, 1);
+    const duration = this.totalDuration();
+    if (this.currentTime > duration && !this.recording) {
+      this.currentTime = duration;
+    }
+    if (this.playing && this.tracks.size === 0 && !this.recording) {
+      this.pause();
+      return;
+    }
+    this.applyMixToActiveNodes();
+    this.emit();
+  }
+
+  clearTracks(): void {
+    this.stop();
+    this.stopPreview();
+    this.tracks.clear();
+    this.trackOrder.length = 0;
+    this.currentTime = 0;
+    this.emit();
+  }
+
+  setMarkers(markers: readonly SectionMarker[]): void {
+    this.markers = sortMarkers(markers);
+    this.emit();
+  }
+
+  setLoop(loop: LoopRange | null): void {
+    this.loop = loop
+      ? {
+          start: Math.max(0, loop.start),
+          end: Math.max(0, loop.end),
+          enabled: Boolean(loop.enabled),
+        }
+      : null;
+    this.emit();
+  }
+
+  async play(fromTime?: number): Promise<void> {
+    this.stopPreview();
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    const duration = this.totalDuration();
+    if (duration <= 0 && !this.recording) return;
+
+    let start =
+      fromTime !== undefined ? Math.max(0, fromTime) : this.currentTime;
+    if (!this.recording && duration > 0 && start >= duration) {
+      start = this.loop?.enabled ? this.loop.start : 0;
+    }
+    this.playing = true;
+    this.restartPlaybackAt(start);
+    this.startTicker();
+    this.emit();
+  }
+
+  pause(): void {
+    if (!this.playing) return;
+    this.currentTime = this.computePlayhead();
+    this.playing = false;
+    this.stopAllNodes();
+    if (!this.recording) this.stopTicker();
+    this.emit();
+  }
+
+  stop(): void {
+    this.stopPreview();
+    this.playing = false;
+    this.stopAllNodes();
+    if (!this.recording) this.stopTicker();
+    this.currentTime = this.loop?.enabled ? this.loop.start : 0;
+    this.emit();
+  }
+
+  seek(time: number): void {
+    if (this.recording) return;
+    const duration = this.totalDuration();
+    const clamped = Math.max(0, Math.min(duration || 0, time));
+    this.currentTime = clamped;
+    if (this.playing) {
+      this.restartPlaybackAt(clamped);
+    }
+    this.emit();
+  }
+
+  async startRecording(options: RecordingOptions = {}): Promise<void> {
+    if (this.recording || this.countingIn) return;
+    this.stopPreview();
+    this.pause();
+
+    const getUserMedia =
+      this.deps.getUserMedia ??
+      ((constraints: MediaStreamConstraints) => {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          return Promise.reject(
+            new Error(
+              "Microphone recording is unavailable in this browser context",
+            ),
+          );
+        }
+        return navigator.mediaDevices.getUserMedia(constraints);
+      });
+
+    const audioConstraints: MediaTrackConstraints = {
+      ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : {}),
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    };
+
+    const stream = await getUserMedia({ audio: audioConstraints });
+    this.mediaStream = stream;
+
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended") await ctx.resume();
+
+    this.setupMeter(ctx, stream);
+
+    const countInBeats = Math.max(0, Math.floor(options.countInBeats ?? 0));
+    if (countInBeats > 0) {
+      const bpm = Math.max(40, Math.min(240, options.bpm ?? 100));
+      const abortToken = { cancelled: false };
+      this.countInAbort = abortToken;
+      this.countingIn = true;
+      this.countInBeat = countInBeats;
+      this.startTicker();
+      this.emit();
+
+      const beatMs = (60 / bpm) * 1000;
+      for (let beat = countInBeats; beat >= 1; beat -= 1) {
+        if (abortToken.cancelled) return;
+        this.countInBeat = beat;
+        this.emit();
+        this.playClick(ctx, beat === countInBeats ? 1000 : 750);
+        await sleep(beatMs);
+      }
+      if (abortToken.cancelled) return;
+      this.countingIn = false;
+      this.countInBeat = 0;
+      this.countInAbort = undefined;
+    }
+
+    const isSupported =
+      this.deps.isMimeTypeSupported ??
+      ((mime: string) =>
+        typeof MediaRecorder !== "undefined" &&
+        typeof MediaRecorder.isTypeSupported === "function" &&
+        MediaRecorder.isTypeSupported(mime));
+    const mimeType = selectRecordingMimeType(isSupported);
+    this.recordingMimeType = mimeType;
+    this.recordedChunks = [];
+
+    const createRecorder =
+      this.deps.createMediaRecorder ??
+      ((mediaStream: MediaStream, recorderOptions?: MediaRecorderOptions) =>
+        new MediaRecorder(mediaStream, recorderOptions));
+    const recorder = createRecorder(
+      stream,
+      mimeType ? { mimeType } : undefined,
+    );
+    this.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (event: BlobEvent) => {
+      if (event.data && event.data.size > 0) {
+        this.recordedChunks.push(event.data);
+      }
+    };
+
+    const outputLatency = (ctx.outputLatency ?? 0) + (ctx.baseLatency ?? 0);
+    this.recordLatencySeconds =
+      options.latencyMs !== undefined
+        ? options.latencyMs / 1000
+        : outputLatency;
+    this.recordStartPlayhead = this.currentTime;
+    this.recordStartContextTime = ctx.currentTime;
+    this.recording = true;
+
+    recorder.start(250);
+    if (this.tracks.size > 0) {
+      this.playing = true;
+      this.restartPlaybackAt(this.recordStartPlayhead);
+    }
+    this.startTicker();
+    this.emit();
+  }
+
+  async stopRecording(): Promise<RecordedTake | null> {
+    if (this.countingIn) {
+      this.cancelRecording();
+      return null;
+    }
+    if (!this.recording || !this.mediaRecorder) return null;
+
+    const recorder = this.mediaRecorder;
+    const ctx = this.context;
+    const elapsed = ctx
+      ? Math.max(0, ctx.currentTime - this.recordStartContextTime)
+      : 0;
+
+    const blob = await new Promise<Blob>((resolve) => {
+      const finish = () => {
+        const mime =
+          recorder.mimeType || this.recordingMimeType || "audio/webm";
+        resolve(new Blob(this.recordedChunks, { type: mime }));
+      };
+      if (recorder.state === "inactive") {
+        finish();
+        return;
+      }
+      recorder.addEventListener("stop", finish, { once: true });
+      recorder.stop();
+    });
+
+    const mimeType = blob.type || this.recordingMimeType || "audio/webm";
+    const suggestedOffset = clampOffset(
+      this.recordStartPlayhead - this.recordLatencySeconds,
+    );
+    const duration = elapsed;
+
+    this.recording = false;
+    this.playing = false;
+    this.stopAllNodes();
+    this.teardownRecording();
+    this.stopTicker();
+    this.currentTime = this.recordStartPlayhead;
+    this.emit();
+
+    return {
+      blob,
+      mimeType,
+      duration,
+      suggestedOffset,
+    };
+  }
+
+  cancelRecording(): void {
+    if (this.countInAbort) {
+      this.countInAbort.cancelled = true;
+      this.countInAbort = undefined;
+    }
+    this.countingIn = false;
+    this.countInBeat = 0;
+    if (this.mediaRecorder && this.mediaRecorder.state !== "inactive") {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // Ignore recorder already stopped
+      }
+    }
+    this.recording = false;
+    this.playing = false;
+    this.stopAllNodes();
+    this.teardownRecording();
+    this.stopTicker();
+    this.emit();
+  }
+
+  async previewBlob(blob: Blob): Promise<void> {
+    this.stopPreview();
+    this.pause();
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    const raw = await blob.arrayBuffer();
+    const buffer = await ctx.decodeAudioData(raw.slice(0));
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    this.previewSource = source;
+    this.previewing = true;
+    source.onended = () => {
+      if (this.previewSource === source) {
+        this.previewSource = undefined;
+        this.previewing = false;
+        this.emit();
+      }
+    };
+    source.start();
+    this.emit();
+  }
+
+  stopPreview(): void {
+    if (!this.previewSource) return;
+    const source = this.previewSource;
+    this.previewSource = undefined;
+    this.previewing = false;
+    try {
+      source.stop();
+    } catch {
+      // Ignore already stopped
+    }
+    source.disconnect();
+    this.emit();
+  }
+
+  dispose(): void {
+    this.cancelRecording();
+    this.stopPreview();
+    this.stop();
+    this.listeners.clear();
+    if (this.context) {
+      void this.context.close().catch(() => undefined);
+      this.context = undefined;
+    }
+  }
+
+  private ensureContext(): AudioContext {
+    if (!this.context) {
+      this.context = this.deps.createAudioContext
+        ? this.deps.createAudioContext()
+        : new AudioContext();
+    }
+    return this.context;
+  }
+
+  private totalDuration(): number {
+    return computeTotalDuration(
+      this.trackOrder
+        .map((id) => this.tracks.get(id))
+        .filter((entry): entry is LoadedTrack => Boolean(entry))
+        .map((entry) => ({
+          offset: entry.config.offset,
+          duration: entry.duration,
+        })),
+    );
+  }
+
+  private computePlayhead(): number {
+    if (!this.context) return this.currentTime;
+    if (this.playing) {
+      return Math.max(
+        0,
+        this.playbackBasePlayhead +
+          (this.context.currentTime - this.playbackBaseContextTime),
+      );
+    }
+    if (this.recording) {
+      return Math.max(
+        0,
+        this.recordStartPlayhead +
+          (this.context.currentTime - this.recordStartContextTime),
+      );
+    }
+    return this.currentTime;
+  }
+
+  private restartPlaybackAt(playhead: number): void {
+    const ctx = this.ensureContext();
+    this.stopAllNodes();
+
+    const baseContextTime = ctx.currentTime + START_AHEAD_SECONDS;
+    this.playbackBaseContextTime = baseContextTime;
+    this.playbackBasePlayhead = playhead;
+    this.currentTime = playhead;
+
+    const gains = effectiveTrackGains(
+      this.trackOrder
+        .map((id) => this.tracks.get(id)?.config)
+        .filter((config): config is TrackConfig => Boolean(config)),
+    );
+
+    for (const id of this.trackOrder) {
+      const entry = this.tracks.get(id);
+      if (!entry?.buffer) continue;
+      const schedule = computeTrackSchedule(
+        playhead,
+        entry.config.offset,
+        entry.buffer.duration,
+      );
+      if (!schedule) continue;
+
+      const source = ctx.createBufferSource();
+      source.buffer = entry.buffer;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(gains.get(id) ?? 0, baseContextTime);
+
+      let panner: StereoPannerNode | undefined;
+      if (typeof ctx.createStereoPanner === "function") {
+        panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(clampPan(entry.config.pan), baseContextTime);
+        source.connect(gain);
+        gain.connect(panner);
+        panner.connect(ctx.destination);
+      } else {
+        source.connect(gain);
+        gain.connect(ctx.destination);
+      }
+
+      source.start(
+        baseContextTime + schedule.delay,
+        schedule.bufferOffset,
+        schedule.duration,
+      );
+      this.activeNodes.set(id, {
+        source,
+        gain,
+        ...(panner ? { panner } : {}),
+      });
+    }
+  }
+
+  private applyMixToActiveNodes(): void {
+    if (!this.context || this.activeNodes.size === 0) return;
+    const now = this.context.currentTime;
+    const gains = effectiveTrackGains(
+      this.trackOrder
+        .map((id) => this.tracks.get(id)?.config)
+        .filter((config): config is TrackConfig => Boolean(config)),
+    );
+    for (const [id, node] of this.activeNodes.entries()) {
+      const entry = this.tracks.get(id);
+      if (!entry) continue;
+      node.gain.gain.setValueAtTime(gains.get(id) ?? 0, now);
+      if (node.panner) {
+        node.panner.pan.setValueAtTime(clampPan(entry.config.pan), now);
+      }
+    }
+  }
+
+  private stopAllNodes(): void {
+    for (const node of this.activeNodes.values()) {
+      this.stopNode(node);
+    }
+    this.activeNodes.clear();
+  }
+
+  private stopNode(node: ActiveTrackNode): void {
+    try {
+      node.source.stop();
+    } catch {
+      // Node may already have ended
+    }
+    node.source.disconnect();
+    node.gain.disconnect();
+    node.panner?.disconnect();
+  }
+
+  private setupMeter(ctx: AudioContext, stream: MediaStream): void {
+    if (typeof ctx.createMediaStreamSource !== "function") return;
+    if (typeof ctx.createAnalyser !== "function") return;
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      this.micSource = source;
+      this.analyser = analyser;
+    } catch {
+      // Meter is optional; recording still works without it
+    }
+  }
+
+  private readInputLevel(): number {
+    if (!this.analyser) return 0;
+    const samples = new Uint8Array(this.analyser.fftSize);
+    this.analyser.getByteTimeDomainData(samples);
+    let sum = 0;
+    for (const sample of samples) {
+      const centered = (sample - 128) / 128;
+      sum += centered * centered;
+    }
+    const rms = Math.sqrt(sum / samples.length);
+    return Math.min(1, rms * 3);
+  }
+
+  private playClick(ctx: AudioContext, frequency: number): void {
+    if (typeof ctx.createOscillator !== "function") return;
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.065);
+    } catch {
+      // Ignore count-in click errors in minimal environments
+    }
+  }
+
+  private teardownRecording(): void {
+    this.micSource?.disconnect();
+    this.micSource = undefined;
+    this.analyser = undefined;
+    this.inputLevel = 0;
+    if (this.mediaStream) {
+      for (const track of this.mediaStream.getTracks()) track.stop();
+      this.mediaStream = undefined;
+    }
+    this.mediaRecorder = undefined;
+    this.recordedChunks = [];
+  }
+
+  private startTicker(): void {
+    if (this.tickTimer !== undefined) return;
+    this.tickTimer = setInterval(() => this.onTick(), TICK_INTERVAL_MS);
+  }
+
+  private stopTicker(): void {
+    if (this.tickTimer === undefined) return;
+    clearInterval(this.tickTimer);
+    this.tickTimer = undefined;
+  }
+
+  private onTick(): void {
+    if (this.recording || this.countingIn) {
+      this.inputLevel = this.readInputLevel();
+    } else {
+      this.inputLevel = 0;
+    }
+
+    if (this.playing || this.recording) {
+      const playhead = this.computePlayhead();
+      if (this.playing && !this.recording) {
+        const wrapTo = computeLoopWrap(playhead, this.loop);
+        if (wrapTo !== null) {
+          this.restartPlaybackAt(wrapTo);
+          this.emit();
+          return;
+        }
+        const duration = this.totalDuration();
+        if (duration > 0 && playhead >= duration) {
+          this.currentTime = duration;
+          this.playing = false;
+          this.stopAllNodes();
+          this.stopTicker();
+          this.emit();
+          return;
+        }
+      }
+      this.currentTime = playhead;
+    }
+    this.emit();
+  }
+
+  private emit(): void {
+    const snapshot = this.getState();
+    for (const listener of this.listeners) {
+      listener(snapshot);
+    }
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

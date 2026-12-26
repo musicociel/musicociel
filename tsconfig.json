@@ -11,6 +11,7 @@
     { "path": "./packages/live" },
     { "path": "./packages/paginate" },
     { "path": "./packages/opensong" },
+    { "path": "./packages/multitrack" },
     { "path": "./packages/musicociel" }
   ]
 }

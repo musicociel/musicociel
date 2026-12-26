@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EllipsisVertical, Settings2, Trash2 } from "@lucide/svelte";
+  import {
+    EllipsisVertical,
+    Headphones,
+    Settings2,
+    Trash2,
+  } from "@lucide/svelte";
   import {
     deviceIdentity,
     ensureDevice,
@@ -19,6 +24,8 @@
     onFileAction?: () => void;
     onDisplaySettings?: () => void;
     displaySettingsOpen?: boolean;
+    onRehearsal?: () => void;
+    rehearsalOpen?: boolean;
   }
 
   let {
@@ -26,6 +33,8 @@
     onFileAction,
     onDisplaySettings,
     displaySettingsOpen = false,
+    onRehearsal,
+    rehearsalOpen = false,
   }: Props = $props();
   let open = $state(false);
   let canManageAccess = $state(false);
@@ -141,6 +150,20 @@
         >
           <Trash2 size={16} aria-hidden="true" />
           {fileActionLabel}
+        </button>
+      {/if}
+      {#if onRehearsal}
+        <button
+          type="button"
+          onclick={() => {
+            open = false;
+            onRehearsal?.();
+          }}
+          class="more-menu-display-settings min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+          aria-pressed={rehearsalOpen}
+        >
+          <Headphones size={16} aria-hidden="true" />
+          {m.rehearsal()}
         </button>
       {/if}
       {#if onDisplaySettings}

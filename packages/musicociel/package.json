@@ -58,6 +58,7 @@
     "@musicociel/format": "*",
     "@musicociel/git-server": "*",
     "@musicociel/live": "*",
+    "@musicociel/multitrack": "*",
     "@musicociel/opensong": "*",
     "@musicociel/paginate": "*",
     "@musicociel/plain-yaml": "*",
