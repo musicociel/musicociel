@@ -737,7 +737,15 @@ export async function createDeviceAuth(
 
   function deviceForPrincipal(principal: Principal): DeviceRecord | undefined {
     const id = principal.device?.id;
-    return id ? devices.find((device) => device.id === id) : undefined;
+    if (!id) return undefined;
+    const device = devices.find((device) => device.id === id);
+    if (!device) return undefined;
+    if (
+      principal.deviceTokenHash !== undefined &&
+      device.hash !== principal.deviceTokenHash
+    )
+      return undefined;
+    return device;
   }
 
   function actorSubjectOf(principal: Principal): string | undefined {
@@ -982,9 +990,12 @@ export async function createDeviceAuth(
         if (lastSeenSaved.get(device.id) === now)
           lastSeenSaved.delete(device.id);
       });
-      return { device: publicInfo(updatedDevice) };
+      return {
+        device: publicInfo(updatedDevice),
+        deviceTokenHash: updatedDevice.hash,
+      };
     }
-    return { device: publicInfo(device) };
+    return { device: publicInfo(device), deviceTokenHash: device.hash };
   }
 
   async function principalOf(
@@ -998,7 +1009,14 @@ export async function createDeviceAuth(
       ? await options.resolveUser(req).catch(() => undefined)
       : undefined;
     return {
-      ...(devicePrincipal.device ? { device: devicePrincipal.device } : {}),
+      ...(devicePrincipal.device
+        ? {
+            device: devicePrincipal.device,
+            ...(devicePrincipal.deviceTokenHash !== undefined
+              ? { deviceTokenHash: devicePrincipal.deviceTokenHash }
+              : {}),
+          }
+        : {}),
       ...(user ? { user } : {}),
     };
   }
@@ -1977,6 +1995,7 @@ export async function createDeviceAuth(
       }
       const info = publicInfo(updatedDevice);
       await notifyDevice(info);
+      await notifyGrants(targetDevice.id, "server");
       return {
         ok: true,
         result: {

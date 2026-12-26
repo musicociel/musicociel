@@ -1800,6 +1800,8 @@ describe("device authentication and scoped access", () => {
     expect(auth.getDevice(created.device.id)?.label).toBe("Main Projector");
 
     await auth.grant(created.device.id, "server", ["display"]);
+    const preReconnectPrincipal = await auth.principalOfToken(created.token);
+    expect(auth.has(preReconnectPrincipal, "server", "display")).toBe(true);
     const reconnectRes = await call(
       baseUrl,
       `/api/auth/devices/${encodeURIComponent(created.device.id)}/reconnect`,
@@ -1824,6 +1826,7 @@ describe("device authentication and scoped access", () => {
     expect(reconnected.device.id).toBe(created.device.id);
     expect(reconnected.device.label).toBe("Main Projector");
     expect(await auth.principalOfToken(created.token)).toEqual({});
+    expect(auth.has(preReconnectPrincipal, "server", "display")).toBe(false);
     expect(
       auth.has(
         await auth.principalOfToken(reconnected.token),

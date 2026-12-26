@@ -27,6 +27,8 @@ export const MAX_LINK_GROUPS = 16;
 
 export interface Principal {
   device?: DeviceInfo;
+  /** Internal token digest captured at authentication time to invalidate rotated tokens. */
+  readonly deviceTokenHash?: string;
   user?: UserInfo;
 }
 
