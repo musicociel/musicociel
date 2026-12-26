@@ -20,6 +20,16 @@ export interface OidcProviderConfig {
   groupMapping?: Record<string, string>;
 }
 
+export type PeerRole = "standalone" | "primary" | "local";
+
+export interface PeerConfig {
+  role: PeerRole;
+  id?: string;
+  primaryUrl?: string;
+  token?: string;
+  syncIntervalSec?: number;
+}
+
 export interface ServerConfig {
   publicUrl?: string;
   trustProxy?: boolean;
@@ -27,6 +37,7 @@ export interface ServerConfig {
   auth: {
     oidc: OidcProviderConfig[];
   };
+  peer?: PeerConfig;
 }
 
 function asString(value: unknown): string | undefined {
@@ -111,6 +122,38 @@ export function normalizePublicUrl(
   return parsed.origin + parsed.pathname.replace(/\/+$/u, "");
 }
 
+function parsePeerConfig(raw: unknown): PeerConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawRole = asString(obj.role);
+  const role: PeerRole =
+    rawRole === "primary" || rawRole === "local" || rawRole === "standalone"
+      ? rawRole
+      : "standalone";
+  const id = asString(obj.id);
+  const primaryUrl = normalizePublicUrl(
+    asString(obj.primaryUrl ?? obj.primary_url),
+  );
+  const token =
+    asString(obj.token) ??
+    process.env.MUSICOCIEL_PEER_TOKEN?.trim() ??
+    undefined;
+  const rawInterval = obj.syncIntervalSec ?? obj.sync_interval_sec;
+  const syncIntervalSec =
+    typeof rawInterval === "number" &&
+    Number.isFinite(rawInterval) &&
+    rawInterval >= 5
+      ? Math.floor(rawInterval)
+      : undefined;
+  return {
+    role,
+    ...(id ? { id } : {}),
+    ...(primaryUrl ? { primaryUrl } : {}),
+    ...(token ? { token } : {}),
+    ...(syncIntervalSec !== undefined ? { syncIntervalSec } : {}),
+  };
+}
+
 export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const empty: ServerConfig = {
     trustProxy: false,
@@ -142,10 +185,12 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const oidc = rawOidc
     .map(parseOidcProvider)
     .filter((item): item is OidcProviderConfig => item !== undefined);
+  const peer = parsePeerConfig(root.peer);
   return {
     ...(publicUrl ? { publicUrl } : {}),
     trustProxy,
     admins,
     auth: { oidc },
+    ...(peer ? { peer } : {}),
   };
 }

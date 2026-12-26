@@ -160,6 +160,7 @@ export interface AuthOptions {
   dataDir: string;
   policy: AuthPolicy;
   store?: AdminFileStore;
+  localPassesStore?: AdminFileStore;
   cookieSigner?: CookieSigner;
   resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
   isUserActive?: (userId: string) => boolean;
@@ -435,6 +436,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     createCookieSigner(await loadOrCreateCookieSecret(authDir));
 
   const store = options.store ?? createDirFileStore(authDir);
+  const localPassesStore = options.localPassesStore;
 
   interface ScopeGrantsFile {
     scope: string;
@@ -478,6 +480,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   let savedGroups = new Map<string, string>();
   let savedInvites = new Map<string, string>();
   let savedPasses = new Map<string, string>();
+  let savedLocalPasses = new Map<string, string>();
+  let syncedPassIds = new Set<string>();
   let savedPairings = new Map<string, string>();
 
   const clientLastSeen = new Map<string, string>();
@@ -489,6 +493,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       loadedGroups,
       loadedInvites,
       loadedPasses,
+      loadedLocalPasses,
       loadedPairings,
     ] = await Promise.all([
       readJsonEntities<Omit<ClientRecord, "lastSeen"> & { lastSeen?: string }>(
@@ -499,6 +504,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       readJsonEntities<GroupInfo>(store, "groups"),
       readJsonEntities<InviteRecord>(store, "invites"),
       readJsonEntities<PassLinkRecord>(store, "passes"),
+      localPassesStore
+        ? readJsonEntities<PassLinkRecord>(localPassesStore, "passes")
+        : Promise.resolve<PassLinkRecord[]>([]),
       readJsonEntities<PairingRecord>(store, "pairings"),
     ]);
     clients = loadedClients.map((c) => ({
@@ -510,7 +518,11 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     );
     groups = loadedGroups;
     invites = loadedInvites;
-    passes = loadedPasses;
+    syncedPassIds = new Set(loadedPasses.map((p) => p.id));
+    passes = [
+      ...loadedPasses,
+      ...loadedLocalPasses.filter((p) => !syncedPassIds.has(p.id)),
+    ];
     pairings = loadedPairings;
 
     savedClients = new Map(
@@ -532,7 +544,13 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       invites.map((i) => [`invites/${i.id}.json`, formatEntityJson(i)]),
     );
     savedPasses = new Map(
-      passes.map((p) => [`passes/${p.id}.json`, formatEntityJson(p)]),
+      loadedPasses.map((p) => [`passes/${p.id}.json`, formatEntityJson(p)]),
+    );
+    savedLocalPasses = new Map(
+      loadedLocalPasses.map((p) => [
+        `passes/${p.id}.json`,
+        formatEntityJson(p),
+      ]),
     );
     savedPairings = new Map(
       pairings.map((p) => [`pairings/${p.id}.json`, formatEntityJson(p)]),
@@ -598,12 +616,26 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           invites,
           (i) => i.id,
         );
+        const syncedPasses = localPassesStore
+          ? passes.filter((p) => syncedPassIds.has(p.id))
+          : passes;
+        const localPasses = localPassesStore
+          ? passes.filter((p) => !syncedPassIds.has(p.id))
+          : [];
         const passDiff = diffEntityChanges(
           "passes",
           savedPasses,
-          passes,
+          syncedPasses,
           (p) => p.id,
         );
+        const localPassDiff = localPassesStore
+          ? diffEntityChanges(
+              "passes",
+              savedLocalPasses,
+              localPasses,
+              (p) => p.id,
+            )
+          : undefined;
         const pairingDiff = diffEntityChanges(
           "pairings",
           savedPairings,
@@ -626,6 +658,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           savedInvites = inviteDiff.nextMap;
           savedPasses = passDiff.nextMap;
           savedPairings = pairingDiff.nextMap;
+        }
+        if (
+          localPassesStore &&
+          localPassDiff &&
+          localPassDiff.changes.length > 0
+        ) {
+          await localPassesStore.commit(
+            localPassDiff.changes,
+            "Update local passes",
+          );
+          savedLocalPasses = localPassDiff.nextMap;
         }
       });
     saveQueue = next;
@@ -1634,6 +1677,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
       throw httpError(403, "forbidden");
     }
+    if (localPassesStore && syncedPassIds.has(id)) {
+      throw httpError(503, "primary_required");
+    }
     const updated: PassLinkRecord = {
       ...existing,
       ...(patch.label !== undefined
@@ -1655,6 +1701,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (!existing) return false;
     if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
       throw httpError(403, "forbidden");
+    }
+    if (localPassesStore && syncedPassIds.has(id)) {
+      throw httpError(503, "primary_required");
     }
     passes = passes.filter((p) => p.id !== id);
     await save();
