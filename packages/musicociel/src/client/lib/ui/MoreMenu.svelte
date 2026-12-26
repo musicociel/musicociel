@@ -110,6 +110,12 @@
     window.location.reload();
   }
 
+  async function handleRemoveDevice() {
+    open = false;
+    const response = await fetch("/api/auth/client", { method: "DELETE" });
+    if (response.ok) window.location.reload();
+  }
+
   onMount(() => {
     const handleAuthChanged = () => {
       void reloadConfig();
@@ -247,6 +253,13 @@
           Paired: <strong>{apiConfig.client.label}</strong> ({apiConfig.client
             .code})
         </div>
+        <button
+          type="button"
+          onclick={handleRemoveDevice}
+          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
+        >
+          Remove this device
+        </button>
       {/if}
       {#if apiConfig?.pass}
         <button
