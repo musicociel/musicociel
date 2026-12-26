@@ -704,9 +704,23 @@ export async function startServer(
     isUserPrincipalActive: (principal) => {
       const store = accountsRef.current;
       if (!store) return true;
-      if (principal.patId) return store.isPatActive(principal.patId);
-      if (principal.sessionTokenHash)
-        return store.isSessionActive(principal.sessionTokenHash);
+      if (principal.patId && !store.isPatActive(principal.patId)) return false;
+      if (
+        principal.sessionTokenHash &&
+        !store.isSessionActive(principal.sessionTokenHash)
+      )
+        return false;
+      if (principal.user) {
+        const localUser = store.getUser(principal.user.id);
+        if (localUser) {
+          if (localUser.disabled) return false;
+          if (
+            localUser.groups.length !== principal.user.groups.length ||
+            !principal.user.groups.every((g, i) => localUser.groups[i] === g)
+          )
+            return false;
+        }
+      }
       return true;
     },
     manageRightFor: (scope) =>

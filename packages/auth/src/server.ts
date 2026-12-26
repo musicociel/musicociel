@@ -174,6 +174,14 @@ export interface DeviceAuth {
   listSubjectsWithGrants(prefix?: string): string[];
   hasSubjectInAnyGroup(subject: string): boolean;
   allowsLocalSignupForSecret(secret: string): boolean;
+  redeemLink(
+    secret: string,
+    principal: Principal,
+    requestedTarget?: "device" | "user",
+  ): Promise<
+    | { ok: true; result: RedeemResult }
+    | { ok: false; status: number; error: string }
+  >;
   removeSubject(principal: Principal, subject: string): Promise<boolean>;
   removeSubjectAsSystem(subject: string): Promise<boolean>;
   grant(
@@ -3108,6 +3116,7 @@ export async function createDeviceAuth(
       return groups.some((group) => group.members.includes(subject));
     },
     allowsLocalSignupForSecret,
+    redeemLink: redeem,
     async removeSubject(principal, subject) {
       if (!isSuperuser(principal))
         throw Object.assign(new Error("forbidden"), { status: 403 });

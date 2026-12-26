@@ -231,11 +231,25 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           groups: created.groups,
           provider: "local",
         };
+        let redeemed = false;
+        if (inviteAllowed && typeof body.inviteSecret === "string") {
+          const outcome = await auth.redeemLink(
+            body.inviteSecret,
+            { user },
+            "user",
+          );
+          if (!outcome.ok) {
+            await accounts.deleteUser(created.id);
+            ctx.writeJson(res, outcome.status, { error: outcome.error });
+            return true;
+          }
+          redeemed = true;
+        }
         const session = await accounts.createSession(user, "local");
         ctx.writeJson(
           res,
           201,
-          { user },
+          { user, ...(redeemed ? { redeemed: true } : {}) },
           {
             "Set-Cookie": sessionCookieHeader(session.token, { secure }),
             "Cache-Control": "no-store",

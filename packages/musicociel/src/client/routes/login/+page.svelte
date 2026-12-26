@@ -97,6 +97,14 @@
             : (body.error ?? m.error());
         return;
       }
+      const data = (await response.json().catch(() => ({}))) as {
+        redeemed?: boolean;
+      };
+      if (data.redeemed) {
+        window.sessionStorage.removeItem(PENDING_JOIN_KEY);
+        window.location.assign(returnTo.startsWith("/join") ? "/" : returnTo);
+        return;
+      }
       window.location.assign(returnTo);
     } catch {
       error = m.error();
