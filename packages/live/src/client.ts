@@ -46,6 +46,7 @@ export class LiveClient {
   private pendingCreate = false;
   private pendingMutations: PendingMutation[] = [];
   private planVersions = new Map<string, number>();
+  private snapshots = new Map<string, string>();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   private pongTimer: ReturnType<typeof setTimeout> | undefined;
@@ -93,6 +94,7 @@ export class LiveClient {
           }
         : message;
     if (outgoing.type === "leave") {
+      if (messageRoom) this.snapshots.delete(messageRoom);
       this.rejoinMessage = undefined;
       this.pendingJoin = undefined;
       this.joined = false;
@@ -287,7 +289,11 @@ export class LiveClient {
       this.connected.set(true);
       this.startHeartbeat(socket);
       const join = this.pendingJoin ?? this.rejoinMessage;
-      if (join) socket.send(JSON.stringify(join));
+      if (join) {
+        const joinRoom = typeof join.room === "string" ? join.room : undefined;
+        const snapshot = joinRoom ? this.snapshots.get(joinRoom) : undefined;
+        socket.send(JSON.stringify(snapshot ? { ...join, snapshot } : join));
+      }
     });
     socket.addEventListener("message", (event) => {
       try {
@@ -345,7 +351,15 @@ export class LiveClient {
           if (this.pendingCreate) this.pendingCreate = false;
           if (this.pendingJoin) this.pendingJoin = undefined;
         }
+        if (
+          room &&
+          ["joined", "plan", "state"].includes(parsed.type) &&
+          typeof parsed.snapshot === "string"
+        ) {
+          this.snapshots.set(room, parsed.snapshot);
+        }
         if (parsed.type === "ended") {
+          if (room) this.snapshots.delete(room);
           this.rejoinMessage = undefined;
           this.pendingJoin = undefined;
           this.joined = false;

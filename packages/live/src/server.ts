@@ -13,7 +13,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { LiveParticipant } from "./index.js";
 
-interface PersistedRoom {
+export interface LiveRoomSnapshot {
   id: string;
   created: number;
   createdBy?: string;
@@ -23,6 +23,14 @@ interface PersistedRoom {
   state: unknown;
   lastActivity: number;
 }
+
+const SAFE_ROOM_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+
+function isSafeRoomId(id: unknown): id is string {
+  return typeof id === "string" && SAFE_ROOM_ID.test(id);
+}
+
+type PersistedRoom = LiveRoomSnapshot;
 
 interface Room extends PersistedRoom {
   sockets: Map<WebSocket, { principal: unknown; participant: LiveParticipant }>;
@@ -79,6 +87,10 @@ export interface LiveServerOptions {
   heartbeatIntervalMs?: number;
   removeSessionSnapshot?: (path: string) => Promise<void>;
   writeSessionSnapshot?: (path: string, contents: string) => Promise<void>;
+  signSnapshot?: (snapshot: LiveRoomSnapshot) => string;
+  verifySnapshot?: (token: string) => LiveRoomSnapshot | undefined;
+  onRoomChanged?: (snapshot: LiveRoomSnapshot) => void;
+  onRoomEnded?: (roomId: string) => void;
 }
 
 export interface LiveServer {
@@ -101,6 +113,10 @@ export interface LiveServer {
     roomId: string,
     update: (currentPlan: unknown) => unknown | undefined,
   ): Promise<boolean>;
+  getRoomSnapshot(roomId: string): LiveRoomSnapshot | undefined;
+  listRoomSnapshots(): LiveRoomSnapshot[];
+  applyRemoteSnapshot(snapshot: LiveRoomSnapshot): Promise<boolean>;
+  applyRemoteEnd(roomId: string): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -215,6 +231,7 @@ export async function createLiveServer(
     await previous.catch(() => undefined);
     try {
       if (rooms.get(room.id) !== room || endingRooms.has(room.id)) return;
+      if (!isSafeRoomId(room.id)) return;
       if (touchActivity) room.lastActivity = now();
       const path = join(sessionsDir, `${room.id}.json`);
       const temporary = `${path}.${process.pid}.${idToken(6)}.tmp`;
@@ -431,13 +448,115 @@ export async function createLiveServer(
     }
     for (const participant of room.participants.values())
       participant.ready = false;
+    const snap = roomSnapshot(room);
+    const signed = signRoomSnapshot(snap);
     broadcastToRoom(room, "plan", {
       plan: room.plan,
       planVersion: room.planVersion,
+      ...(signed ? { snapshot: signed } : {}),
     });
-    if (stateChanged) broadcastToRoom(room, "state", { state: room.state });
+    if (stateChanged) {
+      broadcastToRoom(room, "state", {
+        state: room.state,
+        ...(signed ? { snapshot: signed } : {}),
+      });
+    }
     await broadcastParticipants(room);
+    options.onRoomChanged?.(snap);
     return true;
+  }
+
+  function roomSnapshot(room: Room): LiveRoomSnapshot {
+    return {
+      id: room.id,
+      created: room.created,
+      ...(room.createdBy !== undefined ? { createdBy: room.createdBy } : {}),
+      ...(room.title !== undefined ? { title: room.title } : {}),
+      plan: room.plan,
+      planVersion: room.planVersion,
+      state: room.state,
+      lastActivity: room.lastActivity,
+    };
+  }
+
+  function signRoomSnapshot(snapshot: LiveRoomSnapshot): string | undefined {
+    return options.signSnapshot?.(snapshot);
+  }
+
+  async function applyRemoteSnapshot(
+    snapshot: LiveRoomSnapshot,
+  ): Promise<boolean> {
+    await ready;
+    if (!snapshot || !isSafeRoomId(snapshot.id)) return false;
+    if (endingRooms.has(snapshot.id)) return false;
+    const existing = rooms.get(snapshot.id);
+    if (existing) {
+      const planAdvanced = snapshot.planVersion > existing.planVersion;
+      const samePlanNewerState =
+        snapshot.planVersion === existing.planVersion &&
+        snapshot.lastActivity > existing.lastActivity;
+      if (!planAdvanced && !samePlanNewerState) return false;
+      const stateChanged =
+        JSON.stringify(existing.state) !== JSON.stringify(snapshot.state);
+      existing.plan = snapshot.plan;
+      existing.planVersion = snapshot.planVersion;
+      existing.state = snapshot.state;
+      existing.lastActivity = Math.max(
+        existing.lastActivity,
+        snapshot.lastActivity,
+      );
+      if (snapshot.title !== undefined) existing.title = snapshot.title;
+      await persist(existing, { touchActivity: false });
+      const signed = signRoomSnapshot(roomSnapshot(existing));
+      if (planAdvanced) {
+        for (const participant of existing.participants.values())
+          participant.ready = false;
+        broadcastToRoom(existing, "plan", {
+          plan: existing.plan,
+          planVersion: existing.planVersion,
+          ...(signed ? { snapshot: signed } : {}),
+        });
+      }
+      if (stateChanged || !planAdvanced) {
+        broadcastToRoom(existing, "state", {
+          state: existing.state,
+          ...(signed ? { snapshot: signed } : {}),
+        });
+      }
+      if (planAdvanced) await broadcastParticipants(existing);
+      return true;
+    }
+    const created: Room = {
+      ...snapshot,
+      sockets: new Map(),
+      participants: new Map(),
+    };
+    rooms.set(created.id, created);
+    await persist(created, { touchActivity: false });
+    return true;
+  }
+
+  async function applyRemoteEnd(roomId: string): Promise<boolean> {
+    await ready;
+    const room = rooms.get(roomId);
+    if (!room) return false;
+    endingRooms.add(roomId);
+    try {
+      await pendingPersistence.get(roomId)?.catch(() => undefined);
+      await removeSessionSnapshot(join(sessionsDir, `${roomId}.json`)).catch(
+        () => undefined,
+      );
+      if (rooms.get(roomId) === room) {
+        broadcastToRoom(room, "ended");
+        rooms.delete(roomId);
+        room.sockets.clear();
+        room.participants.clear();
+        lastActivityPersistence.delete(roomId);
+      }
+      return true;
+    } finally {
+      endingRooms.delete(roomId);
+    }
   }
 
   function broadcastToRoom(
@@ -529,16 +648,20 @@ export async function createLiveServer(
           }
           throw cause;
         }
+        const createdSnap = roomSnapshot(room);
+        const createdSigned = signRoomSnapshot(createdSnap);
         send(socket, "created", { room: room.id });
         send(socket, "joined", {
           room: room.id,
           plan: room.plan,
           planVersion: room.planVersion,
           state: room.state,
+          ...(createdSigned ? { snapshot: createdSigned } : {}),
           ...((await permitted(principal, room.id, "listParticipants"))
             ? { participants: participants(room) }
             : {}),
         });
+        options.onRoomChanged?.(createdSnap);
       } catch {
         error(socket, "internal_error", "Could not create room");
       }
@@ -546,7 +669,23 @@ export async function createLiveServer(
     }
     if (type === "join") {
       const id = typeof message.room === "string" ? message.room : "";
-      const room = await activeRoom(id, socket);
+      let room = await activeRoom(id, socket);
+      if (
+        !room &&
+        !endingRooms.has(id) &&
+        typeof message.snapshot === "string" &&
+        options.verifySnapshot
+      ) {
+        const verified = options.verifySnapshot(message.snapshot);
+        if (
+          verified &&
+          verified.id === id &&
+          (await permitted(principal, id, "join"))
+        ) {
+          await applyRemoteSnapshot(verified);
+          room = await activeRoom(id, socket);
+        }
+      }
       if (!room || endingRooms.has(room.id)) {
         error(socket, "not_found", "Room not found");
         return;
@@ -585,11 +724,13 @@ export async function createLiveServer(
         socket.close(4003, "access_revoked");
         return;
       }
+      const joinSigned = signRoomSnapshot(roomSnapshot(room));
       send(socket, "joined", {
         room: id,
         plan: room.plan,
         planVersion: room.planVersion,
         state: room.state,
+        ...(joinSigned ? { snapshot: joinSigned } : {}),
         ...(canListParticipants ? { participants: participants(room) } : {}),
       });
       await broadcastParticipants(room);
@@ -672,7 +813,13 @@ export async function createLiveServer(
         room.lastActivity = previousLastActivity;
         throw cause;
       }
-      broadcastToRoom(room, "state", { state });
+      const stateSnap = roomSnapshot(room);
+      const stateSigned = signRoomSnapshot(stateSnap);
+      broadcastToRoom(room, "state", {
+        state,
+        ...(stateSigned ? { snapshot: stateSigned } : {}),
+      });
+      options.onRoomChanged?.(stateSnap);
     } else if (type === "setPlan") {
       if (!(await permitted(principal, room.id, "setPlan"))) {
         error(socket, "forbidden", "This device cannot update the plan");
@@ -743,6 +890,7 @@ export async function createLiveServer(
         lastActivityPersistence.delete(room.id);
       }
       await options.onEnd?.(principal, room.id);
+      options.onRoomEnded?.(room.id);
       endingRooms.delete(room.id);
     } else {
       error(socket, "unknown_message", `Unknown message type: ${type}`);
@@ -945,6 +1093,15 @@ export async function createLiveServer(
           roomMessageQueues.delete(roomId);
       }
     },
+    getRoomSnapshot(roomId) {
+      const room = rooms.get(roomId);
+      return room ? roomSnapshot(room) : undefined;
+    },
+    listRoomSnapshots() {
+      return [...rooms.values()].map(roomSnapshot);
+    },
+    applyRemoteSnapshot,
+    applyRemoteEnd,
     async close() {
       const attempt =
         closePromise ??
