@@ -570,8 +570,7 @@ export async function createAccountStore(
         }
         const expiresAt = new Date(now() + input.expiresInMs).toISOString();
         const email =
-          owner.email &&
-          (input.bindEmail || input.purpose === "email-verify")
+          owner.email && (input.bindEmail || input.purpose === "email-verify")
             ? owner.email
             : undefined;
         userTokens = userTokens.filter(
