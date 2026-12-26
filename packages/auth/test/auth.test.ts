@@ -270,6 +270,30 @@ describe("@musicociel/auth generic engine", () => {
     expect(rotated.token).not.toBe(first.token);
   });
 
+  it("removes deleted scopes from pending pairing grants", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const pairing = await auth.createPairing(admin, {
+      label: "Stage Tablet",
+      kind: "tablet",
+      grants: [{ scope: "library:x", roles: ["viewer"] }],
+    });
+
+    await auth.removeScope("library:x");
+    await auth.grantSystem(userSubject("alice"), "library:x", ["viewer"]);
+
+    const redeemed = await auth.redeemPairing(pairing.secret, {});
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+    expect(
+      auth.can({ client: redeemed.client }, "library:x", "viewer"),
+    ).toBe(false);
+  });
+
   it("enforces Invariant 3: anonymous grants are gated by canAssignSubject", async () => {
     const restricted = await createAuth({
       dataDir: await tempDir(),
