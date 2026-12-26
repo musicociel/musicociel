@@ -1984,7 +1984,9 @@ export async function createDeviceAuth(
               revoked: true,
               redeemedBy: [...item.redeemedBy, deviceSubject(targetDevice.id)],
             }
-          : item,
+          : item.reconnectDevice === targetDevice.id && !item.revoked
+            ? { ...item, revoked: true }
+            : item,
       );
       try {
         await save();
