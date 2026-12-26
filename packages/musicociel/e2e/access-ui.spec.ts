@@ -1,7 +1,12 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
-import { openAccessPage, selectSubjectByName } from "./helpers.js";
+import {
+  appUrl,
+  openAccessPage,
+  selectSubjectByName,
+  gotoApp,
+} from "./helpers.js";
 
 const screenshots = process.env.MUSICOCIEL_UI_SHOTS;
 
@@ -248,7 +253,7 @@ test("named access management, pagination, and device pairing", async ({
         new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
         response.request().method() === "POST",
     );
-    await devicePage.goto(pairingUrl!.trim());
+    await gotoApp(devicePage, pairingUrl!.trim());
     const continueLink = devicePage.getByRole("link", {
       name: "Continue",
       exact: true,
@@ -361,7 +366,7 @@ test("named access management, pagination, and device pairing", async ({
     expect(login.status()).toBe(200);
     const ownerPage = await ownerContext.newPage();
     await ownerPage.setViewportSize({ width: 1280, height: 800 });
-    await ownerPage.goto(server.localUrl);
+    await gotoApp(ownerPage, server.localUrl);
     const directory = (await (
       await ownerPage.request.get(
         `${server.localUrl}/api/auth/directory?kind=user&q=Access%20Page%20User%2058`,
@@ -446,8 +451,9 @@ test("explains device-incompatible group membership and rights", async ({
       (response) =>
         new URL(response.url()).pathname === "/api/auth/clients/pair/redeem",
     );
-    await devicePage.goto(
-      `${server.localUrl}/join#c=${encodeURIComponent(pairing.secret)}`,
+    await gotoApp(
+      devicePage,
+      appUrl(server.localUrl, "/join", { c: pairing.secret }),
     );
     await devicePage
       .getByRole("link", { name: "Continue", exact: true })

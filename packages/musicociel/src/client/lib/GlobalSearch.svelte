@@ -1,5 +1,6 @@
 <script lang="ts">
   import { afterNavigate, goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
   import { connectivityState } from "#lib/connectivity.svelte";
@@ -197,7 +198,8 @@
         );
       }
       open = false;
-      if (sessionHref) await goto(sessionHref);
+      if (sessionHref)
+        await goto(resolve(sessionHref.slice(1) as `session/${string}`));
     } catch (cause) {
       if (handler) throw cause;
     } finally {
@@ -208,11 +210,6 @@
   function makeSongCurrent(song: GlobalSearchSong) {
     const entryId = songActionsFor(song).makeCurrentEntryId;
     if (entryId) void addSong(song, "makeCurrent", entryId);
-  }
-
-  function songHref(song: GlobalSearchSong): string {
-    const path = song.path.split("/").map(encodeURIComponent).join("/");
-    return `/lib/${encodeURIComponent(song.library)}/song/${path}`;
   }
 
   let dialogElement = $state<HTMLElement>();
@@ -346,7 +343,10 @@
             <li class="flex min-w-0 items-center gap-2 py-1.5">
               <a
                 class="min-w-0 flex-1"
-                href={songHref(song)}
+                href={resolve("/lib/[library]/song/[...path]", {
+                  library: song.library,
+                  path: song.path,
+                })}
                 onclick={(event) => openSongFromResult(event, song)}
               >
                 <span class="block truncate text-base font-semibold leading-5">

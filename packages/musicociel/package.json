@@ -31,7 +31,7 @@
   "files": [
     "bin",
     "lib",
-    "build",
+    "build/client",
     "dist/**/*.d.ts"
   ],
   "dependencies": {

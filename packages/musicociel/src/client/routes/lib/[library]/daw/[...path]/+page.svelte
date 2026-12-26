@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onDestroy, onMount } from "svelte";
   import { metadata, sections } from "@musicociel/chordpro";
@@ -15,7 +16,7 @@
     type TrackConfig,
   } from "@musicociel/multitrack";
   import { parseSong } from "../../../../../../core/index.js";
-  import { libraryFileUrl } from "#lib/api";
+  import { libraryFileUrl, loadUiConfig } from "#lib/api";
   import {
     cacheOnlineSongContent,
     resolveSongContent,
@@ -31,13 +32,6 @@
 
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
-  const encodedPath = $derived(
-    path.split("/").map(encodeURIComponent).join("/"),
-  );
-  const songUrl = $derived(
-    `/lib/${encodeURIComponent(library)}/song/${encodedPath}`,
-  );
-
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
 
@@ -97,6 +91,7 @@
     source = undefined;
     songMetadata = {};
     try {
+      await loadUiConfig();
       const store = new IndexedDbPublicationStore(requestedLibrary);
       const response = await fetch(
         libraryFileUrl(requestedLibrary, requestedPath),
@@ -406,7 +401,8 @@
   sections={songSectionItems}
   getWaveformEnvelope={(id, trimStartSec, durationSec, columnCount) =>
     engine.getTrackWaveformEnvelope(id, trimStartSec, durationSec, columnCount)}
-  onClose={() => void goto(songUrl)}
+  onClose={() =>
+    void goto(resolve("/lib/[library]/song/[...path]", { library, path }))}
   onPlayPause={handlePlayPause}
   onSeek={handleSeek}
   onReturnToStart={() => handleSeek(0)}
@@ -421,7 +417,10 @@
   onDeviceChange={(id) => (selectedDeviceId = id)}
   onCountInChange={(beats) => (countInBeats = beats)}
   onLatencyChange={handleLatencyChange}
-  onToggleMarkMode={() => void goto(`${songUrl}?mark=1`)}
+  onToggleMarkMode={() =>
+    void goto(
+      resolve("/lib/[library]/song/[...path]#mark=1", { library, path }),
+    )}
   onSetSectionMarkerNow={handleSetSectionMarkerNow}
   onClearSectionMarker={handleClearSectionMarker}
   onJumpToMarker={(time) => {

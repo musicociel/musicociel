@@ -3,7 +3,12 @@
   import { onMount } from "svelte";
   import { metadata } from "@musicociel/chordpro";
   import * as m from "#lib/paraglide/messages.js";
-  import { defaultGuestName, ensureDevice, renameDevice } from "#lib/api";
+  import {
+    appLinkParams,
+    defaultGuestName,
+    ensureDevice,
+    renameDevice,
+  } from "#lib/api";
   import SongText from "#lib/SongText.svelte";
   import ObsSlide from "#lib/ui/ObsSlide.svelte";
   import { createProjectorSession } from "#lib/projector-session.svelte";
@@ -24,7 +29,7 @@
 
   const session = createProjectorSession();
   const obsOptions = $derived(
-    parseObsOptions(page.url.searchParams.toString()),
+    parseObsOptions(appLinkParams(page.url.hash).toString()),
   );
   let status = $state<DisplayStatus>({ display: false, name: "" });
   let nameDraft = $state("");
@@ -107,7 +112,7 @@
     void (async () => {
       await ensureDevice();
       await refresh();
-      const requestedMode = new URLSearchParams(location.search).get("mode");
+      const requestedMode = appLinkParams(page.url.hash).get("mode");
       if (
         status.display &&
         (requestedMode === "obs" || requestedMode === "projector") &&

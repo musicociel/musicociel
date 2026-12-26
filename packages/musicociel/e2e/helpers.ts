@@ -4,10 +4,139 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import { appLink } from "../src/core/app-link.js";
 import type { E2EServer } from "./fixtures.js";
 
 export const desktopViewport = { width: 1280, height: 800 };
 export const phoneViewport = { width: 390, height: 844 };
+
+function appUrlForTarget(
+  target: string,
+  currentUrl = "http://localhost",
+): string {
+  const url = new URL(target, currentUrl);
+  const isAbsolute =
+    /^[a-z][a-z\d+.-]*:/iu.test(target) &&
+    (url.protocol === "http:" || url.protocol === "https:");
+  const isHashRoute =
+    url.hash.startsWith("#/") && (isAbsolute || target.startsWith("#/"));
+  const isBasePath =
+    !url.search &&
+    !url.hash &&
+    ["/", "/musicociel", "/musicociel/"].includes(url.pathname);
+
+  if (isHashRoute || (isBasePath && (isAbsolute || target.startsWith("/"))))
+    return url.href;
+
+  throw new Error(
+    `gotoApp only accepts hash app URLs, /, and the static base: ${target}`,
+  );
+}
+
+function logicalAppUrl(url: URL): URL {
+  const logical = new URL(url);
+  if (!url.hash.startsWith("#/")) return logical;
+  const [routePart = "", paramsPart = ""] = url.hash.slice(2).split("#", 2);
+  logical.pathname = routePart ? `/${routePart}` : "/";
+  logical.search = paramsPart;
+  logical.hash = "";
+  return logical;
+}
+
+export function appHref(
+  route: string,
+  params?: Record<string, string>,
+): string {
+  return appLink("", route, params).slice(1);
+}
+
+export function appUrl(
+  base: string,
+  route: string,
+  params?: Record<string, string>,
+): string {
+  return appLink(base, route, params);
+}
+
+export function appPath(url: string): string {
+  return logicalAppUrl(new URL(url)).pathname;
+}
+
+export async function gotoApp(
+  page: Page,
+  target: string,
+  options?: Parameters<Page["goto"]>[1],
+): Promise<void> {
+  const currentUrl =
+    page.url() === "about:blank" ? "http://localhost" : page.url();
+  const appUrl = appUrlForTarget(target, currentUrl);
+  if (
+    page.url() === "about:blank" ||
+    new URL(currentUrl).origin !== new URL(appUrl).origin
+  ) {
+    await page.goto(appUrl, options);
+    return;
+  }
+  const linkId = `__e2e_navigation_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  await page.evaluate(
+    ({ href, id }) => {
+      const link = document.createElement("a");
+      link.href = href;
+      link.id = id;
+      link.setAttribute("aria-hidden", "true");
+      link.tabIndex = -1;
+      link.style.position = "fixed";
+      link.style.top = "0";
+      link.style.left = "0";
+      link.style.width = "1px";
+      link.style.height = "1px";
+      link.style.zIndex = "2147483647";
+      document.body.append(link);
+    },
+    { href: appUrl, id: linkId },
+  );
+  try {
+    await page.locator(`#${linkId}`).click({ force: true });
+    await page.waitForURL(appUrl, {
+      ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
+      waitUntil: "commit",
+    });
+  } finally {
+    if (!page.isClosed())
+      await page.evaluate(
+        (id) => document.querySelector(`[id="${id}"]`)?.remove(),
+        linkId,
+      );
+  }
+}
+
+export async function expectAppUrl(
+  page: Page,
+  expected: string | RegExp,
+  options?: { timeout?: number },
+): Promise<void> {
+  await expect(page).toHaveURL((url) => {
+    if (expected instanceof RegExp)
+      return expected.test(url.href) || expected.test(logicalAppUrl(url).href);
+    return url.href === appUrlForTarget(expected, url.href);
+  }, options);
+}
+
+export async function waitForAppUrl(
+  page: Page,
+  expected: string | RegExp | ((url: URL) => boolean),
+  options?: {
+    timeout?: number;
+    waitUntil?: "commit" | "domcontentloaded" | "load" | "networkidle";
+  },
+): Promise<void> {
+  await page.waitForURL((url) => {
+    if (typeof expected === "function") return expected(logicalAppUrl(url));
+    if (expected instanceof RegExp)
+      return expected.test(url.href) || expected.test(logicalAppUrl(url).href);
+    return url.href === appUrlForTarget(expected, url.href);
+  }, options);
+}
 
 export interface CreatedGuestPass {
   id: string;
@@ -27,10 +156,15 @@ export function guestPassUrl(
   display = false,
   baseUrl = server.localUrl,
 ): string {
-  const url = new URL("/join", baseUrl);
-  if (display) url.searchParams.set("display", "projector");
-  url.hash = `p=${encodeURIComponent(secret)}`;
-  return url.href;
+  const base = new URL(baseUrl);
+  const basePath =
+    base.pathname === "/"
+      ? base.origin
+      : `${base.origin}${base.pathname.replace(/\/+$/u, "")}`;
+  return appLink(basePath, "/join", {
+    p: secret,
+    ...(display ? { display: "projector" } : {}),
+  });
 }
 
 export async function authenticateAsAdmin(
@@ -39,7 +173,7 @@ export async function authenticateAsAdmin(
   baseUrl = server.localUrl,
 ): Promise<void> {
   await server.authenticateContext(page.context());
-  await page.goto(baseUrl);
+  await gotoApp(page, baseUrl);
 }
 
 export async function createAdminViaBootstrap(
@@ -53,7 +187,7 @@ export async function createAdminViaBootstrap(
 ): Promise<void> {
   const bootstrapUrl = server.bootstrapUrl();
   if (!bootstrapUrl) throw new Error("Bootstrap invite not found");
-  await page.goto(bootstrapUrl);
+  await gotoApp(page, bootstrapUrl);
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Display name").fill(name);
   await page.getByLabel("Password").fill(password);
@@ -65,7 +199,10 @@ export async function createAdminViaBootstrap(
   ).toBeVisible();
   await page.getByRole("link", { name: "Continue", exact: true }).click();
   const origin = new URL(bootstrapUrl).origin;
-  await page.waitForURL((url) => url.origin === origin && url.pathname === "/");
+  await waitForAppUrl(
+    page,
+    (url) => url.origin === origin && url.pathname === "/",
+  );
 }
 
 export async function signIn(
@@ -74,7 +211,12 @@ export async function signIn(
   username: string,
   password: string,
 ): Promise<void> {
-  await page.goto(`${baseUrl}/login`);
+  if (page.url() !== "about:blank") {
+    const moreToggle = page.getByRole("button", { name: "More", exact: true });
+    if ((await moreToggle.getAttribute("aria-expanded")) === "true")
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+  }
+  await gotoApp(page, appUrl(baseUrl, "/login"));
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -114,14 +256,14 @@ export async function redeemGuestPass(
   secret: string,
   baseUrl = server.localUrl,
 ): Promise<void> {
-  await page.goto(guestPassUrl(server, secret, false, baseUrl));
+  await gotoApp(page, guestPassUrl(server, secret, false, baseUrl));
   const continueLink = page.getByRole("link", {
     name: "Continue",
     exact: true,
   });
   await expect(continueLink).toBeVisible({ timeout: 15_000 });
   await continueLink.click();
-  await page.waitForURL((url) => url.pathname === "/", { timeout: 15_000 });
+  await waitForAppUrl(page, (url) => url.pathname === "/", { timeout: 15_000 });
 }
 
 export async function waitForConnection(
@@ -202,7 +344,7 @@ export async function openAccessPage(
   page: Page,
   server: E2EServer,
 ): Promise<void> {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const menu = await openMoreMenu(page);
   await menu.getByRole("link", { name: "Access", exact: true }).click();
   await expect(
@@ -246,13 +388,14 @@ export async function startSession(
   setlist = "e2e.setlist.musicociel",
   currentSongText?: RegExp | string,
 ): Promise<string> {
-  await page.goto(
-    `${baseUrl}/session/new?library=e2e&setlist=${encodeURIComponent(setlist)}`,
+  await gotoApp(
+    page,
+    appUrl(baseUrl, "/session/new", { library: "e2e", setlist: setlist }),
   );
   await setPseudo(page, name);
   await waitForConnection(page, true);
   await waitForCurrentSong(page, currentSongText);
-  const roomId = new URL(page.url()).pathname.split("/").at(-1);
+  const roomId = appPath(page.url()).split("/").at(-1);
   if (!roomId) throw new Error("Session creation returned no room id");
   return roomId;
 }
@@ -272,12 +415,13 @@ export async function createGuestPass(
   },
 ): Promise<CreatedGuestPass> {
   const current = new URL(page.url());
+  const currentPath = appPath(page.url());
   const resolvedScope =
     scope ??
-    (current.pathname.startsWith("/session/")
-      ? `session:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
-      : current.pathname.startsWith("/lib/")
-        ? `library:${decodeURIComponent(current.pathname.split("/")[2] ?? "")}`
+    (currentPath.startsWith("/session/")
+      ? `session:${decodeURIComponent(currentPath.split("/")[2] ?? "")}`
+      : currentPath.startsWith("/lib/")
+        ? `library:${decodeURIComponent(currentPath.split("/")[2] ?? "")}`
         : "");
   if (!resolvedScope) throw new Error("Guest Pass scope is required");
   const response = await page.request.post(
@@ -354,7 +498,8 @@ export async function joinSession(
   options: { baseUrl?: string; display?: boolean } = {},
 ): Promise<Page> {
   const page = await context.newPage();
-  await page.goto(
+  await gotoApp(
+    page,
     guestPassUrl(server, secret, options.display, options.baseUrl),
   );
   const continueLink = page.getByRole("link", {
@@ -364,7 +509,7 @@ export async function joinSession(
   await expect(continueLink).toBeVisible({ timeout: 15_000 });
   await continueLink.click();
   if (options.display) {
-    await page.waitForURL((url) => url.pathname === "/projector", {
+    await waitForAppUrl(page, (url) => url.pathname === "/projector", {
       timeout: 15_000,
     });
     await setPseudo(page, name);
@@ -373,7 +518,7 @@ export async function joinSession(
       page.locator('.projector-screen [role="status"][aria-label="Connected"]'),
     ).toBeVisible({ timeout: 30_000 });
   } else {
-    await page.waitForURL((url) => url.pathname.startsWith("/session/"), {
+    await waitForAppUrl(page, (url) => url.pathname.startsWith("/session/"), {
       timeout: 15_000,
     });
     await setPseudo(page, name);

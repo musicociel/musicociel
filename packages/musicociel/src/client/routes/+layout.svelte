@@ -10,6 +10,7 @@
     type AppHeaderContext,
   } from "#lib/app-header";
   import * as m from "#lib/paraglide/messages.js";
+  import { appLinkParams } from "#lib/api";
   import { connectivityState } from "#lib/connectivity.svelte";
   import HeaderStart from "#lib/HeaderStart.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
@@ -33,17 +34,15 @@
     },
   });
   const projector = $derived(
-    page.url.pathname === "/projector" ||
-      page.url.searchParams.get("display") === "projector",
+    page.route.id === "/projector" ||
+      appLinkParams(page.url.hash).get("display") === "projector",
   );
   const hideGlobalToast = $derived(
-    projector ||
-      page.url.pathname === "/obs" ||
-      page.url.pathname === "/display",
+    projector || page.route.id === "/obs" || page.route.id === "/display",
   );
   const routeId = $derived(page.route.id ?? null);
   const immersivePage = $derived(isImmersiveRoute(routeId));
-  const isHome = $derived(page.url.pathname === "/");
+  const isHome = $derived(routeId === "/");
   const routeTitle = $derived.by(() => {
     if (isHome) return m.home();
     if (routeId === "/join") return m.joinSession();
@@ -61,8 +60,8 @@
   const showLayoutGlobalSearch = $derived(
     !ownsGlobalSearch &&
       !projector &&
-      page.url.pathname !== "/obs" &&
-      page.url.pathname !== "/display",
+      routeId !== "/obs" &&
+      routeId !== "/display",
   );
   beforeNavigate(({ willUnload, to }) => {
     if (updated.current && !willUnload && to?.url) {

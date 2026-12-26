@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type BrowserContext } from "@playwright/test";
+import { parse as parseYaml } from "@musicociel/plain-yaml";
 import { SMTPServer } from "smtp-server";
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +45,7 @@ function createServer(
   portIndex: number,
   withLibrary = true,
   smtpPort?: number,
+  uiText?: string,
 ): E2EServer {
   const portBase = Number(process.env.MUSICOCIEL_E2E_PORT_BASE ?? 34000);
   if (!Number.isInteger(portBase) || portBase < 1024 || portBase > 64000)
@@ -54,6 +56,7 @@ function createServer(
   const localUrl = `http://127.0.0.1:${port}`;
   const libraryPath = join(tempDir, "library");
   const dataPath = join(tempDir, "data");
+  const uiPath = join(tempDir, "ui-override.yml");
   let advertisedUrl = localUrl;
   let output = "";
   let serverProcess: ChildProcess | undefined;
@@ -120,6 +123,7 @@ function createServer(
     async start() {
       if (serverProcess) throw new Error("E2E server is already running");
       const serverEnv = { ...process.env };
+      if (uiText) await writeFile(uiPath, uiText);
       if (smtpPort) {
         await mkdir(dataPath, { recursive: true });
         await writeFile(
@@ -142,6 +146,7 @@ function createServer(
         String(port),
       ];
       if (withLibrary) args.push("--lib", `e2e=${libraryPath}`);
+      if (uiText) args.push("--ui", uiPath);
       const child = spawn(process.execPath, args, {
         cwd: repoRoot,
         env: serverEnv,
@@ -165,7 +170,7 @@ function createServer(
             if (startupError) return "error";
             if (child.exitCode !== null) return "exit";
             try {
-              return (await fetch(`${localUrl}/server.json`)).status;
+              return (await fetch(`${localUrl}/ui.yml`)).status;
             } catch {
               return 0;
             }
@@ -174,11 +179,18 @@ function createServer(
         )
         .toBe(200);
 
-      const response = await fetch(`${localUrl}/server.json`);
-      const manifest = (await response.json()) as { urls?: string[] };
+      const response = await fetch(`${localUrl}/ui.yml`);
+      const config = parseYaml<{
+        features?: {
+          sessions?: false | { urls?: string[] };
+        };
+      }>(await response.text());
+      const urls =
+        config.features?.sessions && config.features.sessions.urls
+          ? config.features.sessions.urls
+          : [];
       advertisedUrl =
-        manifest.urls?.find((candidate) => hasRemoteInterface(candidate)) ??
-        localUrl;
+        urls.find((candidate) => hasRemoteInterface(candidate)) ?? localUrl;
     },
     async stop() {
       const child = serverProcess;
@@ -210,6 +222,7 @@ export const test = base.extend<{
   server: E2EServer;
   emptyServer: E2EServer;
   anonymousServer: E2EServer;
+  sessionsDisabledServer: E2EServer;
   smtpCapture: E2ESmtpCapture;
   mailEnabledServer: E2EServer;
 }>({
@@ -271,6 +284,26 @@ export const test = base.extend<{
     try {
       await server.start();
       await context.clearCookies();
+      await use(server);
+    } finally {
+      await server.stop();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+  sessionsDisabledServer: async ({ context }, use, testInfo) => {
+    const tempDir = await mkdtemp(
+      join(tmpdir(), "musicociel-sessions-disabled-e2e-"),
+    );
+    const server = createServer(
+      tempDir,
+      testInfo.workerIndex * 3 + 1,
+      false,
+      undefined,
+      "features:\n  sessions: false\n",
+    );
+    try {
+      await server.start();
+      await server.authenticateContext(context);
       await use(server);
     } finally {
       await server.stop();

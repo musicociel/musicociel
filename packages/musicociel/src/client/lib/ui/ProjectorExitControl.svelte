@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { Settings } from "@lucide/svelte";
   import { onMount } from "svelte";
   import * as m from "#lib/paraglide/messages.js";
@@ -20,7 +21,7 @@
   function handleKeydown(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
     event.preventDefault();
-    void goto("/");
+    void goto(resolve("/"));
   }
 
   onMount(() => {
@@ -52,7 +53,7 @@
     <button
       type="button"
       class="rounded-md border border-white/10 bg-black/40 px-3 py-2 text-xs text-white/55 shadow-sm backdrop-blur transition-colors hover:bg-black/65 hover:text-white/90 focus-visible:outline-2 focus-visible:outline-brand-400"
-      onclick={() => void goto("/")}
+      onclick={() => void goto(resolve("/"))}
     >
       {m.exitProjector()}
     </button>

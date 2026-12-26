@@ -1,12 +1,14 @@
 import { expect, test } from "./fixtures.js";
 import { join } from "node:path";
 import {
+  appUrl,
   authenticateAsAdmin,
   desktopViewport,
   expectPageFits,
   openAccessPage,
   openSessionPanel,
   startSession,
+  gotoApp,
 } from "./helpers.js";
 
 test("phone home and Guest QR fit a 390px viewport", async ({
@@ -118,7 +120,7 @@ test("small-phone routes fit at 320px and 360px", async ({
     expect(groups[0]!.bottom).toBeLessThanOrEqual(groups[2]!.top + 1);
   };
 
-  await page.goto(emptyServer.localUrl);
+  await gotoApp(page, emptyServer.localUrl);
   await expect(
     page.getByText("No libraries yet.", { exact: true }),
   ).toBeVisible();
@@ -191,7 +193,10 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("library-remove-confirm");
   await page.keyboard.press("Escape");
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await expect(
     page.getByRole("heading", { name: "Amazing Grace" }),
   ).toBeVisible();
@@ -213,16 +218,22 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("song-delete-confirm");
   await page.keyboard.press("Escape");
 
-  await page.goto(`${server.localUrl}/lib/e2e/edit/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/edit/amazing-grace.cho"),
+  );
   await expect(page.getByRole("textbox", { name: "Source" })).toBeVisible();
   await capture("song-editor");
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
+  );
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
   await capture("setlist-editor");
 
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const searchDialog = page.getByRole("dialog", { name: "Search" });
   const searchInput = searchDialog.getByRole("searchbox", {
@@ -264,7 +275,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.setViewportSize(desktopViewport);
   const activeRoom = await startSession(page, server, "Small phone review");
   await capture("session");
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await expect(
     page.getByRole("button", { name: /^Back to session:/u }),
   ).toBeVisible();
@@ -289,7 +300,10 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await capture("home-current-session-search");
   await page.keyboard.press("Escape");
-  await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/be-thou-my-vision.cho"),
+  );
   await expect(
     page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
   ).toBeVisible();
@@ -319,7 +333,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.evaluate(() =>
     localStorage.setItem("musicociel.settingsOpen", "false"),
   );
-  await page.goto(`${server.localUrl}/session/${activeRoom}`);
+  await gotoApp(page, appUrl(server.localUrl, `/session/${activeRoom}`));
   await expect(page.locator(".session-topbar")).toBeVisible();
   await page.setViewportSize(sizes[0]!);
   const sessionTitle = page.locator(".session-topbar h1");
@@ -466,7 +480,7 @@ test("shared headers keep their order and settings close buttons stay on the fir
     selector: string,
     sessionPage = false,
   ) => {
-    await page.goto(url);
+    await gotoApp(page, url);
     const header = page.locator(selector).first();
     const brand = header.locator('a[aria-label="Musicociel"]');
     const search = header.getByRole("button", {
@@ -504,19 +518,20 @@ test("shared headers keep their order and settings close buttons stay on the fir
 
   await checkHeader(server.localUrl, "header");
   await checkHeader(
-    `${server.localUrl}/lib/e2e/song/amazing-grace.cho`,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
     "header.song-topbar",
   );
   await checkHeader(
-    `${server.localUrl}/lib/e2e/edit/amazing-grace.cho`,
+    appUrl(server.localUrl, "/lib/e2e/edit/amazing-grace.cho"),
     "header",
   );
   await checkHeader(
-    `${server.localUrl}/session/${room}`,
+    appUrl(server.localUrl, `/session/${room}`),
     "header.session-topbar",
     true,
   );
-  await checkHeader(`${server.localUrl}/devices`, "header");
+  await checkHeader(appUrl(server.localUrl, "/devices"), "header");
+  await gotoApp(page, server.localUrl);
   await page
     .locator("header")
     .getByRole("button", { name: "Search", exact: true })
@@ -551,9 +566,12 @@ test("shared headers keep their order and settings close buttons stay on the fir
     await close.click();
   };
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   for (const width of [1280, 360]) await openSettings("song", width);
-  await page.goto(`${server.localUrl}/session/${room}`);
+  await gotoApp(page, appUrl(server.localUrl, `/session/${room}`));
   for (const width of [1280, 360]) await openSettings("session", width);
 });
 
@@ -635,7 +653,10 @@ test("More menu stays above display settings and closes them on song and session
       .toBe("false");
   }
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await expect(
     page.getByRole("heading", { name: "Amazing Grace", exact: true }),
   ).toBeVisible();

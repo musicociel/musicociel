@@ -4,6 +4,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse as parseYaml } from "@musicociel/plain-yaml";
 import {
   applyPlanRefresh,
   advertisedUrls,
@@ -13,6 +14,7 @@ import {
   startServer,
   type RunningServer,
 } from "../src/server/start.js";
+import { appLinkParams } from "../src/core/app-link.js";
 import { loadServerConfig } from "../src/server/config.js";
 import type { MailMessage, Mailer } from "../src/server/mailer.js";
 
@@ -1044,16 +1046,20 @@ describe("Musicociel server", () => {
       expiresAt: string;
     };
     expect(linkData.url).toContain(
-      "https://musicociel.example/base/login#reset=",
+      "https://musicociel.example/base/#/login#reset=",
     );
     expect(
       Date.parse(linkData.expiresAt) - Date.parse("2026-01-01T00:00:00Z"),
     ).toBe(24 * 60 * 60 * 1000);
-    const setupToken = new URL(linkData.url).hash.slice("#reset=".length);
+    const setupToken = appLinkParams(new URL(linkData.url).hash).get("reset");
+    expect(setupToken).toBeTruthy();
     const setup = await fetch(`${baseUrl}/api/auth/password/reset`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: setupToken, password: "created-password" }),
+      body: JSON.stringify({
+        token: setupToken,
+        password: "created-password",
+      }),
     });
     expect(setup.status).toBe(200);
 
@@ -1294,9 +1300,9 @@ describe("Musicociel server", () => {
     }
     runningServers.push(server);
     expect(server.host).toBe("[::1]");
-    expect(
-      (await fetch(`http://[::1]:${server.port}/server.json`)).status,
-    ).toBe(200);
+    expect((await fetch(`http://[::1]:${server.port}/ui.yml`)).status).toBe(
+      200,
+    );
   });
 
   it("advertises all interfaces only for wildcard bind addresses", () => {
@@ -1362,6 +1368,9 @@ describe("Musicociel server", () => {
     ]);
     expect(() => parseCliArgs(["--pair=unknown"])).toThrow();
     expect(parseCliArgs(["--trust-proxy"]).config.trustProxy).toBe(true);
+    expect(parseCliArgs(["--ui", "ui.yml"]).config.uiPath).toBe(
+      join(process.cwd(), "ui.yml"),
+    );
     expect(cliUsageText()).toContain("the server starts empty");
     expect(cliUsageText()).toContain("data/libraries/<name>");
   });
@@ -1376,6 +1385,9 @@ describe("Musicociel server", () => {
 
     await writeFile(configPath, "trust_proxy: true\n");
     expect((await loadServerConfig(dataDir)).trustProxy).toBe(true);
+
+    await writeFile(configPath, "ui: ui-override.yml\n");
+    expect((await loadServerConfig(dataDir)).ui).toBe("ui-override.yml");
 
     await writeFile(configPath, "\n");
     expect((await loadServerConfig(dataDir)).trustProxy).toBe(false);
@@ -1392,15 +1404,88 @@ describe("Musicociel server", () => {
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
+    for (const path of ["/", "/index.html"]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      const html = await response.text();
+      const appAsset = html.match(/(?:href|src)="\.\/(_app\/[^"]+)"/)?.[1];
+      expect(appAsset).toBeDefined();
+      expect((await fetch(new URL(appAsset!, response.url))).status).toBe(200);
+    }
+
     for (const path of [
       "/_app/immutable/chunks/doesnotexist.js",
       "/missing/not-found.json",
+      "/server.json",
+      "/join",
+      "/lib/x/song/y",
     ]) {
       const response = await fetch(`${baseUrl}${path}`);
       expect(response.status).toBe(404);
     }
-    const songRoute = await fetch(`${baseUrl}/lib/e2e/song/amazing-grace.cho`);
-    expect(songRoute.status).toBe(200);
+  });
+
+  it("serves generated ui.yml and applies strict --ui feature overrides", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-ui-config-"));
+    directories.push(dataDir);
+    const plainServer = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(plainServer);
+    const plainResponse = await fetch(
+      `http://127.0.0.1:${plainServer.port}/ui.yml`,
+    );
+    expect(plainResponse.headers.get("content-type")).toBe(
+      "text/yaml; charset=utf-8",
+    );
+    expect(plainResponse.headers.get("cache-control")).toBe("no-store");
+    const plainConfig = parseYaml<{
+      libraries: { index: string; base: string };
+      features: { account: boolean; sessions: { urls: string[] } | false };
+    }>(await plainResponse.text());
+    expect(plainConfig).toEqual({
+      libraries: { index: "/api/libraries", base: "/api/libraries/" },
+      features: {
+        account: true,
+        sessions: { urls: [`http://127.0.0.1:${plainServer.port}`] },
+      },
+    });
+    expect(
+      (await fetch(`http://127.0.0.1:${plainServer.port}/server.json`)).status,
+    ).toBe(404);
+    await plainServer.close();
+    runningServers.splice(runningServers.indexOf(plainServer), 1);
+
+    const overridePath = join(dataDir, "ui-override.yml");
+    await writeFile(overridePath, "features:\n  sessions: false\n");
+    const overridden = await runCli(
+      [
+        "--data",
+        dataDir,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--ui",
+        overridePath,
+      ],
+      () => {},
+    );
+    runningServers.push(overridden);
+    const overrideResponse = await fetch(
+      `http://127.0.0.1:${overridden.port}/ui.yml`,
+    );
+    const overrideConfig = parseYaml<{
+      libraries: { index: string; base: string };
+      features: { account: boolean; sessions: false | { urls: string[] } };
+    }>(await overrideResponse.text());
+    expect(overrideConfig).toEqual({
+      libraries: { index: "/api/libraries", base: "/api/libraries/" },
+      features: { account: true, sessions: false },
+    });
   });
 
   it("serves read APIs, protects edits, commits song updates, and creates live rooms", async () => {
@@ -1416,11 +1501,11 @@ describe("Musicociel server", () => {
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
-    const manifest = (await fetch(`${baseUrl}/server.json`).then((r) =>
-      r.json(),
-    )) as { app: string; version: string };
-    expect(manifest.app).toBe("musicociel");
-    expect(typeof manifest.version).toBe("string");
+    const uiConfig = parseYaml<{
+      features: { account: boolean; sessions: { urls: string[] } };
+    }>(await fetch(`${baseUrl}/ui.yml`).then((response) => response.text()));
+    expect(uiConfig.features.account).toBe(true);
+    expect(uiConfig.features.sessions.urls).toContain(baseUrl);
 
     // Anonymous cannot edit
     const anonPut = await fetch(

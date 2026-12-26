@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { SvelteMap } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
@@ -36,6 +37,9 @@
   } from "../../../../protocol/index.js";
   import {
     authHeaders,
+    appBaseUrl,
+    appLink,
+    appLinkParams,
     browserFetch,
     deviceIdentity,
     defaultGuestName,
@@ -44,6 +48,7 @@
     hasLibraryRight,
     isDefaultGuestName,
     loadApiConfig,
+    loadUiConfig,
     renameDevice,
     type ApiConfig,
     type LibraryHead,
@@ -144,7 +149,7 @@
 
   const routeRoom = $derived(page.params.room ?? "");
   const isProjector = $derived(
-    page.url.searchParams.get("display") === "projector",
+    appLinkParams(page.url.hash).get("display") === "projector",
   );
   let activeRoom = $state("");
   let joinedSuccessfully = false;
@@ -181,6 +186,7 @@
   let pagedSongKey = "";
   let serverUrls = $state<string[]>([]);
   let selectedServerUrl = $state("");
+  let sessionsEnabled = $state(true);
   let preloadCompleted = $state(0);
   let preloadTotal = $state(0);
   let preloadFailed = $state(false);
@@ -473,27 +479,30 @@
   }
 
   async function loadServerUrls() {
-    let serverResponded = false;
     try {
-      const response = await fetch("/server.json");
-      serverResponded = true;
+      const uiConfig = await loadUiConfig();
+      if (uiConfig.features.sessions === false) {
+        sessionsEnabled = false;
+        serverUrls = [];
+        selectedServerUrl = "";
+        return;
+      }
+      sessionsEnabled = true;
       connectivityState.server = "online";
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const info = (await response.json()) as { urls?: unknown };
-      serverUrls = usableServerUrls(info.urls);
+      serverUrls = usableServerUrls(uiConfig.features.sessions.urls);
       selectedServerUrl =
         serverUrls.find((url) => !isLoopbackHostname(new URL(url).hostname)) ??
         serverUrls[0] ??
         "";
-    } catch (cause) {
-      if (!serverResponded) connectivityState.server = "offline";
-      console.error("Could not load server addresses", cause);
+    } catch (error) {
+      connectivityState.server = "offline";
+      console.error("Could not load server addresses", error);
     }
   }
 
   async function checkServerReachability() {
     try {
-      await fetch("/api/config", { headers: authHeaders(), cache: "no-store" });
+      await fetch(new URL("ui.yml", location.href), { cache: "no-store" });
       connectivityState.server = "online";
     } catch (cause) {
       connectivityState.server = "offline";
@@ -523,6 +532,7 @@
   async function loadSessionRights(
     room: string,
   ): Promise<CurrentSessionRecord | false | undefined> {
+    if (!sessionsEnabled) return false;
     try {
       const response = await fetch("/api/sessions", {
         headers: authHeaders(),
@@ -699,7 +709,9 @@
       activeRoom = String(payload.room ?? "");
       sessionRights = [...sessionRightNames];
       if (activeRoom)
-        void goto(`/session/${activeRoom}`, { replaceState: true });
+        void goto(resolve("/session/[room]", { room: activeRoom }), {
+          replaceState: true,
+        });
     } else if (payload.type === "joined") {
       joiningSession = false;
       if (activeRoom)
@@ -717,7 +729,7 @@
         });
       if (typeof payload.planVersion === "number")
         planVersion = payload.planVersion;
-      if (page.url.searchParams.get("follow") === "1") following = true;
+      if (appLinkParams(page.url.hash).get("follow") === "1") following = true;
       snapshot = applySessionMessage(snapshot, payload);
       participants = Array.isArray(payload.participants)
         ? (payload.participants as LiveParticipant[])
@@ -1078,7 +1090,7 @@
         });
         return;
       }
-      const query = page.url.searchParams;
+      const query = appLinkParams(page.url.hash);
       const libraryName = query.get("library") ?? libraries[0]?.name;
       const setlistPath = query.get("setlist");
       let plan: SessionPlanEntry[] = [];
@@ -1517,8 +1529,9 @@
 
   function openProjector() {
     if (sessionEnded) return;
+    const base = appBaseUrl();
     window.open(
-      `/projector?room=${encodeURIComponent(activeRoom)}`,
+      appLink(base, "/projector", { room: activeRoom }),
       "_blank",
       "noopener",
     );
@@ -1640,6 +1653,12 @@
     document.addEventListener("visibilitychange", retryWhenVisible);
 
     void (async () => {
+      const uiConfig = await loadUiConfig();
+      if (uiConfig.features.sessions === false) {
+        sessionsEnabled = false;
+        await goto(resolve("/"));
+        return;
+      }
       if (routeRoom !== "new") {
         activeRoom = routeRoom;
         snapshot = loadSessionSnapshot(routeRoom);
@@ -1776,7 +1795,7 @@
     <h1 class="text-xl font-semibold">{m.sessionAccessDenied()}</h1>
     <a
       class="font-semibold text-brand-700 underline dark:text-brand-300"
-      href="/"
+      href={resolve("/")}
     >
       {m.goHome()}
     </a>
@@ -1963,7 +1982,9 @@
           role="status"
         >
           <span>{m.sessionEndedReadOnly()}</span>
-          <a class="font-semibold underline" href="/">{m.goHome()}</a>
+          <a class="font-semibold underline" href={resolve("/")}>
+            {m.goHome()}
+          </a>
         </div>
       {/if}
       <StatusOverlay

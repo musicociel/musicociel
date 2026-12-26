@@ -1,7 +1,9 @@
+import { gotoApp } from "./helpers.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, test } from "./fixtures.js";
+import { appHref } from "./helpers.js";
 
 test("home song table filters, sorts, paginates, persists columns, and fits phones", async ({
   page,
@@ -34,10 +36,10 @@ test("home song table filters, sorts, paginates, persists columns, and fits phon
   );
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await expect(
     page.getByRole("link", { name: "New session", exact: true }),
-  ).toHaveAttribute("href", "/session/new");
+  ).toHaveAttribute("href", appHref("/session/new"));
   const table = page.getByRole("table");
   const bodyRows = table.locator("tbody tr");
   await expect(bodyRows).toHaveCount(50);

@@ -1,3 +1,5 @@
+import { appLink } from "../../core/app-link.js";
+
 export function isLoopbackHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost") || host === "::1")
@@ -20,9 +22,10 @@ export function buildAccessLinkUrl(
     isLoopbackHostname(hostname) && serverBaseUrl
       ? serverBaseUrl
       : locationOrigin;
-  return `${origin.replace(/\/+$/, "")}/join${
-    display ? `?display=${display}` : ""
-  }#s=${encodeURIComponent(secret)}`;
+  return appLink(origin, "/join", {
+    p: secret,
+    ...(display ? { display } : {}),
+  });
 }
 
 export function usableServerUrls(value: unknown): string[] {

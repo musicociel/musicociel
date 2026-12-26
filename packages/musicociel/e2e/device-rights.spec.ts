@@ -1,9 +1,11 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   authenticateAsAdmin,
   openAccessPage,
   startSession,
+  gotoApp,
 } from "./helpers.js";
 
 test("paired device receives scoped roles and admins manage library access", async ({
@@ -39,8 +41,9 @@ test("paired device receives scoped roles and admins manage library access", asy
         new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
         response.request().method() === "POST",
     );
-    await device.goto(
-      `${server.localUrl}/join#c=${encodeURIComponent(pairing.secret)}`,
+    await gotoApp(
+      device,
+      appUrl(server.localUrl, "/join", { c: pairing.secret }),
     );
     const continueLink = device.getByRole("link", {
       name: "Continue",

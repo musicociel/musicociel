@@ -1,5 +1,19 @@
 import * as m from "./paraglide/messages.js";
+import {
+  parseUiConfigLenient,
+  STATIC_UI_CONFIG,
+} from "../../protocol/ui-config.js";
+import type { UiConfig } from "../../protocol/ui-config.js";
 
+export { appLink, appLinkParams } from "../../core/app-link.js";
+
+export function appBaseUrl(): string {
+  return typeof window === "undefined"
+    ? ""
+    : new URL(".", window.location.href).href;
+}
+
+export const deviceTokenKey = "musicociel.deviceToken";
 export const deviceNameKey = "musicociel.deviceName";
 export const AUTH_CHANGED_EVENT = "musicociel:auth-changed";
 
@@ -14,6 +28,64 @@ export function isDefaultGuestName(name: string): boolean {
 export function notifyAuthChanged(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+}
+
+let uiConfigPromise: Promise<UiConfig> | undefined;
+let uiConfigFetcher: typeof fetch | undefined;
+let activeUiConfig: UiConfig = STATIC_UI_CONFIG;
+
+function uiConfigUrl(pageUrl = window.location.href): URL {
+  return new URL("ui.yml", pageUrl);
+}
+
+function cachedUiConfig(): UiConfig | undefined {
+  try {
+    const saved = localStorage.getItem("musicociel.uiConfig");
+    if (!saved) return undefined;
+    return parseUiConfigLenient(saved);
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadUiConfig(fetcher: typeof fetch = fetch): Promise<UiConfig> {
+  if (typeof window === "undefined") return Promise.resolve(STATIC_UI_CONFIG);
+  if (uiConfigPromise && uiConfigFetcher === fetcher) return uiConfigPromise;
+  uiConfigFetcher = fetcher;
+  uiConfigPromise = (async () => {
+    let response: Response;
+    try {
+      response = await fetcher(uiConfigUrl(), { cache: "no-store" });
+    } catch {
+      activeUiConfig = cachedUiConfig() ?? STATIC_UI_CONFIG;
+      return activeUiConfig;
+    }
+    const contentType = (response.headers.get("content-type") ?? "")
+      .split(";", 1)[0]
+      ?.trim()
+      .toLowerCase();
+    if (!response.ok || contentType === "text/html") {
+      activeUiConfig = STATIC_UI_CONFIG;
+      return activeUiConfig;
+    }
+    try {
+      activeUiConfig = parseUiConfigLenient(await response.text());
+      try {
+        localStorage.setItem(
+          "musicociel.uiConfig",
+          JSON.stringify(activeUiConfig),
+        );
+      } catch {
+        // Storage may be unavailable in a restricted browser context.
+      }
+      return activeUiConfig;
+    } catch (error) {
+      console.warn("Ignoring invalid ui.yml", error);
+      activeUiConfig = STATIC_UI_CONFIG;
+      return activeUiConfig;
+    }
+  })();
+  return uiConfigPromise;
 }
 
 export interface AuthUserSummary {
@@ -51,6 +123,7 @@ export interface DisplayGroupSummary {
 }
 
 export interface ApiConfig {
+  features: UiConfig["features"];
   user?: AuthUserSummary;
   client?: AuthClientSummary;
   pass?: AuthPassSummary;
@@ -66,7 +139,6 @@ export interface ApiConfig {
     displayGroups: Record<string, string[]>;
   };
   displayGroups: DisplayGroupSummary[];
-  // Compatibility aliases derived from roles/isAdmin for song/session views
   superuser: boolean;
   canManageAccess: boolean;
   rights: {
@@ -142,6 +214,23 @@ export function hasLibraryRight(
 export async function loadApiConfig(
   fetcher: typeof fetch = fetch,
 ): Promise<ApiConfig> {
+  const uiConfig = await loadUiConfig(fetcher);
+  if (!uiConfig.features.account) {
+    return {
+      features: uiConfig.features,
+      isAdmin: false,
+      needsBootstrap: false,
+      allowPublicLibraries: false,
+      allowGitAccess: false,
+      mail: false,
+      oidcProviders: [],
+      roles: { server: [], libraries: {}, displayGroups: {} },
+      displayGroups: [],
+      superuser: false,
+      canManageAccess: false,
+      rights: { server: [], libraries: {} },
+    };
+  }
   const response = await fetcher("/api/config", {
     cache: "no-store",
   });
@@ -164,6 +253,7 @@ export async function loadApiConfig(
         }
       : undefined);
   return {
+    features: uiConfig.features,
     ...(raw.user ? { user: raw.user } : {}),
     ...(raw.client ? { client: raw.client } : {}),
     ...(pass ? { pass } : {}),
@@ -225,7 +315,8 @@ export async function checkServerReachability(
   fetcher: typeof fetch = fetch,
 ): Promise<{ reachable: boolean; error?: unknown }> {
   try {
-    await fetcher("/server.json", { cache: "no-store" });
+    const url = typeof window === "undefined" ? "/ui.yml" : uiConfigUrl();
+    await fetcher(url, { cache: "no-store" });
     return { reachable: true };
   } catch (error) {
     return { reachable: false, error };
@@ -257,12 +348,24 @@ export function encodedPath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+export function libraryBaseUrl(library: string, pageUrl?: string): string {
+  const currentPageUrl =
+    pageUrl ??
+    (typeof window === "undefined" ? undefined : window.location.href);
+  if (currentPageUrl === undefined)
+    return `/api/libraries/${encodeURIComponent(library)}/`;
+  return new URL(
+    `${encodeURIComponent(library)}/`,
+    new URL(activeUiConfig.libraries.base, uiConfigUrl(currentPageUrl)),
+  ).toString();
+}
+
 export function libraryFileUrl(
   library: string,
   path: string,
   route = "files",
 ): string {
-  return `/api/libraries/${encodeURIComponent(library)}/${route}/${encodedPath(path)}`;
+  return `${libraryBaseUrl(library)}${route.replace(/^\/+/u, "")}/${encodedPath(path)}`;
 }
 
 export function librarySnapshotUrl(
@@ -333,9 +436,17 @@ export async function commitFromWriteResponse(
 export async function loadLibraries(
   fetcher: typeof fetch = fetch,
 ): Promise<LibraryLoadResult> {
+  const uiConfig = await loadUiConfig(fetcher);
+  const librariesUrl =
+    typeof window === "undefined"
+      ? "/api/libraries"
+      : new URL(
+          uiConfig.libraries.index,
+          uiConfigUrl(window.location.href),
+        ).toString();
   let response: Response;
   try {
-    response = await fetcher("/api/libraries");
+    response = await fetcher(librariesUrl, { cache: "no-store" });
   } catch (cause) {
     const cached = cachedLibraries();
     return {

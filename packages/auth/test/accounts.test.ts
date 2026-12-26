@@ -628,6 +628,7 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
     expect(safeSameOriginUrl("/\\evil")).toBeUndefined();
     expect(safeSameOriginUrl("https://evil")).toBeUndefined();
     expect(safeSameOriginUrl("/lib/x?y#z")).toBe("/lib/x?y#z");
+    expect(safeSameOriginUrl("/#/join#i=x")).toBe("/#/join#i=x");
 
     const started = await oidc.startLogin({
       providerId: "authelia",

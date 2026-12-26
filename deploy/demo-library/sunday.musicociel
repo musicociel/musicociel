@@ -1,0 +1,6 @@
+format: musicociel/1
+type: setlist
+title: Demo Setlist
+entries:
+  - id: amazing-grace
+    extends: amazing-grace.cho

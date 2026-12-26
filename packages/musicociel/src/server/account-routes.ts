@@ -20,6 +20,7 @@ import {
   type OidcManager,
 } from "@musicociel/auth/server";
 import { rolesForScope } from "../protocol/rights.js";
+import { appLink } from "../core/app-link.js";
 import type { Mailer } from "./mailer.js";
 
 function isValidScope(scope: string): boolean {
@@ -57,6 +58,15 @@ const FORGOT_WINDOW_MS = 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
 const SET_PASSWORD_TTL_MS = 24 * 60 * 60 * 1000;
+
+function appRoute(
+  baseUrl: string,
+  route: string,
+  params?: Record<string, string>,
+): string {
+  const basePath = new URL(baseUrl).pathname.replace(/\/+$/u, "");
+  return appLink(basePath, route, params);
+}
 
 export interface AccountRoutesContext {
   auth: unknown;
@@ -191,8 +201,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   }
 
   function loginUrl(purpose: "reset" | "verify", token: string): string {
-    const base = ctx.publicUrl?.replace(/\/+$/u, "") ?? "";
-    return `${base}/login#${purpose}=${encodeURIComponent(token)}`;
+    return appLink(ctx.publicUrl ?? "", "/login", { [purpose]: token });
   }
 
   function sendLater(message: {
@@ -589,7 +598,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       const isLink = pathname === "/auth/link";
       if (isLink && (!principal.user || principal.patId !== undefined)) {
         res.writeHead(302, {
-          Location: "/login?error=sign_in_required",
+          Location: appRoute(ctx.baseUrlOf(req), "/login", {
+            error: "sign_in_required",
+          }),
           "Cache-Control": "no-store",
         });
         res.end();
@@ -603,7 +614,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       const returnTo =
         safeSameOriginUrl(url.searchParams.get("returnTo")) ??
-        (isLink ? "/login" : "/");
+        appRoute(ctx.baseUrlOf(req), isLink ? "/login" : "/");
       const redirectUri = `${ctx.baseUrlOf(req)}/auth/callback`;
       try {
         const { authorizationUrl, stateCookie } = await oidc.startLogin({
@@ -633,7 +644,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       const code = url.searchParams.get("code") ?? "";
       const state = url.searchParams.get("state") ?? "";
       if (!code || !state) {
-        res.writeHead(302, { Location: "/login?error=oidc_failed" });
+        res.writeHead(302, {
+          Location: appRoute(ctx.baseUrlOf(req), "/login", {
+            error: "oidc_failed",
+          }),
+        });
         res.end();
         return true;
       }
@@ -644,7 +659,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           cookieHeader: req.headers.cookie,
           secureCookie: secure,
         });
-        const returnTo = safeSameOriginUrl(result.returnTo) ?? "/";
+        const returnTo =
+          safeSameOriginUrl(result.returnTo) ??
+          appRoute(ctx.baseUrlOf(req), "/");
         if (result.linkUserId) {
           if (
             !principal.user ||
@@ -652,7 +669,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             principal.user.id !== result.linkUserId
           ) {
             res.writeHead(302, {
-              Location: "/login?error=link_session_mismatch",
+              Location: appRoute(ctx.baseUrlOf(req), "/login", {
+                error: "link_session_mismatch",
+              }),
               "Set-Cookie": result.clearStateCookie,
               "Cache-Control": "no-store",
             });
@@ -668,7 +687,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
                 ? "identity_already_linked"
                 : "oidc_failed";
             res.writeHead(302, {
-              Location: `/login?error=${errCode}`,
+              Location: appRoute(ctx.baseUrlOf(req), "/login", {
+                error: errCode,
+              }),
               "Set-Cookie": result.clearStateCookie,
               "Cache-Control": "no-store",
             });
@@ -719,7 +740,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             ? "account_disabled"
             : "oidc_failed";
         res.writeHead(302, {
-          Location: `/login?error=${errCode}`,
+          Location: appRoute(ctx.baseUrlOf(req), "/login", {
+            error: errCode,
+          }),
           "Cache-Control": "no-store",
         });
         res.end();

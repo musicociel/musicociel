@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
+import { stringify as stringifyYaml } from "@musicociel/plain-yaml";
 import { clientSubject, userSubject, type Principal } from "@musicociel/auth";
 import {
   createAccountStore,
@@ -56,6 +57,12 @@ import { createLiveServer } from "@musicociel/live/server";
 import type { LiveServer } from "@musicociel/live/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
+import { appLink } from "../core/app-link.js";
+import {
+  mergeUiConfig,
+  parseServerUiOverride,
+  type ServerUiOverride,
+} from "../protocol/ui-config.js";
 import {
   isSessionPlan,
   isSessionState,
@@ -150,6 +157,8 @@ export interface ServerConfig {
   port?: number;
   host?: string;
   publicUrl?: string;
+  uiPath?: string;
+  uiOverride?: ServerUiOverride;
   trustProxy?: boolean;
   admins?: string[];
   oidc?: OidcProviderConfig[];
@@ -549,46 +558,10 @@ async function serveStatic(
     res.writeHead(400).end();
     return;
   }
-  const routeSegments = decodedRawPath.split("/").filter(Boolean);
-  const isLibraryContentRoute =
-    routeSegments[0] === "lib" &&
-    ["song", "edit", "setlist", "daw"].includes(routeSegments[2] ?? "") &&
-    routeSegments.length > 3;
-  const shouldFallback =
-    req.method === "GET" &&
-    url.pathname !== "/api" &&
-    !url.pathname.startsWith("/api/") &&
-    url.pathname !== "/server.json" &&
-    url.pathname !== "/ws" &&
-    !decodedRawPath.startsWith("/_app/") &&
-    (!extname(decodedRawPath.split("/").at(-1) ?? "") || isLibraryContentRoute);
-  const serveAppShell = async () => {
-    const index = join(root, "index.html");
-    try {
-      const bytes = await readFile(index);
-      res
-        .writeHead(200, {
-          "Content-Type": mimeType(index),
-          "X-Content-Type-Options": "nosniff",
-        })
-        .end(bytes);
-    } catch {
-      try {
-        await stat(root);
-        res.writeHead(404).end();
-      } catch {
-        res
-          .writeHead(200, { "Content-Type": "text/plain; charset=utf-8" })
-          .end("Musicociel client not built.");
-      }
-    }
-  };
   let requested: string;
   try {
     requested =
-      url.pathname === "/"
-        ? "index.html"
-        : decodeURIComponent(url.pathname).replace(/^\/+/, "");
+      url.pathname === "/" ? "index.html" : decodedRawPath.replace(/^\/+/, "");
   } catch {
     res.writeHead(400).end();
     return;
@@ -603,8 +576,7 @@ async function serveStatic(
     requested.includes("\0") ||
     isAbsolute(requested)
   ) {
-    if (shouldFallback) await serveAppShell();
-    else res.writeHead(400).end();
+    res.writeHead(400).end();
     return;
   }
   const resolved = resolve(root, requested);
@@ -616,11 +588,7 @@ async function serveStatic(
   try {
     await stat(root);
   } catch {
-    if (shouldFallback) {
-      await serveAppShell();
-    } else {
-      res.writeHead(404).end();
-    }
+    res.writeHead(404).end();
     return;
   }
   try {
@@ -632,10 +600,6 @@ async function serveStatic(
       })
       .end(bytes);
   } catch {
-    if (shouldFallback) {
-      await serveAppShell();
-      return;
-    }
     res.writeHead(404).end();
   }
 }
@@ -1573,19 +1537,25 @@ export async function startServer(
       if (await handleAccountRoutes(req, res, url, principal)) return;
       if (await auth.handle(req, res, principal)) return;
     }
-    if (url.pathname === "/server.json" && req.method === "GET") {
-      writeJson(res, 200, {
-        app: "musicociel",
-        version: "0.0.0",
-        capabilities: { edit: true, sessions: true },
-        auth: {
-          localAccounts: accounts.hasLocalUsers(),
-          oidcProviders: oidc.listProviders(),
-          passes: true,
-          clients: true,
+    if (url.pathname === "/ui.yml" && req.method === "GET") {
+      const uiConfig = mergeUiConfig(
+        {
+          libraries: {
+            index: "/api/libraries",
+            base: "/api/libraries/",
+          },
+          features: {
+            account: true,
+            sessions: { urls: advertisedUrls(host, serverPort) },
+          },
         },
-        urls: advertisedUrls(host, serverPort),
+        config.uiOverride ?? {},
+      );
+      res.writeHead(200, {
+        "Content-Type": "text/yaml; charset=utf-8",
+        "Cache-Control": "no-store",
       });
+      res.end(stringifyYaml(uiConfig));
       return;
     }
     if (url.pathname === "/api/config" && req.method === "GET") {
@@ -2373,6 +2343,13 @@ export async function startServer(
       throw cause;
     }
   }
+  function publicBaseUrl(): string {
+    return (
+      config.publicUrl?.replace(/\/+$/u, "") ??
+      advertisedUrls(host, serverPort)[0] ??
+      `http://localhost:${serverPort}`
+    );
+  }
   return {
     server,
     port,
@@ -2387,11 +2364,7 @@ export async function startServer(
         throw new Error("Access link rights must be server roles");
       const bootstrap = await auth.ensureBootstrapInvite();
       if (bootstrap && uniqueRights.includes("admin")) {
-        const baseUrl =
-          config.publicUrl?.replace(/\/+$/u, "") ??
-          advertisedUrls(host, serverPort)[0] ??
-          `http://localhost:${serverPort}`;
-        return `${baseUrl}/join#i=${bootstrap.secret}`;
+        return appLink(publicBaseUrl(), "/join", { i: bootstrap.secret });
       }
       const created = await auth.createSystemInvite({
         label: "Server invite",
@@ -2400,20 +2373,12 @@ export async function startServer(
         maxUses: 1,
         expiresInMinutes: 15,
       });
-      const baseUrl =
-        config.publicUrl?.replace(/\/+$/u, "") ??
-        advertisedUrls(host, serverPort)[0] ??
-        `http://localhost:${serverPort}`;
-      return `${baseUrl}/join#i=${created.secret}`;
+      return appLink(publicBaseUrl(), "/join", { i: created.secret });
     },
     async getBootstrapUrl() {
       const invite = await auth.ensureBootstrapInvite();
       if (!invite) return undefined;
-      const baseUrl =
-        config.publicUrl?.replace(/\/+$/u, "") ??
-        advertisedUrls(host, serverPort)[0] ??
-        `http://localhost:${serverPort}`;
-      return `${baseUrl}/join#i=${invite.secret}`;
+      return appLink(publicBaseUrl(), "/join", { i: invite.secret });
     },
     async close() {
       clearInterval(liveAccessRefreshTimer);
@@ -2491,6 +2456,10 @@ export function parseCliArgs(args: string[]): {
       const value = args[++i];
       if (!value) throw new Error("--config requires a path");
       config.configPath = resolve(value);
+    } else if (arg === "--ui") {
+      const value = args[++i];
+      if (!value) throw new Error("--ui requires a path");
+      config.uiPath = resolve(value);
     } else if (arg === "--lib") {
       const value = args[++i];
       if (!value) throw new Error("--lib requires name=path");
@@ -2543,6 +2512,16 @@ export function parseCliArgs(args: string[]): {
   };
 }
 
+export {
+  publishSite,
+  publishUsageText,
+  runPublishCli,
+  type PublishedLibrary,
+  type PublishOptions,
+  type PublishResult,
+  type PublishSource,
+} from "./publish.js";
+
 export function cliUsageText(): string {
   return [
     "Usage: musicociel [directory] [options]",
@@ -2553,8 +2532,13 @@ export function cliUsageText(): string {
     "  --host host           Set the bind address",
     "  --port port           Set the listen port",
     "  --trust-proxy         Trust X-Forwarded-For from the configured proxy",
+    "  --ui path             Override available UI features",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
+    "",
+    "Subcommands:",
+    "  musicociel users <list|add|passwd|groups|remove>  Manage local accounts",
+    "  musicociel publish <source...> --out <dir>        Build a static site",
     "",
     "Without a CLI library, the server starts empty. Add managed libraries in",
     "the web interface; their paths are created under data/libraries/<name>.",
@@ -2584,6 +2568,12 @@ export async function runCli(
     }
   }
   const fileConfig = await loadServerConfig(parsed.config.dataDir);
+  const uiPath =
+    parsed.config.uiPath ??
+    (fileConfig.ui ? resolve(parsed.config.dataDir, fileConfig.ui) : undefined);
+  const uiOverride = uiPath
+    ? parseServerUiOverride(await readFile(uiPath, "utf8"))
+    : undefined;
   const publicUrl = normalizePublicUrl(
     parsed.config.publicUrl ?? fileConfig.publicUrl,
   );
@@ -2597,6 +2587,7 @@ export async function runCli(
     ...(publicUrl ? { publicUrl } : {}),
     trustProxy,
     ...(smtp ? { smtp } : {}),
+    ...(uiOverride ? { uiOverride } : {}),
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
     admins: [...fileConfig.admins, ...(parsed.config.admins ?? [])],
   };

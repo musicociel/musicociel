@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import * as m from "../paraglide/messages.js";
   import { loadApiConfig, type ApiConfig } from "../api.js";
@@ -33,7 +34,9 @@
       class="rounded-xl border border-neutral-200 p-6 text-sm dark:border-neutral-700"
     >
       <p>{m.accessAdminRequired()}</p>
-      <a class="mt-2 inline-block underline" href="/login">{m.signIn()}</a>
+      <a class="mt-2 inline-block underline" href={resolve("/login")}>
+        {m.signIn()}
+      </a>
     </section>
   {:else}
     <SegmentedControl

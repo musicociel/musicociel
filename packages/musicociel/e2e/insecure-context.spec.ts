@@ -4,6 +4,7 @@ import {
   openAccessPage,
   openLibraryActions,
   selectSubjectByName,
+  gotoApp,
 } from "./helpers.js";
 
 test("access pickers work without secure-context-only browser APIs", async ({
@@ -68,7 +69,7 @@ test("access pickers work without secure-context-only browser APIs", async ({
   await selectSubjectByName(page, "Find a group", groupName);
   await expectNoPageErrors();
 
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await openLibraryActions(page, "e2e");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   const accessDrawer = page.getByRole("dialog", { name: "Access: e2e" });

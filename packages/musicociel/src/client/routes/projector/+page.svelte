@@ -1,6 +1,8 @@
 <script lang="ts">
   import { page } from "$app/state";
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
+  import { appLinkParams } from "#lib/api";
   import { metadata } from "@musicociel/chordpro";
   import * as m from "#lib/paraglide/messages.js";
   import SongText from "#lib/SongText.svelte";
@@ -12,7 +14,7 @@
     type ProjectorSettings,
   } from "#lib/projector-options";
 
-  const room = $derived(page.url.searchParams.get("room") ?? "");
+  const room = $derived(appLinkParams(page.url.hash).get("room") ?? "");
   const session = createProjectorSession();
   let settings = $state<ProjectorSettings>(DEFAULT_PROJECTOR_SETTINGS);
   let settingsOpen = $state(false);
@@ -56,7 +58,7 @@
     >
       <div class="grid gap-3">
         <h1 class="text-xl font-semibold">{m.sessionAccessDenied()}</h1>
-        <a class="font-semibold underline" href="/">{m.goHome()}</a>
+        <a class="font-semibold underline" href={resolve("/")}>{m.goHome()}</a>
       </div>
     </div>
   {:else if session.state.sessionEnded}
@@ -66,7 +68,7 @@
     >
       <div class="grid gap-3">
         <h1 class="text-xl font-semibold">{m.sessionEnded()}</h1>
-        <a class="font-semibold underline" href="/">{m.goHome()}</a>
+        <a class="font-semibold underline" href={resolve("/")}>{m.goHome()}</a>
       </div>
     </div>
   {:else}

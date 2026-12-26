@@ -1,13 +1,15 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { onMount } from "svelte";
+  import { appLinkParams } from "#lib/api";
   import * as m from "#lib/paraglide/messages.js";
   import { createProjectorSession } from "#lib/projector-session.svelte";
   import { parseObsOptions } from "#lib/projector-options";
   import ObsSlide from "#lib/ui/ObsSlide.svelte";
 
-  const room = $derived(page.url.searchParams.get("room") ?? "");
-  const options = $derived(parseObsOptions(page.url.searchParams.toString()));
+  const params = $derived(appLinkParams(page.url.hash));
+  const room = $derived(params.get("room") ?? "");
+  const options = $derived(parseObsOptions(params.toString()));
   const session = createProjectorSession();
 
   onMount(session.mount);

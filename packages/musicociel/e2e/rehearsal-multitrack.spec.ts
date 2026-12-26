@@ -1,3 +1,4 @@
+import { appUrl, gotoApp, expectAppUrl } from "./helpers.js";
 import { expect, test } from "./fixtures.js";
 
 function createWavBuffer(durationSec: number, frequencyHz: number): Buffer {
@@ -44,7 +45,10 @@ test.describe("local multitrack rehearsal", () => {
     page,
     server,
   }) => {
-    await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+    );
     await expect(
       page.getByRole("heading", { name: "Amazing Grace", exact: true }),
     ).toBeVisible();
@@ -57,7 +61,7 @@ test.describe("local multitrack rehearsal", () => {
     await page
       .getByRole("button", { name: "Mixer & tracks", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/lib\/e2e\/daw\/amazing-grace\.cho$/);
+    await expectAppUrl(page, /\/lib\/e2e\/daw\/amazing-grace\.cho$/);
     const drawer = page.locator("#rehearsal-drawer");
     await expect(drawer).toBeVisible();
     await expect(drawer).toContainText(
@@ -202,7 +206,7 @@ test.describe("local multitrack rehearsal", () => {
     await drawer
       .getByRole("button", { name: "Close Mixer & tracks", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/);
+    await expectAppUrl(page, /\/lib\/e2e\/song\/amazing-grace\.cho$/);
     await expect(drawer).toBeHidden();
 
     const bar = page.locator("[data-rehearsal-bar]");
@@ -263,7 +267,10 @@ test.describe("local multitrack rehearsal", () => {
     page,
     server,
   }) => {
-    await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/be-thou-my-vision.cho"),
+    );
     await expect(
       page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
     ).toBeVisible();
@@ -293,7 +300,7 @@ test.describe("local multitrack rehearsal", () => {
     ).toHaveValue("Track 1");
 
     await page.reload();
-    await expect(page).toHaveURL(/\/lib\/e2e\/daw\/be-thou-my-vision\.cho$/);
+    await expectAppUrl(page, /\/lib\/e2e\/daw\/be-thou-my-vision\.cho$/);
     await expect(drawer).toBeVisible();
     await expect(drawer.locator("[data-track-row]")).toHaveCount(1);
   });
@@ -303,7 +310,10 @@ test.describe("local multitrack rehearsal", () => {
     server,
   }) => {
     await page.setViewportSize({ width: 320, height: 640 });
-    await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+    );
     await expect(
       page.getByRole("heading", { name: "Amazing Grace", exact: true }),
     ).toBeVisible();
@@ -342,7 +352,10 @@ test.describe("local multitrack rehearsal", () => {
     server,
   }) => {
     await page.setViewportSize({ width: 1024, height: 700 });
-    await page.goto(`${server.localUrl}/lib/e2e/daw/amazing-grace.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/daw/amazing-grace.cho"),
+    );
     const drawer = page.locator("#rehearsal-drawer");
     await expect(drawer).toBeVisible();
 

@@ -1,6 +1,9 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, test, type E2EServer } from "./fixtures.js";
+import { appLinkParams } from "../src/core/app-link.js";
 import {
+  appUrl,
+  appHref,
   addSongToSessionPlan,
   addUserViaAccess,
   authenticateAsAdmin,
@@ -17,6 +20,8 @@ import {
   startSession,
   waitForConnection,
   waitForCurrentSong,
+  gotoApp,
+  waitForAppUrl,
 } from "./helpers.js";
 
 const localPassword = "common-flow-password";
@@ -68,7 +73,7 @@ async function grantGroupLibraryViewer(
   library: string,
   groupName: string,
 ): Promise<void> {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await openLibraryActions(page, library);
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: `Access: ${library}` });
@@ -76,6 +81,13 @@ async function grantGroupLibraryViewer(
   await drawer.getByRole("button", { name: "Grant access" }).click();
   const grant = drawer.getByRole("listitem").filter({ hasText: groupName });
   await expect(grant.getByRole("checkbox", { name: "Viewer" })).toBeChecked();
+  await drawer
+    .getByRole("button", { name: `Close Access: ${library}` })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Libraries" })
+    .getByRole("button", { name: "Close Libraries" })
+    .click();
 }
 
 async function createBandLibrary(
@@ -84,7 +96,7 @@ async function createBandLibrary(
   library: string,
 ): Promise<void> {
   await createGroup(page, server);
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await createLibrary(page, library);
   await seedBandSong(page, server, library);
   await grantGroupLibraryViewer(page, server, library, "Band");
@@ -117,7 +129,7 @@ async function acceptGroupInvite(
 ): Promise<MemberContext> {
   const context = await browser.newContext({ serviceWorkers: "allow" });
   const page = await context.newPage();
-  await page.goto(inviteUrl);
+  await gotoApp(page, inviteUrl);
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Display name").fill(name);
   await page.getByLabel("Password").fill(password);
@@ -129,7 +141,7 @@ async function acceptGroupInvite(
     page.getByText("Account created and access granted.", { exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Continue", exact: true }).click();
-  await page.waitForURL((url) => url.pathname === "/");
+  await waitForAppUrl(page, (url) => url.pathname === "/");
   return { context, page };
 }
 
@@ -139,12 +151,12 @@ async function openBandSong(
   library: string,
   expectedLyrics = "Band lyrics",
 ): Promise<void> {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const songLink = page.getByRole("link", { name: "Band Hymn", exact: true });
   await expect(songLink).toBeVisible();
   await expect(songLink).toHaveAttribute(
     "href",
-    `/lib/${library}/song/songs/band-hymn.cho`,
+    appHref(`/lib/${library}/song/songs/band-hymn.cho`),
   );
   await songLink.click();
   await expect(
@@ -160,7 +172,7 @@ async function changeGroupLibraryRole(
   groupName: string,
   role: "viewer" | "editor",
 ): Promise<void> {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await openLibraryActions(page, library);
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: `Access: ${library}` });
@@ -180,6 +192,13 @@ async function changeGroupLibraryRole(
   await expect(editor).toBeChecked({ checked: role === "editor" });
   if (role === "viewer")
     await expect(grant.getByRole("checkbox", { name: "Viewer" })).toBeChecked();
+  await drawer
+    .getByRole("button", { name: `Close Access: ${library}` })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Libraries" })
+    .getByRole("button", { name: "Close Libraries" })
+    .click();
 }
 
 interface PairedDevice {
@@ -213,6 +232,27 @@ async function pairDeviceThroughDrawer(
     castGroup?: string;
   },
 ): Promise<PairedDevice> {
+  const redeemedSecrets: string[] = [];
+  const redeemedStatuses: number[] = [];
+  const trackRedemptionRequests = (context: BrowserContext) => {
+    context.on("request", (request) => {
+      if (
+        new URL(request.url()).pathname === "/api/auth/clients/pair/redeem" &&
+        request.method() === "POST"
+      ) {
+        const body = request.postDataJSON() as { secret?: unknown };
+        if (typeof body.secret === "string") redeemedSecrets.push(body.secret);
+      }
+    });
+    context.on("response", (response) => {
+      if (
+        new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
+        response.request().method() === "POST"
+      )
+        redeemedStatuses.push(response.status());
+    });
+  };
+  trackRedemptionRequests(adminPage.context());
   await openAccessPage(adminPage, server);
   await adminPage.getByRole("button", { name: "Devices", exact: true }).click();
   await adminPage
@@ -252,29 +292,42 @@ async function pairDeviceThroughDrawer(
 
   const context = await browser.newContext({ serviceWorkers: "allow" });
   try {
+    trackRedemptionRequests(context);
     const devicePage = await context.newPage();
     const pairingUrlValue = new URL(pairingUrl);
-    await devicePage.goto(`${server.localUrl}/join#c=bad`);
-    await expect(
-      devicePage.getByRole("heading", { name: "Link unavailable" }),
-    ).toBeVisible();
+    const pairingSecret = appLinkParams(pairingUrlValue.hash).get("c");
+    if (!pairingSecret) throw new Error("Pairing link secret was not found");
+    await gotoApp(devicePage, server.localUrl);
+    await devicePage.waitForLoadState("networkidle");
     const timeOrigin = await devicePage.evaluate(() => performance.timeOrigin);
+    const pairingPreview = await adminPage
+      .context()
+      .request.post(`${server.localUrl}/api/auth/clients/pair/preview`, {
+        data: { secret: pairingSecret },
+      });
+    expect(pairingPreview.status()).toBe(200);
     const redeemedResponse = devicePage.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
         response.request().method() === "POST",
+      { timeout: 10_000 },
     );
-    await devicePage.evaluate((hash) => {
-      window.location.hash = hash;
-    }, pairingUrlValue.hash);
+    await gotoApp(devicePage, pairingUrl);
+    const redeemed = await redeemedResponse;
+    expect(redeemed.status()).toBe(200);
+    await expect(
+      drawer.getByRole("status").filter({ hasText: "Connected:" }),
+    ).toBeVisible({ timeout: 15_000 });
+    expect(
+      redeemedSecrets.filter((secret) => secret === pairingSecret),
+      `Redeem response statuses: ${redeemedStatuses.join(", ")}`,
+    ).toHaveLength(1);
     await expect(
       devicePage.getByRole("link", { name: "Continue", exact: true }),
     ).toBeVisible();
     expect(await devicePage.evaluate(() => performance.timeOrigin)).toBe(
       timeOrigin,
     );
-    const redeemed = await redeemedResponse;
-    expect(redeemed.status()).toBe(200);
     const code = (
       await devicePage
         .getByText(/Verification code:/u)
@@ -292,13 +345,26 @@ async function pairDeviceThroughDrawer(
       .getByRole("link", { name: "Continue", exact: true })
       .click();
     if (options.showSessionsOnDevice) {
-      await devicePage.waitForURL((url) => url.pathname === "/display");
+      await waitForAppUrl(devicePage, (url) => url.pathname === "/display");
       await expect(
         devicePage.getByRole("heading", { name: "Waiting for a session" }),
       ).toBeVisible();
     } else {
-      await devicePage.waitForURL((url) => url.pathname === "/");
+      await waitForAppUrl(devicePage, (url) => url.pathname === "/");
     }
+    const invalidLinkPage = await context.newPage();
+    await gotoApp(invalidLinkPage, server.localUrl);
+    await gotoApp(
+      invalidLinkPage,
+      appUrl(server.localUrl, "/join", { c: "bad" }),
+    );
+    await expect(
+      invalidLinkPage.getByRole("heading", { name: "Link unavailable" }),
+    ).toBeVisible();
+    expect(redeemedSecrets.filter((secret) => secret === "bad")).toHaveLength(
+      1,
+    );
+    await invalidLinkPage.close();
     return { context, page: devicePage, code: code! };
   } catch (error) {
     await context.close();
@@ -465,7 +531,8 @@ test("upgrading and downgrading a Band group changes a member's song editing acc
     await member.page
       .getByRole("textbox", { name: "Source" })
       .fill(updatedSource);
-    const savedSong = member.page.waitForURL(
+    const savedSong = waitForAppUrl(
+      member.page,
       (url) => url.pathname === `/lib/${library}/song/songs/band-hymn.cho`,
       { timeout: 15_000 },
     );
@@ -586,7 +653,7 @@ test("changing a password keeps the current session, revokes another, and manage
       other.getByRole("heading", { name: displayName, exact: true }),
     ).toBeVisible();
 
-    await current.goto(`${server.localUrl}/login?manage=1`);
+    await gotoApp(current, appUrl(server.localUrl, "/login", { manage: "1" }));
     await current.getByPlaceholder("Username", { exact: true }).fill(username);
     await current
       .getByPlaceholder("New password (min 8 chars)", { exact: true })
@@ -717,6 +784,38 @@ test("a follower Guest QR follows the live song and loses access when paused", a
       .toBe(false);
   } finally {
     await guestContext?.close();
+  }
+});
+
+test("a pairing token can be redeemed through the API", async ({
+  browser,
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+  const pairingResponse = await page
+    .context()
+    .request.post(`${server.localUrl}/api/auth/clients/pair`, {
+      data: {
+        label: "Direct API pairing",
+        grants: [],
+        groups: [],
+      },
+    });
+  expect(pairingResponse.status()).toBe(201);
+  const { pairing } = (await pairingResponse.json()) as {
+    pairing: { secret: string };
+  };
+
+  const deviceContext = await browser.newContext();
+  try {
+    const redeemed = await deviceContext.request.post(
+      `${server.localUrl}/api/auth/clients/pair/redeem`,
+      { data: { secret: pairing.secret } },
+    );
+    expect(redeemed.status()).toBe(200);
+  } finally {
+    await deviceContext.close();
   }
 });
 

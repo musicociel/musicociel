@@ -1,9 +1,13 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   selectSong,
   startSession,
   waitForServiceWorkerControl,
+  gotoApp,
+  expectAppUrl,
+  waitForAppUrl,
 } from "./helpers.js";
 
 async function currentHead(page: Page): Promise<string> {
@@ -22,7 +26,10 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   server,
 }) => {
   await startSession(page, server, "Dirty editor draft");
-  await page.goto(`${server.localUrl}/lib/e2e/edit/minor-key-capo.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/edit/minor-key-capo.cho"),
+  );
   const source = page.getByRole("textbox", { name: "Source" });
   await expect(source).toBeVisible();
   await expect(source).toHaveValue(/Minor Key Capo/u);
@@ -41,7 +48,7 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   await dialog.dismiss();
   await click;
 
-  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/minor-key-capo\.cho$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/edit\/minor-key-capo\.cho$/u);
   await expect(source).toHaveValue(draft);
 });
 
@@ -50,7 +57,7 @@ test("a new song path alone prompts before leaving the editor", async ({
   server,
 }) => {
   await startSession(page, server, "Dirty new-song path");
-  await page.goto(`${server.localUrl}/lib/e2e/edit/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
   const pathInput = page.getByLabel("File path", { exact: true });
   await expect(pathInput).toBeVisible();
   await pathInput.fill("path-only-draft.cho");
@@ -69,7 +76,7 @@ test("a new song path alone prompts before leaving the editor", async ({
   await dialog.dismiss();
   await click;
 
-  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/new$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/edit\/new$/u);
   await expect(pathInput).toHaveValue("path-only-draft.cho");
 });
 
@@ -77,7 +84,10 @@ test("the editor close button returns to the song or home", async ({
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/edit/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/edit/amazing-grace.cho"),
+  );
   const source = page.getByRole("textbox", { name: "Source" });
   await expect(source).toBeVisible();
   await expect(source).toHaveValue(/Amazing Grace/u);
@@ -94,17 +104,18 @@ test("the editor close button returns to the song or home", async ({
   expect(dialog.type()).toBe("confirm");
   await dialog.dismiss();
   await closeClick;
-  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/amazing-grace\.cho$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/edit\/amazing-grace\.cho$/u);
   await source.fill(original);
   await close.click();
-  await expect(page).toHaveURL(
-    `${server.localUrl}/lib/e2e/song/amazing-grace.cho`,
+  await expectAppUrl(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
   );
 
-  await page.goto(`${server.localUrl}/lib/e2e/edit/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
   await expect(source).toBeVisible();
   await page.getByRole("link", { name: "Close editor", exact: true }).click();
-  await expect(page).toHaveURL(`${server.localUrl}/`);
+  await expectAppUrl(page, appUrl(server.localUrl, "/"));
 });
 
 test("dirty setlist drafts stay open when navigation is cancelled", async ({
@@ -112,7 +123,7 @@ test("dirty setlist drafts stay open when navigation is cancelled", async ({
   server,
 }) => {
   await startSession(page, server, "Dirty setlist draft");
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
   await expect(page.getByLabel("File path", { exact: true })).toBeVisible();
   await selectSong(page, "Amazing Grace");
   await page.getByRole("button", { name: "Add song", exact: true }).click();
@@ -128,7 +139,7 @@ test("dirty setlist drafts stay open when navigation is cancelled", async ({
   await dialog.dismiss();
   await click;
 
-  await expect(page).toHaveURL(/\/lib\/e2e\/setlist\/new$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/setlist\/new$/u);
   await expect(page.getByRole("button", { name: "Add song" })).toBeVisible();
 });
 
@@ -136,7 +147,10 @@ test("song editor preview includes leading header comments", async ({
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/edit/minor-key-capo.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/edit/minor-key-capo.cho"),
+  );
   const source = page.getByRole("textbox", { name: "Source" });
   await expect(source).toBeVisible();
   await expect(source).toHaveValue(/Minor Key Capo/u);
@@ -154,7 +168,7 @@ test("song creation keeps edits typed during the first save", async ({
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/edit/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
   await expect(page.getByRole("textbox", { name: "Source" })).toBeVisible();
   const pathInput = page.getByLabel("File path", { exact: true });
   await pathInput.fill("e2e-song-save-race.cho");
@@ -215,7 +229,8 @@ test("song creation keeps edits typed during the first save", async ({
   await requestSeen;
   expect(sentCreate).toBe(original);
   await source.fill(updated);
-  const expectedNavigation = page.waitForURL(
+  const expectedNavigation = waitForAppUrl(
+    page,
     (url) => url.pathname === "/lib/e2e/edit/e2e-song-save-race.cho",
     { timeout: 15_000 },
   );
@@ -244,12 +259,15 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
+  );
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
   const originalEntryCount = await page.locator("[data-setlist-entry]").count();
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
   const pathInput = page.getByLabel("File path", { exact: true });
   const saveButton = page.getByRole("button", {
     name: "Save",
@@ -316,7 +334,8 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
   await keyInput.fill("D");
   const expectedPath =
     "/lib/e2e/setlist/setlists/e2e-save-race.setlist.musicociel";
-  const expectedNavigation = page.waitForURL(
+  const expectedNavigation = waitForAppUrl(
+    page,
     (url) => url.pathname === expectedPath,
     { timeout: 15_000 },
   );
@@ -346,14 +365,16 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
   expect(fileChecks).toBe(1);
   expect(updatedSetlist).toContain("../be-thou-my-vision.cho");
   expect(updatedSetlist).toMatch(/key:\s*D/u);
-  const backNavigation = page.waitForURL(
-    `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`,
+  const backNavigation = waitForAppUrl(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
     { timeout: 15_000 },
   );
   await page.goBack();
   await backNavigation;
-  await expect(page).toHaveURL(
-    `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`,
+  await expectAppUrl(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
   );
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
@@ -363,13 +384,14 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
   );
 
   await page.unroute(`**/api/libraries/e2e/files/${filePath}*`);
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
   await page
     .getByLabel("File path", { exact: true })
     .fill("setlists/offline-cached.setlist.musicociel");
   await selectSong(page, "Amazing Grace");
   await page.getByRole("button", { name: "Add song", exact: true }).click();
-  const savedPath = page.waitForURL(
+  const savedPath = waitForAppUrl(
+    page,
     (url) =>
       url.pathname ===
       "/lib/e2e/setlist/setlists/offline-cached.setlist.musicociel",
@@ -380,8 +402,12 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
   await waitForServiceWorkerControl(page);
   await page.context().setOffline(true);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page).toHaveURL(
-    `${server.localUrl}/lib/e2e/setlist/setlists/offline-cached.setlist.musicociel`,
+  await expectAppUrl(
+    page,
+    appUrl(
+      server.localUrl,
+      "/lib/e2e/setlist/setlists/offline-cached.setlist.musicociel",
+    ),
   );
   await expect(
     page.getByRole("link", { name: "Amazing Grace", exact: true }),
@@ -394,7 +420,10 @@ test("setlist load failures can be retried and song search scrolls", async ({
 }) => {
   const setlistPath = "e2e.setlist.musicociel";
   const apiPath = `**/api/libraries/e2e/files/${setlistPath}*`;
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/${setlistPath}`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, `/lib/e2e/setlist/${setlistPath}`),
+  );
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
@@ -457,7 +486,7 @@ test("setlist load failures can be retried and song search scrolls", async ({
   await selectSong(page, "Amazing Grace");
   await expect(addSong).toBeEnabled();
 
-  await page.goto(`${server.localUrl}/lib/e2e/setlist/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
   await expect(
     page.getByRole("button", { name: "Save", exact: true }),
   ).toBeEnabled();

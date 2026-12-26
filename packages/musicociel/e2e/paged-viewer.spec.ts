@@ -1,12 +1,14 @@
 import type { BrowserContext, Locator } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   authenticateAsAdmin,
   createGuestPass,
   joinSession,
   openSessionPanel,
   startSession,
   waitForCurrentSong,
+  gotoApp,
 } from "./helpers.js";
 
 const screenshotDirectory = process.env.MUSICOCIEL_PAGED_VIEWER_SCREENSHOT_DIR;
@@ -90,7 +92,10 @@ test("mouse text selection across lyrics does not turn pages", async ({
   server,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/paged-reader.cho"),
+  );
   const reader = page.locator(".paged-view");
   const pager = reader.locator(".paged-view-pager");
   await expect(pager).toBeVisible();
@@ -137,7 +142,10 @@ test("paginates long songs responsively and preserves chord spacing", async ({
 }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/paged-reader.cho"),
+  );
   await expect(
     page.getByRole("heading", { name: "Long Paged Reader", exact: true }),
   ).toBeVisible();
@@ -417,7 +425,10 @@ test("paging shortcuts preserve browser defaults and no-op page keys", async ({
   server,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/paged-reader.cho"),
+  );
   const reader = page.locator(".paged-view");
   await expect(reader).toBeVisible();
   await expect
@@ -463,7 +474,10 @@ test("paging shortcuts preserve browser defaults and no-op page keys", async ({
   expect(spacePrevented).toBe(true);
   await expect.poll(async () => (await pageInfo(pager)).current).toBe(2);
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   const singlePageReader = page.locator(".paged-view");
   await expect(singlePageReader).toBeVisible();
   await expect
@@ -739,7 +753,10 @@ test("fragments long passages per viewport and follows every live fragment page"
   const contexts: BrowserContext[] = [];
   try {
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(`${server.localUrl}/lib/e2e/song/adaptive-reader.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/adaptive-reader.cho"),
+    );
     const songReader = page.locator(".paged-view");
     const desktopPartCount = async () =>
       Number(
@@ -800,8 +817,9 @@ test("fragments long passages per viewport and follows every live fragment page"
       ).toBeVisible();
     }
     const projector = await page.context().newPage();
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
@@ -893,7 +911,10 @@ test("controllers page through adaptive live fragments", async ({
   server,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto(`${server.localUrl}/lib/e2e/song/adaptive-reader.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/adaptive-reader.cho"),
+  );
   await authenticateAsAdmin(page, server);
   await startSession(
     page,

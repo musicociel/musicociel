@@ -3,10 +3,13 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   authenticateAsAdmin,
   desktopViewport,
   openSessionPanel,
   startSession,
+  gotoApp,
+  waitForAppUrl,
 } from "./helpers.js";
 
 const screenshotDirectory = process.env.MUSICOCIEL_PHASE3_SHOTS;
@@ -51,8 +54,9 @@ test("projector options and paired displays follow live sessions", async ({
 
     const projector = await page.context().newPage();
     await projector.setViewportSize({ width: 1280, height: 720 });
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(room)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: room }),
     );
     await expect(
       projector.locator(".projector-screen .song-line").first(),
@@ -118,8 +122,9 @@ test("projector options and paired displays follow live sessions", async ({
         response.request().method() === "POST",
     );
     await display.setViewportSize({ width: 1280, height: 720 });
-    await display.goto(
-      `${server.localUrl}/join#c=${encodeURIComponent(pairing.secret)}`,
+    await gotoApp(
+      display,
+      appUrl(server.localUrl, "/join", { c: pairing.secret }),
     );
     const continueLink = display.getByRole("link", {
       name: "Continue",
@@ -129,7 +134,7 @@ test("projector options and paired displays follow live sessions", async ({
     await continueLink.click();
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
-    await display.waitForURL((url) => url.pathname === "/display");
+    await waitForAppUrl(display, (url) => url.pathname === "/display");
 
     await expect(
       display.getByRole("heading", { name: "Waiting for a session" }),

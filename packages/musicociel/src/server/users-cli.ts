@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { userSubject } from "@musicociel/auth";
 import { createAccountStore, createAuth } from "@musicociel/auth/server";
+import { appLink } from "../core/app-link.js";
 import { createMusicocielAuthPolicy } from "../protocol/rights.js";
 import { createGitAdminStore } from "./admin-store.js";
 import { loadServerConfig } from "./config.js";
@@ -214,9 +215,7 @@ export async function runUsersCli(
         expiresInMs,
       });
       if (!token) throw new Error(`User "${target}" not found`);
-      write(
-        `${publicUrl.replace(/\/+$/u, "")}/login#reset=${encodeURIComponent(token.token)}`,
-      );
+      write(appLink(publicUrl, "/login", { reset: token.token }));
       return 0;
     }
 

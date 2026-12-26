@@ -1,10 +1,11 @@
+import { gotoApp } from "./helpers.js";
 import { expect, test } from "./fixtures.js";
 
 test("global search traps keyboard focus and restores its trigger", async ({
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const trigger = page.getByRole("button", { name: "Search", exact: true });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Search" });

@@ -4,12 +4,15 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   createGuestPass,
   desktopViewport,
   openLibraryActions,
   phoneViewport,
   redeemGuestPass,
   setPseudo,
+  gotoApp,
+  waitForAppUrl,
 } from "./helpers.js";
 
 async function openNewFileMenu(page: Page): Promise<void> {
@@ -32,7 +35,7 @@ test("private library links, song and setlist deletion, author, and removal", as
 }) => {
   const contexts: BrowserContext[] = [];
   await page.setViewportSize(desktopViewport);
-  await page.goto(emptyServer.localUrl);
+  await gotoApp(page, emptyServer.localUrl);
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: /^Your name/u }).click();
   await setPseudo(page, "E2E Library Author");
@@ -64,7 +67,8 @@ test("private library links, song and setlist deletion, author, and removal", as
     .getByRole("textbox", { name: "Source", exact: true })
     .fill("{title: Private Song}\n\n[C]Private lyrics\n");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.waitForURL(
+  await waitForAppUrl(
+    page,
     (url) => url.pathname === "/lib/private/song/songs/private.cho",
   );
   await expect(page.getByText("Private lyrics").first()).toBeVisible();
@@ -77,7 +81,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   ).trim();
   expect(authorBeforeDelete).toBe("E2E Library Author");
 
-  await page.goto(emptyServer.localUrl);
+  await gotoApp(page, emptyServer.localUrl);
   await openLibraryActions(page, "private");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   await expect(
@@ -103,7 +107,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   contexts.push(guestContext);
   const guest = await guestContext.newPage();
   const restrictedBaseUrl = `http://musicociel-test.localhost:${emptyServer.port}`;
-  await guest.goto(restrictedBaseUrl);
+  await gotoApp(guest, restrictedBaseUrl);
   await expect(
     guest.getByRole("heading", { name: "private", exact: true }),
   ).toHaveCount(0);
@@ -117,10 +121,16 @@ test("private library links, song and setlist deletion, author, and removal", as
   expect(
     await guest.evaluate(async (url) => (await fetch(url)).status, fileUrl),
   ).toBe(200);
-  await guest.goto(`${restrictedBaseUrl}/lib/private/song/songs/private.cho`);
+  await gotoApp(
+    guest,
+    appUrl(restrictedBaseUrl, "/lib/private/song/songs/private.cho"),
+  );
   await expect(guest.getByText("Private lyrics").first()).toBeVisible();
 
-  await page.goto(`${emptyServer.localUrl}/lib/private/song/songs/private.cho`);
+  await gotoApp(
+    page,
+    appUrl(emptyServer.localUrl, "/lib/private/song/songs/private.cho"),
+  );
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   const deleteDialog = page.getByRole("dialog", { name: "Delete song" });
@@ -128,7 +138,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   await deleteDialog
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await page.waitForURL((url) => url.pathname === "/");
+  await waitForAppUrl(page, (url) => url.pathname === "/");
   await expect(page.getByText("No songs yet.", { exact: true })).toBeVisible();
   const authorAfterDelete = execFileSync("git", ["log", "-1", "--format=%an"], {
     cwd: libraryPath,
@@ -151,7 +161,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   await deleteSetlistDialog
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await page.waitForURL((url) => url.pathname === "/");
+  await waitForAppUrl(page, (url) => url.pathname === "/");
 
   await openLibraryActions(page, "private");
   await page
@@ -195,7 +205,7 @@ test("captures empty library-management screens", async ({
     [desktopViewport, "empty-home-1280x800.png"],
   ] as const) {
     await page.setViewportSize(size);
-    await page.goto(emptyServer.localUrl);
+    await gotoApp(page, emptyServer.localUrl);
     await page.getByRole("button", { name: "Libraries", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Add a library", exact: true }),
@@ -227,7 +237,7 @@ test("captures library-management sheets and the private plus CLI home", async (
     localStorage.setItem("musicociel.theme", "light"),
   );
   await page.setViewportSize(phoneViewport);
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "e2e", exact: true }),
@@ -304,13 +314,14 @@ test("captures library-management sheets and the private plus CLI home", async (
     });
   }
 
-  await page.goto(`${server.localUrl}/lib/private/edit/new`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/private/edit/new"));
   await page.getByLabel("File path", { exact: true }).fill("songs/private.cho");
   await page
     .getByRole("textbox", { name: "Source", exact: true })
     .fill("{title: Private Song}\n\n[C]Private lyrics\n");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.waitForURL(
+  await waitForAppUrl(
+    page,
     (url) => url.pathname === "/lib/private/song/songs/private.cho",
   );
   await expect(page.getByText("Private lyrics").first()).toBeVisible();

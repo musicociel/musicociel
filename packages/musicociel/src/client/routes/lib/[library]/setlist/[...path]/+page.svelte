@@ -1,17 +1,21 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { getContext, onDestroy, untrack } from "svelte";
   import { resolveReference } from "@musicociel/format";
   import type { Setlist, SetlistEntry } from "@musicociel/format";
   import {
     authHeaders,
+    appBaseUrl,
+    appLink,
     browserFetch,
     commitFromWriteResponse,
     getLibraries,
     hasLibraryRight,
     libraryFileUrl,
     loadApiConfig,
+    loadUiConfig,
     putNewLibraryFile,
   } from "#lib/api";
   import {
@@ -198,6 +202,7 @@
         applySource(new TextDecoder().decode(cachedFile.bytes), false);
         existingLoaded = true;
       }
+      await loadUiConfig();
       const configPromise = loadApiConfig().catch(() => undefined);
       const librariesPromise = getLibraries().catch(() => undefined);
       const filePromise = loadCreating
@@ -215,7 +220,8 @@
         hasLibraryRight(config?.rights.libraries, currentLibrary, "edit"),
       );
       canCreateSession = Boolean(
-        config?.superuser || config?.rights.server.includes("createSessions"),
+        config?.features.sessions &&
+        (config.superuser || config.rights.server.includes("createSessions")),
       );
       const loadedBaseCommit =
         libraries?.find((item) => item.name === currentLibrary)?.head ??
@@ -491,7 +497,10 @@
       saveNavigation = true;
       try {
         await goto(
-          `/lib/${encodeURIComponent(library)}/setlist/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
+          resolve("/lib/[library]/setlist/[...path]", {
+            library,
+            path: sentPath,
+          }),
           { replaceState: true },
         );
       } finally {
@@ -506,8 +515,9 @@
   }
 
   function openSession() {
-    const query = new URLSearchParams({ library, setlist: path });
-    location.href = `/session/new?${query}`;
+    const base = appBaseUrl();
+    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    void goto(appLink(base, "/session/new", { library, setlist: path }));
   }
 
   $effect(() => {
@@ -626,7 +636,10 @@
                       {#if row.songPath}
                         <a
                           class="block truncate text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
-                          href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
+                          href={resolve("/lib/[library]/song/[...path]", {
+                            library,
+                            path: row.songPath,
+                          })}
                         >
                           {row.entry.title ??
                             row.song?.title ??
@@ -742,7 +755,10 @@
                   {#if row.songPath}
                     <a
                       class="break-words text-sm font-semibold hover:text-brand-800 dark:hover:text-brand-200"
-                      href={`/lib/${encodeURIComponent(library)}/song/${row.songPath.split("/").map(encodeURIComponent).join("/")}`}
+                      href={resolve("/lib/[library]/song/[...path]", {
+                        library,
+                        path: row.songPath,
+                      })}
                     >
                       {row.entry.title ?? row.song?.title ?? row.entry.extends}
                     </a>

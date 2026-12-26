@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { openSessionPanel, startSession } from "./helpers.js";
+import { appUrl, openSessionPanel, startSession, gotoApp } from "./helpers.js";
 
 async function expectEnabledControlsHavePointerCursor(
   page: Page,
@@ -20,10 +20,13 @@ test("enabled controls use pointer cursors across the app", async ({
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await expectEnabledControlsHavePointerCursor(page);
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await expect(
     page.getByRole("heading", { name: "Amazing Grace", exact: true }),
   ).toBeVisible();

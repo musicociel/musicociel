@@ -1,16 +1,20 @@
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   openSessionPanel,
   startSession,
   waitForConnection,
   waitForCurrentSong,
+  gotoApp,
+  expectAppUrl,
+  waitForAppUrl,
 } from "./helpers.js";
 
 test("global search refreshes its cached song index when reopened", async ({
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const searchTrigger = page.getByRole("button", {
     name: "Search",
     exact: true,
@@ -27,14 +31,17 @@ test("global search refreshes its cached song index when reopened", async ({
   await expect(search).toHaveCount(0);
 
   const editor = await page.context().newPage();
-  await editor.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    editor,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await editor.getByRole("button", { name: "More", exact: true }).click();
   await editor.getByRole("button", { name: "Delete", exact: true }).click();
   const confirmation = editor.getByRole("dialog", { name: "Delete song" });
   await confirmation
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await editor.waitForURL((url) => url.pathname === "/");
+  await waitForAppUrl(editor, (url) => url.pathname === "/");
   await editor.close();
 
   await searchTrigger.click();
@@ -52,7 +59,7 @@ test("global search keeps result positions stable while refreshing", async ({
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const searchTrigger = page.getByRole("button", {
     name: "Search",
     exact: true,
@@ -114,7 +121,7 @@ test("global search shows previous results without waiting for the server", asyn
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   await search
@@ -123,7 +130,7 @@ test("global search shows previous results without waiting for the server", asyn
   const result = search.locator("li").filter({ hasText: "Amazing Grace" });
   await expect(result).toBeVisible();
   await result.locator("a").click();
-  await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/song\/amazing-grace\.cho$/u);
 
   let releaseLibraries = () => {};
   const librariesGate = new Promise<void>(
@@ -161,7 +168,7 @@ test("global search preserves its query across navigation and reload until clear
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   const input = search.getByRole("searchbox", { name: /Search songs/u });
@@ -176,7 +183,7 @@ test("global search preserves its query across navigation and reload until clear
   const result = search.locator("li").filter({ hasText: "Amazing Grace" });
   await expect(result).toBeVisible();
   await result.locator("a").click();
-  await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/song\/amazing-grace\.cho$/u);
   await expect(
     page.getByRole("heading", { name: "Amazing Grace" }),
   ).toBeVisible();
@@ -225,7 +232,7 @@ test("search actions recover after the server returns online", async ({
   server,
 }) => {
   await startSession(page, server, "Search online recovery");
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const warmSearch = page.getByRole("dialog", { name: "Search" });
   await warmSearch
@@ -271,7 +278,7 @@ test("adds a home search result to the current live session", async ({
   server,
 }) => {
   await startSession(page, server, "Home search add");
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const returnButton = page.getByRole("button", {
     name: /^Back to session:/u,
   });
@@ -291,7 +298,7 @@ test("adds a home search result to the current live session", async ({
   ).toHaveCount(0);
   await result.getByRole("button", { name: "Add to plan" }).click();
   await expect(search).toHaveCount(0);
-  await expect(page).toHaveURL(/\/session\/[^/]+$/u);
+  await expectAppUrl(page, /\/session\/[^/]+$/u);
   await waitForCurrentSong(page, /Chord Style/u);
   const sessionSong = page.locator(".session-song");
   await expect
@@ -302,7 +309,7 @@ test("adds a home search result to the current live session", async ({
     )
     .toBe(true);
 
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const plannedSearch = page.getByRole("dialog", { name: "Search" });
   const plannedResult = plannedSearch
@@ -320,7 +327,7 @@ test("adds a home search result to the current live session", async ({
   await plannedResult
     .getByRole("button", { name: "Make current", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/session\/[^/]+$/u);
+  await expectAppUrl(page, /\/session\/[^/]+$/u);
   await waitForCurrentSong(page, /Chord Style/u);
   await expect
     .poll(
@@ -342,12 +349,15 @@ test("refreshes song-page session actions after a plan change in another tab", a
   await startSession(page, server, "Cross-tab plan refresh");
   const songPage = await page.context().newPage();
   try {
-    await songPage.goto(`${server.localUrl}/lib/e2e/song/chord-style.cho`);
+    await gotoApp(
+      songPage,
+      appUrl(server.localUrl, "/lib/e2e/song/chord-style.cho"),
+    );
     await expect(
       songPage.getByRole("button", { name: "Add and make current" }),
     ).toBeVisible();
 
-    await page.goto(server.localUrl);
+    await gotoApp(page, server.localUrl);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const search = page.getByRole("dialog", { name: "Search" });
     await search
@@ -375,7 +385,7 @@ test("making a planned song current from its page updates a follower", async ({
   const room = await startSession(page, server, "Song page make current");
   const follower = await page.context().newPage();
   try {
-    await follower.goto(`${server.localUrl}/session/${room}`);
+    await gotoApp(follower, appUrl(server.localUrl, `/session/${room}`));
     await waitForConnection(follower, true);
     await waitForCurrentSong(follower, "Amazing Grace");
     const followerSong = follower.locator(".session-song");
@@ -384,7 +394,10 @@ test("making a planned song current from its page updates a follower", async ({
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
-    await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/be-thou-my-vision.cho"),
+    );
     const makeCurrent = page.getByRole("button", {
       name: "Make current",
       exact: true,
@@ -397,7 +410,7 @@ test("making a planned song current from its page updates a follower", async ({
       page.getByRole("button", { name: "Add and make current" }),
     ).toHaveCount(0);
     await makeCurrent.click();
-    await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+    await expectAppUrl(page, new RegExp(`/session/${room}$`, "u"));
     await waitForCurrentSong(page, "Be Thou My Vision");
     await expect
       .poll(() => followerSong.getAttribute("data-live-entry"))
@@ -432,7 +445,7 @@ test("modified search-result clicks do not stop session following", async ({
   const click = result.locator("a").click({ modifiers: ["Control"] });
   const newTab = await newTabPromise;
   await click;
-  await expect(newTab).toHaveURL(/\/lib\/e2e\/song\/chord-style\.cho$/u);
+  await expectAppUrl(newTab, /\/lib\/e2e\/song\/chord-style\.cho$/u);
   await newTab.close();
   await expect(
     page.getByRole("button", { name: "Following", exact: true }),

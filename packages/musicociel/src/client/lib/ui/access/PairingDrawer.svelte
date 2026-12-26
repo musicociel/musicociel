@@ -1,8 +1,8 @@
 <script lang="ts">
   import QRCode from "qrcode";
   import { onDestroy, onMount } from "svelte";
-  import { SvelteURL } from "svelte/reactivity";
   import type { ListedClient } from "@musicociel/auth/server";
+  import { appBaseUrl, appLink } from "#lib/api";
   import * as m from "../../paraglide/messages.js";
   import { apiErrorMessage } from "../../api-errors.js";
   import {
@@ -152,9 +152,8 @@
     };
     pairingId = data.pairing.id;
     pairingExpires = data.pairing.expires;
-    const url = new SvelteURL("/join", window.location.origin);
-    url.hash = `c=${encodeURIComponent(data.pairing.secret)}`;
-    pairingUrl = url.href;
+    const base = appBaseUrl();
+    pairingUrl = appLink(base, "/join", { c: data.pairing.secret });
     try {
       pairingQr = await QRCode.toDataURL(pairingUrl, { width: 220, margin: 1 });
     } catch {

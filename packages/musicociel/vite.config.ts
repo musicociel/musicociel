@@ -3,7 +3,31 @@ import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
+
+const staticAdapter = adapter({
+  pages: "build/client",
+  assets: "build/client",
+  precompress: false,
+});
+
+// SvelteKit's hash-router fallback shell emits root-absolute /_app URLs despite paths.relative.
+const relativeHashAssetsAdapter = {
+  ...staticAdapter,
+  async adapt(builder: Parameters<typeof staticAdapter.adapt>[0]) {
+    await staticAdapter.adapt(builder);
+    const indexPath = resolve("build/client/index.html");
+    const html = await readFile(indexPath, "utf8");
+    const relativeHtml = html
+      .replaceAll('"/_app/', '"./_app/')
+      .replaceAll("'/_app/", "'./_app/")
+      .replaceAll('"/service-worker.js"', '"./service-worker.js"')
+      .replaceAll("'/service-worker.js'", "'./service-worker.js'");
+    await writeFile(indexPath, relativeHtml);
+  },
+};
 
 export default defineConfig({
   plugins: [
@@ -15,12 +39,9 @@ export default defineConfig({
     }),
     tailwindcss(),
     sveltekit({
-      adapter: adapter({
-        fallback: "index.html",
-        pages: "build/client",
-        assets: "build/client",
-        precompress: false,
-      }),
+      adapter: relativeHashAssetsAdapter,
+      router: { type: "hash" },
+      paths: { relative: true },
       version: { pollInterval: 60_000 },
       preprocess: vitePreprocess(),
       files: {

@@ -16,8 +16,13 @@ library in the web UI, or provide a public CLI library with `--lib
 name=path`; managed libraries are stored under the server data directory, and
 the UI never accepts filesystem paths. Run the CLI with `--help` for options.
 
-The CLI does not print access links on normal startup. Use `--pair` to create
-and print a single-use server-access link and terminal QR.
+On first start, while no admin exists, the server prints a single-use
+first-admin link that expires after 15 minutes. Afterwards, admins manage
+users, groups, devices, Display Groups and Guest QR links from **Access**.
+Application URLs use hash routes, with parameters after the second `#`, such
+as `https://music.example/#/join#i=…` and `https://music.example/#/login#reset=…`.
+The client reads page-relative `ui.yml` for its library URLs and enabled
+features.
 
 Each package has a short README with its public purpose and a minimal usage
 example.

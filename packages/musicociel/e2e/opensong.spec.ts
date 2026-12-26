@@ -1,11 +1,17 @@
 import { expect, test } from "./fixtures.js";
-import { startSession, waitForCurrentSong } from "./helpers.js";
+import {
+  appUrl,
+  startSession,
+  waitForCurrentSong,
+  gotoApp,
+  expectAppUrl,
+} from "./helpers.js";
 
 test("OpenSong library, song, editor, session, and projector use the shared reader", async ({
   page,
   server,
 }) => {
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   const input = search.getByRole("searchbox", { name: /Search songs/u });
@@ -30,7 +36,7 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   await key.selectOption("2");
   await expect(chord("A").first()).toBeVisible();
 
-  await page.goto(`${server.localUrl}/lib/e2e/edit/opensong.xml`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/opensong.xml"));
   const source = page.getByRole("textbox", { name: "Source" });
   await expect(source).toHaveValue(/At dawn we lift the lantern high/u);
   await source.fill(
@@ -44,8 +50,10 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   await expect(preview).toContainText("quiet lantern");
   await expect(preview).not.toContainText("At dawn");
 
+  await page.getByRole("button", { name: /Save/u }).click();
+  await expectAppUrl(page, /\/song\/opensong\.xml$/u);
   const roomId = await startSession(page, server, "OpenSong session");
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const sessionSearch = page.getByRole("dialog", { name: "Search" });
   await sessionSearch
@@ -58,20 +66,23 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   await sessionResult
     .getByRole("button", { name: "Add and make current" })
     .click();
-  await expect(page).toHaveURL(new RegExp(`/session/${roomId}$`, "u"));
+  await expectAppUrl(page, new RegExp(`/session/${roomId}$`, "u"));
   await waitForCurrentSong(page, "Lantern Way");
 
   const projector = await page.context().newPage();
-  await projector.goto(
-    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+  await gotoApp(
+    projector,
+    appUrl(server.localUrl, "/projector", { room: roomId }),
   );
   await expect(
-    projector.locator(".projector-screen").filter({ hasText: "At dawn" }),
+    projector.locator(".projector-screen").filter({ hasText: "At dusk" }),
   ).toBeVisible();
 
-  await page.goto(`${server.localUrl}/lib/e2e/edit/opensong.xml`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/opensong.xml"));
   const invalidSource = page.getByRole("textbox", { name: "Source" });
-  await expect(invalidSource).toHaveValue(/At dawn we lift the lantern high/u);
+  await expect(invalidSource).toHaveValue(
+    /At dusk we raise the quiet lantern/u,
+  );
   await invalidSource.fill("<song><lyrics>unfinished");
   await expect(invalidSource).toHaveValue("<song><lyrics>unfinished");
   const save = page.getByRole("button", { name: /Save/u });
@@ -83,7 +94,7 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   await save.click();
   const response = await (await writeRequest).response();
   expect(response?.ok()).toBe(true);
-  await expect(page).toHaveURL(/\/song\/opensong\.xml$/u);
+  await expectAppUrl(page, /\/song\/opensong\.xml$/u);
   await expect(page.getByRole("alert")).toBeVisible();
   const settings = page.locator("#song-settings");
   if (!(await settings.isVisible()))

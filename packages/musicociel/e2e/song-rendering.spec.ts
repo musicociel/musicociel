@@ -1,12 +1,15 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   createGuestPass,
   desktopViewport,
   joinSession,
   openSessionPanel,
   startSession,
   waitForCurrentSong,
+  gotoApp,
+  expectAppUrl,
 } from "./helpers.js";
 
 test("keeps a chord-split word on one line at 320px", async ({
@@ -14,7 +17,10 @@ test("keeps a chord-split word on one line at 320px", async ({
   server,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto(`${server.localUrl}/lib/e2e/song/chord-word-wrap.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/chord-word-wrap.cho"),
+  );
   const word = page.locator('.song-word[data-lyrics="avant"]');
   await expect(word).toBeVisible();
   const lyricParts = word.locator(".lyric-segment");
@@ -102,7 +108,10 @@ test("keeps a chord-split word on one line at 320px", async ({
   expect(puisBox.left - etBox.right).toBeLessThan(16);
 
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   const mixedLine = page
     .locator(".song-line")
     .filter({ hasText: /That.*saved/u });
@@ -124,7 +133,10 @@ test("keeps a chord-split word on one line at 320px", async ({
     .evaluate((part) => part.getBoundingClientRect().top);
   expect(Math.abs(chordlessLyricTop - chordedLyricTop)).toBeLessThanOrEqual(1);
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/paged-reader.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/paged-reader.cho"),
+  );
   const chordlessLine = page
     .locator(".song-line")
     .filter({ hasText: "Lanterns trace the winding road" })
@@ -137,7 +149,10 @@ test("searching a new song does not carry the previous key", async ({
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await expect(
     page.getByRole("heading", { name: "Amazing Grace", exact: true }),
   ).toBeVisible();
@@ -156,7 +171,7 @@ test("searching a new song does not carry the previous key", async ({
   await expect(result).toBeVisible();
   await result.getByRole("link").click();
 
-  await expect(page).toHaveURL(/\/be-thou-my-vision\.cho$/u);
+  await expectAppUrl(page, /\/be-thou-my-vision\.cho$/u);
   await expect(
     page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
   ).toBeVisible();
@@ -173,7 +188,7 @@ test("grid chords transpose and disappear in lyrics-only mode", async ({
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/song/grid-chords.cho`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/song/grid-chords.cho"));
   const gridRows = page.locator(".song-grid");
   await expect(gridRows).toHaveCount(2);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -203,7 +218,7 @@ test("chord names can be reformatted and persist across reloads", async ({
   await page.addInitScript(() =>
     localStorage.setItem("musicociel.theme", "light"),
   );
-  await page.goto(`${server.localUrl}/lib/e2e/song/chord-style.cho`);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/song/chord-style.cho"));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const chordNames = page.getByLabel("Chord names");
   const chord = (name: string) =>
@@ -256,7 +271,10 @@ test("key and capo controls change chords, wrap, and reset to song defaults", as
   page,
   server,
 }) => {
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const key = page.getByRole("combobox", { name: "Key", exact: true });
   const chord = (name: string) =>
@@ -290,8 +308,11 @@ test("negative setlist capos round-trip and song font size reaches 10px", async 
   page,
   server,
 }) => {
-  const setlistUrl = `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`;
-  await page.goto(setlistUrl);
+  const setlistUrl = appUrl(
+    server.localUrl,
+    "/lib/e2e/setlist/e2e.setlist.musicociel",
+  );
+  await gotoApp(page, setlistUrl);
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
@@ -312,7 +333,10 @@ test("negative setlist capos round-trip and song font size reaches 10px", async 
   await page.reload();
   await expect(capo).toHaveValue("-3");
 
-  await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const fontSizeDecrease = page.getByRole("button", {
     name: "Font size −2",
@@ -350,7 +374,10 @@ test("making a planned song current from its page updates a follower", async ({
     );
     await waitForCurrentSong(follower, "Amazing Grace");
 
-    await page.goto(`${server.localUrl}/lib/e2e/song/be-thou-my-vision.cho`);
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/be-thou-my-vision.cho"),
+    );
     await expect(
       page.getByRole("heading", { name: "Be Thou My Vision", exact: true }),
     ).toBeVisible();

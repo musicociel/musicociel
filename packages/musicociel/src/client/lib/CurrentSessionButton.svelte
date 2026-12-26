@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { Link, Radio, Unlink } from "@lucide/svelte";
@@ -25,11 +26,10 @@
     onSync,
   }: Props = $props();
   let current = $state<CurrentSessionRecord | null>(null);
-  const sessionPath = $derived(
-    current ? `/session/${encodeURIComponent(current.room)}` : "",
-  );
   const onSessionPage = $derived(
-    current !== null && page.url.pathname === sessionPath,
+    current !== null &&
+      page.route.id === "/session/[room]" &&
+      page.params.room === current.room,
   );
   const label = $derived(
     sessionPage
@@ -70,7 +70,8 @@
       onSync?.();
       return;
     }
-    if (current) void goto(`${sessionPath}?follow=1`);
+    if (current)
+      void goto(resolve("/session/[room]#follow=1", { room: current.room }));
   }
 </script>
 

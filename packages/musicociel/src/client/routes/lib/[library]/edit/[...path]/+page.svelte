@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import { RefreshCw, Save, X } from "@lucide/svelte";
   import { metadata, parse as parseChordPro } from "@musicociel/chordpro";
@@ -212,7 +213,10 @@
       saveNavigation = true;
       try {
         await goto(
-          `/lib/${encodeURIComponent(library)}/edit/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
+          resolve("/lib/[library]/edit/[...path]", {
+            library,
+            path: sentPath,
+          }),
           { replaceState: true },
         );
       } finally {
@@ -224,7 +228,7 @@
       return;
     }
     await goto(
-      `/lib/${encodeURIComponent(library)}/song/${sentPath.split("/").map(encodeURIComponent).join("/")}`,
+      resolve("/lib/[library]/song/[...path]", { library, path: sentPath }),
     );
   }
 
@@ -285,8 +289,8 @@
       <a
         class="inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
         href={creating
-          ? "/"
-          : `/lib/${encodeURIComponent(library)}/song/${path.split("/").map(encodeURIComponent).join("/")}`}
+          ? resolve("/")
+          : resolve("/lib/[library]/song/[...path]", { library, path })}
         aria-label={m.closeEditor()}
         title={m.closeEditor()}
       >

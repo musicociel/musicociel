@@ -6,6 +6,7 @@ import {
 } from "@musicociel/publication/client";
 import { parseSong, scanLibrary } from "../../core/index.js";
 import type { SongSummary } from "../../core/index.js";
+import { libraryBaseUrl, loadUiConfig } from "./api.js";
 
 export interface SetlistSummary {
   path: string;
@@ -29,13 +30,16 @@ export async function syncLibraryPublication(
   store: PublicationStore,
   origin: string,
   fetcher: typeof fetch,
+  options?: { pageUrl?: string },
 ): Promise<void> {
+  await loadUiConfig(fetcher);
+  const baseUrl = new URL(
+    libraryBaseUrl(library.name, options?.pageUrl),
+    origin,
+  ).toString();
   await syncPublication({
     fetch: fetcher,
-    baseUrl: new URL(
-      `/api/libraries/${encodeURIComponent(library.name)}/`,
-      origin,
-    ).toString(),
+    baseUrl,
     store,
   });
   if (library.head) await store.putMeta("head", library.head);

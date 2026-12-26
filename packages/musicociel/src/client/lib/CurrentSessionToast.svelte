@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import { X } from "@lucide/svelte";
   import * as m from "./paraglide/messages.js";
@@ -47,7 +48,7 @@
     <span class="min-w-0 flex-1">{toast.message}</span>
     {#if toast.href && toast.linkLabel}
       <a
-        href={toast.href}
+        href={resolve(toast.href.slice(1) as `session/${string}`)}
         class="shrink-0 font-semibold text-brand-700 underline dark:text-brand-300"
       >
         {toast.linkLabel}

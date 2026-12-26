@@ -1,8 +1,8 @@
 <script lang="ts">
   import QRCode from "qrcode";
   import { onMount } from "svelte";
-  import { SvelteURL } from "svelte/reactivity";
   import type { DirectoryEntry } from "@musicociel/auth";
+  import { appBaseUrl, appLink } from "#lib/api";
   import { formatDateTime } from "../../format-date.js";
   import * as m from "../../paraglide/messages.js";
   import { PagedList } from "../../paged-list.svelte.js";
@@ -63,9 +63,8 @@
       return;
     }
     const data = (await response.json()) as { invite: { secret: string } };
-    const url = new SvelteURL("/join", window.location.origin);
-    url.hash = `i=${encodeURIComponent(data.invite.secret)}`;
-    inviteUrl = url.href;
+    const base = appBaseUrl();
+    inviteUrl = appLink(base, "/join", { i: data.invite.secret });
     try {
       inviteQr = await QRCode.toDataURL(inviteUrl, { width: 200, margin: 1 });
     } catch {

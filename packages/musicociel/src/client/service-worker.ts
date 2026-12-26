@@ -2,38 +2,49 @@
 
 import { version } from "$app/env";
 import { assets, immutable, prerendered } from "$app/manifest";
-import { resolve } from "$app/paths";
 
 const cacheName = `musicociel-${version}`;
+const appBase = new URL(".", self.location.href).pathname;
+const indexPath = new URL("index.html", self.location.href).pathname;
+const apiPath = new URL("api/", self.location.href).pathname;
+const assetPath = (path: string) =>
+  new URL(path.replace(/^\/+/, ""), self.location.href).pathname;
 const shell = [
   ...new Set([
-    ...immutable.map(({ path }) => path),
-    ...assets.map(({ path }) => resolve(path)),
-    ...prerendered.map(({ path }) => path),
-    resolve("/"),
-    resolve("index.html"),
+    ...immutable.map(({ path }) => assetPath(path)),
+    ...assets.map(({ path }) => assetPath(path)),
+    ...prerendered.map(({ path }) => assetPath(path)),
+    appBase,
+    indexPath,
   ]),
 ];
-const apiPath = new URL(resolve("api/"), self.location.origin).pathname;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(shell)));
-  void self.skipWaiting();
+  event.waitUntil(
+    Promise.all([
+      caches.open(cacheName).then((cache) => cache.addAll(shell)),
+      self.skipWaiting(),
+    ]),
+  );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith("musicociel-") && key !== cacheName)
-            .map((key) => caches.delete(key)),
+    Promise.all([
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter(
+                (key) => key.startsWith("musicociel-") && key !== cacheName,
+              )
+              .map((key) => caches.delete(key)),
+          ),
         ),
-      ),
+      self.clients.claim(),
+    ]),
   );
-  void self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -51,7 +62,7 @@ self.addEventListener("fetch", (event) => {
         fetch(request).catch(async () => {
           if (request.mode !== "navigate") throw new Error("Offline");
           return (
-            (await caches.match(resolve("index.html"))) ??
+            (await caches.match(indexPath)) ??
             new Response("Offline", { status: 503 })
           );
         }),

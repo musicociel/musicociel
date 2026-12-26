@@ -1,9 +1,22 @@
+<script module lang="ts">
+  let lastProcessedHash: string | undefined;
+  const lastProcessedHashKey = Symbol.for("musicociel.join.lastProcessedHash");
+</script>
+
 <script lang="ts">
   import { safeSameOriginUrl } from "@musicociel/auth";
+  import { resolve } from "$app/paths";
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { apiErrorMessage } from "#lib/api-errors";
-  import { loadApiConfig, notifyAuthChanged, type ApiConfig } from "#lib/api";
+  import {
+    appBaseUrl,
+    appLink,
+    appLinkParams,
+    loadApiConfig,
+    notifyAuthChanged,
+    type ApiConfig,
+  } from "#lib/api";
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
 
@@ -11,9 +24,18 @@
 
   let flow = $state<Flow>("invalid");
   let secret = $state("");
-  const joinReturnTo = $derived(
-    safeSameOriginUrl(`/join#i=${secret}`) ?? "/join",
-  );
+  const joinReturnTo = $derived.by(() => {
+    const base = appBaseUrl();
+    const target = appLink(base, "/join", { i: secret });
+    return safeSameOriginUrl(target) ?? appLink(base, "/join");
+  });
+
+  function oidcLoginUrl(provider: string, returnTo: string): string {
+    const url = new URL("auth/login", returnTo);
+    url.searchParams.set("provider", provider);
+    url.searchParams.set("returnTo", returnTo);
+    return url.href;
+  }
   let config = $state<ApiConfig | undefined>(undefined);
   let status = $state<"loading" | "ready" | "done" | "error">("loading");
   let message = $state("");
@@ -32,8 +54,7 @@
   >(undefined);
 
   function parseHash(): { flow: Flow; secret: string } {
-    const raw = window.location.hash.replace(/^#/u, "");
-    const params = new URLSearchParams(raw);
+    const params = appLinkParams(window.location.hash);
     const inv = params.get("i");
     if (inv) return { flow: "invite", secret: inv };
     const pass = params.get("p");
@@ -68,10 +89,8 @@
       g.scope.startsWith("library:"),
     );
     if (sessionGrant) {
-      const room = encodeURIComponent(
-        sessionGrant.scope.slice("session:".length),
-      );
-      destination = `/session/${room}`;
+      const room = sessionGrant.scope.slice("session:".length);
+      destination = `/session/${encodeURIComponent(room)}`;
     } else if (libGrant) {
       destination = "/";
     } else {
@@ -195,6 +214,15 @@
   let hashRequestId = 0;
 
   async function processHash() {
+    const hash = window.location.hash;
+    const windowState = window as unknown as Record<symbol, string | undefined>;
+    if (
+      hash === lastProcessedHash ||
+      hash === windowState[lastProcessedHashKey]
+    )
+      return;
+    lastProcessedHash = hash;
+    windowState[lastProcessedHashKey] = hash;
     const requestId = ++hashRequestId;
     status = "loading";
     message = "";
@@ -260,7 +288,7 @@
     <section class="card error">
       <h2>{m.linkUnavailable()}</h2>
       <p>{message}</p>
-      <a class="action-link" href="/">{m.backToHome()}</a>
+      <a class="action-link" href={resolve("/")}>{m.backToHome()}</a>
     </section>
   {:else if status === "done"}
     <section class="card success">
@@ -271,7 +299,16 @@
           {m.verificationCode()} <strong>{pairedClient.code}</strong>
         </p>
       {/if}
-      <a class="action-link" href={destination}>{m.continue()}</a>
+      <a
+        class="action-link"
+        href={destination === "/"
+          ? resolve("/")
+          : destination === "/display"
+            ? resolve("/display")
+            : resolve(destination.slice(1) as `session/${string}`)}
+      >
+        {m.continue()}
+      </a>
     </section>
   {:else if flow === "invite"}
     <section class="card">
@@ -347,14 +384,13 @@
       {#if config && config.oidcProviders.length > 0}
         <hr />
         <div class="row">
+          <!-- eslint-disable svelte/no-navigation-without-resolve -->
           {#each config.oidcProviders as provider (provider.id)}
-            <a
-              class="oidc-link"
-              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(joinReturnTo)}`}
-            >
+            <a class="oidc-link" href={oidcLoginUrl(provider.id, joinReturnTo)}>
               {m.continueWithProvider({ name: provider.name })}
             </a>
           {/each}
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
         </div>
       {/if}
     </section>

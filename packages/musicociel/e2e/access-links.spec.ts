@@ -1,6 +1,7 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appPath,
   authenticateAsAdmin,
   createGuestPassFromUi,
   joinSession,
@@ -17,7 +18,7 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
   try {
     await authenticateAsAdmin(page, server);
     await startSession(page, server, "Guest Pass lifecycle");
-    const roomId = new URL(page.url()).pathname.split("/").at(-1);
+    const roomId = appPath(page.url()).split("/").at(-1);
     if (!roomId) throw new Error("Session did not receive a room id");
 
     const label = "E2E guest pass lifecycle";

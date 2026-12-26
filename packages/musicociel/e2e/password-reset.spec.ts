@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
-import { openAccessPage } from "./helpers.js";
+import { appUrl, openAccessPage, gotoApp } from "./helpers.js";
 
 const screenshots = process.env.MUSICOCIEL_UI_SHOTS;
 
@@ -14,7 +14,7 @@ test("hides password recovery when mail is unavailable", async ({
   );
   expect((await response.json()).mail).toBe(false);
 
-  await page.goto(`${anonymousServer.localUrl}/login`);
+  await gotoApp(page, appUrl(anonymousServer.localUrl, "/login"));
   await expect(
     page.getByRole("button", { name: "Forgot password?", exact: true }),
   ).toHaveCount(0);
@@ -88,7 +88,7 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     await expect(linkDialog).toBeVisible();
     await capture(page, "set-password-link-dialog.png");
     const setPasswordLink = await linkDialog.locator("code").innerText();
-    await memberPage.goto(setPasswordLink);
+    await gotoApp(memberPage, setPasswordLink);
     await expect(
       memberPage.getByLabel("New password (at least 8 characters)"),
     ).toBeVisible();
@@ -104,7 +104,7 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       }),
     ).toBeVisible();
 
-    await memberPage.goto(`${server.localUrl}/login`);
+    await gotoApp(memberPage, appUrl(server.localUrl, "/login"));
     await memberPage.getByLabel("Username").fill("reset-member");
     await memberPage.getByLabel("Password").fill("initial-reset-password");
     await memberPage
@@ -118,7 +118,10 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       memberRow.getByText("E-mail not verified", { exact: true }).first(),
     ).toBeVisible();
 
-    await memberPage.goto(`${server.localUrl}/login?manage=1`);
+    await gotoApp(
+      memberPage,
+      appUrl(server.localUrl, "/login", { manage: "1" }),
+    );
     const resendVerification = memberPage.getByRole("button", {
       name: "Resend verification e-mail",
       exact: true,
@@ -129,14 +132,20 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       .poll(() => smtpCapture.messages.length, { timeout: 10_000 })
       .toBe(2);
     const verifyToken = mailToken(smtpCapture.messages[1]!, "verify");
-    await memberPage.goto(
-      `${server.localUrl}/login#verify=${encodeURIComponent(verifyToken)}`,
+    const verificationPage = await memberContext.newPage();
+    await gotoApp(
+      verificationPage,
+      appUrl(server.localUrl, "/login", { verify: verifyToken }),
     );
-    await expect(memberPage.locator("section").getByRole("status")).toHaveText(
-      "Your e-mail address is verified.",
-    );
+    await expect(
+      verificationPage.locator("section").getByRole("status"),
+    ).toHaveText("Your e-mail address is verified.");
+    await verificationPage.close();
 
-    await memberPage.goto(`${server.localUrl}/login?manage=1`);
+    await gotoApp(
+      memberPage,
+      appUrl(server.localUrl, "/login", { manage: "1" }),
+    );
     await memberPage
       .getByRole("button", { name: "Sign out", exact: true })
       .click();
@@ -164,8 +173,9 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       .poll(() => smtpCapture.messages.length, { timeout: 10_000 })
       .toBe(3);
     const resetToken = mailToken(smtpCapture.messages[2]!, "reset");
-    await memberPage.goto(
-      `${server.localUrl}/login#reset=${encodeURIComponent(resetToken)}`,
+    await gotoApp(
+      memberPage,
+      appUrl(server.localUrl, "/login", { reset: resetToken }),
     );
     await expect(
       memberPage.getByLabel("New password (at least 8 characters)"),

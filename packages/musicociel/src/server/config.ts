@@ -31,6 +31,7 @@ export interface SmtpConfig {
 
 export interface ServerConfig {
   publicUrl?: string;
+  ui?: string;
   trustProxy?: boolean;
   smtp?: SmtpConfig;
   admins: string[];
@@ -196,6 +197,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const publicUrl = normalizePublicUrl(
     asString(root.publicUrl ?? root.public_url),
   );
+  const ui = asString(root.ui);
   const rawTrustProxy = root.trustProxy ?? root.trust_proxy;
   const trustProxy = typeof rawTrustProxy === "boolean" ? rawTrustProxy : false;
   const smtp = parseSmtp(root.smtp);
@@ -210,6 +212,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
     .filter((item): item is OidcProviderConfig => item !== undefined);
   return {
     ...(publicUrl ? { publicUrl } : {}),
+    ...(ui ? { ui } : {}),
     trustProxy,
     ...(smtp ? { smtp } : {}),
     admins,

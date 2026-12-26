@@ -1,6 +1,8 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
+  appPath,
   authenticateAsAdmin,
   createGuestPass,
   closeSessionPanel,
@@ -8,6 +10,9 @@ import {
   joinSession,
   openSessionPanel,
   startSession,
+  gotoApp,
+  waitForAppUrl,
+  waitForServiceWorkerControl,
 } from "./helpers.js";
 
 test("projector fits, captions comment-only sections, and exits cleanly", async ({
@@ -21,7 +26,7 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
     const leaderContext = page.context();
     await authenticateAsAdmin(leader, server);
     await startSession(leader, server, "Projector leader");
-    const roomId = new URL(leader.url()).pathname.split("/").at(-1);
+    const roomId = appPath(leader.url()).split("/").at(-1);
     if (!roomId) throw new Error("Session route has no room id");
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
@@ -31,8 +36,9 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
     });
     await closeSessionPanel(leader);
     const projector = await leaderContext.newPage();
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toBeVisible();
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
@@ -83,14 +89,43 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
     await projector.mouse.move(12, 12);
     await expect(exit).toBeVisible();
     await expect(exit).toHaveCount(0, { timeout: 5_000 });
-    const homeNavigation = projector.waitForURL((url) => url.pathname === "/", {
-      timeout: 15_000,
-    });
+    const homeNavigation = waitForAppUrl(
+      projector,
+      (url) => url.pathname === "/",
+      {
+        timeout: 15_000,
+      },
+    );
     await projector.keyboard.press("Escape");
     await homeNavigation;
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
+});
+
+test("opening the projector uses the hash route and shows the current song", async ({
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+  const roomId = await startSession(page, server, "Open projector action");
+  await openSessionPanel(page);
+
+  const popupPromise = page.context().waitForEvent("page");
+  await page.getByRole("button", { name: /Open projector/u }).click();
+  const projector = await popupPromise;
+
+  await expect
+    .poll(() => new URL(projector.url()).hash)
+    .toBe(`#/projector#room=${roomId}`);
+  await expect(projector.locator(".projector-screen")).toHaveAttribute(
+    "data-connected",
+    "true",
+    { timeout: 30_000 },
+  );
+  await expect(
+    projector.locator(".projector-screen .song-line").first(),
+  ).toContainText("Amazing grace");
 });
 
 test("projector omits chord-only lines when chords are hidden", async ({
@@ -107,8 +142,9 @@ test("projector omits chord-only lines when chords are hidden", async ({
     "Long Paged Reader",
   );
   const projector = await page.context().newPage();
-  await projector.goto(
-    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+  await gotoApp(
+    projector,
+    appUrl(server.localUrl, "/projector", { room: roomId }),
   );
   await expect(projector.locator(".projector-screen")).toHaveAttribute(
     "data-connected",
@@ -145,8 +181,9 @@ test("projector retries its session connection after a dropped WebSocket", async
         socket.connectToServer();
       }
     });
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect.poll(() => connectionAttempts).toBeGreaterThanOrEqual(2);
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
@@ -187,8 +224,9 @@ test("projector retries session startup while its WebSocket is unavailable", asy
         await socket.close();
       }
     });
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect.poll(() => failedConnections).toBeGreaterThanOrEqual(2);
     allowConnection = true;
@@ -221,9 +259,12 @@ test("projector displays cached session content before joining while offline", a
     );
     const projector = await leaderContext.newPage();
 
+    await gotoApp(projector, server.localUrl);
+    await waitForServiceWorkerControl(projector);
     await leaderContext.setOffline(true);
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
@@ -258,8 +299,9 @@ test("projector follows local slide changes while disconnected", async ({
     await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Offline slide leader");
     const projector = await leaderContext.newPage();
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
@@ -310,8 +352,9 @@ test("projector preserves the live slide when the line limit is removed", async 
       /Long Projector/i,
     );
     const projector = await leaderContext.newPage();
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
@@ -376,10 +419,11 @@ test("projector scrolls oversized sections to their last line", async ({
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
     const projector = await leaderContext.newPage();
     await projector.setViewportSize({ width: 1280, height: 720 });
-    const roomId = new URL(leader.url()).pathname.split("/").at(-1);
+    const roomId = appPath(leader.url()).split("/").at(-1);
     if (!roomId) throw new Error("Session route has no room id");
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     const reader = projector.locator(".projector-screen .reader");
     const lastLine = projector.locator(".projector-screen .song-line").last();
@@ -436,8 +480,9 @@ test("projector persists the current slide for an offline reload", async ({
       { room: roomId, snapshot: initialSnapshot },
     );
     const projector = await projectorContext.newPage();
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
@@ -447,6 +492,7 @@ test("projector persists the current slide for an offline reload", async ({
     await expect(
       projector.locator(".projector-screen .song-line").first(),
     ).toBeVisible();
+    await waitForServiceWorkerControl(projector);
 
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
@@ -530,8 +576,9 @@ test("projector clears cached content when a Guest Pass is paused", async ({
       },
     );
     const projector = await viewerContext.newPage();
-    await projector.goto(
-      `${guestBaseUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(guestBaseUrl, "/projector", { room: roomId }),
     );
     await expect(
       projector.locator(".projector-screen .song-line").first(),
@@ -578,9 +625,7 @@ test("projector clears cached session content when the session has ended", async
     localStorage.setItem(`musicociel.pendingPlan.${room}`, "{}");
   }, roomId);
 
-  await page.goto(
-    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
-  );
+  await gotoApp(page, appUrl(server.localUrl, "/projector", { room: roomId }));
   await expect(
     page.getByRole("heading", { name: "Session ended", exact: true }),
   ).toBeVisible({ timeout: 15_000 });
@@ -627,8 +672,9 @@ test("projector handles the host ending a connected session", async ({
       localStorage.setItem(`musicociel.pendingPlan.${room}`, "{}");
     }, roomId);
     const projector = await projectorContext.newPage();
-    await projector.goto(
-      `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      projector,
+      appUrl(server.localUrl, "/projector", { room: roomId }),
     );
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
@@ -733,9 +779,7 @@ test("projector retries a pinned song after a transient download failure", async
       await socket.close();
     }
   });
-  await page.goto(
-    `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
-  );
+  await gotoApp(page, appUrl(server.localUrl, "/projector", { room: roomId }));
   await expect.poll(() => snapshotRequests).toBeGreaterThan(0);
   await expect.poll(() => failedSnapshotRequests).toBeGreaterThan(0);
   await expect(page.locator(".projector-screen .song-line")).toHaveCount(0);

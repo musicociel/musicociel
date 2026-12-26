@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
+  import { goto } from "$app/navigation";
   import { SvelteMap } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
@@ -15,6 +17,8 @@
   } from "@lucide/svelte";
   import {
     authHeaders,
+    appBaseUrl,
+    appLink,
     browserFetch,
     checkServerReachability,
     hasLibraryRight,
@@ -92,12 +96,16 @@
   const stores = new SvelteMap<string, IndexedDbPublicationStore>();
   const canCreateSession = $derived(
     Boolean(
-      apiConfig?.superuser ||
-      apiConfig?.rights.server.includes("createSessions"),
+      apiConfig?.features.sessions &&
+      (apiConfig.superuser ||
+        apiConfig.rights.server.includes("createSessions")),
     ),
   );
   const canManageLibraries = $derived(
-    Boolean(apiConfig?.superuser || apiConfig?.rights.server.includes("admin")),
+    Boolean(
+      apiConfig?.features.account &&
+      (apiConfig.superuser || apiConfig.rights.server.includes("admin")),
+    ),
   );
 
   function canEditLibrary(name: string): boolean {
@@ -191,16 +199,6 @@
     }),
   );
 
-  function songHref(library: string, path: string): string {
-    const encoded = path.split("/").map(encodeURIComponent).join("/");
-    return `/lib/${encodeURIComponent(library)}/song/${encoded}`;
-  }
-
-  function setlistHref(library: string, path: string): string {
-    const encoded = path.split("/").map(encodeURIComponent).join("/");
-    return `/lib/${encodeURIComponent(library)}/setlist/${encoded}`;
-  }
-
   function showTablePage(page: number) {
     tablePageNumber = page;
     document.getElementById("main")?.scrollTo({ top: 0 });
@@ -254,13 +252,17 @@
       console.error("Could not load account permissions", cause);
       accountError = cause instanceof Error ? cause.message : String(cause);
     }
-    try {
-      const response = await fetch("/api/sessions", { cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      activeSessions = (await response.json()) as typeof activeSessions;
-    } catch (cause) {
-      console.error("Could not load active sessions", cause);
+    if (!apiConfig?.features.sessions) {
       activeSessions = [];
+    } else {
+      try {
+        const response = await fetch("/api/sessions", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        activeSessions = (await response.json()) as typeof activeSessions;
+      } catch (cause) {
+        console.error("Could not load active sessions", cause);
+        activeSessions = [];
+      }
     }
     const libraryResult = await loadLibraries();
     libraries = libraryResult.libraries;
@@ -341,8 +343,9 @@
   }
 
   function startFromSetlist(library: string, setlist: string) {
-    const query = new URLSearchParams({ library, setlist });
-    location.href = `/session/new?${query}`;
+    const base = appBaseUrl();
+    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    void goto(appLink(base, "/session/new", { library, setlist }));
   }
 
   async function createLibrary(event: Event) {
@@ -559,7 +562,7 @@
     />
     {#if canCreateSession}
       <a
-        href="/session/new"
+        href={resolve("/session/[room]", { room: "new" })}
         aria-label={m.newSession()}
         title={m.newSession()}
         class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -569,7 +572,10 @@
     {/if}
     {#if editableLibraries.length === 1}
       <a
-        href={`/lib/${encodeURIComponent(editableLibraries[0]!.name)}/edit/new`}
+        href={resolve("/lib/[library]/edit/[...path]", {
+          library: editableLibraries[0]!.name,
+          path: "new",
+        })}
         aria-label={m.newSong()}
         title={m.newSong()}
         class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -591,7 +597,10 @@
           {#each editableLibraries as library (library.name)}
             <a
               class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-              href={`/lib/${encodeURIComponent(library.name)}/edit/new`}
+              href={resolve("/lib/[library]/edit/[...path]", {
+                library: library.name,
+                path: "new",
+              })}
             >
               {library.name}
             </a>
@@ -645,7 +654,7 @@
         {#each activeSessions as session (session.id)}
           <li>
             <a
-              href={`/session/${encodeURIComponent(session.id)}`}
+              href={resolve("/session/[room]", { room: session.id })}
               class="flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-white/70 dark:hover:bg-neutral-900"
             >
               <span class="min-w-0">
@@ -751,8 +760,14 @@
                   {#if column === "title"}
                     <a
                       href={row.kind === "song"
-                        ? songHref(row.library, row.path)
-                        : setlistHref(row.library, row.path)}
+                        ? resolve("/lib/[library]/song/[...path]", {
+                            library: row.library,
+                            path: row.path,
+                          })
+                        : resolve("/lib/[library]/setlist/[...path]", {
+                            library: row.library,
+                            path: row.path,
+                          })}
                       class="line-clamp-2 break-normal font-medium leading-5 hover:text-brand-800 dark:hover:text-brand-200"
                     >
                       {row.title}
@@ -878,13 +893,19 @@
                     >
                       <a
                         class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                        href={`/lib/${encodeURIComponent(library.name)}/edit/new`}
+                        href={resolve("/lib/[library]/edit/[...path]", {
+                          library: library.name,
+                          path: "new",
+                        })}
                       >
                         {m.newSong()}
                       </a>
                       <a
                         class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                        href={`/lib/${encodeURIComponent(library.name)}/setlist/new`}
+                        href={resolve("/lib/[library]/setlist/[...path]", {
+                          library: library.name,
+                          path: "new",
+                        })}
                       >
                         {m.newSetlist()}
                       </a>

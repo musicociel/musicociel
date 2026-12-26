@@ -11,11 +11,15 @@ import {
   commitFromWriteResponse,
   getCurrentLibraryHead,
   hasLibraryRight,
+  libraryBaseUrl,
+  libraryFileUrl,
   loadApiConfig,
   loadLibraries,
+  loadUiConfig,
   putNewLibraryFile,
   readLibraryFileAtHead,
 } from "../src/client/lib/api.js";
+import { STATIC_UI_CONFIG } from "../src/protocol/ui-config.js";
 import {
   ensureChordProExtension,
   isEditorSaveReady,
@@ -367,20 +371,33 @@ describe("client helpers", () => {
   });
 
   it("maps server rights and scope-management status into API config", async () => {
-    const config = await loadApiConfig(
-      async () =>
-        new Response(
-          JSON.stringify({
-            canManageAccess: true,
-            rights: {
-              server: [],
-              libraries: { choir: ["viewer", "editor"] },
-              displayGroups: { stage: ["cast"] },
-            },
-          }),
-          { status: 200 },
-        ),
-    );
+    vi.stubGlobal("window", {
+      location: { href: "https://musicociel.test/musicociel/#/" },
+    });
+    const fetcher = async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/ui.yml"))
+        return new Response(
+          "libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions: false\n",
+          { status: 200, headers: { "content-type": "text/yaml" } },
+        );
+      return new Response(
+        JSON.stringify({
+          canManageAccess: true,
+          rights: {
+            server: [],
+            libraries: { choir: ["viewer", "editor"] },
+            displayGroups: { stage: ["cast"] },
+          },
+        }),
+        { status: 200 },
+      );
+    };
+    let config: Awaited<ReturnType<typeof loadApiConfig>>;
+    try {
+      config = await loadApiConfig(fetcher);
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     expect(config.roles).toEqual({
       server: [],
@@ -394,6 +411,127 @@ describe("client helpers", () => {
     });
     expect(config.canManageAccess).toBe(true);
     expect(config.superuser).toBe(false);
+  });
+
+  it("uses static defaults when ui.yml is missing", async () => {
+    vi.stubGlobal("window", {
+      location: { href: "https://musicociel.test/musicociel/#/join" },
+    });
+    const requests: string[] = [];
+    try {
+      await expect(
+        loadUiConfig(async (input) => {
+          requests.push(String(input));
+          return new Response("", { status: 404 });
+        }),
+      ).resolves.toEqual(STATIC_UI_CONFIG);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(requests).toEqual(["https://musicociel.test/musicociel/ui.yml"]);
+  });
+
+  it("returns anonymous API defaults without requesting server config", async () => {
+    vi.stubGlobal("window", {
+      location: { href: "https://musicociel.test/musicociel/#/" },
+    });
+    const requests: string[] = [];
+    try {
+      const config = await loadApiConfig(async (input) => {
+        requests.push(String(input));
+        return new Response(
+          "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  account: false\n  sessions: false\n",
+          { status: 200, headers: { "content-type": "text/yaml" } },
+        );
+      });
+      expect(config.allowGitAccess).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(requests).toEqual(["https://musicociel.test/musicociel/ui.yml"]);
+  });
+
+  it("accepts plain-text ui.yml and rejects an HTML fallback", async () => {
+    vi.stubGlobal("window", {
+      location: { href: "https://musicociel.test/musicociel/#/" },
+    });
+    try {
+      await expect(
+        loadUiConfig(
+          async () =>
+            new Response(
+              "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  account: false\n  sessions: false\n",
+              {
+                status: 200,
+                headers: { "content-type": "text/plain; charset=utf-8" },
+              },
+            ),
+        ),
+      ).resolves.toEqual({
+        libraries: { index: "./catalog.json", base: "./songs/" },
+        features: { account: false, sessions: false },
+      });
+      await expect(
+        loadUiConfig(
+          async () =>
+            new Response("<html>fallback</html>", {
+              status: 200,
+              headers: { "content-type": "text/html; charset=utf-8" },
+            }),
+        ),
+      ).resolves.toEqual(STATIC_UI_CONFIG);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("resolves configured library URLs against ui.yml and encodes names", async () => {
+    vi.stubGlobal("window", {
+      location: { href: "https://musicociel.test/musicociel/#/lib/demo" },
+    });
+    const requests: string[] = [];
+    const customUi = async (input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return String(input).endsWith("/ui.yml")
+        ? new Response(
+            "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  account: false\n  sessions: false\n",
+            { status: 200, headers: { "content-type": "text/yaml" } },
+          )
+        : new Response("[]", {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+    };
+    try {
+      await loadUiConfig(customUi);
+      await loadLibraries(customUi);
+      expect(requests).toEqual([
+        "https://musicociel.test/musicociel/ui.yml",
+        "https://musicociel.test/musicociel/catalog.json",
+      ]);
+      expect(libraryBaseUrl("choir band")).toBe(
+        "https://musicociel.test/musicociel/songs/choir%20band/",
+      );
+      expect(libraryFileUrl("choir band", "songs/My Song.cho")).toBe(
+        "https://musicociel.test/musicociel/songs/choir%20band/files/songs/My%20Song.cho",
+      );
+      await loadUiConfig(
+        async () =>
+          new Response(
+            "libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n",
+            { status: 200, headers: { "content-type": "text/yaml" } },
+          ),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the server library path in Node", () => {
+    expect(libraryBaseUrl("demo")).toBe("/api/libraries/demo/");
+    expect(libraryFileUrl("demo", "songs/My Song.cho")).toBe(
+      "/api/libraries/demo/files/songs/My%20Song.cho",
+    );
   });
 
   it("uses phone and desktop defaults for song font size", () => {
@@ -559,11 +697,14 @@ describe("client helpers", () => {
   });
 
   it("treats any HTTP response as reachable and network errors as offline", async () => {
+    const requests: string[] = [];
     expect(
-      await checkServerReachability(
-        async () => new Response("unavailable", { status: 503 }),
-      ),
+      await checkServerReachability(async (input) => {
+        requests.push(String(input));
+        return new Response("unavailable", { status: 503 });
+      }),
     ).toEqual({ reachable: true });
+    expect(requests).toEqual(["/ui.yml"]);
     expect(
       await checkServerReachability(async () => {
         throw new Error("Failed to fetch");
@@ -666,7 +807,7 @@ describe("client helpers", () => {
         "localhost",
         "http://192.168.1.12:8080",
       ),
-    ).toBe("http://192.168.1.12:8080/join#s=secret");
+    ).toBe("http://192.168.1.12:8080/#/join#p=secret");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -674,7 +815,7 @@ describe("client helpers", () => {
         "musicociel.example",
         "http://192.168.1.12:8080",
       ),
-    ).toBe("https://musicociel.example/join#s=secret");
+    ).toBe("https://musicociel.example/#/join#p=secret");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -683,7 +824,7 @@ describe("client helpers", () => {
         undefined,
         "projector",
       ),
-    ).toBe("https://musicociel.example/join?display=projector#s=secret");
+    ).toBe("https://musicociel.example/#/join#p=secret&display=projector");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -692,7 +833,7 @@ describe("client helpers", () => {
         undefined,
         "obs",
       ),
-    ).toBe("https://musicociel.example/join?display=obs#s=secret");
+    ).toBe("https://musicociel.example/#/join#p=secret&display=obs");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -700,7 +841,7 @@ describe("client helpers", () => {
         "[::1]",
         "http://192.168.1.12:8080",
       ),
-    ).toBe("http://192.168.1.12:8080/join#s=secret");
+    ).toBe("http://192.168.1.12:8080/#/join#p=secret");
   });
 
   it("uses cached song content offline but evicts it after an online 404", async () => {

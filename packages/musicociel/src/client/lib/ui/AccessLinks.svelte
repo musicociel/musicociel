@@ -1,6 +1,7 @@
 <script lang="ts">
   import QRCode from "qrcode";
   import { onMount } from "svelte";
+  import { appBaseUrl, appLink } from "#lib/api";
   import { apiErrorMessage } from "../api-errors.js";
   import { formatDateTime } from "../format-date.js";
   import * as m from "../paraglide/messages.js";
@@ -51,11 +52,6 @@
   const activeRole = $derived(
     allowedRoles.includes(selectedRole) ? selectedRole : allowedRoles[0]!,
   );
-
-  function baseOrigin(): string {
-    if (serverBaseUrl) return serverBaseUrl.replace(/\/+$/u, "");
-    return typeof window !== "undefined" ? window.location.origin : "";
-  }
 
   async function renderQr(url: string) {
     createdUrl = url;
@@ -126,7 +122,10 @@
       pass: PassLinkItem & { secret: string };
     };
     label = "";
-    const url = `${baseOrigin()}/join#p=${encodeURIComponent(data.pass.secret)}`;
+    const base = serverBaseUrl
+      ? serverBaseUrl.replace(/\/+$/u, "")
+      : appBaseUrl();
+    const url = appLink(base, "/join", { p: data.pass.secret });
     displayedPassId = data.pass.id;
     await renderQr(url);
     await loadPasses();

@@ -1,6 +1,7 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   authenticateAsAdmin,
   closeSessionPanel,
   desktopViewport,
@@ -8,6 +9,7 @@ import {
   startSession,
   waitForConnection,
   waitForServiceWorkerControl,
+  gotoApp,
 } from "./helpers.js";
 
 test("cached sessions reopen offline and reconnect after a server restart", async ({
@@ -44,8 +46,9 @@ test("cached sessions reopen offline and reconnect after a server restart", asyn
     });
     contexts.push(setlistContext);
     const setlistPage = await setlistContext.newPage();
-    await setlistPage.goto(
-      `${server.localUrl}/lib/e2e/setlist/e2e.setlist.musicociel`,
+    await gotoApp(
+      setlistPage,
+      appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
     );
     await expect(
       setlistPage.getByRole("heading", { name: "E2E setlist" }),
@@ -103,8 +106,9 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
     contexts.push(coLeaderContext);
     await server.authenticateContext(coLeaderContext);
     const coLeader = await coLeaderContext.newPage();
-    await coLeader.goto(
-      `${server.localUrl}/session/${encodeURIComponent(roomId)}`,
+    await gotoApp(
+      coLeader,
+      appUrl(server.localUrl, `/session/${encodeURIComponent(roomId)}`),
     );
     await waitForConnection(coLeader, true);
     await waitForServiceWorkerControl(coLeader);

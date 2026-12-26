@@ -190,7 +190,7 @@ describe("musicociel server access model & Display Groups", () => {
 
     // 1. Bootstrap invite -> 1-step create admin account (no anonymous admin device)
     const bootstrapUrl = await running.getBootstrapUrl();
-    expect(bootstrapUrl).toContain("/join#i=");
+    expect(bootstrapUrl).toContain("/#/join#i=");
     const bootstrapSecret = bootstrapUrl!.split("#i=")[1]!;
 
     const signupRes = await fetch(`${base}/api/auth/signup`, {

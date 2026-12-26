@@ -6,6 +6,9 @@
   import { apiErrorMessage } from "#lib/api-errors";
   import { formatDate } from "#lib/format-date";
   import {
+    appBaseUrl,
+    appLink,
+    appLinkParams,
     loadApiConfig,
     logoutAccount,
     notifyAuthChanged,
@@ -49,9 +52,17 @@
   let recoveryPassword = $state("");
   let oneTimeToken = $state("");
   let accountEmail = $state("");
+  let lastProcessedRecoveryHash: string | undefined;
 
-  const returnTo = $derived(page.url.searchParams.get("returnTo"));
+  const returnTo = $derived(appLinkParams(page.url.hash).get("returnTo"));
   const safeReturnTo = $derived(safeSameOriginUrl(returnTo));
+
+  function oidcUrl(path: string, provider: string, target: string): string {
+    const url = new URL(path, page.url.href);
+    url.searchParams.set("provider", provider);
+    url.searchParams.set("returnTo", target);
+    return url.href;
+  }
 
   async function refresh() {
     loading = true;
@@ -74,11 +85,7 @@
   }
 
   function clearRecoveryFragment() {
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${window.location.search}`,
-    );
+    window.history.replaceState(null, "", appLink(appBaseUrl(), "/login"));
   }
 
   async function verifyEmailToken(token: string) {
@@ -97,11 +104,17 @@
     }
   }
 
-  function handleRecoveryHash() {
-    const params = new URLSearchParams(window.location.hash.replace(/^#/u, ""));
+  function handleRecoveryHash(hash = window.location.hash) {
+    if (hash === lastProcessedRecoveryHash) return;
+    lastProcessedRecoveryHash = hash;
+    const params = appLinkParams(hash);
     const resetToken = params.get("reset");
     const verifyToken = params.get("verify");
-    error = "";
+    const errorCode = params.get("error");
+    const manageAccount = params.get("manage") === "1";
+    error = errorCode
+      ? apiErrorMessage(errorCode, () => m.invalidCredentials())
+      : "";
     notice = "";
     if (resetToken) {
       oneTimeToken = resetToken;
@@ -110,6 +123,8 @@
       oneTimeToken = verifyToken;
       recoveryMode = "verify";
       void verifyEmailToken(verifyToken);
+    } else if (manageAccount && config?.user) {
+      recoveryMode = "login";
     } else if (recoveryMode === "reset" || recoveryMode === "verify") {
       oneTimeToken = "";
       recoveryMode = "login";
@@ -117,10 +132,14 @@
   }
 
   onMount(() => {
-    window.addEventListener("hashchange", handleRecoveryHash);
-    handleRecoveryHash();
+    const handleHashChange = () => handleRecoveryHash();
+    window.addEventListener("hashchange", handleHashChange);
     void refresh();
-    return () => window.removeEventListener("hashchange", handleRecoveryHash);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  });
+
+  $effect(() => {
+    if (typeof window !== "undefined") handleRecoveryHash(page.url.hash);
   });
 
   async function signIn(event: Event) {
@@ -140,12 +159,19 @@
         error = apiErrorMessage(data.error, () => m.invalidCredentials());
         return;
       }
-      if (safeReturnTo) {
-        const target = new URL(safeReturnTo, window.location.origin);
-        if (target.origin === window.location.origin) {
+      if (returnTo) {
+        const target = safeReturnTo
+          ? new URL(safeReturnTo, window.location.origin)
+          : undefined;
+        if (
+          target?.origin === window.location.origin &&
+          target.hash.startsWith("#/")
+        ) {
           window.location.href = target.href;
-          return;
+        } else {
+          window.location.href = appLink(appBaseUrl(), "/");
         }
+        return;
       }
       await refresh();
       notifyAuthChanged();
@@ -435,12 +461,18 @@
         <h3>{m.orSignInWith()}</h3>
         <div class="row">
           {#each config.oidcProviders as provider (provider.id)}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -->
             <a
               class="oidc-link"
-              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(safeReturnTo ?? "/")}`}
+              href={oidcUrl(
+                "/auth/login",
+                provider.id,
+                safeReturnTo ?? appLink(appBaseUrl(), "/"),
+              )}
             >
               {m.continueWithProvider({ name: provider.name })}
             </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
           {/each}
         </div>
       {/if}
@@ -512,12 +544,18 @@
         {#if config.oidcProviders.length > 0}
           <div class="row">
             {#each config.oidcProviders as provider (provider.id)}
+              <!-- eslint-disable svelte/no-navigation-without-resolve -->
               <a
                 class="oidc-link"
-                href={`/auth/link?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent("/login?manage=1")}`}
+                href={oidcUrl(
+                  "/auth/link",
+                  provider.id,
+                  appLink(appBaseUrl(), "/login", { manage: "1" }),
+                )}
               >
                 {m.linkProvider({ name: provider.name })}
               </a>
+              <!-- eslint-enable svelte/no-navigation-without-resolve -->
             {/each}
           </div>
         {/if}

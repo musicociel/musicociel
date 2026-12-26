@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onDestroy, onMount } from "svelte";
   import {
@@ -23,10 +24,12 @@
   } from "@musicociel/multitrack";
   import { parseSong } from "../../../../../../core/index.js";
   import {
+    appLinkParams,
     authHeaders,
     hasLibraryRight,
     libraryFileUrl,
     loadApiConfig,
+    loadUiConfig,
   } from "#lib/api";
   import {
     chordNameStyleFromStorage,
@@ -96,9 +99,6 @@
   let sectionFirstPages = $state<number[]>([]);
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
-  const dawUrl = $derived(
-    `/lib/${encodeURIComponent(library)}/daw/${path.split("/").map(encodeURIComponent).join("/")}`,
-  );
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
 
@@ -269,7 +269,7 @@
     engine.setLoop(null);
     engine.setSpatialMode("stereo");
     loopDraftStart = null;
-    markMode = page.url.searchParams.get("mark") === "1";
+    markMode = appLinkParams(page.url.hash).get("mark") === "1";
     if (markMode) rehearsalOpen = true;
     latencyMs = undefined;
     lastFollowedSection = undefined;
@@ -412,13 +412,13 @@
   function updateCurrentSession(makeCurrent: boolean) {
     if (!currentSession || !baseCommit) return;
     void addToCurrentSession({ library, path, commit: baseCommit }, makeCurrent)
-      .then((href) => goto(href))
+      .then((href) => goto(resolve(href.slice(1) as `session/${string}`)))
       .catch(() => {});
   }
 
   function makeCurrentInCurrentSession(entryId: string) {
     void makeCurrentInSession(entryId)
-      .then((href) => goto(href))
+      .then((href) => goto(resolve(href.slice(1) as `session/${string}`)))
       .catch(() => {});
   }
 
@@ -436,6 +436,7 @@
     deleteConfirmOpen = false;
     const store = new IndexedDbPublicationStore(requestedLibrary);
     try {
+      await loadUiConfig();
       const [response, config] = await Promise.all([
         fetch(libraryFileUrl(requestedLibrary, requestedPath), {
           cache: "no-store",
@@ -561,7 +562,7 @@
       } finally {
         await store.close().catch(() => undefined);
       }
-      location.href = "/";
+      await goto(resolve("/"));
     } catch {
       error = m.error();
     } finally {
@@ -839,7 +840,8 @@
       onRecordCancel={handleRecordCancel}
       onLoopClick={handleLoopClick}
       onToggleFollow={() => (followPlayback = !followPlayback)}
-      onOpenMixer={() => void goto(dawUrl)}
+      onOpenMixer={() =>
+        void goto(resolve("/lib/[library]/daw/[...path]", { library, path }))}
       onMarkNextSection={handleMarkNextSection}
       onToggleMarkMode={() => (markMode = !markMode)}
       onClose={toggleRehearsal}

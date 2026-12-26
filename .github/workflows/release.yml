@@ -14,6 +14,7 @@ on:
 permissions:
   contents: write
   packages: write
+  pages: write
   id-token: write
 
 jobs:
@@ -102,3 +103,37 @@ jobs:
             podman tag "$IMAGE_REPO:$TAG" "$IMAGE_REPO:latest"
             podman push "$IMAGE_REPO:latest"
           fi
+
+  pages-build:
+    name: Build static site
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Publish static site
+        run: node packages/musicociel/bin/musicociel.js publish deploy/demo-library --out dist-pages --name demo
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+
+  pages-deploy:
+    name: Deploy to GitHub Pages
+    needs: pages-build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

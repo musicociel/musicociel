@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
 import {
+  appUrl,
   authenticateAsAdmin,
   addSongToSessionPlan,
   closeSessionPanel,
@@ -15,6 +16,8 @@ import {
   startSession,
   waitForConnection,
   waitForCurrentSong,
+  gotoApp,
+  expectAppUrl,
 } from "./helpers.js";
 
 test("empty sessions reset key and capo before the first song", async ({
@@ -22,7 +25,10 @@ test("empty sessions reset key and capo before the first song", async ({
   server,
 }) => {
   await authenticateAsAdmin(page, server);
-  await page.goto(`${server.localUrl}/session/new?library=e2e`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/session/new", { library: "e2e" }),
+  );
   await setPseudo(page, "Empty-session reset leader");
   await waitForConnection(page, true);
 
@@ -128,7 +134,10 @@ test("sets the slide line limit before a live song exists", async ({
 }) => {
   await authenticateAsAdmin(page, server);
 
-  await page.goto(`${server.localUrl}/session/new?library=e2e`);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/session/new", { library: "e2e" }),
+  );
   await setPseudo(page, "Empty session leader");
   await waitForConnection(page, true);
   await expect(page.locator(".session-song")).toHaveAttribute(
@@ -710,7 +719,7 @@ test("external search actions update the offline session snapshot", async ({
           ?.entry
       : undefined;
   }, room);
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   await search
@@ -719,7 +728,7 @@ test("external search actions update the offline session snapshot", async ({
   const result = search.locator("li").filter({ hasText: "Chord Style" });
   await expect(result).toBeVisible();
   await result.getByRole("button", { name: "Add and make current" }).click();
-  await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+  await expectAppUrl(page, new RegExp(`/session/${room}$`, "u"));
   await waitForCurrentSong(page, /Chord Style/u);
 
   const snapshot = await page.evaluate((sessionRoom) => {
@@ -966,7 +975,7 @@ test("the session header sync button follows the live song after browsing", asyn
   );
   await page.keyboard.press("ArrowDown");
   await expect(syncButton).toHaveAttribute("aria-pressed", "false");
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const returnButton = page.getByRole("button", {
     name: /^Back to session:/u,
   });
@@ -1130,7 +1139,7 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
     follower.getByRole("button", { name: "Following", exact: true }),
   ).toBeVisible();
   await Promise.all(contexts.map((context) => context.close()));
-  await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+  await expectAppUrl(page, new RegExp(`/session/${room}$`, "u"));
 });
 
 test("plan row popovers remain hittable on live and last rows", async ({
@@ -1583,7 +1592,7 @@ test("global search does not send slide shortcuts to the session", async ({
     .filter({ hasText: "Be Thou My Vision" })
     .getByRole("link")
     .click();
-  await expect(page).toHaveURL(/\/be-thou-my-vision\.cho$/u);
+  await expectAppUrl(page, /\/be-thou-my-vision\.cho$/u);
   await page.getByRole("button", { name: /^Back to session:/u }).click();
   await expect(
     page.getByRole("button", {
@@ -1598,13 +1607,16 @@ test("the current session button returns to the room and clears when it ends", a
   server,
 }) => {
   const room = await startSession(page, server, "Current session return");
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   const returnButton = page.getByRole("button", {
     name: /^Back to session:/u,
   });
   await expect(returnButton).toBeVisible();
   await returnButton.click();
-  await expect(page).toHaveURL(`${server.localUrl}/session/${room}?follow=1`);
+  await expectAppUrl(
+    page,
+    appUrl(server.localUrl, `/session/${room}`, { follow: "1" }),
+  );
 
   await openSessionPanel(page);
   const panel = page.getByRole("dialog", { name: "Session", exact: true });
@@ -1618,7 +1630,7 @@ test("the current session button returns to the room and clears when it ends", a
     )
     .toBeNull();
 
-  await page.goto(server.localUrl);
+  await gotoApp(page, server.localUrl);
   await expect(
     page.getByRole("button", { name: /^Back to session:/u }),
   ).toHaveCount(0);

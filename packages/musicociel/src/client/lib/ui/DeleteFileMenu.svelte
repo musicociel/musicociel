@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { EllipsisVertical, Trash2 } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
   import { authHeaders, libraryFileUrl } from "../api.js";
@@ -62,7 +64,7 @@
       } finally {
         await store.close().catch(() => undefined);
       }
-      location.href = "/";
+      await goto(resolve("/"));
     } catch {
       onMessage(m.error());
     } finally {
