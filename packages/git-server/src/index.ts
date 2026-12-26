@@ -1173,7 +1173,19 @@ export async function handleSmartHttp(
         ]);
       }
       await new Promise<void>((resolveRpc, rejectRpc) => {
-        const child = spawn("git", [subcommand, "--stateless-rpc", realDir], {
+        const args =
+          service === "git-receive-pack"
+            ? [
+                "-c",
+                "receive.denyNonFastForwards=true",
+                "-c",
+                "receive.denyDeletes=true",
+                subcommand,
+                "--stateless-rpc",
+                realDir,
+              ]
+            : [subcommand, "--stateless-rpc", realDir];
+        const child = spawn("git", args, {
           cwd: realDir,
           env: gitEnv,
           windowsHide: true,
