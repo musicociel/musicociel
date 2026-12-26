@@ -62,6 +62,7 @@ interface UserTokenRecord {
 export interface CreatedUserToken {
   token: string;
   expiresAt: string;
+  email?: string;
 }
 
 function sha256Hex(value: string): string {
@@ -560,6 +561,11 @@ export async function createAccountStore(
           return undefined;
         }
         const expiresAt = new Date(now() + input.expiresInMs).toISOString();
+        const email =
+          owner.email &&
+          (input.bindEmail || input.purpose === "email-verify")
+            ? owner.email
+            : undefined;
         userTokens = userTokens.filter(
           (entry) =>
             entry.userId !== owner.id || entry.purpose !== input.purpose,
@@ -569,15 +575,12 @@ export async function createAccountStore(
           userId: owner.id,
           purpose: input.purpose,
           tokenHash: sha256Hex(token),
-          ...(owner.email &&
-          (input.bindEmail || input.purpose === "email-verify")
-            ? { email: owner.email }
-            : {}),
+          ...(email ? { email } : {}),
           expiresAt,
           used: false,
         });
         await saveUserTokens();
-        return { token, expiresAt };
+        return { token, expiresAt, ...(email ? { email } : {}) };
       });
     },
 

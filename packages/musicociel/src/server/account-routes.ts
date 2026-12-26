@@ -333,9 +333,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               expiresInMs: PASSWORD_RESET_TTL_MS,
               bindEmail: true,
             });
-            if (!created) return;
+            if (!created?.email) return;
             sendPasswordLink(
-              user.email,
+              created.email,
               user.name,
               created.token,
               PASSWORD_RESET_TTL_MS,
@@ -860,8 +860,8 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               purpose: "email-verify",
               expiresInMs: EMAIL_VERIFY_TTL_MS,
             });
-            if (!created) return;
-            sendVerificationLink(updated.email!, updated.name, created.token);
+            if (!created?.email) return;
+            sendVerificationLink(created.email, updated.name, created.token);
           })().catch(() => undefined);
         });
       }
@@ -1119,10 +1119,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
                   : EMAIL_VERIFY_TTL_MS,
                 bindEmail: true,
               });
-              if (!createdToken) return;
+              if (!createdToken?.email) return;
               if (isSetup) {
                 sendPasswordLink(
-                  created.email!,
+                  createdToken.email,
                   created.name,
                   createdToken.token,
                   SET_PASSWORD_TTL_MS,
@@ -1130,7 +1130,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
                 );
               } else {
                 sendVerificationLink(
-                  created.email!,
+                  createdToken.email,
                   created.name,
                   createdToken.token,
                 );
@@ -1255,13 +1255,14 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           return true;
         }
         ctx.writeJson(res, 202, { ok: true }, { "Cache-Control": "no-store" });
-        sendPasswordLink(
-          user.email,
-          user.name,
-          created.token,
-          expiresInMs,
-          !accounts.hasLocalPassword(userId),
-        );
+        if (created.email)
+          sendPasswordLink(
+            created.email,
+            user.name,
+            created.token,
+            expiresInMs,
+            !accounts.hasLocalPassword(userId),
+          );
         return true;
       }
 

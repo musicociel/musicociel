@@ -204,6 +204,7 @@ describe("local accounts, sessions, and PATs", () => {
       expiresInMs: 60_000,
       bindEmail: true,
     });
+    expect(reset?.email).toBe("alice@example.test");
 
     const updated = await store.resetPassword(
       reset!.token,
