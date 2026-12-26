@@ -35,14 +35,16 @@ export function isStaticMode(
   if (!staticModePromise) {
     staticModePromise = (async () => {
       try {
-        const url = new URL("server.json", window.location.href);
-        const response = await fetcher(url, { cache: "no-store" });
-        if (!response.ok) {
-          detectedStaticMode = true;
-          return true;
-        }
+        const response = await fetcher("/server.json", { cache: "no-store" });
         const contentType = response.headers.get("content-type") ?? "";
-        const isStatic = !contentType.includes("application/json");
+        if (response.ok && contentType.includes("application/json")) {
+          detectedStaticMode = false;
+          return false;
+        }
+        const pubUrl = new URL("publications.json", window.location.href);
+        const pubResponse = await fetcher(pubUrl, { cache: "no-store" });
+        const pubType = pubResponse.headers.get("content-type") ?? "";
+        const isStatic = pubResponse.ok && pubType.includes("application/json");
         detectedStaticMode = isStatic;
         return isStatic;
       } catch {

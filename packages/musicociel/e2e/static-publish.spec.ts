@@ -92,7 +92,9 @@ test("published static site works under a subpath with hash routing and no serve
     await expect(
       page.getByRole("heading", { name: "Amazing Grace" }),
     ).toBeVisible();
-    await expect(page.getByText(/That saved a wretch like/i)).toBeVisible();
+    await expect(
+      page.locator(".song-line").filter({ hasText: "That saved a wretch" }),
+    ).toBeVisible();
 
     expect(apiRequests).toEqual([]);
     expect(failedRequests).toEqual([]);
