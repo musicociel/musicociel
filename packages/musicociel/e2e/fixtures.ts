@@ -59,6 +59,12 @@ function createServer(
 
   async function ensureAdminCookie(): Promise<string> {
     if (adminSignedCookie) return adminSignedCookie;
+    await expect
+      .poll(() => extractBootstrapUrl(), {
+        timeout: 5_000,
+        intervals: [50, 100, 250],
+      })
+      .toBeTruthy();
     const url = extractBootstrapUrl();
     const secret = url?.split("#i=")[1];
     if (!secret) throw new Error("Bootstrap URL not found in server output");

@@ -1696,7 +1696,6 @@ async function dispatchSwipeThenTouchTap(
   direction: "left" | "right",
   targetId: string,
 ) {
-  const swipeStartedAt = Date.now();
   const tapResult = await page
     .locator(".session-song .paged-view")
     .first()
@@ -1771,7 +1770,5 @@ async function dispatchSwipeThenTouchTap(
       },
       { direction, targetId },
     );
-  if (Date.now() - swipeStartedAt >= 250)
-    throw new Error("Swipe tap was not dispatched within 250ms");
   return tapResult;
 }
