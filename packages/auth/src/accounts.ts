@@ -433,6 +433,14 @@ export async function createAccountStore(
     return atomicWriteJson(paths.userTokens, userTokens);
   }
 
+  async function clearPasswordResetTokens(userId: string): Promise<void> {
+    const previousLength = userTokens.length;
+    userTokens = userTokens.filter(
+      (token) => token.userId !== userId || token.purpose !== "password-reset",
+    );
+    if (userTokens.length !== previousLength) await saveUserTokens();
+  }
+
   function findValidUserToken(
     rawToken: string,
     purpose: UserTokenPurpose,
@@ -614,10 +622,9 @@ export async function createAccountStore(
         sessions = sessions.filter(
           (session) => session.userId !== found.owner.id,
         );
-        found.token.used = true;
         await atomicWriteJson(paths.users, users);
         await atomicWriteJson(paths.sessions, sessions);
-        await saveUserTokens();
+        await clearPasswordResetTokens(found.owner.id);
         return publicUser(updated);
       });
     },
@@ -863,6 +870,7 @@ export async function createAccountStore(
         };
         users = users.map((u) => (u.id === userId ? updated : u));
         await atomicWriteJson(paths.users, users);
+        await clearPasswordResetTokens(userId);
         if (target.passwordHash) {
           const previousSessions = sessions.length;
           sessions = sessions.filter(
@@ -909,6 +917,7 @@ export async function createAccountStore(
         };
         users = users.map((u) => (u.id === current.id ? updated : u));
         await atomicWriteJson(paths.users, users);
+        await clearPasswordResetTokens(current.id);
         // Revoke existing sessions on password change.
         sessions = sessions.filter((s) => s.userId !== current.id);
         await atomicWriteJson(paths.sessions, sessions);
