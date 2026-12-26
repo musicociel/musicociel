@@ -25,7 +25,18 @@ import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
-import { createDeviceAuth, sanitizeDeviceName } from "@musicociel/auth/server";
+import {
+  createAccountStore,
+  createDeviceAuth,
+  createOidcManager,
+  patFromAuthHeader,
+  sanitizeDeviceName,
+  sessionTokenFromCookie,
+  type OidcProviderConfig,
+} from "@musicociel/auth/server";
+import { loadServerConfig, normalizePublicUrl } from "./config.js";
+import { createAccountRouteHandler } from "./account-routes.js";
+export { runUsersCli, usersCliUsageText } from "./users-cli.js";
 import {
   ConflictError,
   createReadApi,
@@ -41,7 +52,6 @@ import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
 import { createLiveServer } from "@musicociel/live/server";
 import type { LiveServer } from "@musicociel/live/server";
 import type { Principal } from "@musicociel/auth";
-import type { DeviceAuth } from "@musicociel/auth/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
 import {
@@ -122,8 +132,12 @@ export interface ServerConfig {
   dataDir?: string;
   port?: number;
   host?: string;
+  publicUrl?: string;
   admins?: string[];
   bootstrap?: boolean;
+  allowLocalSignup?: boolean;
+  oidcProviders?: OidcProviderConfig[];
+  oidcFetch?: typeof fetch;
 }
 
 export interface ServerLibraryFile {
@@ -180,7 +194,7 @@ export async function scanWorkingCopy(
   });
 }
 
-function defaultDataDir(): string {
+export function defaultDataDir(): string {
   return join(
     process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
     "musicociel",
@@ -333,16 +347,6 @@ function testPrincipalResolver(
     .testPrincipalOf;
 }
 
-async function getPrincipal(
-  req: IncomingMessage,
-  auth: DeviceAuth,
-  principalResolver: PrincipalResolver | undefined,
-  token?: string,
-): Promise<Principal> {
-  if (principalResolver) return principalResolver(req, token);
-  return auth.principalOf(req, token);
-}
-
 function webSocketBearerToken(req: IncomingMessage): string | undefined {
   const header = req.headers["sec-websocket-protocol"];
   const protocols = (Array.isArray(header) ? header : header ? [header] : [])
@@ -355,23 +359,48 @@ function webSocketBearerToken(req: IncomingMessage): string | undefined {
   return token || undefined;
 }
 
-function hasCrossOriginHost(req: IncomingMessage): boolean {
-  const origin = req.headers.origin;
-  if (origin === undefined) return false;
-  const host = req.headers.host;
-  if (!host) return true;
-  try {
-    return new URL(origin).host.toLowerCase() !== host.toLowerCase();
-  } catch {
-    return true;
+function hasCrossOriginHost(req: IncomingMessage, publicUrl?: string): boolean {
+  const secFetchSite = req.headers["sec-fetch-site"];
+  if (secFetchSite === "cross-site") return true;
+  const allowedHosts = new Set<string>();
+  if (req.headers.host) allowedHosts.add(req.headers.host.toLowerCase());
+  if (publicUrl) {
+    try {
+      allowedHosts.add(new URL(publicUrl).host.toLowerCase());
+    } catch {
+      // Ignore invalid publicUrl.
+    }
   }
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    if (allowedHosts.size === 0) return true;
+    try {
+      return !allowedHosts.has(new URL(origin).host.toLowerCase());
+    } catch {
+      return true;
+    }
+  }
+  const referer = req.headers.referer;
+  if (
+    referer !== undefined &&
+    !req.headers.authorization &&
+    sessionTokenFromCookie(req.headers.cookie)
+  ) {
+    if (allowedHosts.size === 0) return true;
+    try {
+      return !allowedHosts.has(new URL(referer).host.toLowerCase());
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function writeJson(
   res: ServerResponse,
   status: number,
   body: unknown,
-  headers: Record<string, string> = {},
+  headers: Record<string, string | string[]> = {},
 ): void {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -725,7 +754,65 @@ export async function startServer(
         );
     },
   });
-  if (config.admins?.length) await auth.seedAdmins(config.admins);
+  const fileConfig = await loadServerConfig(realDataDir);
+  const publicUrl =
+    normalizePublicUrl(config.publicUrl) ?? fileConfig.publicUrl;
+  const allowLocalSignup =
+    config.allowLocalSignup ?? fileConfig.auth.allowLocalSignup;
+  const oidcProviders = config.oidcProviders ?? fileConfig.auth.oidc;
+  const mergedAdmins = [
+    ...new Set([...fileConfig.admins, ...(config.admins ?? [])]),
+  ];
+  if (mergedAdmins.length) await auth.seedAdmins(mergedAdmins);
+  const accounts = await createAccountStore(join(realDataDir, "auth"));
+  const oidc = createOidcManager(oidcProviders, {
+    ...(config.oidcFetch ? { fetchImpl: config.oidcFetch } : {}),
+  });
+  async function resolvePrincipal(
+    req: IncomingMessage,
+    token?: string,
+  ): Promise<Principal> {
+    if (principalResolver) return principalResolver(req, token);
+    const patToken = patFromAuthHeader(req.headers.authorization);
+    if (patToken) {
+      const resolvedPat = await accounts.resolvePat(patToken);
+      if (!resolvedPat) return {};
+      return {
+        user: resolvedPat.user,
+        ...(resolvedPat.pat.scopes
+          ? { patScopes: resolvedPat.pat.scopes }
+          : {}),
+      };
+    }
+    const base = await auth.principalOf(req, token);
+    const sessionToken = sessionTokenFromCookie(req.headers.cookie);
+    if (!sessionToken) return base;
+    const user = await accounts.resolveSession(sessionToken);
+    return user ? { ...base, user } : base;
+  }
+  function isSecureRequest(req: IncomingMessage): boolean {
+    if (publicUrl?.startsWith("https://")) return true;
+    const proto = req.headers["x-forwarded-proto"];
+    if (typeof proto === "string" && proto.split(",")[0]?.trim() === "https")
+      return true;
+    return Boolean((req.socket as { encrypted?: boolean }).encrypted);
+  }
+  function baseUrlOf(req: IncomingMessage): string {
+    if (publicUrl) return publicUrl;
+    const proto = isSecureRequest(req) ? "https" : "http";
+    const reqHost = req.headers.host ?? `localhost:${String(serverPort)}`;
+    return `${proto}://${reqHost}`;
+  }
+  const handleAccountRoutes = createAccountRouteHandler({
+    auth,
+    accounts,
+    oidc,
+    allowLocalSignup,
+    ...(publicUrl ? { publicUrl } : {}),
+    baseUrlOf,
+    isSecureRequest,
+    writeJson,
+  });
   function canAssignDisplayToSession(
     principal: Principal,
     roomId: string,
@@ -781,7 +868,7 @@ export async function startServer(
   const readApi = createReadApi(
     libraries,
     async (req, name, route, path, commit) => {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       if (libraryRightsFor(principal, name).view) return true;
       if (route !== "at" || !path || !commit) return false;
       return Boolean(
@@ -1026,8 +1113,7 @@ export async function startServer(
         return null;
       return state;
     },
-    principalOf: (req) =>
-      getPrincipal(req, auth, principalResolver, webSocketBearerToken(req)),
+    principalOf: (req) => resolvePrincipal(req, webSocketBearerToken(req)),
   });
   liveServerRef.current = live;
   try {
@@ -1195,28 +1281,34 @@ export async function startServer(
   ): Promise<void> {
     if (
       ["POST", "PUT", "PATCH", "DELETE"].includes(req.method ?? "") &&
-      hasCrossOriginHost(req)
+      hasCrossOriginHost(req, publicUrl)
     ) {
       writeJson(res, 403, { error: "forbidden" });
       return;
     }
     const url = new URL(req.url ?? "/", "http://localhost");
-    const overridePrincipal = principalResolver
-      ? await principalResolver(req)
-      : undefined;
-    if (await auth.handle(req, res, overridePrincipal)) return;
+    const principal = await resolvePrincipal(req);
+    if (await handleAccountRoutes(req, res, url, principal)) return;
+    if (await auth.handle(req, res, principal)) return;
     if (url.pathname === "/server.json" && req.method === "GET") {
       writeJson(res, 200, {
         app: "musicociel",
         version: "0.0.0",
         capabilities: { edit: true, sessions: true },
-        auth: { deviceTokens: true, accessLinks: true },
-        urls: advertisedUrls(host, serverPort),
+        auth: {
+          deviceTokens: true,
+          accessLinks: true,
+          localAccounts: accounts.hasLocalUsers() || allowLocalSignup,
+          oidcProviders: oidc.listProviders(),
+        },
+        urls: publicUrl ? [publicUrl] : advertisedUrls(host, serverPort),
       });
       return;
     }
-    if (url.pathname === "/api/config" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+    if (
+      (url.pathname === "/api/config" || url.pathname === "/api/me") &&
+      req.method === "GET"
+    ) {
       const device = principal.device;
       const rights = {
         server: serverRights.filter((right) =>
@@ -1244,6 +1336,11 @@ export async function startServer(
       writeJson(res, 200, {
         ...(device ? { device } : {}),
         ...(principal.user ? { user: principal.user } : {}),
+        auth: {
+          hasLocalAccounts: accounts.hasLocalUsers(),
+          allowLocalSignup,
+          oidcProviders: oidc.listProviders(),
+        },
         superuser: auth.has(principal, "server", "admin"),
         canManageAccess,
         rights,
@@ -1251,7 +1348,7 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/displays" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       const rooms = new Map(live.listRooms().map((room) => [room.id, room]));
       const availableDisplays = auth.listDevices().filter((device) => {
         const displayScope = `display:${device.id}`;
@@ -1285,7 +1382,7 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/displays/me" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       const device = principal.device;
       const registeredDevice = device
         ? (auth.getDevice(device.id) ?? device)
@@ -1311,7 +1408,7 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/displays/me" && req.method === "PATCH") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       const device = principal.device;
       if (!device) {
         writeJson(res, 401, { error: "unauthorized" });
@@ -1352,7 +1449,7 @@ export async function startServer(
         writeJson(res, 400, { error: "invalid_id" });
         return;
       }
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       const payload = await requestObject(req);
       if (
         !payload ||
@@ -1423,7 +1520,7 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/sessions" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       const superuser = auth.has(principal, "server", "admin");
       const rooms = live.listRooms(
         (roomId) =>
@@ -1460,7 +1557,7 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/libraries" && req.method === "GET") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       const result = await Promise.all(
         [...libraries]
           .filter(([name]) => libraryRightsFor(principal, name).view)
@@ -1479,7 +1576,7 @@ export async function startServer(
       return;
     }
     if (url.pathname === "/api/libraries" && req.method === "POST") {
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       if (!auth.has(principal, "server", "admin")) {
         writeJson(res, 403, { error: "forbidden" });
         return;
@@ -1579,7 +1676,7 @@ export async function startServer(
         writeJson(res, 400, { error: "invalid_name" });
         return;
       }
-      const principal = await getPrincipal(req, auth, principalResolver);
+      const principal = await resolvePrincipal(req);
       if (!auth.has(principal, "server", "admin")) {
         writeJson(res, 403, { error: "forbidden" });
         return;
@@ -1700,7 +1797,7 @@ export async function startServer(
           return;
         }
         if (req.method === "PUT" || req.method === "DELETE") {
-          const principal = await getPrincipal(req, auth, principalResolver);
+          const principal = await resolvePrincipal(req);
           if (!libraryRightsFor(principal, name).edit) {
             writeJson(res, 403, { error: "forbidden" });
             return;
@@ -1716,11 +1813,7 @@ export async function startServer(
           const content = req.method === "PUT" ? await bodyBytes(req) : null;
           const verb = req.method === "PUT" ? "Update" : "Delete";
           try {
-            const currentPrincipal = await getPrincipal(
-              req,
-              auth,
-              principalResolver,
-            );
+            const currentPrincipal = await resolvePrincipal(req);
             if (!libraryRightsFor(currentPrincipal, name).edit) {
               writeJson(res, 403, { error: "forbidden" });
               return;
@@ -1734,11 +1827,7 @@ export async function startServer(
               {
                 ...(baseCommit ? { baseCommit: String(baseCommit) } : {}),
                 beforeCommit: async () => {
-                  const commitPrincipal = await getPrincipal(
-                    req,
-                    auth,
-                    principalResolver,
-                  );
+                  const commitPrincipal = await resolvePrincipal(req);
                   if (!libraryRightsFor(commitPrincipal, name).edit)
                     throw Object.assign(new Error("forbidden"), {
                       statusCode: 403,
@@ -1837,7 +1926,9 @@ export async function startServer(
     }
   }
   const baseUrl =
-    advertisedUrls(host, serverPort)[0] ?? `http://localhost:${serverPort}`;
+    publicUrl ??
+    advertisedUrls(host, serverPort)[0] ??
+    `http://localhost:${serverPort}`;
   let bootstrapLink: string | undefined;
   if (config.bootstrap !== false && !auth.hasAnyAdmin()) {
     const created = await auth.createSystemLink(
@@ -1948,6 +2039,11 @@ export function parseCliArgs(args: string[]): {
       if (!value)
         throw new Error("--admin requires a subject (e.g. user:alice)");
       config.admins = [...(config.admins ?? []), value];
+    } else if (arg === "--public-url") {
+      const value = args[++i];
+      if (!value) throw new Error("--public-url requires a URL");
+      const normalized = normalizePublicUrl(value);
+      if (normalized) config.publicUrl = normalized;
     } else if (arg === "--data") {
       const value = args[++i];
       if (!value) throw new Error("--data requires a path");
@@ -1989,9 +2085,13 @@ export function cliUsageText(): string {
     "  --data path           Set the server data directory",
     "  --host host           Set the bind address",
     "  --port port           Set the listen port",
+    "  --public-url url      External base URL for OIDC callbacks and links",
     "  --admin subject       Grant server admin to a subject (repeatable)",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
+    "",
+    "Subcommands:",
+    "  musicociel users <list|add|passwd|groups|remove>  Manage local accounts",
     "",
     "Without a CLI library, the server starts empty. Add managed libraries in",
     "the web interface; their paths are created under data/libraries/<name>.",

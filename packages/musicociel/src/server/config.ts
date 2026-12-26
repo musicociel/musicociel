@@ -1,0 +1,121 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parse } from "yaml";
+import type { OidcProviderConfig } from "@musicociel/auth/server";
+
+export interface ServerConfig {
+  publicUrl?: string;
+  admins: string[];
+  auth: {
+    allowLocalSignup: boolean;
+    oidc: OidcProviderConfig[];
+  };
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function envSecretForProvider(id: string): string | undefined {
+  const normalized = id.replace(/[^a-zA-Z0-9]+/gu, "_").toUpperCase();
+  const value = process.env[`MUSICOCIEL_OIDC_${normalized}_CLIENT_SECRET`];
+  return value?.trim() || undefined;
+}
+
+function parseOidcProvider(raw: unknown): OidcProviderConfig | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const id = asString(obj.id);
+  const issuer = asString(obj.issuer);
+  const clientId = asString(obj.clientId ?? obj.client_id);
+  if (!id || !issuer || !clientId) return undefined;
+  const name = asString(obj.name);
+  const clientSecret =
+    asString(obj.clientSecret ?? obj.client_secret) ?? envSecretForProvider(id);
+  const scopes = asStringArray(obj.scopes);
+  const rawClaims =
+    obj.claims && typeof obj.claims === "object"
+      ? (obj.claims as Record<string, unknown>)
+      : undefined;
+  const claimId = rawClaims ? asString(rawClaims.id) : undefined;
+  const claimName = rawClaims ? asString(rawClaims.name) : undefined;
+  const claimEmail = rawClaims ? asString(rawClaims.email) : undefined;
+  const claimGroups = rawClaims ? asString(rawClaims.groups) : undefined;
+  const claims =
+    claimId || claimName || claimEmail || claimGroups
+      ? {
+          ...(claimId ? { id: claimId } : {}),
+          ...(claimName ? { name: claimName } : {}),
+          ...(claimEmail ? { email: claimEmail } : {}),
+          ...(claimGroups ? { groups: claimGroups } : {}),
+        }
+      : undefined;
+  const defaultProvider =
+    obj.defaultProvider === true || obj.default === true ? true : undefined;
+  return {
+    id,
+    ...(name ? { name } : {}),
+    issuer,
+    clientId,
+    ...(clientSecret ? { clientSecret } : {}),
+    ...(scopes.length > 0 ? { scopes } : {}),
+    ...(claims && Object.keys(claims).length > 0 ? { claims } : {}),
+    ...(defaultProvider ? { defaultProvider } : {}),
+  };
+}
+
+export function normalizePublicUrl(
+  raw: string | undefined,
+): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const parsed = new URL(raw.trim());
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`publicUrl must use http:// or https:// (got "${raw}")`);
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/u, "");
+}
+
+export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
+  const empty: ServerConfig = {
+    admins: [],
+    auth: { allowLocalSignup: false, oidc: [] },
+  };
+  const filePath = join(dataDir, "config.yml");
+  let rawText: string;
+  try {
+    rawText = await readFile(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty;
+    throw error;
+  }
+  const parsed: unknown = parse(rawText);
+  if (!parsed || typeof parsed !== "object") return empty;
+  const root = parsed as Record<string, unknown>;
+  const publicUrl = normalizePublicUrl(
+    asString(root.publicUrl ?? root.public_url),
+  );
+  const admins = asStringArray(root.admins);
+  const authObj =
+    root.auth && typeof root.auth === "object"
+      ? (root.auth as Record<string, unknown>)
+      : undefined;
+  const allowLocalSignup =
+    authObj?.allowLocalSignup === true || authObj?.allow_local_signup === true;
+  const rawOidc = Array.isArray(authObj?.oidc) ? authObj.oidc : [];
+  const oidc = rawOidc
+    .map(parseOidcProvider)
+    .filter((item): item is OidcProviderConfig => item !== undefined);
+  return {
+    ...(publicUrl ? { publicUrl } : {}),
+    admins,
+    auth: { allowLocalSignup, oidc },
+  };
+}

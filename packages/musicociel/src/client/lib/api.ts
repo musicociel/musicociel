@@ -131,14 +131,43 @@ if (typeof window !== "undefined") {
   }) as typeof fetch;
 }
 
+export interface UserIdentity {
+  id: string;
+  name: string;
+  email?: string;
+  groups: string[];
+  provider?: string;
+}
+
+export interface AuthCapabilities {
+  hasLocalAccounts: boolean;
+  allowLocalSignup: boolean;
+  oidcProviders: Array<{ id: string; name: string }>;
+}
+
 export interface ApiConfig {
   device?: DeviceIdentity;
+  user?: UserIdentity;
+  auth?: AuthCapabilities;
   superuser: boolean;
   canManageAccess: boolean;
   rights: {
     server: string[];
     libraries: Record<string, string[]>;
   };
+}
+
+export function canSignIn(auth?: AuthCapabilities): boolean {
+  if (!auth) return false;
+  return (
+    auth.hasLocalAccounts ||
+    auth.allowLocalSignup ||
+    auth.oidcProviders.length > 0
+  );
+}
+
+export async function logoutUser(): Promise<void> {
+  await fetch("/api/auth/logout", { method: "POST" });
 }
 
 export function hasLibraryRight(

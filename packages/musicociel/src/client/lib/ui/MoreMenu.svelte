@@ -2,11 +2,14 @@
   import { onMount } from "svelte";
   import { EllipsisVertical, Settings2, Trash2 } from "@lucide/svelte";
   import {
+    canSignIn,
     deviceIdentity,
     ensureDevice,
     loadApiConfig,
+    logoutUser,
     renameDevice,
     type DeviceIdentity,
+    type UserIdentity,
   } from "#lib/api";
   import * as m from "../paraglide/messages.js";
   import { getLocale, setLocale } from "../paraglide/runtime.js";
@@ -29,6 +32,8 @@
   }: Props = $props();
   let open = $state(false);
   let canManageAccess = $state(false);
+  let currentUser = $state<UserIdentity | undefined>(undefined);
+  let signInAvailable = $state(false);
   let deviceName = $state("Guest");
   let nameDraft = $state("");
   let nameDialogOpen = $state(false);
@@ -84,9 +89,13 @@
     void loadApiConfig()
       .then((config) => {
         canManageAccess = config.canManageAccess;
+        currentUser = config.user;
+        signInAvailable = canSignIn(config.auth);
       })
       .catch(() => {
         canManageAccess = false;
+        currentUser = undefined;
+        signInAvailable = false;
       });
     const savedTheme = localStorage.getItem("musicociel.theme");
     if (
@@ -171,13 +180,37 @@
           {deviceName}
         </span>
       </button>
-      {#if canManageAccess}
+      {#if canManageAccess || currentUser}
         <a
           href="/devices"
           onclick={() => (open = false)}
           class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
         >
-          {m.access()}
+          {canManageAccess ? m.access() : m.tokens()}
+        </a>
+      {/if}
+      {#if currentUser}
+        <button
+          type="button"
+          onclick={async () => {
+            open = false;
+            await logoutUser();
+            window.location.reload();
+          }}
+          class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+        >
+          <span>{m.signOut()}</span>
+          <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
+            {currentUser.name}
+          </span>
+        </button>
+      {:else if signInAvailable}
+        <a
+          href={`/login?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+          onclick={() => (open = false)}
+          class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+        >
+          {m.signIn()}
         </a>
       {/if}
       <label

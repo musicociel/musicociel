@@ -10,7 +10,41 @@ export interface DeviceInfo {
 export interface UserInfo {
   id: string;
   name: string;
+  email?: string;
   groups: string[];
+  provider?: string;
+}
+
+export interface LocalUserInfo {
+  id: string;
+  name: string;
+  email?: string;
+  groups: string[];
+  disabled?: boolean;
+  created: string;
+  updated: string;
+}
+
+export interface PatScope {
+  scope: string;
+  rights: string[];
+}
+
+export interface PatInfo {
+  id: string;
+  prefix: string;
+  userId: string;
+  label: string;
+  scopes?: PatScope[];
+  created: string;
+  expiresAt?: string;
+  lastUsed?: string;
+  revoked?: boolean;
+}
+
+export interface OidcProviderSummary {
+  id: string;
+  name: string;
 }
 
 export interface GroupInfo {
@@ -30,6 +64,8 @@ export interface Principal {
   /** Internal token digest captured at authentication time to invalidate rotated tokens. */
   readonly deviceTokenHash?: string;
   user?: UserInfo;
+  /** Optional scope restriction when authenticated with a scoped Personal Access Token. */
+  readonly patScopes?: readonly PatScope[];
 }
 
 export function deviceSubject(deviceId: string): string {

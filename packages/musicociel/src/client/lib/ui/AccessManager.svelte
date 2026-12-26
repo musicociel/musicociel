@@ -9,6 +9,8 @@
   import { loadScopeOptions, type ScopeOption } from "../access-scopes.js";
   import { rightLabel } from "../rights-labels.js";
   import AccessLinks from "./AccessLinks.svelte";
+  import AccessTokens from "./AccessTokens.svelte";
+  import AccessUsers from "./AccessUsers.svelte";
   import Button from "./Button.svelte";
   import GrantsEditor from "./GrantsEditor.svelte";
   import StatusOverlay from "./StatusOverlay.svelte";
@@ -54,13 +56,16 @@
   let busyId = $state("");
   let expandedDeviceId = $state("");
   let expandedGroupId = $state("");
-  let tab = $state<"links" | "devices" | "groups">("links");
+  let tab = $state<"links" | "devices" | "groups" | "users" | "tokens">(
+    "links",
+  );
   let serverBaseUrl = $state("");
   let reconnectDeviceId = $state("");
   let reconnectUrl = $state("");
   let reconnectQr = $state("");
 
   const canManage = $derived(Boolean(apiConfig?.canManageAccess));
+  const isSignedIn = $derived(Boolean(apiConfig?.user));
   const isServerAdmin = $derived(
     Boolean(apiConfig?.superuser || apiConfig?.rights.server.includes("admin")),
   );
@@ -492,69 +497,101 @@
 <div
   class="mx-auto grid min-h-full w-full max-w-3xl content-start gap-4 px-3 py-3 md:px-4 md:py-4"
 >
-  {#if canManage}
+  {#if canManage || isSignedIn}
     <div
-      class={`grid gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900 ${
-        isServerAdmin ? "grid-cols-3" : "grid-cols-2"
-      }`}
+      class="flex flex-wrap gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-900"
       role="tablist"
       aria-label={m.access()}
     >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "links"}
-        id="access-links-button"
-        aria-controls="access-links-tab"
-        class={`min-h-10 cursor-pointer rounded-md px-3 text-sm font-medium ${
-          tab === "links"
-            ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
-            : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
-        }`}
-        onclick={() => (tab = "links")}
-      >
-        {m.links()}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "devices"}
-        id="access-devices-button"
-        aria-controls="access-devices-tab"
-        class={`min-h-10 cursor-pointer rounded-md px-3 text-sm font-medium ${
-          tab === "devices"
-            ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
-            : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
-        }`}
-        onclick={() => {
-          tab = "devices";
-          if (!visibleDevices.length) void loadDevices();
-        }}
-      >
-        {m.devices()}
-      </button>
-      {#if isServerAdmin}
+      {#if canManage}
         <button
           type="button"
           role="tab"
-          aria-selected={tab === "groups"}
-          id="access-groups-button"
-          aria-controls="access-groups-tab"
-          class={`min-h-10 cursor-pointer rounded-md px-3 text-sm font-medium ${
-            tab === "groups"
+          aria-selected={tab === "links"}
+          id="access-links-button"
+          aria-controls="access-links-tab"
+          class={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium ${
+            tab === "links"
+              ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
+              : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
+          }`}
+          onclick={() => (tab = "links")}
+        >
+          {m.links()}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "devices"}
+          id="access-devices-button"
+          aria-controls="access-devices-tab"
+          class={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium ${
+            tab === "devices"
               ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
               : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
           }`}
           onclick={() => {
-            tab = "groups";
-            void loadGroups();
+            tab = "devices";
+            if (!visibleDevices.length) void loadDevices();
           }}
         >
-          {m.groups()}
+          {m.devices()}
+        </button>
+        {#if isServerAdmin}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "groups"}
+            id="access-groups-button"
+            aria-controls="access-groups-tab"
+            class={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium ${
+              tab === "groups"
+                ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
+                : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
+            }`}
+            onclick={() => {
+              tab = "groups";
+              void loadGroups();
+            }}
+          >
+            {m.groups()}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "users"}
+            id="access-users-button"
+            aria-controls="access-users-tab"
+            class={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium ${
+              tab === "users"
+                ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
+                : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
+            }`}
+            onclick={() => (tab = "users")}
+          >
+            {m.users()}
+          </button>
+        {/if}
+      {/if}
+      {#if isSignedIn}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "tokens" || !canManage}
+          id="access-tokens-button"
+          aria-controls="access-tokens-tab"
+          class={`min-h-10 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium ${
+            tab === "tokens" || !canManage
+              ? "bg-white text-brand-800 shadow-sm dark:bg-neutral-800 dark:text-brand-200"
+              : "text-neutral-600 hover:bg-white/70 dark:text-neutral-300"
+          }`}
+          onclick={() => (tab = "tokens")}
+        >
+          {m.tokens()}
         </button>
       {/if}
     </div>
-    {#if tab === "links"}
+    {#if canManage && tab === "links"}
       <div
         id="access-links-tab"
         role="tabpanel"
@@ -918,6 +955,22 @@
             {m.noGroups()}
           </p>
         {/if}
+      </div>
+    {:else if canManage && isServerAdmin && tab === "users"}
+      <div
+        id="access-users-tab"
+        role="tabpanel"
+        aria-labelledby="access-users-button"
+      >
+        <AccessUsers {scopeOptions} />
+      </div>
+    {:else if isSignedIn && (tab === "tokens" || !canManage)}
+      <div
+        id="access-tokens-tab"
+        role="tabpanel"
+        aria-labelledby="access-tokens-button"
+      >
+        <AccessTokens {scopeOptions} />
       </div>
     {/if}
   {:else}

@@ -14,8 +14,12 @@ import {
   type DeviceInfo,
   type GroupInfo,
   type LinkTarget,
+  type PatScope,
   type Principal,
 } from "./index.js";
+
+export * from "./accounts.js";
+export * from "./oidc.js";
 
 interface DeviceRecord {
   id: string;
@@ -43,6 +47,7 @@ export interface AccessLink {
   grants: LinkGrant[];
   groups: string[];
   target: LinkTarget;
+  allowLocalSignup?: boolean;
   disabled: boolean;
   reconnectDevice?: string;
   secret: string;
@@ -118,6 +123,7 @@ export interface CreateLinkOptions {
   maxUses?: number;
   groups?: string[];
   target?: LinkTarget;
+  allowLocalSignup?: boolean;
 }
 
 export interface UpdateLinkOptions {
@@ -125,6 +131,7 @@ export interface UpdateLinkOptions {
   grants?: LinkGrant[];
   groups?: string[];
   target?: LinkTarget;
+  allowLocalSignup?: boolean;
   disabled?: boolean;
 }
 
@@ -163,6 +170,10 @@ export interface DeviceAuth {
   rightsForDevice(deviceId: string, scope: string): Set<string>;
   effectiveRightsForDevice(deviceId: string, scope: string): Set<string>;
   rightsForSubject(subject: string, scope: string): Set<string>;
+  listSubjectGrants(subject: string): SubjectGrantInfo[];
+  listSubjectsWithGrants(prefix?: string): string[];
+  allowsLocalSignupForSecret(secret: string): boolean;
+  removeSubject(principal: Principal, subject: string): Promise<boolean>;
   grant(
     deviceId: string,
     scope: string,
@@ -849,12 +860,45 @@ export async function createDeviceAuth(
     );
   }
 
+  function patAllowedRights(
+    patScopes: readonly PatScope[],
+    scope: string,
+  ): Set<string> {
+    const directFor = (requestedScope: string) => {
+      const result = new Set<string>();
+      for (const entry of patScopes) {
+        if (entry.scope === requestedScope) {
+          for (const right of entry.rights) result.add(right);
+        }
+      }
+      return result;
+    };
+    const direct = directFor(scope);
+    return options.expandRights?.(scope, direct, directFor) ?? direct;
+  }
+
   function isSuperuser(principal: Principal): boolean {
     const subjects = subjectsOf(principal);
-    return rightsForSubjects(subjects, "server").has("admin");
+    if (!rightsForSubjects(subjects, "server").has("admin")) return false;
+    if (principal.patScopes && principal.patScopes.length > 0) {
+      return patAllowedRights(principal.patScopes, "server").has("admin");
+    }
+    return true;
   }
 
   function has(principal: Principal, scope: string, right: string): boolean {
+    if (principal.patScopes && principal.patScopes.length > 0) {
+      const patRights = patAllowedRights(principal.patScopes, scope);
+      const patSuper = patAllowedRights(principal.patScopes, "server").has(
+        "admin",
+      );
+      if (
+        !patRights.has(right) &&
+        !(patSuper && !(scope === "server" && right === "display"))
+      ) {
+        return false;
+      }
+    }
     if (isSuperuser(principal) && !(scope === "server" && right === "display"))
       return true;
     const subjects = subjectsOf(principal);
@@ -1651,6 +1695,9 @@ export async function createDeviceAuth(
       })),
       groups: [...normalizedGroups],
       target,
+      ...(target !== "device" && linkOptions.allowLocalSignup
+        ? { allowLocalSignup: true }
+        : {}),
       disabled: false,
       ...(linkOptions.reconnectDevice
         ? { reconnectDevice: linkOptions.reconnectDevice }
@@ -1841,6 +1888,12 @@ export async function createDeviceAuth(
     )
       ? "device"
       : (update.target ?? link.target);
+    const nextAllowLocalSignup =
+      nextTarget === "device"
+        ? false
+        : update.allowLocalSignup !== undefined
+          ? update.allowLocalSignup
+          : Boolean(link.allowLocalSignup);
     const updated: AccessLink = {
       ...link,
       ...(update.label !== undefined
@@ -1851,6 +1904,8 @@ export async function createDeviceAuth(
       grants: updatedGrants,
       groups: nextGroups,
     };
+    if (nextAllowLocalSignup) updated.allowLocalSignup = true;
+    else delete updated.allowLocalSignup;
     const previousLinks = links;
     links = links.map((item) => (item.id === id ? updated : item));
     try {
@@ -1921,6 +1976,7 @@ export async function createDeviceAuth(
         disabled: boolean;
         reconnect: boolean;
         requiresSignIn: boolean;
+        allowLocalSignup: boolean;
       }
     | undefined {
     const link = links.find((item) => item.secret === secret);
@@ -1941,7 +1997,18 @@ export async function createDeviceAuth(
       disabled: link.disabled,
       reconnect: Boolean(link.reconnectDevice),
       requiresSignIn: link.target === "user" && !principal.user,
+      allowLocalSignup: Boolean(
+        link.allowLocalSignup && link.target !== "device",
+      ),
     };
+  }
+
+  function allowsLocalSignupForSecret(secret: string): boolean {
+    const link = links.find((item) => item.secret === secret);
+    if (!link || link.revoked || link.disabled || isExpired(link.expires))
+      return false;
+    if (link.maxUses !== undefined && link.uses >= link.maxUses) return false;
+    return Boolean(link.allowLocalSignup && link.target !== "device");
   }
 
   async function redeem(
@@ -2474,7 +2541,9 @@ export async function createDeviceAuth(
           typeof payload.expiresInMinutes !== "number") ||
         (payload.maxUses !== undefined &&
           typeof payload.maxUses !== "number") ||
-        (payload.target !== undefined && !validLinkTarget(payload.target))
+        (payload.target !== undefined && !validLinkTarget(payload.target)) ||
+        (payload.allowLocalSignup !== undefined &&
+          typeof payload.allowLocalSignup !== "boolean")
       ) {
         writeJson(res, 400, { error: "invalid_request" }, true);
         return true;
@@ -2493,6 +2562,9 @@ export async function createDeviceAuth(
           ...(linkGroups.length ? { groups: linkGroups } : {}),
           ...(validLinkTarget(payload.target)
             ? { target: payload.target }
+            : {}),
+          ...(typeof payload.allowLocalSignup === "boolean"
+            ? { allowLocalSignup: payload.allowLocalSignup }
             : {}),
         });
         writeJson(res, 201, result, true);
@@ -2553,11 +2625,14 @@ export async function createDeviceAuth(
             payload.grants === undefined &&
             payload.groups === undefined &&
             payload.target === undefined &&
+            payload.allowLocalSignup === undefined &&
             payload.disabled === undefined) ||
           (payload.label !== undefined && typeof payload.label !== "string") ||
           (payload.grants !== undefined && !linkGrants) ||
           (payload.groups !== undefined && !linkGroups) ||
           (payload.target !== undefined && !validLinkTarget(payload.target)) ||
+          (payload.allowLocalSignup !== undefined &&
+            typeof payload.allowLocalSignup !== "boolean") ||
           (payload.disabled !== undefined &&
             typeof payload.disabled !== "boolean")
         ) {
@@ -2573,6 +2648,9 @@ export async function createDeviceAuth(
             ...(linkGroups !== undefined ? { groups: linkGroups } : {}),
             ...(validLinkTarget(payload.target)
               ? { target: payload.target }
+              : {}),
+            ...(typeof payload.allowLocalSignup === "boolean"
+              ? { allowLocalSignup: payload.allowLocalSignup }
               : {}),
             ...(typeof payload.disabled === "boolean"
               ? { disabled: payload.disabled }
@@ -2975,6 +3053,52 @@ export async function createDeviceAuth(
     rightsForDevice,
     effectiveRightsForDevice,
     rightsForSubject,
+    listSubjectGrants(subject) {
+      const byScope = new Map<string, Set<string>>();
+      for (const grant of grants) {
+        if (grant.subject !== subject || isExpired(grant.expires)) continue;
+        const set = byScope.get(grant.scope) ?? new Set<string>();
+        for (const right of grant.rights) set.add(right);
+        byScope.set(grant.scope, set);
+      }
+      return [...byScope.entries()].map(([scope, rights]) => ({
+        scope,
+        rights: [...rights],
+      }));
+    },
+    listSubjectsWithGrants(prefix) {
+      const result = new Set<string>();
+      for (const grant of grants) {
+        if (isExpired(grant.expires)) continue;
+        if (!prefix || grant.subject.startsWith(prefix))
+          result.add(grant.subject);
+      }
+      return [...result];
+    },
+    allowsLocalSignupForSecret,
+    async removeSubject(principal, subject) {
+      if (!isSuperuser(principal))
+        throw Object.assign(new Error("forbidden"), { status: 403 });
+      const nextGrants = grants.filter((item) => item.subject !== subject);
+      const nextGroups = groups.map((group) => ({
+        ...group,
+        members: group.members.filter((m) => m !== subject),
+      }));
+      if (!hasAnyAdminIn(devices, nextGrants, nextGroups))
+        throw Object.assign(new Error("last_admin"), { status: 409 });
+      const previousGrants = grants;
+      const previousGroups = groups;
+      grants = nextGrants;
+      groups = nextGroups;
+      try {
+        await save();
+      } catch (error) {
+        grants = previousGrants;
+        groups = previousGroups;
+        throw error;
+      }
+      return true;
+    },
     grant,
     grantSubject,
     editGrant,
