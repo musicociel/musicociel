@@ -87,7 +87,11 @@ export function sanitizeReturnTo(raw: string | undefined): string {
   if (/[\p{Cc}\\]/u.test(raw)) return "/";
   try {
     const parsed = new URL(raw, "https://musicociel.local");
-    if (parsed.origin !== "https://musicociel.local") return "/";
+    if (
+      parsed.origin !== "https://musicociel.local" ||
+      parsed.pathname.startsWith("//")
+    )
+      return "/";
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return "/";

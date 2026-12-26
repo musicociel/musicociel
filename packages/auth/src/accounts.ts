@@ -383,7 +383,15 @@ export async function createAccountStore(
         return undefined;
       }
       const ok = await verifyPasswordHash(password, found.passwordHash);
-      return ok ? toUserInfo(found) : undefined;
+      if (!ok) return undefined;
+      const latest = users.find((u) => u.id === id);
+      if (
+        !latest ||
+        latest.disabled ||
+        latest.passwordHash !== found.passwordHash
+      )
+        return undefined;
+      return toUserInfo(latest);
     },
 
     async setPassword(id, password) {

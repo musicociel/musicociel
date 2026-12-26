@@ -29,7 +29,11 @@
     if (/[\p{Cc}\\]/u.test(raw)) return "/";
     try {
       const parsed = new URL(raw, window.location.origin);
-      if (parsed.origin !== window.location.origin) return "/";
+      if (
+        parsed.origin !== window.location.origin ||
+        parsed.pathname.startsWith("//")
+      )
+        return "/";
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     } catch {
       return "/";
