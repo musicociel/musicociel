@@ -59,6 +59,7 @@ export interface ApiConfig {
   rights: {
     server: string[];
     libraries: Record<string, string[]>;
+    displayGroups?: Record<string, string[]>;
   };
 }
 
@@ -134,9 +135,9 @@ export async function loadApiConfig(
   if (!response.ok)
     throw new Error(`Could not load access rights: HTTP ${response.status}`);
   const raw = (await response.json()) as Partial<ApiConfig>;
-  const serverRoles = raw.roles?.server ?? [];
-  const libRoles = raw.roles?.libraries ?? {};
-  const dgRoles = raw.roles?.displayGroups ?? {};
+  const serverRoles = raw.roles?.server ?? raw.rights?.server ?? [];
+  const libRoles = raw.roles?.libraries ?? raw.rights?.libraries ?? {};
+  const dgRoles = raw.roles?.displayGroups ?? raw.rights?.displayGroups ?? {};
   const isAdmin = Boolean(raw.isAdmin || serverRoles.includes("admin"));
   return {
     ...(raw.user ? { user: raw.user } : {}),
@@ -153,10 +154,11 @@ export async function loadApiConfig(
     },
     displayGroups: raw.displayGroups ?? [],
     superuser: isAdmin,
-    canManageAccess: isAdmin,
+    canManageAccess: Boolean(raw.canManageAccess || isAdmin),
     rights: {
       server: serverRoles,
       libraries: libRoles,
+      displayGroups: dgRoles,
     },
   };
 }
