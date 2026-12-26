@@ -328,5 +328,11 @@ describe("musicociel server access model & Display Groups", () => {
       body: JSON.stringify({ name: "Evil" }),
     });
     expect(patGroup.status).toBe(403);
+
+    const patDisplayGroups = await fetch(`${base}/api/display-groups`, {
+      headers: { Authorization: `Bearer ${patToken}` },
+    });
+    expect(patDisplayGroups.status).toBe(403);
+    expect(await patDisplayGroups.json()).toEqual({ error: "forbidden" });
   });
 });

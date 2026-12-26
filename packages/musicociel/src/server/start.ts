@@ -1422,6 +1422,10 @@ export async function startServer(
     // --- Display Groups & Casting ---
     if (url.pathname === "/api/display-groups" && req.method === "GET") {
       const principal = await resolveRequestPrincipal(req);
+      if (!auth.isAuthActor(principal)) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
       const rooms = new Map(live.listRooms().map((room) => [room.id, room]));
       const visible = displayGroups
         .list()
