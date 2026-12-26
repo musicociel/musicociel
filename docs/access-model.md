@@ -4,6 +4,13 @@ Musicociel uses a unified, provider-agnostic access model built on **`@musicocie
 
 Local accounts, OIDC providers (e.g. Authelia), temporary Guest Passes, paired Displays, and paired Band Tablets are all active simultaneously — there are no mutually exclusive auth modes.
 
+Set `trustProxy: true` in `config.yml`, pass `--trust-proxy`, or set
+`MUSICOCIEL_TRUST_PROXY=1` when the server is behind a trusted reverse proxy.
+This defaults to false. When enabled, authentication throttling uses the last
+address in `X-Forwarded-For`; only enable it when the proxy controls that
+header. Direct requests without that header are also eligible for per-address
+throttling.
+
 ---
 
 ## 1. Three Generic Actors

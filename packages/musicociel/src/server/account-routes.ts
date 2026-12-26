@@ -30,6 +30,7 @@ function isValidRight(scope: string, right: string): boolean {
 const BODY_LIMIT = 32 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const MAX_AUTH_ATTEMPTS = 15;
+const MAX_AUTH_ATTEMPTS_PER_ADDRESS = 60;
 const MAX_AUTH_ATTEMPT_KEYS = 10_000;
 
 export interface AccountRoutesContext {
@@ -37,6 +38,8 @@ export interface AccountRoutesContext {
   accounts: unknown;
   oidc: unknown;
   publicUrl?: string;
+  trustProxy?: boolean;
+  clientAddress?: (req: IncomingMessage) => string;
   /** Declarative provider-scoped admin identities (`local:<username>` or `oidc:<provider>:<subOrUsername>`). */
   adminIdentities?: readonly string[];
   onSessionChange?: () => void;
@@ -125,7 +128,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   const attempts = new Map<string, number[]>();
   let lastPrune = Number.NEGATIVE_INFINITY;
 
-  function allowAttempt(key: string): boolean {
+  function allowAttempt(key: string, maxAttempts = MAX_AUTH_ATTEMPTS): boolean {
     const now = Date.now();
     if (now - lastPrune >= RATE_WINDOW_MS) {
       for (const [attemptKey, timestamps] of attempts) {
@@ -137,7 +140,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     const recent = (attempts.get(key) ?? []).filter(
       (ts) => now - ts < RATE_WINDOW_MS,
     );
-    if (recent.length >= MAX_AUTH_ATTEMPTS) {
+    if (recent.length >= maxAttempts) {
       attempts.set(key, recent);
       return false;
     }
@@ -171,7 +174,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     const principal = rawPrincipal as Principal;
     const method = req.method ?? "GET";
     const pathname = url.pathname;
-    const remote = req.socket.remoteAddress ?? "unknown";
+    const remote =
+      ctx.clientAddress?.(req) ?? req.socket.remoteAddress ?? "unknown";
+    const addressIsTrustworthy =
+      ctx.trustProxy === true || req.headers["x-forwarded-for"] === undefined;
     const secure = ctx.isSecureRequest(req);
 
     // PATs are restricted to data/git APIs and may never mutate auth, accounts, or tokens.
@@ -201,7 +207,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       const normalizedUsername = normalizeUsername(body.username);
-      if (!allowAttempt(`login:${remote}:${normalizedUsername}`)) {
+      if (
+        (addressIsTrustworthy &&
+          !allowAttempt(`login-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS)) ||
+        !allowAttempt(`login:${remote}:${normalizedUsername}`)
+      ) {
         ctx.writeJson(res, 429, { error: "rate_limited" });
         return true;
       }
@@ -253,7 +263,14 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       const normalizedUsername = normalizeUsername(body.username);
-      if (!allowAttempt(`signup:${remote}:${normalizedUsername}`)) {
+      if (
+        (addressIsTrustworthy &&
+          !allowAttempt(
+            `signup-ip:${remote}`,
+            MAX_AUTH_ATTEMPTS_PER_ADDRESS,
+          )) ||
+        !allowAttempt(`signup:${remote}:${normalizedUsername}`)
+      ) {
         ctx.writeJson(res, 429, { error: "rate_limited" });
         return true;
       }
