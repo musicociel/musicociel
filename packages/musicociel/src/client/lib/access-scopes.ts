@@ -1,4 +1,5 @@
 import type { ApiConfig } from "#lib/api";
+import { rightsForScope } from "../../protocol/rights.js";
 import { scopeLabel } from "./rights-labels.js";
 
 export interface ScopeOption {
@@ -15,7 +16,7 @@ export async function loadScopeOptions(
     options.push({
       scope: "server",
       label: scopeLabel("server"),
-      rights: config.rights.server,
+      rights: [...rightsForScope("server")],
     });
   for (const [name, rights] of Object.entries(config.rights.libraries))
     if (rights.includes("admin"))
