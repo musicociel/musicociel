@@ -66,6 +66,7 @@ export interface GroupInfo {
   id: string;
   name: string;
   members: string[];
+  memberExpiries?: Record<string, string>;
   created: string;
 }
 
