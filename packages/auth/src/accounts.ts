@@ -5,6 +5,8 @@ import {
   scrypt,
   timingSafeEqual,
 } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { CookieSigner } from "./cookies.js";
 import type { AdminFileStore } from "./store.js";
 import {
@@ -394,6 +396,7 @@ export async function createAccountStore(
 ): Promise<AccountStore> {
   const now = options.now ?? (() => Date.now());
   const store = options.store ?? createDirFileStore(dataDir);
+  const revokedSessionsPath = join(dataDir, "revoked-sessions.json");
 
   let users: UserRecord[] = [];
   let pats: PatRecord[] = [];
@@ -401,6 +404,41 @@ export async function createAccountStore(
   let patsSaved = new Map<string, string>();
   const revokedJtis = new Map<string, number>();
   const patLastUsed = new Map<string, string>();
+
+  async function loadRevokedJtis(): Promise<void> {
+    try {
+      const raw = await readFile(revokedSessionsPath, "utf8");
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const current = now();
+        for (const [jti, exp] of Object.entries(
+          parsed as Record<string, unknown>,
+        )) {
+          if (typeof exp === "number" && exp > current) {
+            revokedJtis.set(jti, exp);
+          }
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        // Ignore corrupt local revocation cache cleanly.
+      }
+    }
+  }
+
+  async function saveRevokedJtis(): Promise<void> {
+    pruneRevokedJtis();
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    const tmp = `${revokedSessionsPath}.${randomUUID()}.tmp`;
+    const body = `${JSON.stringify(Object.fromEntries(revokedJtis), null, 2)}\n`;
+    try {
+      await writeFile(tmp, body, { encoding: "utf8", mode: 0o600 });
+      await rename(tmp, revokedSessionsPath);
+    } catch (error) {
+      await unlink(tmp).catch(() => undefined);
+      throw error;
+    }
+  }
 
   async function loadFromStore(): Promise<void> {
     const [loadedUsers, loadedPats] = await Promise.all([
@@ -421,7 +459,7 @@ export async function createAccountStore(
     );
   }
 
-  await loadFromStore();
+  await Promise.all([loadFromStore(), loadRevokedJtis()]);
 
   let writeQueue: Promise<void> = Promise.resolve();
   function serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -886,10 +924,13 @@ export async function createAccountStore(
     async revokeSession(token) {
       const payload = decodeSessionPayload(token);
       if (!payload) return;
-      pruneRevokedJtis();
-      if (payload.exp > now()) {
-        revokedJtis.set(payload.jti, payload.exp);
-      }
+      await serialize(async () => {
+        pruneRevokedJtis();
+        if (payload.exp > now()) {
+          revokedJtis.set(payload.jti, payload.exp);
+          await saveRevokedJtis();
+        }
+      });
     },
 
     async revokeUserSessions(userId) {
