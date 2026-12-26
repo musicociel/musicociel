@@ -2299,6 +2299,13 @@ export async function startServer(
         const reloadedManaged = await loadManagedLibraries(adminStore);
         managedLibraries = reloadedManaged.libraries;
         savedManagedLibraries = reloadedManaged.saved;
+        const nextManaged = new Set(managedLibraries.map((lib) => lib.name));
+        for (const [name, meta] of [...libraryMetadata.entries()]) {
+          if (meta.source !== "managed" || nextManaged.has(name)) continue;
+          stopWatchingLibrary(name);
+          libraries.delete(name);
+          libraryMetadata.delete(name);
+        }
         for (const lib of managedLibraries) {
           libraryMetadata.set(lib.name, {
             source: "managed",
