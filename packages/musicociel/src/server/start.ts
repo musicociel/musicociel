@@ -1000,8 +1000,7 @@ export async function startServer(
       const email =
         (principal.user.emailVerified === true
           ? principal.user.email?.replace(/[<>\p{Cc}]/gu, "").trim()
-          : undefined) ||
-        `${principal.user.id}@musicociel.invalid`;
+          : undefined) || `${principal.user.id}@musicociel.invalid`;
       return { name, email };
     }
     if (principal.client) {
