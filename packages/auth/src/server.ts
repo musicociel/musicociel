@@ -2148,7 +2148,9 @@ export async function createDeviceAuth(
       const changed =
         removedGrants.length > 0 ||
         nextDevices.length !== devices.length ||
-        nextGroups.some((g, i) => g.members.length !== groups[i]?.members.length);
+        nextGroups.some(
+          (g, i) => g.members.length !== groups[i]?.members.length,
+        );
       if (!changed) continue;
       const previousDevices = devices;
       const previousGrants = grants;
@@ -2474,7 +2476,8 @@ export async function createDeviceAuth(
         if (alreadyMember && !group.memberExpiries?.[subject]) return group;
         const existingExpiry = group.memberExpiries?.[subject];
         const nextExpiry =
-          existingExpiry && Date.parse(existingExpiry) > Date.parse(grantExpires)
+          existingExpiry &&
+          Date.parse(existingExpiry) > Date.parse(grantExpires)
             ? existingExpiry
             : grantExpires;
         return {
