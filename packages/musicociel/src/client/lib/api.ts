@@ -29,9 +29,11 @@ export function updateCurrentDevice(
     );
 }
 
-async function bootstrapDevice(): Promise<DeviceIdentity | undefined> {
+export async function loadExistingDevice(): Promise<
+  DeviceIdentity | undefined
+> {
   if (typeof localStorage === "undefined") return undefined;
-  let token = localStorage.getItem(deviceTokenKey) ?? "";
+  const token = localStorage.getItem(deviceTokenKey) ?? "";
   const probeHeaders: Record<string, string> = token
     ? { Authorization: `Bearer ${token}` }
     : {};
@@ -45,11 +47,16 @@ async function bootstrapDevice(): Promise<DeviceIdentity | undefined> {
     localStorage.setItem(deviceNameKey, currentDevice.name);
     return currentDevice;
   }
-  if (probe.status !== 401) throw new Error("Could not load device");
-  if (token) {
+  if (probe.status === 401 && token) {
     localStorage.removeItem(deviceTokenKey);
-    token = "";
   }
+  return undefined;
+}
+
+async function bootstrapDevice(): Promise<DeviceIdentity | undefined> {
+  if (typeof localStorage === "undefined") return undefined;
+  const existing = await loadExistingDevice();
+  if (existing) return existing;
   const name = localStorage.getItem(deviceNameKey) ?? "Guest";
   const response = await fetchWithoutAuth("/api/auth/device", {
     method: "POST",
@@ -77,6 +84,26 @@ export function ensureDevice(): Promise<DeviceIdentity | undefined> {
 
 export function deviceIdentity(): DeviceIdentity | undefined {
   return currentDevice;
+}
+
+export async function removeCurrentDevice(): Promise<boolean> {
+  const response = await fetchWithoutAuth("/api/auth/device", {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (response.status === 409) return false;
+  if (!response.ok && response.status !== 204)
+    throw new Error("Could not remove device");
+  currentDevice = undefined;
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(deviceTokenKey);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("musicociel:device", { detail: undefined }),
+    );
+  }
+  return true;
 }
 
 export async function renameDevice(name: string): Promise<DeviceIdentity> {
@@ -117,7 +144,6 @@ function isApiRequest(input: RequestInfo | URL): boolean {
 if (typeof window !== "undefined") {
   globalThis.fetch = (async (input, init) => {
     if (!isApiRequest(input)) return fetchWithoutAuth(input, init);
-    await ensureDevice().catch(() => undefined);
     const headers = new Headers(
       input instanceof Request ? input.headers : undefined,
     );
@@ -131,10 +157,20 @@ if (typeof window !== "undefined") {
   }) as typeof fetch;
 }
 
+export interface LinkedIdentityInfo {
+  provider: string;
+  subject: string;
+  username?: string;
+  email?: string;
+  linkedAt: string;
+}
+
 export interface UserIdentity {
   id: string;
   name: string;
   email?: string;
+  localUsername?: string;
+  identities?: LinkedIdentityInfo[];
   groups: string[];
   provider?: string;
 }

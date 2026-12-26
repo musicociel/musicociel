@@ -5,7 +5,8 @@ import {
   timingSafeEqual,
   verify,
 } from "node:crypto";
-import type { OidcProviderSummary, UserInfo } from "./index.js";
+import type { CookieSigner } from "./cookies.js";
+import { oidcGroupId, type OidcProviderSummary } from "./index.js";
 
 export const OIDC_STATE_COOKIE_NAME = "musicociel_oidc_state";
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -26,7 +27,18 @@ export interface OidcProviderConfig {
   clientSecret?: string;
   scopes?: string[];
   claims?: OidcClaimsConfig;
-  defaultProvider?: boolean;
+  /** Optional explicit mapping from provider group claim values to app group IDs. */
+  groupMapping?: Record<string, string>;
+}
+
+export interface OidcAuthIdentity {
+  provider: string;
+  subject: string;
+  username?: string;
+  name: string;
+  email?: string;
+  /** Provider-scoped groups (`oidc:<provider>:<group>`) plus any explicitly mapped app groups. */
+  groups: string[];
 }
 
 interface DiscoveryDoc {
@@ -43,13 +55,14 @@ interface JwkEntry extends JsonWebKey {
   alg?: string;
 }
 
-interface PendingAuth {
+interface SignedPendingState {
   providerId: string;
   state: string;
   nonce: string;
   codeVerifier: string;
   redirectUri: string;
   returnTo: string;
+  linkUserId?: string;
   expiresAt: number;
 }
 
@@ -75,7 +88,7 @@ function parseCookieValue(
     try {
       return decodeURIComponent(raw);
     } catch {
-      return raw;
+      return undefined;
     }
   }
   return undefined;
@@ -129,6 +142,7 @@ export interface OidcManager {
     providerId: string;
     redirectUri: string;
     returnTo?: string;
+    linkUserId?: string;
     secureCookie?: boolean;
   }): Promise<{ authorizationUrl: string; stateCookie: string }>;
   handleCallback(options: {
@@ -137,9 +151,10 @@ export interface OidcManager {
     cookieHeader: string | undefined;
     secureCookie?: boolean;
   }): Promise<{
-    user: UserInfo;
+    identity: OidcAuthIdentity;
     providerId: string;
     returnTo: string;
+    linkUserId?: string;
     clearStateCookie: string;
   }>;
 }
@@ -147,15 +162,15 @@ export interface OidcManager {
 export function createOidcManager(
   configs: readonly OidcProviderConfig[],
   options: {
+    signer: CookieSigner;
     fetchImpl?: typeof fetch;
     now?: () => number;
-  } = {},
+  },
 ): OidcManager {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const now = options.now ?? (() => Date.now());
+  const signer = options.signer;
   const providers = new Map<string, OidcProviderConfig>();
-  const defaultId =
-    configs.find((c) => c.defaultProvider)?.id ?? configs[0]?.id;
   for (const config of configs) {
     providers.set(config.id, config);
   }
@@ -165,21 +180,6 @@ export function createOidcManager(
     { doc: DiscoveryDoc; expiresAt: number }
   >();
   const jwksCache = new Map<string, { keys: JwkEntry[]; expiresAt: number }>();
-  const pending = new Map<string, PendingAuth>();
-
-  const MAX_PENDING_LOGINS = 1000;
-
-  function prunePending(): void {
-    const current = now();
-    for (const [key, value] of pending) {
-      if (value.expiresAt <= current) pending.delete(key);
-    }
-    while (pending.size >= MAX_PENDING_LOGINS) {
-      const oldest = pending.keys().next().value;
-      if (oldest === undefined) break;
-      pending.delete(oldest);
-    }
-  }
 
   async function getDiscovery(
     config: OidcProviderConfig,
@@ -196,38 +196,47 @@ export function createOidcManager(
         `OIDC discovery failed for "${config.id}" (${String(response.status)})`,
       );
     }
-    const doc = (await response.json()) as DiscoveryDoc;
+    const doc = (await response.json()) as Partial<DiscoveryDoc>;
     if (
       !doc.issuer ||
       !doc.authorization_endpoint ||
       !doc.token_endpoint ||
       !doc.jwks_uri
     ) {
-      throw new Error(`Incomplete OIDC discovery document for "${config.id}"`);
+      throw new Error(
+        `OIDC discovery document for "${config.id}" is incomplete`,
+      );
     }
+    const complete: DiscoveryDoc = {
+      issuer: doc.issuer,
+      authorization_endpoint: doc.authorization_endpoint,
+      token_endpoint: doc.token_endpoint,
+      ...(doc.userinfo_endpoint
+        ? { userinfo_endpoint: doc.userinfo_endpoint }
+        : {}),
+      jwks_uri: doc.jwks_uri,
+    };
     discoveryCache.set(config.id, {
-      doc,
+      doc: complete,
       expiresAt: now() + DISCOVERY_TTL_MS,
     });
-    return doc;
+    return complete;
   }
 
   async function getJwks(
     jwksUri: string,
     forceRefresh = false,
   ): Promise<JwkEntry[]> {
-    if (!forceRefresh) {
-      const cached = jwksCache.get(jwksUri);
-      if (cached && cached.expiresAt > now()) return cached.keys;
-    }
+    const cached = jwksCache.get(jwksUri);
+    if (!forceRefresh && cached && cached.expiresAt > now()) return cached.keys;
     const response = await fetchImpl(jwksUri, {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) {
-      throw new Error(`OIDC JWKS fetch failed (${String(response.status)})`);
+      throw new Error(`Failed to fetch JWKS (${String(response.status)})`);
     }
-    const body = (await response.json()) as { keys?: JwkEntry[] };
-    const keys = Array.isArray(body.keys) ? body.keys : [];
+    const body = (await response.json()) as { keys?: unknown };
+    const keys = Array.isArray(body.keys) ? (body.keys as JwkEntry[]) : [];
     jwksCache.set(jwksUri, { keys, expiresAt: now() + DISCOVERY_TTL_MS });
     return keys;
   }
@@ -238,9 +247,12 @@ export function createOidcManager(
     discovery: DiscoveryDoc,
     expectedNonce: string,
   ): Promise<Record<string, unknown>> {
-    const parts = idToken.split(".");
-    if (parts.length !== 3) throw new Error("Malformed OIDC ID token");
-    const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
+    const segments = idToken.split(".");
+    if (segments.length !== 3) throw new Error("Malformed OIDC ID token");
+    const [headerB64, payloadB64, sigB64] = segments;
+    if (!headerB64 || !payloadB64 || !sigB64) {
+      throw new Error("Malformed OIDC ID token");
+    }
     const header = JSON.parse(base64UrlDecode(headerB64).toString("utf8")) as {
       alg?: string;
       kid?: string;
@@ -319,49 +331,50 @@ export function createOidcManager(
     return payload;
   }
 
-  function mapUser(
+  function mapIdentity(
     config: OidcProviderConfig,
     claims: Record<string, unknown>,
-  ): UserInfo {
+  ): OidcAuthIdentity {
     const idClaim = config.claims?.id ?? "preferred_username";
     const nameClaim = config.claims?.name ?? "name";
     const emailClaim = config.claims?.email ?? "email";
     const groupsClaim = config.claims?.groups ?? "groups";
 
-    const rawId =
-      (typeof claims[idClaim] === "string" && claims[idClaim]) ||
-      (typeof claims.sub === "string" && claims.sub) ||
-      "";
-    const trimmedId = rawId.trim();
-    if (!trimmedId) {
-      throw new Error(`OIDC claims missing user identifier ("${idClaim}")`);
+    const subject = typeof claims.sub === "string" ? claims.sub.trim() : "";
+    if (!subject) {
+      throw new Error('OIDC claims missing required "sub" claim');
     }
-    const id =
-      config.id === defaultId ? trimmedId : `${config.id}/${trimmedId}`;
+    const username =
+      typeof claims[idClaim] === "string" && claims[idClaim].trim()
+        ? claims[idClaim].trim()
+        : undefined;
     const name =
       (typeof claims[nameClaim] === "string" && claims[nameClaim].trim()) ||
-      trimmedId;
+      username ||
+      subject;
     const email =
       typeof claims[emailClaim] === "string" && claims[emailClaim].trim()
         ? claims[emailClaim].trim()
         : undefined;
     const rawGroups = claims[groupsClaim];
-    const groups = Array.isArray(rawGroups)
-      ? [
-          ...new Set(
-            rawGroups
-              .filter((g): g is string => typeof g === "string")
-              .map((g) => g.trim())
-              .filter(Boolean),
-          ),
-        ]
-      : [];
+    const groups = new Set<string>();
+    if (Array.isArray(rawGroups)) {
+      for (const entry of rawGroups) {
+        if (typeof entry !== "string") continue;
+        const trimmed = entry.trim();
+        if (!trimmed) continue;
+        groups.add(oidcGroupId(config.id, trimmed));
+        const mapped = config.groupMapping?.[trimmed]?.trim();
+        if (mapped) groups.add(mapped);
+      }
+    }
     return {
-      id,
+      provider: config.id,
+      subject,
+      ...(username ? { username } : {}),
       name,
       ...(email ? { email } : {}),
-      groups,
-      provider: config.id,
+      groups: [...groups],
     };
   }
 
@@ -389,24 +402,34 @@ export function createOidcManager(
       return providers.has(id);
     },
 
-    async startLogin({ providerId, redirectUri, returnTo, secureCookie }) {
+    async startLogin({
+      providerId,
+      redirectUri,
+      returnTo,
+      linkUserId,
+      secureCookie,
+    }) {
       const config = providers.get(providerId);
       if (!config) throw new Error(`Unknown OIDC provider "${providerId}"`);
       const discovery = await getDiscovery(config);
-      prunePending();
       const state = randomBytes(24).toString("base64url");
       const nonce = randomBytes(24).toString("base64url");
       const codeVerifier = randomBytes(32).toString("base64url");
       const safeReturnTo = sanitizeReturnTo(returnTo);
-      pending.set(state, {
+      const pendingState: SignedPendingState = {
         providerId,
         state,
         nonce,
         codeVerifier,
         redirectUri,
         returnTo: safeReturnTo,
+        ...(linkUserId ? { linkUserId } : {}),
         expiresAt: now() + STATE_TTL_MS,
-      });
+      };
+      const signedCookie = signer.signJson(
+        OIDC_STATE_COOKIE_NAME,
+        pendingState,
+      );
 
       const scopes = config.scopes ?? ["openid", "profile", "email", "groups"];
       const url = new URL(discovery.authorization_endpoint);
@@ -420,7 +443,7 @@ export function createOidcManager(
       url.searchParams.set("code_challenge_method", "S256");
 
       const cookieParts = [
-        `${OIDC_STATE_COOKIE_NAME}=${encodeURIComponent(state)}`,
+        `${OIDC_STATE_COOKIE_NAME}=${encodeURIComponent(signedCookie)}`,
         "Path=/",
         "HttpOnly",
         "SameSite=Lax",
@@ -434,18 +457,20 @@ export function createOidcManager(
     },
 
     async handleCallback({ code, state, cookieHeader, secureCookie }) {
-      prunePending();
-      const cookieState = parseCookieValue(
-        cookieHeader,
-        OIDC_STATE_COOKIE_NAME,
-      );
-      const entry = pending.get(state);
-      pending.delete(state);
+      const rawCookie = parseCookieValue(cookieHeader, OIDC_STATE_COOKIE_NAME);
+      const entry = rawCookie
+        ? signer.verifyJson<SignedPendingState>(
+            OIDC_STATE_COOKIE_NAME,
+            rawCookie,
+          )
+        : undefined;
       if (
         !entry ||
-        !cookieState ||
-        cookieState.length !== state.length ||
-        !timingSafeEqual(Buffer.from(cookieState), Buffer.from(state))
+        typeof entry.state !== "string" ||
+        typeof entry.expiresAt !== "number" ||
+        entry.expiresAt <= now() ||
+        entry.state.length !== state.length ||
+        !timingSafeEqual(Buffer.from(entry.state), Buffer.from(state))
       ) {
         throw new Error("Invalid or expired OIDC login state");
       }
@@ -533,11 +558,12 @@ export function createOidcManager(
           // Proceed with ID token claims if userinfo is unreachable.
         }
       }
-      const user = mapUser(config, mergedClaims);
+      const identity = mapIdentity(config, mergedClaims);
       return {
-        user,
+        identity,
         providerId: config.id,
         returnTo: entry.returnTo,
+        ...(entry.linkUserId ? { linkUserId: entry.linkUserId } : {}),
         clearStateCookie: clearStateCookie(secureCookie),
       };
     },

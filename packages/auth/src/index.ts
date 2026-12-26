@@ -7,23 +7,38 @@ export interface DeviceInfo {
   lastSeen: string;
 }
 
+export interface LinkedOidcIdentity {
+  provider: string;
+  subject: string;
+  username?: string;
+  email?: string;
+  linkedAt: string;
+}
+
 export interface UserInfo {
   id: string;
   name: string;
   email?: string;
+  localUsername?: string;
+  identities: LinkedOidcIdentity[];
+  /** Provider-scoped OIDC groups (e.g. `oidc:<provider>:<group>`) and mapped app groups from the active login session. */
   groups: string[];
   provider?: string;
 }
 
-export interface LocalUserInfo {
+export interface AccountUserInfo {
   id: string;
   name: string;
   email?: string;
-  groups: string[];
+  localUsername?: string;
+  identities: LinkedOidcIdentity[];
   disabled?: boolean;
   created: string;
   updated: string;
 }
+
+/** @deprecated Alias kept for compatibility; use AccountUserInfo. */
+export type LocalUserInfo = AccountUserInfo;
 
 export interface PatScope {
   scope: string;
@@ -82,6 +97,10 @@ export function userSubject(userId: string): string {
 
 export function groupSubject(groupId: string): string {
   return `group:${groupId}`;
+}
+
+export function oidcGroupId(providerId: string, groupName: string): string {
+  return `oidc:${providerId}:${groupName}`;
 }
 
 export function isDeviceSubject(subject: string): boolean {

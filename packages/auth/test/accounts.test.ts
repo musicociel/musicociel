@@ -3,9 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { oidcGroupId, userSubject } from "../src/index.js";
 import {
   clearSessionCookieHeader,
   createAccountStore,
+  createCookieSigner,
   createDeviceAuth,
   createOidcManager,
   hashPassword,
@@ -48,22 +50,21 @@ describe("local accounts, sessions, and PATs", () => {
 
     expect(store.hasLocalUsers()).toBe(false);
     const alice = await store.createUser({
-      id: "Alice",
+      username: "Alice",
       name: "Alice Martin",
       email: "alice@example.com",
       password: "secret-password-1",
-      groups: ["choir", "admins"],
     });
-    expect(alice.id).toBe("alice");
-    expect(alice.groups).toEqual(["choir", "admins"]);
+    expect(alice.localUsername).toBe("alice");
+    expect(alice.id).toBeTruthy();
     expect(store.hasLocalUsers()).toBe(true);
 
     const verified = await store.verifyLocalCredentials(
       "alice",
       "secret-password-1",
     );
-    expect(verified?.id).toBe("alice");
-    expect(verified?.groups).toEqual(["choir", "admins"]);
+    expect(verified?.id).toBe(alice.id);
+    expect(verified?.localUsername).toBe("alice");
     expect(
       await store.verifyLocalCredentials("alice", "wrong-password"),
     ).toBeUndefined();
@@ -73,16 +74,10 @@ describe("local accounts, sessions, and PATs", () => {
 
     const session = await store.createSession(verified!, "local", 60_000);
     const resolved = await store.resolveSession(session.token);
-    expect(resolved?.id).toBe("alice");
-
-    // Updating groups reflects live on existing local sessions.
-    await store.updateUser("alice", { groups: ["band"] });
-    expect((await store.resolveSession(session.token))?.groups).toEqual([
-      "band",
-    ]);
+    expect(resolved?.id).toBe(alice.id);
 
     // Changing password invalidates existing sessions.
-    await store.setPassword("alice", "new-password-2");
+    await store.setPassword(alice.id, "new-password-2");
     expect(await store.resolveSession(session.token)).toBeUndefined();
     expect(
       await store.verifyLocalCredentials("alice", "new-password-2"),
@@ -90,25 +85,94 @@ describe("local accounts, sessions, and PATs", () => {
 
     // Disabling user blocks login and invalidates sessions.
     const session2 = await store.createSession(verified!, "local", 60_000);
-    await store.updateUser("alice", { disabled: true });
+    await store.updateUser(alice.id, { disabled: true });
     expect(await store.resolveSession(session2.token)).toBeUndefined();
     expect(
       await store.verifyLocalCredentials("alice", "new-password-2"),
     ).toBeUndefined();
 
     // Session expiry works.
-    await store.updateUser("alice", { disabled: false });
+    await store.updateUser(alice.id, { disabled: false });
     const session3 = await store.createSession(verified!, "local", 1_000);
     clock += 2_000;
     expect(await store.resolveSession(session3.token)).toBeUndefined();
   });
 
-  it("parses session cookies and PAT auth headers (Bearer and Basic)", () => {
-    const cookie = sessionCookieHeader("tok-123", { secure: true });
+  it("auto-provisions OIDC users and supports multi-provider linking without auto-merge", async () => {
+    const dir = await makeTempDir();
+    const store = await createAccountStore(dir);
+
+    const oidcUser = await store.findOrProvisionOidcUser({
+      provider: "authelia",
+      subject: "sub-1",
+      username: "alice",
+      name: "Alice",
+      email: "alice@example.com",
+    });
+    expect(oidcUser.identities).toHaveLength(1);
+    expect(oidcUser.localUsername).toBeUndefined();
+
+    // Same email on a second provider creates a distinct user (never auto-merged).
+    const otherUser = await store.findOrProvisionOidcUser({
+      provider: "keycloak",
+      subject: "kc-99",
+      username: "alice",
+      name: "Alice KC",
+      email: "alice@example.com",
+    });
+    expect(otherUser.id).not.toBe(oidcUser.id);
+
+    // Linking an already-claimed identity fails with identity_already_linked.
+    await expect(
+      store.linkOidcIdentity(oidcUser.id, {
+        provider: "keycloak",
+        subject: "kc-99",
+      }),
+    ).rejects.toThrow("identity_already_linked");
+
+    // Linking an unclaimed second provider succeeds.
+    const linked = await store.linkOidcIdentity(oidcUser.id, {
+      provider: "github",
+      subject: "gh-42",
+      username: "alice-gh",
+    });
+    expect(linked.identities).toHaveLength(2);
+    expect(store.findUserByOidcIdentity("github", "gh-42")?.id).toBe(
+      oidcUser.id,
+    );
+
+    // Unlinking one provider works, but unlinking the last login method fails.
+    const afterUnlink = await store.unlinkOidcIdentity(
+      oidcUser.id,
+      "github",
+      "gh-42",
+    );
+    expect(afterUnlink.identities).toHaveLength(1);
+    await expect(
+      store.unlinkOidcIdentity(oidcUser.id, "authelia", "sub-1"),
+    ).rejects.toThrow("last_login_method");
+  });
+
+  it("signs and verifies session cookies, rejecting forged values, and parses PAT headers", () => {
+    const signer = createCookieSigner("test-cookie-secret");
+    const cookie = sessionCookieHeader("tok-123", signer, { secure: true });
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("SameSite=Lax");
     expect(cookie).toContain("Secure");
-    expect(sessionTokenFromCookie(cookie.split(";")[0])).toBe("tok-123");
+    expect(sessionTokenFromCookie(cookie.split(";")[0], signer)).toBe(
+      "tok-123",
+    );
+    // Forged / tampered / wrong-secret cookies are rejected immediately.
+    expect(
+      sessionTokenFromCookie("musicociel_session=tok-123", signer),
+    ).toBeUndefined();
+    expect(
+      sessionTokenFromCookie(cookie.split(";")[0]!.slice(0, -2) + "xx", signer),
+    ).toBeUndefined();
+    const otherSigner = createCookieSigner("different-secret");
+    expect(
+      sessionTokenFromCookie(cookie.split(";")[0], otherSigner),
+    ).toBeUndefined();
     expect(clearSessionCookieHeader({ secure: true })).toContain("Max-Age=0");
 
     expect(patFromAuthHeader("Bearer mcpat_abc123")).toBe("mcpat_abc123");
@@ -139,14 +203,19 @@ describe("local accounts, sessions, and PATs", () => {
       },
     });
     const alice = await accounts.createUser({
-      id: "alice",
+      username: "alice",
       password: "password-1234",
-      groups: ["admins"],
     });
-    await auth.seedAdmins(["user:alice"]);
+    await auth.seedAdmins([userSubject(alice.id)]);
 
     const { token: scopedToken } = await accounts.createPat({
-      user: { id: alice.id, name: alice.name, groups: alice.groups },
+      user: {
+        id: alice.id,
+        name: alice.name,
+        localUsername: alice.localUsername,
+        identities: alice.identities,
+        groups: [],
+      },
       label: "CI sync for hymns",
       scopes: [{ scope: "library:hymns", rights: ["edit"] }],
     });
@@ -155,6 +224,7 @@ describe("local accounts, sessions, and PATs", () => {
 
     const patPrincipal = {
       user: resolved!.user,
+      patId: resolved!.pat.id,
       patScopes: resolved!.pat.scopes,
     };
     expect(auth.has(patPrincipal, "library:hymns", "edit")).toBe(true);
@@ -162,10 +232,17 @@ describe("local accounts, sessions, and PATs", () => {
     expect(auth.has(patPrincipal, "library:hymns", "admin")).toBe(false);
     expect(auth.has(patPrincipal, "library:other", "view")).toBe(false);
     expect(auth.has(patPrincipal, "server", "admin")).toBe(false);
+    // PATs cannot grant rights or mutate auth state even if unscoped.
+    await expect(
+      auth.createGroup(
+        { user: resolved!.user, patId: resolved!.pat.id },
+        "Sneaky",
+      ),
+    ).rejects.toThrow(/forbidden/i);
 
     // Revoking PAT invalidates it immediately.
     expect(await accounts.revokePat(resolved!.pat.id, "bob")).toBe(false);
-    expect(await accounts.revokePat(resolved!.pat.id, "alice")).toBe(true);
+    expect(await accounts.revokePat(resolved!.pat.id, alice.id)).toBe(true);
     expect(await accounts.resolvePat(scopedToken)).toBeUndefined();
   });
 });
@@ -256,6 +333,7 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
       return new Response("not found", { status: 404 });
     };
 
+    const oidcSigner = createCookieSigner("oidc-test-secret");
     const oidc = createOidcManager(
       [
         {
@@ -266,7 +344,7 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
           clientSecret: "super-secret",
         },
       ],
-      { fetchImpl: mockFetch },
+      { signer: oidcSigner, fetchImpl: mockFetch },
     );
 
     expect(oidc.listProviders()).toEqual([
@@ -317,12 +395,16 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
     expect(tokenExchangeHeaders.Authorization).toMatch(/^Basic /);
     expect(tokenExchangeBody).toContain("code_verifier=");
     expect(result.returnTo).toBe("/access");
-    expect(result.user).toEqual({
-      id: "alice",
+    expect(result.identity).toEqual({
+      provider: "authelia",
+      subject: "sub-alice",
+      username: "alice",
       name: "Alice Authelia",
       email: "alice@example.test",
-      groups: ["admins", "choir"],
-      provider: "authelia",
+      groups: [
+        oidcGroupId("authelia", "admins"),
+        oidcGroupId("authelia", "choir"),
+      ],
     });
   });
 });

@@ -18,7 +18,13 @@ import {
   type Principal,
 } from "./index.js";
 
+import {
+  createCookieSigner,
+  loadOrCreateCookieSecret,
+  type CookieSigner,
+} from "./cookies.js";
 export * from "./accounts.js";
+export * from "./cookies.js";
 export * from "./oidc.js";
 
 interface DeviceRecord {
@@ -53,6 +59,8 @@ export interface AccessLink {
   created: string;
   createdBy: string;
   expires?: string;
+  /** Optional device grant duration in minutes (`null` = permanent, `undefined` = smart default). */
+  grantDurationMinutes?: number | null;
   maxUses?: number;
   uses: number;
   revoked: boolean;
@@ -72,6 +80,7 @@ export interface PublicLinkGrant {
 
 export type ManagedAccessLink = Omit<AccessLink, "redeemedBy" | "grants"> & {
   grants: PublicLinkGrant[];
+  redeemedDeviceCount: number;
 };
 
 export type ListedAccessLink = Omit<
@@ -81,6 +90,7 @@ export type ListedAccessLink = Omit<
   grants: PublicLinkGrant[];
   secret?: string;
   manageable: boolean;
+  redeemedDeviceCount: number;
 };
 
 export interface GrantInfo {
@@ -88,6 +98,8 @@ export interface GrantInfo {
   device: Pick<DeviceInfo, "id" | "code" | "name" | "label">;
   rights: string[];
   links: string[];
+  linkLabels?: string[];
+  expires?: string;
   protected: boolean;
 }
 
@@ -119,6 +131,7 @@ export interface ManageRight {
 export interface CreateLinkOptions {
   label?: string;
   expiresInMinutes?: number;
+  grantDurationMinutes?: number | null;
   maxUses?: number;
   groups?: string[];
   target?: LinkTarget;
@@ -130,6 +143,7 @@ export interface UpdateLinkOptions {
   groups?: string[];
   target?: LinkTarget;
   disabled?: boolean;
+  grantDurationMinutes?: number | null;
 }
 
 export interface RedeemResult {
@@ -242,8 +256,17 @@ export interface DeviceAuth {
     id: string,
   ): Promise<{ link: ManagedAccessLink; secret: string } | undefined>;
   revokeLink(principal: Principal, id: string): Promise<boolean>;
+  revokeLinkDevices(
+    principal: Principal,
+    id: string,
+  ): Promise<{ revokedCount: number } | undefined>;
+  makeDeviceGrantsPermanent(
+    principal: Principal,
+    deviceId: string,
+  ): Promise<boolean>;
   removeScope(scope: string): Promise<void>;
   scopesOf(deviceId: string, prefix: string): string[];
+  cookieSigner: CookieSigner;
   flush(): Promise<void>;
   handle(
     req: IncomingMessage,
@@ -265,8 +288,13 @@ export interface AuthOptions {
     direct: ReadonlySet<string>,
     directIn: (scope: string) => ReadonlySet<string>,
   ) => Set<string>;
+  cookieSigner?: CookieSigner;
+  /** Inactivity timeout for unlabelled non-admin devices in ms (default 90 days; 0 disables). */
+  deviceIdleTtlMs?: number;
+  /** Optional clock override for deterministic testing. */
+  now?: () => number;
   onDeviceChanged?: (device: DeviceInfo) => void | Promise<void>;
-  onGrantsChanged?: (deviceId: string, scope: string) => void | Promise<void>;
+  onGrantsChanged?: (subject: string, scope: string) => void | Promise<void>;
   onLinksChanged?: (scope: string) => void | Promise<void>;
 }
 
@@ -275,6 +303,9 @@ const WINDOW_MS = 60_000;
 const BODY_LIMIT = 1024;
 const LINK_BODY_LIMIT = 8 * 1024;
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
+const DEFAULT_DEVICE_IDLE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const DEFAULT_SESSION_GRANT_DURATION_MINUTES = 24 * 60;
+const DEFAULT_DEVICE_GRANT_DURATION_MINUTES = 30 * 24 * 60;
 
 export function deviceCode(id: string): string {
   const digest = createHash("sha256")
@@ -332,18 +363,26 @@ function isSecureRequest(req: IncomingMessage): boolean {
   return false;
 }
 
-function deviceCookieHeader(req: IncomingMessage, token: string): string {
-  return `${DEVICE_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${isSecureRequest(req) ? "; Secure" : ""}`;
+function deviceCookieHeader(
+  req: IncomingMessage,
+  token: string,
+  signer: CookieSigner,
+): string {
+  const signed = signer.sign(DEVICE_COOKIE_NAME, token);
+  return `${DEVICE_COOKIE_NAME}=${encodeURIComponent(signed)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${isSecureRequest(req) ? "; Secure" : ""}`;
 }
 
 function tokenFromRequest(
   req: IncomingMessage,
+  signer: CookieSigner,
   tokenFromQuery?: string,
 ): string | undefined {
   const authorization = req.headers.authorization;
   if (authorization?.startsWith("Bearer ")) return authorization.slice(7);
   if (tokenFromQuery) return tokenFromQuery;
-  return parseCookie(req, DEVICE_COOKIE_NAME);
+  const raw = parseCookie(req, DEVICE_COOKIE_NAME);
+  if (!raw) return undefined;
+  return signer.verify(DEVICE_COOKIE_NAME, raw);
 }
 
 function validDevice(value: unknown): value is DeviceRecord {
@@ -597,8 +636,8 @@ function cleanRights(value: unknown): string[] | undefined {
   return rights.length === value.length ? rights : undefined;
 }
 
-function isExpired(expires: string | undefined): boolean {
-  return expires !== undefined && Date.parse(expires) <= Date.now();
+function isExpiredAt(expires: string | undefined, now = Date.now()): boolean {
+  return expires !== undefined && Date.parse(expires) <= now;
 }
 
 function forcesDeviceTarget(
@@ -624,6 +663,9 @@ export async function createDeviceAuth(
     groups: join(authDir, "groups.json"),
   };
   await mkdir(authDir, { recursive: true, mode: 0o700 });
+  const cookieSigner =
+    options.cookieSigner ??
+    createCookieSigner(await loadOrCreateCookieSecret(authDir));
   const [initialDevices, storedGrants, storedLinks, initialGroups] =
     await Promise.all([
       loadArray(paths.devices, validDevice),
@@ -754,6 +796,21 @@ export async function createDeviceAuth(
     };
   }
 
+  const nowMs = options.now ?? Date.now;
+  const isExpired = (expires: string | undefined) =>
+    isExpiredAt(expires, nowMs());
+  const deviceIdleTtlMs = options.deviceIdleTtlMs ?? DEFAULT_DEVICE_IDLE_TTL_MS;
+
+  function isDeviceIdleExpired(device: DeviceRecord): boolean {
+    if (deviceIdleTtlMs <= 0 || device.label) return false;
+    const lastSeen = Date.parse(device.lastSeen);
+    if (!Number.isFinite(lastSeen) || nowMs() - lastSeen < deviceIdleTtlMs)
+      return false;
+    if (rightsForSubject(deviceSubject(device.id), "server").has("admin"))
+      return false;
+    return true;
+  }
+
   function deviceForPrincipal(principal: Principal): DeviceRecord | undefined {
     const id = principal.device?.id;
     if (!id) return undefined;
@@ -764,6 +821,7 @@ export async function createDeviceAuth(
       device.hash !== principal.deviceTokenHash
     )
       return undefined;
+    if (isDeviceIdleExpired(device)) return undefined;
     return device;
   }
 
@@ -898,6 +956,12 @@ export async function createDeviceAuth(
     return true;
   }
 
+  function isAuthAdmin(principal: Principal): boolean {
+    if (principal.patId !== undefined || principal.patScopes !== undefined)
+      return false;
+    return isSuperuser(principal);
+  }
+
   function has(principal: Principal, scope: string, right: string): boolean {
     const explicitOnlyServerRight =
       scope === "server" && (right === "display" || right === "localSignup");
@@ -957,9 +1021,9 @@ export async function createDeviceAuth(
     return hasAnyAdminIn(devices, grants, groups);
   }
 
-  async function notifyGrants(deviceId: string, scope: string): Promise<void> {
+  async function notifyGrants(subject: string, scope: string): Promise<void> {
     try {
-      await options.onGrantsChanged?.(deviceId, scope);
+      await options.onGrantsChanged?.(subject, scope);
     } catch {
       // Persistence is authoritative; live refresh can be retried on reconnect.
     }
@@ -970,12 +1034,12 @@ export async function createDeviceAuth(
     scopes: Iterable<string>,
   ): Promise<void> {
     const group = groups.find((g) => g.id === groupId);
-    if (!group) return;
     const scopeList = [...new Set(scopes)];
+    for (const scope of scopeList)
+      await notifyGrants(groupSubject(groupId), scope);
+    if (!group) return;
     for (const member of group.members) {
-      if (!isDeviceSubject(member)) continue;
-      const deviceId = member.slice("device:".length);
-      for (const scope of scopeList) await notifyGrants(deviceId, scope);
+      for (const scope of scopeList) await notifyGrants(member, scope);
     }
   }
 
@@ -999,7 +1063,7 @@ export async function createDeviceAuth(
     suppliedName?: unknown,
   ): Promise<{ token: string; device: DeviceInfo }> {
     const token = randomBytes(32).toString("base64url");
-    const now = new Date().toISOString();
+    const now = new Date(nowMs()).toISOString();
     const device: DeviceRecord = {
       id: randomId(),
       name: sanitizeDeviceName(suppliedName),
@@ -1057,7 +1121,7 @@ export async function createDeviceAuth(
     tokenFromQuery?: string,
   ): Promise<Principal> {
     const devicePrincipal = await principalOfToken(
-      tokenFromRequest(req, tokenFromQuery),
+      tokenFromRequest(req, cookieSigner, tokenFromQuery),
     );
     const user = options.resolveUser
       ? await options.resolveUser(req).catch(() => undefined)
@@ -1114,10 +1178,9 @@ export async function createDeviceAuth(
       grants = previous;
       throw error;
     }
-    if (isDeviceSubject(subject))
-      await notifyGrants(subject.slice("device:".length), scope);
-    else if (isGroupSubject(subject))
+    if (isGroupSubject(subject))
       await notifyGroupMembers(subject.slice("group:".length), [scope]);
+    else await notifyGrants(subject, scope);
   }
 
   async function grant(
@@ -1151,6 +1214,7 @@ export async function createDeviceAuth(
     scope: string,
     rights: string[],
   ): boolean {
+    if (principal.patId !== undefined) return false;
     return (
       isSuperuser(principal) ||
       rights.every((right) => has(principal, scope, right))
@@ -1206,6 +1270,19 @@ export async function createDeviceAuth(
           item.scope === scope &&
           !isExpired(item.expires),
       );
+      const linkIds = [
+        ...new Set(matching.flatMap((item) => (item.link ? [item.link] : []))),
+      ];
+      const linkLabels = linkIds
+        .map((linkId) => links.find((l) => l.id === linkId)?.label)
+        .filter((label): label is string => Boolean(label));
+      const hasPermanent = matching.some((item) => !item.expires);
+      const earliestExpiry = hasPermanent
+        ? undefined
+        : matching
+            .map((item) => item.expires)
+            .filter((value): value is string => Boolean(value))
+            .sort()[0];
       return [
         {
           scope,
@@ -1216,11 +1293,9 @@ export async function createDeviceAuth(
             ...(device.label ? { label: device.label } : {}),
           },
           rights: [...rightsForDevice(deviceId, scope)],
-          links: [
-            ...new Set(
-              matching.flatMap((item) => (item.link ? [item.link] : [])),
-            ),
-          ],
+          links: linkIds,
+          ...(linkLabels.length > 0 ? { linkLabels } : {}),
+          ...(earliestExpiry ? { expires: earliestExpiry } : {}),
           protected: isProtectedFrom(principal, scope, deviceId),
         },
       ];
@@ -1391,10 +1466,9 @@ export async function createDeviceAuth(
       grants = previous;
       throw error;
     }
-    if (isDeviceSubject(subject))
-      await notifyGrants(subject.slice("device:".length), scope);
-    else if (isGroupSubject(subject))
+    if (isGroupSubject(subject))
       await notifyGroupMembers(subject.slice("group:".length), [scope]);
+    else await notifyGrants(subject, scope);
   }
 
   async function editGrant(
@@ -1439,7 +1513,7 @@ export async function createDeviceAuth(
     principal: Principal,
     rawName: string,
   ): Promise<ListedGroup> {
-    if (!isSuperuser(principal))
+    if (!isAuthAdmin(principal))
       throw Object.assign(new Error("forbidden"), { status: 403 });
     const name = sanitizeOptionalLabel(rawName);
     if (!name) throw Object.assign(new Error("invalid_group"), { status: 400 });
@@ -1471,7 +1545,7 @@ export async function createDeviceAuth(
       removeMembers?: string[];
     },
   ): Promise<ListedGroup | undefined> {
-    if (!isSuperuser(principal))
+    if (!isAuthAdmin(principal))
       throw Object.assign(new Error("forbidden"), { status: 403 });
     const existing = groups.find((g) => g.id === id);
     if (!existing) return undefined;
@@ -1525,9 +1599,7 @@ export async function createDeviceAuth(
     }
     const affectedScopes = listGroupGrants(id).map((g) => g.scope);
     for (const member of new Set([...addMembers, ...removeMembers])) {
-      if (!isDeviceSubject(member)) continue;
-      const deviceId = member.slice("device:".length);
-      for (const scope of affectedScopes) await notifyGrants(deviceId, scope);
+      for (const scope of affectedScopes) await notifyGrants(member, scope);
     }
     return toListedGroup(updated);
   }
@@ -1570,10 +1642,9 @@ export async function createDeviceAuth(
       throw error;
     }
     for (const member of existing.members) {
-      if (!isDeviceSubject(member)) continue;
-      const deviceId = member.slice("device:".length);
-      for (const scope of affectedScopes) await notifyGrants(deviceId, scope);
+      for (const scope of affectedScopes) await notifyGrants(member, scope);
     }
+    for (const scope of affectedScopes) await notifyGrants(sub, scope);
     return true;
   }
 
@@ -1646,11 +1717,54 @@ export async function createDeviceAuth(
     linkGrants: readonly LinkGrant[],
     linkGroups: readonly string[] = [],
   ): boolean {
+    if (principal.patId !== undefined || principal.patScopes !== undefined)
+      return false;
     if (linkGroups.length > 0 && !isSuperuser(principal)) return false;
     return linkGrants.every(
       ({ scope, rights }) =>
         requireManage(principal, scope) && canGrant(principal, scope, rights),
     );
+  }
+
+  function redeemedDeviceCountOf(link: AccessLink): number {
+    const ids = new Set<string>();
+    for (const sub of link.redeemedBy) {
+      if (isDeviceSubject(sub)) {
+        const deviceId = sub.slice("device:".length);
+        if (devices.some((d) => d.id === deviceId)) ids.add(deviceId);
+      }
+    }
+    return ids.size;
+  }
+
+  function deviceGrantExpiresAt(link: AccessLink): string | undefined {
+    if (link.grantDurationMinutes === null) return undefined;
+    if (
+      typeof link.grantDurationMinutes === "number" &&
+      Number.isFinite(link.grantDurationMinutes) &&
+      link.grantDurationMinutes > 0
+    ) {
+      return new Date(
+        nowMs() + link.grantDurationMinutes * 60_000,
+      ).toISOString();
+    }
+    if (
+      link.reconnectDevice ||
+      link.grants.some(
+        (g) =>
+          g.scope === "server" &&
+          (g.rights.includes("display") || g.rights.includes("admin")),
+      )
+    ) {
+      return undefined;
+    }
+    const sessionOnly =
+      link.grants.length > 0 &&
+      link.grants.every((g) => g.scope.startsWith("session:"));
+    const minutes = sessionOnly
+      ? DEFAULT_SESSION_GRANT_DURATION_MINUTES
+      : DEFAULT_DEVICE_GRANT_DURATION_MINUTES;
+    return new Date(nowMs() + minutes * 60_000).toISOString();
   }
 
   function copyLink(link: AccessLink): ManagedAccessLink {
@@ -1663,6 +1777,7 @@ export async function createDeviceAuth(
         rights: [...rights],
       })),
       groups: [...link.groups],
+      redeemedDeviceCount: redeemedDeviceCountOf(link),
     };
   }
 
@@ -1678,10 +1793,15 @@ export async function createDeviceAuth(
     linkOptions: CreateLinkOptions & { reconnectDevice?: string } = {},
   ): Promise<{ link: ManagedAccessLink; secret: string }> {
     const expiresInMinutes = linkOptions.expiresInMinutes;
+    const grantDurationMinutes = linkOptions.grantDurationMinutes;
     const maxUses = linkOptions.maxUses;
     if (
       (expiresInMinutes !== undefined &&
         (!Number.isFinite(expiresInMinutes) || expiresInMinutes <= 0)) ||
+      (grantDurationMinutes !== undefined &&
+        grantDurationMinutes !== null &&
+        (!Number.isFinite(grantDurationMinutes) ||
+          grantDurationMinutes <= 0)) ||
       (maxUses !== undefined && (!Number.isInteger(maxUses) || maxUses < 1))
     )
       throw Object.assign(new Error("invalid_link"), { status: 400 });
@@ -1722,6 +1842,7 @@ export async function createDeviceAuth(
             ).toISOString(),
           }
         : {}),
+      ...(grantDurationMinutes !== undefined ? { grantDurationMinutes } : {}),
       ...(maxUses !== undefined ? { maxUses } : {}),
     };
     links = [...links, link];
@@ -1839,6 +1960,7 @@ export async function createDeviceAuth(
           groups: [...link.groups],
           ...(manageable ? { secret } : {}),
           manageable,
+          redeemedDeviceCount: redeemedDeviceCountOf(link),
         };
       });
   }
@@ -1963,6 +2085,66 @@ export async function createDeviceAuth(
     return true;
   }
 
+  async function revokeLinkDevices(
+    principal: Principal,
+    id: string,
+  ): Promise<{ revokedCount: number } | undefined> {
+    const link = links.find((item) => item.id === id);
+    if (!link) return undefined;
+    if (!canManageGrants(principal, link.grants, link.groups))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    const deviceIds = new Set<string>();
+    for (const sub of link.redeemedBy) {
+      if (isDeviceSubject(sub)) deviceIds.add(sub.slice("device:".length));
+    }
+    for (const grant of grants) {
+      if (grant.link === id && isDeviceSubject(grant.subject))
+        deviceIds.add(grant.subject.slice("device:".length));
+    }
+    let revokedCount = 0;
+    for (const deviceId of deviceIds) {
+      const candidateDevices = devices.filter((d) => d.id !== deviceId);
+      const sub = deviceSubject(deviceId);
+      const candidateGrants = grants.filter((g) => g.subject !== sub);
+      const candidateGroups = groups.map((g) => ({
+        ...g,
+        members: g.members.filter((m) => m !== sub),
+      }));
+      if (
+        hasAnyAdmin() &&
+        !hasAnyAdminIn(candidateDevices, candidateGrants, candidateGroups)
+      ) {
+        continue;
+      }
+      if (await revokeDevice(deviceId)) revokedCount += 1;
+    }
+    return { revokedCount };
+  }
+
+  async function makeDeviceGrantsPermanent(
+    principal: Principal,
+    deviceId: string,
+  ): Promise<boolean> {
+    if (!isAuthAdmin(principal))
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    if (!devices.some((d) => d.id === deviceId)) return false;
+    const sub = deviceSubject(deviceId);
+    const previousGrants = grants;
+    grants = grants.map((item) => {
+      if (item.subject !== sub || !item.expires) return item;
+      const { expires: _removed, ...permanent } = item;
+      void _removed;
+      return permanent;
+    });
+    try {
+      await save();
+    } catch (error) {
+      grants = previousGrants;
+      throw error;
+    }
+    return true;
+  }
+
   function linkGrantsLocalSignup(link: AccessLink): boolean {
     if (link.target === "device") return false;
     if (
@@ -2078,7 +2260,7 @@ export async function createDeviceAuth(
       }
       const info = publicInfo(updatedDevice);
       await notifyDevice(info);
-      await notifyGrants(targetDevice.id, "server");
+      await notifyGrants(deviceSubject(targetDevice.id), "server");
       return {
         ok: true,
         result: {
@@ -2173,6 +2355,8 @@ export async function createDeviceAuth(
           }
         : item,
     );
+    const grantExpires =
+      resolvedTarget === "device" ? deviceGrantExpiresAt(link) : undefined;
     grants = [
       ...grants,
       ...link.grants.map(({ scope, rights, grantedBy }) => ({
@@ -2182,7 +2366,8 @@ export async function createDeviceAuth(
         rights: [...rights],
         grantedBy: grantedBy ?? link.createdBy,
         link: link.id,
-        created: new Date().toISOString(),
+        created: new Date(nowMs()).toISOString(),
+        ...(grantExpires ? { expires: grantExpires } : {}),
       })),
     ];
     if (link.groups.length > 0) {
@@ -2201,14 +2386,11 @@ export async function createDeviceAuth(
       groups = previousGroups;
       return { ok: false, status: 500, error: "internal_error" };
     }
-    if (isDeviceSubject(subject)) {
-      const deviceId = subject.slice("device:".length);
-      const notifiedScopes = new Set(linkScopes(link));
-      for (const gid of link.groups) {
-        for (const g of listGroupGrants(gid)) notifiedScopes.add(g.scope);
-      }
-      for (const scope of notifiedScopes) await notifyGrants(deviceId, scope);
+    const notifiedScopes = new Set(linkScopes(link));
+    for (const gid of link.groups) {
+      for (const g of listGroupGrants(gid)) notifiedScopes.add(g.scope);
     }
+    for (const scope of notifiedScopes) await notifyGrants(subject, scope);
     return {
       ok: true,
       result: {
@@ -2245,10 +2427,9 @@ export async function createDeviceAuth(
       throw error;
     }
     for (const item of removed) {
-      if (isDeviceSubject(item.subject))
-        await notifyGrants(item.subject.slice("device:".length), scope);
-      else if (isGroupSubject(item.subject))
+      if (isGroupSubject(item.subject))
         await notifyGroupMembers(item.subject.slice("group:".length), [scope]);
+      else await notifyGrants(item.subject, scope);
     }
     await notifyLinks(scope);
   }
@@ -2297,7 +2478,7 @@ export async function createDeviceAuth(
       ...removed.map((item) => item.scope),
       ...groupScopes,
     ]))
-      await notifyGrants(id, scope);
+      await notifyGrants(sub, scope);
     return true;
   }
 
@@ -2362,6 +2543,19 @@ export async function createDeviceAuth(
     const pathname = url.pathname;
     const remote = req.socket.remoteAddress ?? "unknown";
 
+    if (
+      pathname.startsWith("/api/auth/") &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      pathname !== "/api/auth/device"
+    ) {
+      const principal = await resolvePrincipal();
+      if (principal.patId !== undefined) {
+        writeJson(res, 403, { error: "forbidden" }, true);
+        return true;
+      }
+    }
+
     if (pathname === "/api/auth/device" && method === "POST") {
       if (!attemptsAllowed(deviceAttempts, remote, 10)) {
         writeJson(res, 429, { error: "rate_limited" }, true);
@@ -2381,7 +2575,7 @@ export async function createDeviceAuth(
       try {
         const created = await createDevice(payload.name);
         writeJson(res, 201, created, true, {
-          "Set-Cookie": deviceCookieHeader(req, created.token),
+          "Set-Cookie": deviceCookieHeader(req, created.token, cookieSigner),
         });
       } catch {
         writeJson(res, 500, { error: "internal_error" }, true);
@@ -2442,6 +2636,43 @@ export async function createDeviceAuth(
       } catch {
         writeJson(res, 500, { error: "internal_error" }, true);
       }
+      return true;
+    }
+
+    if (pathname === "/api/auth/device" && method === "DELETE") {
+      const principal = await resolvePrincipal();
+      const clearCookie = `${DEVICE_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${isSecureRequest(req) ? "; Secure" : ""}`;
+      if (!principal.device) {
+        res
+          .writeHead(204, {
+            "Cache-Control": "no-store",
+            "Set-Cookie": clearCookie,
+          })
+          .end();
+        return true;
+      }
+      const id = principal.device.id;
+      const sub = deviceSubject(id);
+      const candidateDevices = devices.filter((d) => d.id !== id);
+      const candidateGrants = grants.filter((g) => g.subject !== sub);
+      const candidateGroups = groups.map((g) => ({
+        ...g,
+        members: g.members.filter((m) => m !== sub),
+      }));
+      if (
+        hasAnyAdmin() &&
+        !hasAnyAdminIn(candidateDevices, candidateGrants, candidateGroups)
+      ) {
+        writeJson(res, 409, { error: "last_admin" }, true);
+        return true;
+      }
+      await revokeDevice(id);
+      res
+        .writeHead(204, {
+          "Cache-Control": "no-store",
+          "Set-Cookie": clearCookie,
+        })
+        .end();
       return true;
     }
 
@@ -2525,6 +2756,7 @@ export async function createDeviceAuth(
         extraHeaders["Set-Cookie"] = deviceCookieHeader(
           req,
           outcome.result.token,
+          cookieSigner,
         );
       }
       writeJson(res, 200, outcome.result, true, extraHeaders);
@@ -2553,6 +2785,9 @@ export async function createDeviceAuth(
         (payload.label !== undefined && typeof payload.label !== "string") ||
         (payload.expiresInMinutes !== undefined &&
           typeof payload.expiresInMinutes !== "number") ||
+        (payload.grantDurationMinutes !== undefined &&
+          payload.grantDurationMinutes !== null &&
+          typeof payload.grantDurationMinutes !== "number") ||
         (payload.maxUses !== undefined &&
           typeof payload.maxUses !== "number") ||
         (payload.target !== undefined && !validLinkTarget(payload.target))
@@ -2567,6 +2802,10 @@ export async function createDeviceAuth(
             : {}),
           ...(typeof payload.expiresInMinutes === "number"
             ? { expiresInMinutes: payload.expiresInMinutes }
+            : {}),
+          ...(payload.grantDurationMinutes === null ||
+          typeof payload.grantDurationMinutes === "number"
+            ? { grantDurationMinutes: payload.grantDurationMinutes }
             : {}),
           ...(typeof payload.maxUses === "number"
             ? { maxUses: payload.maxUses }
@@ -2594,7 +2833,13 @@ export async function createDeviceAuth(
     if (pathname.startsWith(linkPrefix)) {
       const suffix = pathname.slice(linkPrefix.length);
       const rotating = method === "POST" && suffix.endsWith("/rotate");
-      const rawId = rotating ? suffix.slice(0, -"/rotate".length) : suffix;
+      const revokingDevices =
+        method === "POST" && suffix.endsWith("/revoke-devices");
+      const rawId = rotating
+        ? suffix.slice(0, -"/rotate".length)
+        : revokingDevices
+          ? suffix.slice(0, -"/revoke-devices".length)
+          : suffix;
       let id = "";
       try {
         id = decodeURIComponent(rawId);
@@ -2663,10 +2908,26 @@ export async function createDeviceAuth(
             writeJson(res, 404, { error: "not_found" }, true);
             return true;
           }
+          if (payload.disabled === true && payload.revokeDevices === true) {
+            await revokeLinkDevices(principal, id);
+          }
           writeJson(res, 200, { link }, true);
         } catch (error) {
           const status = errorStatus(error);
           writeJson(res, status, { error: errorMessage(error, status) }, true);
+        }
+        return true;
+      }
+      if (revokingDevices) {
+        try {
+          const result = await revokeLinkDevices(principal, id);
+          if (!result) {
+            writeJson(res, 404, { error: "not_found" }, true);
+            return true;
+          }
+          writeJson(res, 200, result, true);
+        } catch {
+          writeJson(res, 403, { error: "forbidden" }, true);
         }
         return true;
       }
@@ -2685,6 +2946,9 @@ export async function createDeviceAuth(
       }
       if (method !== "DELETE") return false;
       try {
+        if (url.searchParams.get("revokeDevices") === "1") {
+          await revokeLinkDevices(principal, id);
+        }
         if (!(await revokeLink(principal, id))) {
           writeJson(res, 404, { error: "not_found" }, true);
           return true;
@@ -2935,6 +3199,37 @@ export async function createDeviceAuth(
 
     if (
       pathname.startsWith(devicePrefix) &&
+      pathname.endsWith("/make-permanent") &&
+      method === "POST"
+    ) {
+      let id = "";
+      try {
+        id = decodeURIComponent(
+          pathname.slice(devicePrefix.length, -"/make-permanent".length),
+        );
+      } catch {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      if (!id || id.includes("/")) {
+        writeJson(res, 404, { error: "not_found" }, true);
+        return true;
+      }
+      try {
+        if (!(await makeDeviceGrantsPermanent(principal, id))) {
+          writeJson(res, 404, { error: "not_found" }, true);
+          return true;
+        }
+        res.writeHead(204, { "Cache-Control": "no-store" }).end();
+      } catch (error) {
+        const status = errorStatus(error);
+        writeJson(res, status, { error: errorMessage(error, status) }, true);
+      }
+      return true;
+    }
+
+    if (
+      pathname.startsWith(devicePrefix) &&
       pathname.endsWith("/reconnect") &&
       method === "POST"
     ) {
@@ -3052,10 +3347,24 @@ export async function createDeviceAuth(
       groups = previousGroups;
       throw error;
     }
+    const removedScopes = new Set([
+      ...previousGrants
+        .filter((item) => item.subject === subject)
+        .map((item) => item.scope),
+      ...previousGroups
+        .filter((group) => group.members.includes(subject))
+        .flatMap((group) =>
+          previousGrants
+            .filter((item) => item.subject === groupSubject(group.id))
+            .map((item) => item.scope),
+        ),
+    ]);
+    for (const scope of removedScopes) await notifyGrants(subject, scope);
     return true;
   }
 
   return {
+    cookieSigner,
     flush() {
       return saveQueue;
     },
@@ -3133,6 +3442,8 @@ export async function createDeviceAuth(
     updateLink,
     rotateLink,
     revokeLink,
+    revokeLinkDevices,
+    makeDeviceGrantsPermanent,
     removeScope,
     scopesOf(deviceId, prefix) {
       const device = devices.find((item) => item.id === deviceId);

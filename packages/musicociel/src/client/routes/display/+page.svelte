@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { metadata } from "@musicociel/chordpro";
   import * as m from "#lib/paraglide/messages.js";
-  import { ensureDevice, renameDevice } from "#lib/api";
+  import { loadExistingDevice, renameDevice } from "#lib/api";
   import SongText from "#lib/SongText.svelte";
   import ObsSlide from "#lib/ui/ObsSlide.svelte";
   import { createProjectorSession } from "#lib/projector-session.svelte";
@@ -105,7 +105,7 @@
 
   onMount(() => {
     void (async () => {
-      await ensureDevice();
+      await loadExistingDevice();
       await refresh();
       const requestedMode = new URLSearchParams(location.search).get("mode");
       if (

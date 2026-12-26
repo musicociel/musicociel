@@ -385,5 +385,22 @@
   "tokenGitHint": "Utilisez-le comme mot de passe HTTP Basic avec git.",
   "revokeToken": "Révoquer",
   "tokenAllRights": "Tous mes droits",
-  "tokenScopedRights": "Limiter aux droits sélectionnés"
+  "tokenScopedRights": "Limiter aux droits sélectionnés",
+  "connectedAccounts": "Comptes connectés",
+  "connectProvider": "Connecter {provider}",
+  "disconnectProvider": "Déconnecter",
+  "identityAlreadyLinked": "Ce compte est déjà lié à un autre utilisateur.",
+  "accountDisabled": "Ce compte a été désactivé.",
+  "deviceGrantDuration": "Durée des droits appareil",
+  "grantDurationDefault": "Par défaut (24h session / 30j autre)",
+  "thirtyDays": "30 jours",
+  "permanent": "Permanent",
+  "revokeLinkDevices": "Révoquer les appareils ({count})",
+  "alsoRevokeLinkDevices": "Révoquer aussi les appareils ayant utilisé ce lien",
+  "makePermanent": "Rendre permanent",
+  "lastSeen": "Vu le {date}",
+  "grantExpires": "Expire le {date}",
+  "viaLink": "via {link}",
+  "removeThisDevice": "Supprimer cette session appareil",
+  "confirmRemoveThisDevice": "Supprimer cette session appareil et ses droits de ce navigateur ?"
 }

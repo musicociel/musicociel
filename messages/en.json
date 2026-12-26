@@ -385,5 +385,22 @@
   "tokenGitHint": "Use as the HTTP Basic password with git (any username).",
   "revokeToken": "Revoke",
   "tokenAllRights": "All my rights (unscoped)",
-  "tokenScopedRights": "Limit to selected rights"
+  "tokenScopedRights": "Limit to selected rights",
+  "connectedAccounts": "Connected accounts",
+  "connectProvider": "Connect {provider}",
+  "disconnectProvider": "Disconnect",
+  "identityAlreadyLinked": "That provider account is already linked to another user.",
+  "accountDisabled": "This account has been disabled.",
+  "deviceGrantDuration": "Device rights duration",
+  "grantDurationDefault": "Default (24h session / 30d other)",
+  "thirtyDays": "30 days",
+  "permanent": "Permanent",
+  "revokeLinkDevices": "Revoke devices ({count})",
+  "alsoRevokeLinkDevices": "Also revoke devices that joined via this link",
+  "makePermanent": "Make permanent",
+  "lastSeen": "Last seen {date}",
+  "grantExpires": "Expires {date}",
+  "viaLink": "via {link}",
+  "removeThisDevice": "Remove this device session",
+  "confirmRemoveThisDevice": "Remove this device session and its device rights from this browser?"
 }

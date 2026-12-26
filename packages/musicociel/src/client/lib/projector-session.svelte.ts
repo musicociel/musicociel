@@ -4,7 +4,7 @@ import { LiveClient } from "@musicociel/live/client";
 import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
 import type { SessionPlanEntry, SessionState } from "../../protocol/index.js";
 import { sessionMaxSlideLines } from "../../protocol/index.js";
-import { deviceToken, ensureDevice } from "#lib/api";
+import { deviceToken, loadExistingDevice } from "#lib/api";
 import {
   applySessionMessage,
   clampSlideSection,
@@ -180,7 +180,7 @@ export function createProjectorSession(initialRoom = "") {
       return;
     starting = true;
     try {
-      await ensureDevice();
+      await loadExistingDevice();
       if (disposed || client) return;
       clearStartupRetry();
       startupRetryDelay = 250;

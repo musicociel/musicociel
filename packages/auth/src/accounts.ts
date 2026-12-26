@@ -7,7 +7,14 @@ import {
 } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { LocalUserInfo, PatInfo, PatScope, UserInfo } from "./index.js";
+import type { CookieSigner } from "./cookies.js";
+import type {
+  AccountUserInfo,
+  LinkedOidcIdentity,
+  PatInfo,
+  PatScope,
+  UserInfo,
+} from "./index.js";
 
 export const SESSION_COOKIE_NAME = "musicociel_session";
 export const PAT_PREFIX = "mcpat_";
@@ -18,15 +25,17 @@ const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 64;
 
-interface LocalUserRecord extends LocalUserInfo {
-  passwordHash: string;
+interface UserRecord extends AccountUserInfo {
+  passwordHash?: string;
 }
 
 interface SessionRecord {
   id: string;
   hash: string;
-  user: UserInfo;
+  userId: string;
   provider: string;
+  /** Provider-scoped OIDC groups (and mapped app groups) captured at login. */
+  groups: string[];
   created: string;
   expiresAt: string;
   lastSeen: string;
@@ -34,7 +43,8 @@ interface SessionRecord {
 
 interface PatRecord extends PatInfo {
   hash: string;
-  userSnapshot?: UserInfo;
+  /** Provider-scoped OIDC groups captured if the PAT was minted from an OIDC session. */
+  sessionGroups?: string[];
 }
 
 function sha256Hex(value: string): string {
@@ -98,25 +108,38 @@ export function isValidUsername(username: string): boolean {
   return VALID_USERNAME.test(username);
 }
 
-function publicUser(record: LocalUserRecord): LocalUserInfo {
+function cloneIdentities(
+  identities: readonly LinkedOidcIdentity[] | undefined,
+): LinkedOidcIdentity[] {
+  return (identities ?? []).map((i) => ({ ...i }));
+}
+
+function publicUser(record: UserRecord): AccountUserInfo {
   return {
     id: record.id,
     name: record.name,
     ...(record.email ? { email: record.email } : {}),
-    groups: [...record.groups],
+    ...(record.localUsername ? { localUsername: record.localUsername } : {}),
+    identities: cloneIdentities(record.identities),
     ...(record.disabled ? { disabled: true } : {}),
     created: record.created,
     updated: record.updated,
   };
 }
 
-function toUserInfo(record: LocalUserRecord): UserInfo {
+function toUserInfo(
+  record: UserRecord,
+  provider?: string,
+  groups: readonly string[] = [],
+): UserInfo {
   return {
     id: record.id,
     name: record.name,
     ...(record.email ? { email: record.email } : {}),
-    groups: [...record.groups],
-    provider: "local",
+    ...(record.localUsername ? { localUsername: record.localUsername } : {}),
+    identities: cloneIdentities(record.identities),
+    groups: [...groups],
+    ...(provider ? { provider } : {}),
   };
 }
 
@@ -167,12 +190,14 @@ async function atomicWriteJson(
 
 export function sessionCookieHeader(
   token: string,
+  signer: CookieSigner,
   options: { secure?: boolean; maxAgeSeconds?: number } = {},
 ): string {
   const maxAge =
     options.maxAgeSeconds ?? Math.floor(DEFAULT_SESSION_TTL_MS / 1000);
+  const signed = signer.sign(SESSION_COOKIE_NAME, token);
   const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
@@ -202,6 +227,7 @@ export function hashSessionToken(token: string): string {
 
 export function sessionTokenFromCookie(
   cookieHeader: string | undefined,
+  signer: CookieSigner,
 ): string | undefined {
   if (!cookieHeader) return undefined;
   for (const part of cookieHeader.split(";")) {
@@ -211,11 +237,13 @@ export function sessionTokenFromCookie(
     if (name !== SESSION_COOKIE_NAME) continue;
     const value = part.slice(eq + 1).trim();
     if (!value) return undefined;
+    let decoded: string;
     try {
-      return decodeURIComponent(value);
+      decoded = decodeURIComponent(value);
     } catch {
-      return value;
+      return undefined;
     }
+    return signer.verify(SESSION_COOKIE_NAME, decoded);
   }
   return undefined;
 }
@@ -244,17 +272,44 @@ export function patFromAuthHeader(
   return undefined;
 }
 
+export interface OidcIdentityInput {
+  provider: string;
+  subject: string;
+  username?: string;
+  name?: string;
+  email?: string;
+}
+
 export interface AccountStore {
   hasLocalUsers(): boolean;
-  listUsers(): LocalUserInfo[];
-  getUser(id: string): LocalUserInfo | undefined;
+  listUsers(): AccountUserInfo[];
+  getUser(id: string): AccountUserInfo | undefined;
+  findUserByLocalUsername(username: string): AccountUserInfo | undefined;
+  findUserByOidcIdentity(
+    provider: string,
+    subject: string,
+  ): AccountUserInfo | undefined;
   createUser(input: {
-    id: string;
+    username: string;
     name?: string;
     email?: string;
     password: string;
-    groups?: string[];
-  }): Promise<LocalUserInfo>;
+  }): Promise<AccountUserInfo>;
+  findOrProvisionOidcUser(input: OidcIdentityInput): Promise<AccountUserInfo>;
+  linkOidcIdentity(
+    userId: string,
+    identity: OidcIdentityInput,
+  ): Promise<AccountUserInfo>;
+  unlinkOidcIdentity(
+    userId: string,
+    provider: string,
+    subject: string,
+  ): Promise<AccountUserInfo>;
+  setLocalCredential(
+    userId: string,
+    username: string,
+    password: string,
+  ): Promise<AccountUserInfo>;
   verifyLocalCredentials(
     username: string,
     password: string,
@@ -265,10 +320,9 @@ export interface AccountStore {
     patch: {
       name?: string;
       email?: string | null;
-      groups?: string[];
       disabled?: boolean;
     },
-  ): Promise<LocalUserInfo | undefined>;
+  ): Promise<AccountUserInfo | undefined>;
   deleteUser(id: string): Promise<boolean>;
 
   createSession(
@@ -307,7 +361,10 @@ export async function createAccountStore(
     pats: join(dataDir, "pats.json"),
   };
 
-  let users = await readJsonArray<LocalUserRecord>(paths.users);
+  let users = (await readJsonArray<UserRecord>(paths.users)).map((u) => ({
+    ...u,
+    identities: cloneIdentities(u.identities),
+  }));
   let sessions = await readJsonArray<SessionRecord>(paths.sessions);
   let pats = await readJsonArray<PatRecord>(paths.pats);
 
@@ -328,9 +385,31 @@ export async function createAccountStore(
     return sessions.length !== before;
   }
 
+  function findById(id: string): UserRecord | undefined {
+    return users.find((u) => u.id === id);
+  }
+
+  function findByLocalUsername(username: string): UserRecord | undefined {
+    const normalized = normalizeUsername(username);
+    return users.find((u) => u.localUsername === normalized);
+  }
+
+  function findByOidc(
+    provider: string,
+    subject: string,
+  ): UserRecord | undefined {
+    return users.find((u) =>
+      u.identities.some(
+        (i) => i.provider === provider && i.subject === subject,
+      ),
+    );
+  }
+
   return {
     hasLocalUsers() {
-      return users.some((u) => !u.disabled);
+      return users.some(
+        (u) => !u.disabled && Boolean(u.localUsername && u.passwordHash),
+      );
     },
 
     listUsers() {
@@ -338,33 +417,40 @@ export async function createAccountStore(
     },
 
     getUser(id) {
-      const normalized = normalizeUsername(id);
-      const found = users.find((u) => u.id === normalized);
+      const found = findById(id);
+      return found ? publicUser(found) : undefined;
+    },
+
+    findUserByLocalUsername(username) {
+      const found = findByLocalUsername(username);
+      return found ? publicUser(found) : undefined;
+    },
+
+    findUserByOidcIdentity(provider, subject) {
+      const found = findByOidc(provider, subject);
       return found ? publicUser(found) : undefined;
     },
 
     async createUser(input) {
-      const id = normalizeUsername(input.id);
-      if (!isValidUsername(id)) {
+      const username = normalizeUsername(input.username);
+      if (!isValidUsername(username)) {
         throw new Error(
           "Username must be 1–63 lowercase letters, digits, '.', '_' or '-'",
         );
       }
       const passwordHash = await hashPassword(input.password);
       return serialize(async () => {
-        if (users.some((u) => u.id === id)) {
-          throw new Error(`User "${id}" already exists`);
+        if (users.some((u) => u.localUsername === username)) {
+          throw new Error(`User "${username}" already exists`);
         }
         const timestamp = new Date(now()).toISOString();
-        const groups = [
-          ...new Set((input.groups ?? []).map((g) => g.trim()).filter(Boolean)),
-        ];
-        const record: LocalUserRecord = {
-          id,
-          name: input.name?.trim() || id,
+        const record: UserRecord = {
+          id: randomUUID(),
+          name: input.name?.trim() || username,
           ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+          localUsername: username,
           passwordHash,
-          groups,
+          identities: [],
           created: timestamp,
           updated: timestamp,
         };
@@ -374,62 +460,260 @@ export async function createAccountStore(
       });
     },
 
+    async findOrProvisionOidcUser(input) {
+      const provider = input.provider.trim();
+      const subject = input.subject.trim();
+      if (!provider || !subject) {
+        throw new Error("OIDC provider and subject are required");
+      }
+      return serialize(async () => {
+        const existing = findByOidc(provider, subject);
+        const timestamp = new Date(now()).toISOString();
+        if (existing) {
+          if (existing.disabled) {
+            throw Object.assign(new Error("account_disabled"), { status: 403 });
+          }
+          let changed = false;
+          const nextIdentities = existing.identities.map((ident) => {
+            if (ident.provider !== provider || ident.subject !== subject)
+              return ident;
+            const nextUsername = input.username?.trim() || ident.username;
+            const nextEmail = input.email?.trim() || ident.email;
+            if (nextUsername !== ident.username || nextEmail !== ident.email) {
+              changed = true;
+              return {
+                ...ident,
+                ...(nextUsername ? { username: nextUsername } : {}),
+                ...(nextEmail ? { email: nextEmail } : {}),
+              };
+            }
+            return ident;
+          });
+          const nextName = existing.name || input.name?.trim() || subject;
+          const nextEmail = existing.email || input.email?.trim() || undefined;
+          if (
+            changed ||
+            nextName !== existing.name ||
+            nextEmail !== existing.email
+          ) {
+            const updated: UserRecord = {
+              ...existing,
+              name: nextName,
+              ...(nextEmail ? { email: nextEmail } : {}),
+              identities: nextIdentities,
+              updated: timestamp,
+            };
+            users = users.map((u) => (u.id === existing.id ? updated : u));
+            await atomicWriteJson(paths.users, users);
+            return publicUser(updated);
+          }
+          return publicUser(existing);
+        }
+
+        const record: UserRecord = {
+          id: randomUUID(),
+          name:
+            input.name?.trim() ||
+            input.username?.trim() ||
+            `${provider}/${subject}`,
+          ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+          identities: [
+            {
+              provider,
+              subject,
+              ...(input.username?.trim()
+                ? { username: input.username.trim() }
+                : {}),
+              ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+              linkedAt: timestamp,
+            },
+          ],
+          created: timestamp,
+          updated: timestamp,
+        };
+        users = [...users, record];
+        await atomicWriteJson(paths.users, users);
+        return publicUser(record);
+      });
+    },
+
+    async linkOidcIdentity(userId, identity) {
+      const provider = identity.provider.trim();
+      const subject = identity.subject.trim();
+      if (!provider || !subject) {
+        throw Object.assign(new Error("invalid_identity"), { status: 400 });
+      }
+      return serialize(async () => {
+        const target = findById(userId);
+        if (!target || target.disabled) {
+          throw Object.assign(new Error("not_found"), { status: 404 });
+        }
+        const owner = findByOidc(provider, subject);
+        if (owner && owner.id !== userId) {
+          throw Object.assign(new Error("identity_already_linked"), {
+            status: 409,
+          });
+        }
+        const timestamp = new Date(now()).toISOString();
+        const alreadyLinked = target.identities.some(
+          (i) => i.provider === provider && i.subject === subject,
+        );
+        const nextIdentities: LinkedOidcIdentity[] = alreadyLinked
+          ? target.identities.map((i) =>
+              i.provider === provider && i.subject === subject
+                ? {
+                    ...i,
+                    ...(identity.username?.trim()
+                      ? { username: identity.username.trim() }
+                      : {}),
+                    ...(identity.email?.trim()
+                      ? { email: identity.email.trim() }
+                      : {}),
+                  }
+                : i,
+            )
+          : [
+              ...target.identities,
+              {
+                provider,
+                subject,
+                ...(identity.username?.trim()
+                  ? { username: identity.username.trim() }
+                  : {}),
+                ...(identity.email?.trim()
+                  ? { email: identity.email.trim() }
+                  : {}),
+                linkedAt: timestamp,
+              },
+            ];
+        const updated: UserRecord = {
+          ...target,
+          identities: nextIdentities,
+          updated: timestamp,
+        };
+        users = users.map((u) => (u.id === userId ? updated : u));
+        await atomicWriteJson(paths.users, users);
+        return publicUser(updated);
+      });
+    },
+
+    async unlinkOidcIdentity(userId, provider, subject) {
+      return serialize(async () => {
+        const target = findById(userId);
+        if (!target) {
+          throw Object.assign(new Error("not_found"), { status: 404 });
+        }
+        const remaining = target.identities.filter(
+          (i) => !(i.provider === provider && i.subject === subject),
+        );
+        if (remaining.length === target.identities.length) {
+          throw Object.assign(new Error("not_found"), { status: 404 });
+        }
+        const hasLocal = Boolean(target.localUsername && target.passwordHash);
+        if (!hasLocal && remaining.length === 0) {
+          throw Object.assign(new Error("last_login_method"), { status: 409 });
+        }
+        const updated: UserRecord = {
+          ...target,
+          identities: remaining,
+          updated: new Date(now()).toISOString(),
+        };
+        users = users.map((u) => (u.id === userId ? updated : u));
+        await atomicWriteJson(paths.users, users);
+        return publicUser(updated);
+      });
+    },
+
+    async setLocalCredential(userId, rawUsername, password) {
+      const username = normalizeUsername(rawUsername);
+      if (!isValidUsername(username)) {
+        throw Object.assign(
+          new Error(
+            "Username must be 1–63 lowercase letters, digits, '.', '_' or '-'",
+          ),
+          { status: 400 },
+        );
+      }
+      const passwordHash = await hashPassword(password);
+      return serialize(async () => {
+        const target = findById(userId);
+        if (!target || target.disabled) {
+          throw Object.assign(new Error("not_found"), { status: 404 });
+        }
+        const conflict = users.find(
+          (u) => u.localUsername === username && u.id !== userId,
+        );
+        if (conflict) {
+          throw Object.assign(new Error("username_taken"), { status: 409 });
+        }
+        const updated: UserRecord = {
+          ...target,
+          localUsername: username,
+          passwordHash,
+          updated: new Date(now()).toISOString(),
+        };
+        users = users.map((u) => (u.id === userId ? updated : u));
+        await atomicWriteJson(paths.users, users);
+        return publicUser(updated);
+      });
+    },
+
     async verifyLocalCredentials(username, password) {
-      const id = normalizeUsername(username);
-      const found = users.find((u) => u.id === id);
-      if (!found || found.disabled) {
+      const normalized = normalizeUsername(username);
+      const found = findByLocalUsername(normalized);
+      if (!found || found.disabled || !found.passwordHash) {
         // Run dummy scrypt to reduce timing discrepancy on unknown usernames.
         await scryptAsync(password, Buffer.alloc(16, 1));
         return undefined;
       }
       const ok = await verifyPasswordHash(password, found.passwordHash);
       if (!ok) return undefined;
-      const latest = users.find((u) => u.id === id);
+      const latest = findById(found.id);
       if (
         !latest ||
         latest.disabled ||
         latest.passwordHash !== found.passwordHash
       )
         return undefined;
-      return toUserInfo(latest);
+      return toUserInfo(latest, "local", []);
     },
 
     async setPassword(id, password) {
-      const normalized = normalizeUsername(id);
       const passwordHash = await hashPassword(password);
       return serialize(async () => {
-        const current = users.find((u) => u.id === normalized);
-        if (!current) return false;
-        const updated: LocalUserRecord = {
+        const current = findById(id) ?? findByLocalUsername(id);
+        if (!current || !current.localUsername) return false;
+        const updated: UserRecord = {
           ...current,
           passwordHash,
           updated: new Date(now()).toISOString(),
         };
-        users = users.map((u) => (u.id === normalized ? updated : u));
+        users = users.map((u) => (u.id === current.id ? updated : u));
         await atomicWriteJson(paths.users, users);
         // Revoke existing sessions on password change.
-        sessions = sessions.filter((s) => s.user.id !== normalized);
+        sessions = sessions.filter((s) => s.userId !== current.id);
         await atomicWriteJson(paths.sessions, sessions);
         return true;
       });
     },
 
     async updateUser(id, patch) {
-      const normalized = normalizeUsername(id);
       return serialize(async () => {
-        const current = users.find((u) => u.id === normalized);
+        const current = findById(id);
         if (!current) return undefined;
-        const next: LocalUserRecord = {
+        const next: UserRecord = {
           id: current.id,
           name:
             patch.name !== undefined
-              ? patch.name.trim() || current.id
+              ? patch.name.trim() || current.localUsername || current.id
               : current.name,
-          passwordHash: current.passwordHash,
-          groups:
-            patch.groups !== undefined
-              ? [...new Set(patch.groups.map((g) => g.trim()).filter(Boolean))]
-              : [...current.groups],
+          ...(current.localUsername
+            ? { localUsername: current.localUsername }
+            : {}),
+          ...(current.passwordHash
+            ? { passwordHash: current.passwordHash }
+            : {}),
+          identities: cloneIdentities(current.identities),
           created: current.created,
           updated: new Date(now()).toISOString(),
         };
@@ -443,10 +727,10 @@ export async function createAccountStore(
         const nextDisabled =
           patch.disabled !== undefined ? patch.disabled : current.disabled;
         if (nextDisabled) next.disabled = true;
-        users = users.map((u) => (u.id === normalized ? next : u));
+        users = users.map((u) => (u.id === id ? next : u));
         await atomicWriteJson(paths.users, users);
         if (next.disabled) {
-          sessions = sessions.filter((s) => s.user.id !== normalized);
+          sessions = sessions.filter((s) => s.userId !== id);
           await atomicWriteJson(paths.sessions, sessions);
         }
         return publicUser(next);
@@ -454,12 +738,11 @@ export async function createAccountStore(
     },
 
     async deleteUser(id) {
-      const normalized = normalizeUsername(id);
       return serialize(async () => {
-        if (!users.some((u) => u.id === normalized)) return false;
-        users = users.filter((u) => u.id !== normalized);
-        sessions = sessions.filter((s) => s.user.id !== normalized);
-        pats = pats.filter((p) => p.userId !== normalized);
+        if (!users.some((u) => u.id === id)) return false;
+        users = users.filter((u) => u.id !== id);
+        sessions = sessions.filter((s) => s.userId !== id);
+        pats = pats.filter((p) => p.userId !== id);
         await atomicWriteJson(paths.users, users);
         await atomicWriteJson(paths.sessions, sessions);
         await atomicWriteJson(paths.pats, pats);
@@ -473,18 +756,17 @@ export async function createAccountStore(
       const timestamp = new Date(now()).toISOString();
       const expiresAt = new Date(now() + ttlMs).toISOString();
       await serialize(async () => {
+        const owner = findById(user.id);
+        if (!owner || owner.disabled) {
+          throw new Error("Account is no longer active");
+        }
         pruneExpiredSessions();
         const record: SessionRecord = {
           id: randomUUID(),
           hash,
-          user: {
-            id: user.id,
-            name: user.name,
-            ...(user.email ? { email: user.email } : {}),
-            groups: [...user.groups],
-            provider,
-          },
+          userId: owner.id,
           provider,
+          groups: [...user.groups],
           created: timestamp,
           expiresAt,
           lastSeen: timestamp,
@@ -508,15 +790,9 @@ export async function createAccountStore(
         });
         return undefined;
       }
-      if (found.provider === "local") {
-        const local = users.find((u) => u.id === found.user.id);
-        if (!local || local.disabled) return undefined;
-        return toUserInfo(local);
-      }
-      return {
-        ...found.user,
-        groups: [...found.user.groups],
-      };
+      const owner = findById(found.userId);
+      if (!owner || owner.disabled) return undefined;
+      return toUserInfo(owner, found.provider, found.groups);
     },
 
     async revokeSession(token) {
@@ -533,7 +809,7 @@ export async function createAccountStore(
     async revokeUserSessions(userId) {
       await serialize(async () => {
         const before = sessions.length;
-        sessions = sessions.filter((s) => s.user.id !== userId);
+        sessions = sessions.filter((s) => s.userId !== userId);
         if (sessions.length !== before)
           await atomicWriteJson(paths.sessions, sessions);
       });
@@ -562,26 +838,14 @@ export async function createAccountStore(
         ...(scopes && scopes.length > 0 ? { scopes } : {}),
         created: timestamp,
         ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
-        ...(input.user.provider !== "local"
-          ? {
-              userSnapshot: {
-                id: input.user.id,
-                name: input.user.name,
-                ...(input.user.email ? { email: input.user.email } : {}),
-                groups: [...input.user.groups],
-                ...(input.user.provider
-                  ? { provider: input.user.provider }
-                  : {}),
-              },
-            }
+        ...(input.user.groups.length > 0
+          ? { sessionGroups: [...input.user.groups] }
           : {}),
       };
       await serialize(async () => {
-        if (input.user.provider === "local") {
-          const owner = users.find((u) => u.id === input.user.id);
-          if (!owner || owner.disabled)
-            throw new Error("Account is no longer active");
-        }
+        const owner = findById(input.user.id);
+        if (!owner || owner.disabled)
+          throw new Error("Account is no longer active");
         pats = [...pats, record];
         await atomicWriteJson(paths.pats, pats);
       });
@@ -601,19 +865,9 @@ export async function createAccountStore(
       if (!found) return undefined;
       if (found.expiresAt && Date.parse(found.expiresAt) <= now())
         return undefined;
-      const local = users.find((u) => u.id === found.userId);
-      let user: UserInfo;
-      if (local) {
-        if (local.disabled) return undefined;
-        user = toUserInfo(local);
-      } else if (found.userSnapshot) {
-        user = {
-          ...found.userSnapshot,
-          groups: [...found.userSnapshot.groups],
-        };
-      } else {
-        user = { id: found.userId, name: found.userId, groups: [] };
-      }
+      const owner = findById(found.userId);
+      if (!owner || owner.disabled) return undefined;
+      const user = toUserInfo(owner, "pat", found.sessionGroups ?? []);
       const lastUsed = new Date(now()).toISOString();
       await serialize(async () => {
         pats = pats.map((p) => (p.id === found.id ? { ...p, lastUsed } : p));
@@ -626,10 +880,8 @@ export async function createAccountStore(
       const found = sessions.find((s) => s.hash === tokenHash);
       if (!found) return false;
       if (Date.parse(found.expiresAt) <= now()) return false;
-      if (found.provider === "local") {
-        const current = users.find((u) => u.id === found.user.id);
-        if (!current || current.disabled) return false;
-      }
+      const owner = findById(found.userId);
+      if (!owner || owner.disabled) return false;
       return true;
     },
 
@@ -637,8 +889,8 @@ export async function createAccountStore(
       const found = pats.find((p) => p.id === id && !p.revoked);
       if (!found) return false;
       if (found.expiresAt && Date.parse(found.expiresAt) <= now()) return false;
-      const local = users.find((u) => u.id === found.userId);
-      if (local && local.disabled) return false;
+      const owner = findById(found.userId);
+      if (!owner || owner.disabled) return false;
       return true;
     },
 

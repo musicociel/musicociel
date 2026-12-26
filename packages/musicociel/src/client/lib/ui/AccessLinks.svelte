@@ -47,6 +47,8 @@
     created: string;
     expires?: string;
     maxUses?: number;
+    grantDurationMinutes?: number | null;
+    redeemedDeviceCount?: number;
     uses: number;
     revoked: boolean;
   }
@@ -89,6 +91,8 @@
   let draftGroups = $state<string[]>([]);
   let draftTarget = $state<LinkTarget>("any");
   let expiryMinutes = $state("0");
+  let grantDuration = $state("default");
+  let revokeLinkDevicesToo = $state(false);
   let maxUses = $state<number>();
   let maxUsesInput = $state<HTMLInputElement | null>(null);
   let shownQrId = $state("");
@@ -159,6 +163,7 @@
     draftGroups = [];
     draftTarget = "any";
     expiryMinutes = "0";
+    grantDuration = "default";
     maxUses = undefined;
     error = "";
     editorOpen = true;
@@ -331,6 +336,11 @@
                   ...(expiryMinutes !== "0"
                     ? { expiresInMinutes: Number(expiryMinutes) }
                     : {}),
+                  ...(grantDuration === "permanent"
+                    ? { grantDurationMinutes: null }
+                    : grantDuration !== "default"
+                      ? { grantDurationMinutes: Number(grantDuration) }
+                      : {}),
                   ...(maxUses !== undefined ? { maxUses } : {}),
                 },
           ),
@@ -414,15 +424,35 @@
     }
   }
 
+  async function revokeDevicesForLink(link: AccessLink) {
+    busy = true;
+    error = "";
+    status = "";
+    try {
+      const response = await fetch(
+        `/api/auth/links/${encodeURIComponent(link.id)}/revoke-devices`,
+        { method: "POST" },
+      );
+      if (!response.ok) throw new Error("Could not revoke link devices");
+      await loadLinks();
+    } catch {
+      error = m.error();
+    } finally {
+      busy = false;
+    }
+  }
+
   async function revokeLink() {
     if (!revokeTarget || busy) return;
     busy = true;
     error = "";
     try {
+      const suffix = revokeLinkDevicesToo ? "?revokeDevices=1" : "";
       const response = await fetch(
-        `/api/auth/links/${encodeURIComponent(revokeTarget.id)}`,
+        `/api/auth/links/${encodeURIComponent(revokeTarget.id)}${suffix}`,
         { method: "DELETE" },
       );
+      revokeLinkDevicesToo = false;
       if (!response.ok && response.status !== 404)
         throw new Error("Could not revoke access link");
       links = links.filter((link) => link.id !== revokeTarget?.id);
@@ -785,6 +815,20 @@
                 })}
               {/if}
             </p>
+            {#if link.manageable && (link.redeemedDeviceCount ?? 0) > 0}
+              <div class="pt-1">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onclick={() => void revokeDevicesForLink(link)}
+                >
+                  {m.revokeLinkDevices({
+                    count: link.redeemedDeviceCount ?? 0,
+                  })}
+                </Button>
+              </div>
+            {/if}
           </div>
           {#if !link.manageable}
             <p class="text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -946,6 +990,23 @@
             />
           </label>
         </div>
+        <label class="grid min-w-0 gap-1 text-sm">
+          <span
+            class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+          >
+            {m.deviceGrantDuration()}
+          </span>
+          <select
+            bind:value={grantDuration}
+            class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+          >
+            <option value="default">{m.grantDurationDefault()}</option>
+            <option value="1440">{m.oneDay()}</option>
+            <option value="10080">{m.oneWeek()}</option>
+            <option value="43200">{m.thirtyDays()}</option>
+            <option value="permanent">{m.permanent()}</option>
+          </select>
+        </label>
       {/if}
       {#if error}
         <p class="text-sm text-red-700 dark:text-red-300" role="alert">
@@ -1002,6 +1063,12 @@
       <p class="text-sm text-neutral-600 dark:text-neutral-300">
         {m.linkRevocationKeepsRights()}
       </p>
+      {#if (revokeTarget.redeemedDeviceCount ?? 0) > 0}
+        <label class="flex items-center gap-2 text-sm">
+          <input type="checkbox" bind:checked={revokeLinkDevicesToo} />
+          <span>{m.alsoRevokeLinkDevices()}</span>
+        </label>
+      {/if}
       <div class="flex justify-end gap-2">
         <Button
           variant="secondary"

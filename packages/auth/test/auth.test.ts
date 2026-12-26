@@ -1477,7 +1477,7 @@ describe("device authentication and scoped access", () => {
       savedLinks.find(({ id }) => id === link.link.id)?.redeemedBy,
     ).toEqual([]);
     expect(await auth.principalOfToken(granted.token)).toEqual({});
-    expect(changes).toContain(`${granted.device.id}:session:room`);
+    expect(changes).toContain(`device:${granted.device.id}:session:room`);
   });
 
   it("applies device-creation and failed-link rate limits per IP", async () => {
@@ -1857,7 +1857,89 @@ describe("device authentication and scoped access", () => {
 
     expect(await auth.revokeDevice(guest.device.id)).toBe(true);
     expect(refreshed).toEqual([
-      { deviceId: guest.device.id, scope: "session:room-1" },
+      { deviceId: `device:${guest.device.id}`, scope: "session:room-1" },
     ]);
+  });
+
+  it("enforces finite device grant durations, idle expiry for unlabelled devices, make-permanent, and revoke-by-link", async () => {
+    const dataDir = await createDataDir();
+    let clock = Date.parse("2026-01-01T00:00:00Z");
+    const auth = await createDeviceAuth({
+      dataDir,
+      now: () => clock,
+      deviceIdleTtlMs: 90 * 24 * 60 * 60 * 1000,
+      manageRightFor: (scope) => ({ scope, right: "admin" }),
+    });
+    const admin = await auth.createDevice("Admin");
+    await auth.grant(admin.device.id, "server", ["admin"]);
+    const adminPrincipal = { device: admin.device };
+
+    // Session link defaults to 24h device grant.
+    const sessionLink = await auth.createLink(
+      adminPrincipal,
+      [{ scope: "session:sunday", rights: ["view"] }],
+      { label: "Sunday Session" },
+    );
+    const guest1 = await auth.createDevice("Guest 1");
+    const redeemed1 = await auth.redeemLink(sessionLink.secret, {
+      device: guest1.device,
+    });
+    expect(redeemed1.ok).toBe(true);
+    expect(auth.has({ device: guest1.device }, "session:sunday", "view")).toBe(
+      true,
+    );
+    const grantsBefore = auth.listGrants(adminPrincipal, "session:sunday");
+    expect(grantsBefore[0]?.expires).toBeDefined();
+    expect(grantsBefore[0]?.linkLabels).toEqual(["Sunday Session"]);
+
+    // Advance 25 hours: session grant expires automatically.
+    clock += 25 * 60 * 60 * 1000;
+    expect(auth.has({ device: guest1.device }, "session:sunday", "view")).toBe(
+      false,
+    );
+
+    // Custom grantDurationMinutes + makeDeviceGrantsPermanent.
+    const libLink = await auth.createLink(
+      adminPrincipal,
+      [{ scope: "library:hymns", rights: ["view"] }],
+      { label: "Choir Hymns", grantDurationMinutes: 60 },
+    );
+    const guest2 = await auth.createDevice("Guest 2");
+    await auth.redeemLink(libLink.secret, { device: guest2.device });
+    expect(
+      await auth.makeDeviceGrantsPermanent(adminPrincipal, guest2.device.id),
+    ).toBe(true);
+    clock += 2 * 60 * 60 * 1000;
+    expect(auth.has({ device: guest2.device }, "library:hymns", "view")).toBe(
+      true,
+    );
+
+    // Revoke devices by source link removes guest2.
+    const revoked = await auth.revokeLinkDevices(
+      adminPrincipal,
+      libLink.link.id,
+    );
+    expect(revoked).toEqual({ revokedCount: 1 });
+    expect(auth.has({ device: guest2.device }, "library:hymns", "view")).toBe(
+      false,
+    );
+
+    // Idle expiry: unlabelled device expires after 90 days; labelled device stays active.
+    const idleUnlabelled = await auth.createDevice("Phone");
+    const idleLabelled = await auth.createDevice("Projector");
+    await auth.setDeviceLabel(
+      adminPrincipal,
+      idleLabelled.device.id,
+      "Main Projector",
+    );
+    await auth.grant(idleUnlabelled.device.id, "library:hymns", ["view"]);
+    await auth.grant(idleLabelled.device.id, "library:hymns", ["view"]);
+    clock += 91 * 24 * 60 * 60 * 1000;
+    expect(
+      auth.has({ device: idleUnlabelled.device }, "library:hymns", "view"),
+    ).toBe(false);
+    expect(
+      auth.has({ device: idleLabelled.device }, "library:hymns", "view"),
+    ).toBe(true);
   });
 });

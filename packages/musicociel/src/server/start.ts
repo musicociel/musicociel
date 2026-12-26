@@ -56,7 +56,7 @@ import {
 import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
 import { createLiveServer } from "@musicociel/live/server";
 import type { LiveServer } from "@musicociel/live/server";
-import type { Principal } from "@musicociel/auth";
+import { isDeviceSubject, userSubject, type Principal } from "@musicociel/auth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
 import {
@@ -140,7 +140,6 @@ export interface ServerConfig {
   publicUrl?: string;
   admins?: string[];
   bootstrap?: boolean;
-  allowLocalSignup?: boolean;
   oidcProviders?: OidcProviderConfig[];
   oidcFetch?: typeof fetch;
 }
@@ -389,7 +388,7 @@ function hasCrossOriginHost(req: IncomingMessage, publicUrl?: string): boolean {
   if (
     referer !== undefined &&
     !req.headers.authorization &&
-    sessionTokenFromCookie(req.headers.cookie)
+    Boolean(req.headers.cookie)
   ) {
     if (allowedHosts.size === 0) return true;
     try {
@@ -711,15 +710,8 @@ export async function startServer(
       )
         return false;
       if (principal.user) {
-        const localUser = store.getUser(principal.user.id);
-        if (localUser) {
-          if (localUser.disabled) return false;
-          if (
-            localUser.groups.length !== principal.user.groups.length ||
-            !principal.user.groups.every((g, i) => localUser.groups[i] === g)
-          )
-            return false;
-        }
+        const accountUser = store.getUser(principal.user.id);
+        if (accountUser?.disabled) return false;
       }
       return true;
     },
@@ -756,22 +748,25 @@ export async function startServer(
         sanitizeDeviceName(device.name),
       );
     },
-    onGrantsChanged: (deviceId, scope) => {
-      if (
-        scope === "server" &&
-        !auth.effectiveRightsForDevice(deviceId, "server").has("display")
-      )
-        void mutateDisplays((current) => {
-          const assignments = { ...current.assignments };
-          delete assignments[deviceId];
-          return { ...current, assignments };
-        }).catch(() => undefined);
-      if (scope.startsWith("session:"))
-        void liveServerRef.current?.refreshAccess(
-          scope.slice("session:".length),
-          deviceId,
-        );
-      else void liveServerRef.current?.refreshAccess(undefined, deviceId);
+    onGrantsChanged: (subject, scope) => {
+      const room = scope.startsWith("session:")
+        ? scope.slice("session:".length)
+        : undefined;
+      if (isDeviceSubject(subject)) {
+        const deviceId = subject.slice("device:".length);
+        if (
+          scope === "server" &&
+          !auth.effectiveRightsForDevice(deviceId, "server").has("display")
+        )
+          void mutateDisplays((current) => {
+            const assignments = { ...current.assignments };
+            delete assignments[deviceId];
+            return { ...current, assignments };
+          }).catch(() => undefined);
+        void liveServerRef.current?.refreshAccess(room, deviceId);
+      } else {
+        void liveServerRef.current?.refreshAccess(room);
+      }
     },
     onLinksChanged: (scope) => {
       if (scope.startsWith("session:"))
@@ -785,16 +780,30 @@ export async function startServer(
   const fileConfig = await loadServerConfig(realDataDir);
   const publicUrl =
     normalizePublicUrl(config.publicUrl) ?? fileConfig.publicUrl;
-  const allowLocalSignup =
-    config.allowLocalSignup ?? fileConfig.auth.allowLocalSignup;
   const oidcProviders = config.oidcProviders ?? fileConfig.auth.oidc;
+  const accounts = await createAccountStore(join(realDataDir, "auth"));
+  accountsRef.current = accounts;
   const mergedAdmins = [
     ...new Set([...fileConfig.admins, ...(config.admins ?? [])]),
   ];
-  if (mergedAdmins.length) await auth.seedAdmins(mergedAdmins);
-  const accounts = await createAccountStore(join(realDataDir, "auth"));
-  accountsRef.current = accounts;
+  const directAdminSubjects: string[] = [];
+  const adminIdentities: string[] = [];
+  for (const entry of mergedAdmins) {
+    if (entry.startsWith("local:") || entry.startsWith("oidc:")) {
+      adminIdentities.push(entry);
+      if (entry.startsWith("local:")) {
+        const found = accounts.findUserByLocalUsername(
+          entry.slice("local:".length),
+        );
+        if (found) directAdminSubjects.push(userSubject(found.id));
+      }
+    } else {
+      directAdminSubjects.push(entry);
+    }
+  }
+  if (directAdminSubjects.length) await auth.seedAdmins(directAdminSubjects);
   const oidc = createOidcManager(oidcProviders, {
+    signer: auth.cookieSigner,
     ...(config.oidcFetch ? { fetchImpl: config.oidcFetch } : {}),
   });
   async function resolvePrincipal(
@@ -815,7 +824,10 @@ export async function startServer(
       };
     }
     const base = await auth.principalOf(req, token);
-    const sessionToken = sessionTokenFromCookie(req.headers.cookie);
+    const sessionToken = sessionTokenFromCookie(
+      req.headers.cookie,
+      auth.cookieSigner,
+    );
     if (!sessionToken) return base;
     const user = await accounts.resolveSession(sessionToken);
     return user
@@ -843,7 +855,7 @@ export async function startServer(
     auth,
     accounts,
     oidc,
-    allowLocalSignup,
+    adminIdentities,
     ...(publicUrl ? { publicUrl } : {}),
     onSessionChange: () => {
       void liveServerRef.current?.refreshAccess();
@@ -1339,7 +1351,6 @@ export async function startServer(
           accessLinks: true,
           localAccounts:
             accounts.hasLocalUsers() ||
-            allowLocalSignup ||
             auth.has(principal, "server", "localSignup"),
           oidcProviders: oidc.listProviders(),
         },
@@ -1380,8 +1391,7 @@ export async function startServer(
         ...(principal.user ? { user: principal.user } : {}),
         auth: {
           hasLocalAccounts: accounts.hasLocalUsers(),
-          allowLocalSignup:
-            allowLocalSignup || auth.has(principal, "server", "localSignup"),
+          allowLocalSignup: auth.has(principal, "server", "localSignup"),
           oidcProviders: oidc.listProviders(),
         },
         superuser: auth.has(principal, "server", "admin"),

@@ -18,6 +18,8 @@
   interface ManagedGrant {
     scope: string;
     rights: string[];
+    expires?: string;
+    linkLabels?: string[];
     protected: boolean;
   }
 
@@ -86,6 +88,43 @@
 
   function deviceDisplayName(device: DeviceIdentity): string {
     return device.label ?? device.name;
+  }
+
+  async function makePermanent(device: VisibleDevice) {
+    busyId = device.device.id;
+    error = "";
+    try {
+      const response = await fetch(
+        `/api/auth/devices/${encodeURIComponent(device.device.id)}/make-permanent`,
+        { method: "POST" },
+      );
+      if (!response.ok) throw new Error("Could not make device permanent");
+      await loadDevices();
+    } catch {
+      error = m.error();
+    } finally {
+      busyId = "";
+    }
+  }
+
+  function earliestGrantExpiry(grants: ManagedGrant[]): string | undefined {
+    const expiring = grants
+      .filter((g) => g.rights.length > 0 && g.expires)
+      .map((g) => g.expires!)
+      .sort();
+    return expiring[0];
+  }
+
+  function sourceLinkSummary(grants: ManagedGrant[]): string {
+    const labels = [...new Set(grants.flatMap((g) => g.linkLabels ?? []))];
+    return labels.join(", ");
+  }
+
+  function shortDate(iso: string): string {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+    }).format(new Date(iso));
   }
 
   function isDisplayDevice(device: VisibleDevice): boolean {
@@ -667,6 +706,27 @@
                             {grantsSummary(device.grants)}
                           {/if}
                         </span>
+                        <span
+                          class="block min-w-0 truncate text-[11px] text-neutral-500 dark:text-neutral-400"
+                        >
+                          {m.lastSeen({
+                            date: shortDate(device.device.lastSeen),
+                          })}
+                          {#if earliestGrantExpiry(device.grants)}
+                            · {m.grantExpires({
+                              date: shortDate(
+                                earliestGrantExpiry(device.grants)!,
+                              ),
+                            })}
+                          {:else if device.grants.some((g) => g.rights.length > 0)}
+                            · {m.permanent()}
+                          {/if}
+                          {#if sourceLinkSummary(device.grants)}
+                            · {m.viaLink({
+                              link: sourceLinkSummary(device.grants),
+                            })}
+                          {/if}
+                        </span>
                       </span>
                       <span
                         aria-hidden="true"
@@ -701,6 +761,16 @@
                         {grantsSummary(device.grants)}
                       </span>
                     </div>
+                  {/if}
+                  {#if isServerAdmin && earliestGrantExpiry(device.grants)}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busyId === device.device.id}
+                      onclick={() => void makePermanent(device)}
+                    >
+                      {m.makePermanent()}
+                    </Button>
                   {/if}
                   {#if isServerAdmin && isDisplayDevice(device)}
                     <Button

@@ -17,14 +17,13 @@ export interface OidcProviderConfig {
   clientSecret?: string;
   scopes?: string[];
   claims?: OidcClaimsConfig;
-  defaultProvider?: boolean;
+  groupMapping?: Record<string, string>;
 }
 
 export interface ServerConfig {
   publicUrl?: string;
   admins: string[];
   auth: {
-    allowLocalSignup: boolean;
     oidc: OidcProviderConfig[];
   };
 }
@@ -39,6 +38,18 @@ function asStringArray(value: unknown): string[] {
     .filter((item): item is string => typeof item === "string")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function asStringMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const key = k.trim();
+    const val = asString(v);
+    if (key && val) out[key] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function envSecretForProvider(id: string): string | undefined {
@@ -75,8 +86,7 @@ function parseOidcProvider(raw: unknown): OidcProviderConfig | undefined {
           ...(claimGroups ? { groups: claimGroups } : {}),
         }
       : undefined;
-  const defaultProvider =
-    obj.defaultProvider === true || obj.default === true ? true : undefined;
+  const groupMapping = asStringMap(obj.groupMapping ?? obj.group_mapping);
   return {
     id,
     ...(name ? { name } : {}),
@@ -85,7 +95,7 @@ function parseOidcProvider(raw: unknown): OidcProviderConfig | undefined {
     ...(clientSecret ? { clientSecret } : {}),
     ...(scopes.length > 0 ? { scopes } : {}),
     ...(claims && Object.keys(claims).length > 0 ? { claims } : {}),
-    ...(defaultProvider ? { defaultProvider } : {}),
+    ...(groupMapping ? { groupMapping } : {}),
   };
 }
 
@@ -103,7 +113,7 @@ export function normalizePublicUrl(
 export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const empty: ServerConfig = {
     admins: [],
-    auth: { allowLocalSignup: false, oidc: [] },
+    auth: { oidc: [] },
   };
   const filePath = join(dataDir, "config.yml");
   let rawText: string;
@@ -124,8 +134,6 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
     root.auth && typeof root.auth === "object"
       ? (root.auth as Record<string, unknown>)
       : undefined;
-  const allowLocalSignup =
-    authObj?.allowLocalSignup === true || authObj?.allow_local_signup === true;
   const rawOidc = Array.isArray(authObj?.oidc) ? authObj.oidc : [];
   const oidc = rawOidc
     .map(parseOidcProvider)
@@ -133,6 +141,6 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   return {
     ...(publicUrl ? { publicUrl } : {}),
     admins,
-    auth: { allowLocalSignup, oidc },
+    auth: { oidc },
   };
 }

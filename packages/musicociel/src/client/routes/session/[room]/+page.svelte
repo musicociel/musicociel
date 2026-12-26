@@ -38,7 +38,7 @@
     authHeaders,
     browserFetch,
     deviceIdentity,
-    ensureDevice,
+    loadExistingDevice,
     getLibraries,
     hasLibraryRight,
     loadApiConfig,
@@ -1009,7 +1009,7 @@
   async function startOrJoin() {
     try {
       await refreshApiConfig();
-      const device = await ensureDevice();
+      const device = await loadExistingDevice();
       deviceName = apiConfig?.device?.name ?? device?.name ?? "Guest";
       currentDeviceId = apiConfig?.device?.id ?? device?.id ?? "";
     } catch (cause) {
@@ -1638,9 +1638,9 @@
         reconcileViewedEntry();
         await loadSessionSong();
       }
-      let device: Awaited<ReturnType<typeof ensureDevice>> | undefined;
+      let device: Awaited<ReturnType<typeof loadExistingDevice>> | undefined;
       try {
-        device = await ensureDevice();
+        device = await loadExistingDevice();
       } catch {
         connectivityState.server = "offline";
       }

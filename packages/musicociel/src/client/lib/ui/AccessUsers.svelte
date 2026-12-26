@@ -12,11 +12,18 @@
     rights: string[];
   }
 
+  interface LinkedIdentity {
+    provider: string;
+    subject: string;
+    username?: string;
+  }
+
   interface ManagedUser {
     id: string;
     name: string;
     email?: string;
-    groups: string[];
+    localUsername?: string;
+    identities?: LinkedIdentity[];
     local: boolean;
     disabled?: boolean;
     grants: UserGrant[];
@@ -60,7 +67,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          id: newUsername.trim(),
+          username: newUsername.trim(),
           name: newDisplayName.trim() || undefined,
           password: newPassword,
         }),
@@ -212,18 +219,24 @@
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="grid gap-0.5">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span
                   class="font-semibold text-neutral-900 dark:text-neutral-100"
                 >
                   {user.name}
                 </span>
-                <code class="text-xs text-neutral-500">user:{user.id}</code>
-                <span
-                  class="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-                >
-                  {user.local ? m.localUser() : m.externalUser()}
-                </span>
+                {#if user.localUsername}
+                  <code class="text-xs text-neutral-500">
+                    local:{user.localUsername}
+                  </code>
+                {/if}
+                {#each user.identities ?? [] as ident (`${ident.provider}:${ident.subject}`)}
+                  <span
+                    class="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                  >
+                    {ident.provider}:{ident.username ?? ident.subject}
+                  </span>
+                {/each}
               </div>
               {#if user.grants.length > 0}
                 <p class="text-xs text-neutral-600 dark:text-neutral-400">

@@ -4,9 +4,10 @@
   import {
     canSignIn,
     deviceIdentity,
-    ensureDevice,
+    loadExistingDevice,
     loadApiConfig,
     logoutUser,
+    removeCurrentDevice,
     renameDevice,
     type DeviceIdentity,
     type UserIdentity,
@@ -34,6 +35,7 @@
   let canManageAccess = $state(false);
   let currentUser = $state<UserIdentity | undefined>(undefined);
   let signInAvailable = $state(false);
+  let hasDevice = $state(false);
   let deviceName = $state("Guest");
   let nameDraft = $state("");
   let nameDialogOpen = $state(false);
@@ -77,13 +79,14 @@
 
   onMount(() => {
     const updateIdentity = (device?: DeviceIdentity) => {
+      hasDevice = Boolean(device);
       if (device) deviceName = device.name;
     };
     const handleDevice = (event: Event) => {
       updateIdentity((event as Event & { detail: DeviceIdentity }).detail);
     };
     window.addEventListener("musicociel:device", handleDevice);
-    void ensureDevice()
+    void loadExistingDevice()
       .then(updateIdentity)
       .catch(() => {});
     void loadApiConfig()
@@ -188,6 +191,20 @@
         >
           {canManageAccess ? m.access() : m.tokens()}
         </a>
+      {/if}
+      {#if hasDevice}
+        <button
+          type="button"
+          onclick={async () => {
+            if (!window.confirm(m.confirmRemoveThisDevice())) return;
+            open = false;
+            const ok = await removeCurrentDevice();
+            if (ok) window.location.reload();
+          }}
+          class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/60"
+        >
+          {m.removeThisDevice()}
+        </button>
       {/if}
       {#if currentUser}
         <button

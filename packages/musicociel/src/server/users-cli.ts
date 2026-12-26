@@ -22,12 +22,11 @@ export function usersCliUsageText(): string {
     "Usage: musicociel users <command> [options]",
     "",
     "Commands:",
-    "  list                                 List local accounts",
+    "  list                                 List user accounts",
     "  add <username> [options]             Create a local account",
-    "      [--name <displayName>] [--email <email>] [--groups g1,g2] [--admin]",
-    "  passwd <username> [options]          Change a local account password",
-    "  groups <username> <g1,g2|none>       Set local account groups",
-    "  remove <username>                    Remove a local account and its grants",
+    "      [--name <displayName>] [--email <email>] [--admin]",
+    "  passwd <username|id> [options]       Change a local account password",
+    "  remove <username|id>                 Remove a user account and its grants",
     "",
     "Password input (for add / passwd):",
     "  --password-stdin                     Read password from stdin (recommended)",
@@ -55,7 +54,6 @@ export async function runUsersCli(
   let email: string | undefined;
   let password: string | undefined;
   let passwordStdin = false;
-  let groupsArg: string | undefined;
   let grantAdmin = false;
   const positional: string[] = [];
 
@@ -94,12 +92,6 @@ export async function runUsersCli(
         i = parsed.nextIndex;
         continue;
       }
-      if (arg === "--groups" || arg.startsWith("--groups=")) {
-        const parsed = parseFlagValue(args, i, "--groups");
-        groupsArg = parsed.value;
-        i = parsed.nextIndex;
-        continue;
-      }
       if (arg === "--admin") {
         grantAdmin = true;
         continue;
@@ -129,22 +121,26 @@ export async function runUsersCli(
     if (command === "list") {
       const users = accounts.listUsers();
       if (users.length === 0) {
-        write("No local users.");
+        write("No users.");
         return 0;
       }
       for (const user of users) {
         const isAdmin = auth
           .rightsForSubject(userSubject(user.id), "server")
           .has("admin");
+        const providers = [
+          ...(user.localUsername ? [`local:${user.localUsername}`] : []),
+          ...user.identities.map(
+            (i) => `oidc:${i.provider}:${i.username ?? i.subject}`,
+          ),
+        ];
         const tags = [
           ...(isAdmin ? ["server:admin"] : []),
-          ...(user.groups.length > 0
-            ? [`groups=${user.groups.join(",")}`]
-            : []),
+          ...(providers.length > 0 ? [providers.join(",")] : []),
           ...(user.disabled ? ["disabled"] : []),
         ];
         write(
-          `${user.id} (${user.name})${tags.length > 0 ? ` [${tags.join(" ")}]` : ""}`,
+          `${user.localUsername ?? user.id} (${user.name})${tags.length > 0 ? ` [${tags.join(" ")}]` : ""}`,
         );
       }
       return 0;
@@ -174,70 +170,42 @@ export async function runUsersCli(
       const username = positional[1];
       if (!username) throw new Error("Missing <username>");
       const resolvedPassword = await resolvePassword();
-      const groups = groupsArg
-        ? groupsArg
-            .split(",")
-            .map((g) => g.trim())
-            .filter(Boolean)
-        : [];
       const created = await accounts.createUser({
-        id: username,
+        username,
         ...(name ? { name } : {}),
         ...(email ? { email } : {}),
         password: resolvedPassword,
-        groups,
       });
       if (grantAdmin) {
         await auth.seedAdmins([userSubject(created.id)]);
       }
       write(
-        `Created user "${created.id}"${grantAdmin ? " with server:admin" : ""}.`,
+        `Created user "${created.localUsername ?? created.id}" (id=${created.id})${grantAdmin ? " with server:admin" : ""}.`,
       );
       return 0;
     }
 
     if (command === "passwd") {
-      const username = positional[1];
-      if (!username) throw new Error("Missing <username>");
+      const target = positional[1];
+      if (!target) throw new Error("Missing <username|id>");
       const resolvedPassword = await resolvePassword();
-      const ok = await accounts.setPassword(username, resolvedPassword);
-      if (!ok) throw new Error(`User "${username}" not found`);
-      write(`Updated password for "${username}".`);
-      return 0;
-    }
-
-    if (command === "groups") {
-      const username = positional[1];
-      const rawGroups = positional[2];
-      if (!username || rawGroups === undefined)
-        throw new Error(
-          "Usage: musicociel users groups <username> <g1,g2|none>",
-        );
-      const groups =
-        rawGroups === "none" || rawGroups === "--"
-          ? []
-          : rawGroups
-              .split(",")
-              .map((g) => g.trim())
-              .filter(Boolean);
-      const updated = await accounts.updateUser(username, { groups });
-      if (!updated) throw new Error(`User "${username}" not found`);
-      write(
-        `Updated groups for "${updated.id}": ${updated.groups.length > 0 ? updated.groups.join(", ") : "(none)"}.`,
-      );
+      const ok = await accounts.setPassword(target, resolvedPassword);
+      if (!ok) throw new Error(`User "${target}" not found`);
+      write(`Updated password for "${target}".`);
       return 0;
     }
 
     if (command === "remove") {
-      const username = positional[1];
-      if (!username) throw new Error("Missing <username>");
-      const existing = accounts.getUser(username);
-      if (!existing) throw new Error(`User "${username}" not found`);
+      const target = positional[1];
+      if (!target) throw new Error("Missing <username|id>");
+      const existing =
+        accounts.getUser(target) ?? accounts.findUserByLocalUsername(target);
+      if (!existing) throw new Error(`User "${target}" not found`);
       await auth.removeSubjectAsSystem(userSubject(existing.id));
       await accounts.deleteUser(existing.id);
       await accounts.revokeUserSessions(existing.id);
       await accounts.revokeUserPats(existing.id);
-      write(`Removed user "${existing.id}".`);
+      write(`Removed user "${existing.localUsername ?? existing.id}".`);
       return 0;
     }
 

@@ -27,8 +27,9 @@ export interface AccountRoutesContext {
   auth: unknown;
   accounts: unknown;
   oidc: unknown;
-  allowLocalSignup: boolean;
   publicUrl?: string;
+  /** Declarative provider-scoped admin identities (`local:<username>` or `oidc:<provider>:<subOrUsername>`). */
+  adminIdentities?: readonly string[];
   onSessionChange?: () => void;
   baseUrlOf(req: IncomingMessage): string;
   isSecureRequest(req: IncomingMessage): boolean;
@@ -110,6 +111,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   const auth = ctx.auth as DeviceAuth;
   const accounts = ctx.accounts as AccountStore;
   const oidc = ctx.oidc as OidcManager;
+  const adminIdentities = new Set(ctx.adminIdentities ?? []);
   const attempts = new Map<string, number[]>();
 
   function allowAttempt(key: string): boolean {
@@ -126,6 +128,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     return true;
   }
 
+  async function applyDeclarativeAdminSeed(
+    userId: string,
+    candidates: readonly string[],
+  ): Promise<void> {
+    if (candidates.some((c) => adminIdentities.has(c))) {
+      await auth.seedAdmins([userSubject(userId)]);
+    }
+  }
+
   return async function handleAccountRoutes(
     req: IncomingMessage,
     res: ServerResponse,
@@ -137,6 +148,17 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     const pathname = url.pathname;
     const remote = req.socket.remoteAddress ?? "unknown";
     const secure = ctx.isSecureRequest(req);
+
+    // PATs are restricted to data/git APIs and may never mutate auth, accounts, or tokens.
+    if (
+      pathname.startsWith("/api/auth/") &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      principal.patId !== undefined
+    ) {
+      ctx.writeJson(res, 403, { error: "forbidden" });
+      return true;
+    }
 
     if (pathname === "/api/auth/login" && method === "POST") {
       if (!allowAttempt(`login:${remote}`)) {
@@ -165,13 +187,20 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 401, { error: "invalid_credentials" });
         return true;
       }
+      if (user.localUsername) {
+        await applyDeclarativeAdminSeed(user.id, [
+          `local:${user.localUsername}`,
+        ]);
+      }
       const session = await accounts.createSession(user, "local");
       ctx.writeJson(
         res,
         200,
         { user },
         {
-          "Set-Cookie": sessionCookieHeader(session.token, { secure }),
+          "Set-Cookie": sessionCookieHeader(session.token, auth.cookieSigner, {
+            secure,
+          }),
           "Cache-Control": "no-store",
         },
       );
@@ -201,12 +230,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
-      if (principal.patId !== undefined || principal.patScopes !== undefined) {
-        ctx.writeJson(res, 403, { error: "forbidden" });
-        return true;
-      }
-      const hasSignupRight =
-        ctx.allowLocalSignup || auth.has(principal, "server", "localSignup");
+      const hasSignupRight = auth.has(principal, "server", "localSignup");
       const inviteAllowed =
         typeof body.inviteSecret === "string" &&
         auth.allowsLocalSignupForSecret(body.inviteSecret);
@@ -214,18 +238,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "signup_disabled" });
         return true;
       }
-      const normalizedId = normalizeUsername(body.username);
-      const subject = userSubject(normalizedId);
-      if (
-        auth.listSubjectGrants(subject).length > 0 ||
-        auth.hasSubjectInAnyGroup(subject)
-      ) {
-        ctx.writeJson(res, 409, { error: "username_reserved" });
-        return true;
-      }
       try {
         const created = await accounts.createUser({
-          id: body.username,
+          username: body.username,
           ...(typeof body.name === "string" ? { name: body.name } : {}),
           ...(typeof body.email === "string" ? { email: body.email } : {}),
           password: body.password,
@@ -234,7 +249,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           id: created.id,
           name: created.name,
           ...(created.email ? { email: created.email } : {}),
-          groups: created.groups,
+          ...(created.localUsername
+            ? { localUsername: created.localUsername }
+            : {}),
+          identities: created.identities,
+          groups: [],
           provider: "local",
         };
         let redeemed = false;
@@ -251,13 +270,21 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           }
           redeemed = true;
         }
+        const normalizedUsername = normalizeUsername(body.username);
+        await applyDeclarativeAdminSeed(created.id, [
+          `local:${normalizedUsername}`,
+        ]);
         const session = await accounts.createSession(user, "local");
         ctx.writeJson(
           res,
           201,
           { user, ...(redeemed ? { redeemed: true } : {}) },
           {
-            "Set-Cookie": sessionCookieHeader(session.token, { secure }),
+            "Set-Cookie": sessionCookieHeader(
+              session.token,
+              auth.cookieSigner,
+              { secure },
+            ),
             "Cache-Control": "no-store",
           },
         );
@@ -271,7 +298,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/logout" && method === "POST") {
-      const token = sessionTokenFromCookie(req.headers.cookie);
+      const token = sessionTokenFromCookie(
+        req.headers.cookie,
+        auth.cookieSigner,
+      );
       if (token) {
         await accounts.revokeSession(token);
         ctx.onSessionChange?.();
@@ -288,20 +318,36 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       return true;
     }
 
-    if (pathname === "/auth/login" && method === "GET") {
+    if (
+      (pathname === "/auth/login" || pathname === "/auth/link") &&
+      method === "GET"
+    ) {
+      const isLink = pathname === "/auth/link";
+      if (isLink && (!principal.user || principal.patId !== undefined)) {
+        res.writeHead(302, {
+          Location: "/login?error=sign_in_required",
+          "Cache-Control": "no-store",
+        });
+        res.end();
+        return true;
+      }
       const providerId =
         url.searchParams.get("provider") ?? oidc.listProviders()[0]?.id ?? "";
       if (!providerId || !oidc.hasProvider(providerId)) {
         ctx.writeJson(res, 404, { error: "unknown_provider" });
         return true;
       }
-      const returnTo = url.searchParams.get("returnTo") ?? "/";
+      const returnTo =
+        url.searchParams.get("returnTo") ?? (isLink ? "/login" : "/");
       const redirectUri = `${ctx.baseUrlOf(req)}/auth/callback`;
       try {
         const { authorizationUrl, stateCookie } = await oidc.startLogin({
           providerId,
           redirectUri,
           returnTo,
+          ...(isLink && principal.user
+            ? { linkUserId: principal.user.id }
+            : {}),
           secureCookie: secure,
         });
         res.writeHead(302, {
@@ -333,25 +379,132 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           cookieHeader: req.headers.cookie,
           secureCookie: secure,
         });
-        const session = await accounts.createSession(
-          result.user,
-          result.providerId,
-        );
+        if (result.linkUserId) {
+          if (
+            !principal.user ||
+            principal.patId !== undefined ||
+            principal.user.id !== result.linkUserId
+          ) {
+            res.writeHead(302, {
+              Location: "/login?error=link_session_mismatch",
+              "Set-Cookie": result.clearStateCookie,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return true;
+          }
+          try {
+            await accounts.linkOidcIdentity(result.linkUserId, result.identity);
+          } catch (error) {
+            const errCode =
+              error instanceof Error &&
+              error.message === "identity_already_linked"
+                ? "identity_already_linked"
+                : "oidc_failed";
+            res.writeHead(302, {
+              Location: `/login?error=${errCode}`,
+              "Set-Cookie": result.clearStateCookie,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return true;
+          }
+          res.writeHead(302, {
+            Location: result.returnTo,
+            "Set-Cookie": result.clearStateCookie,
+            "Cache-Control": "no-store",
+          });
+          res.end();
+          return true;
+        }
+
+        const account = await accounts.findOrProvisionOidcUser(result.identity);
+        const seedCandidates = [
+          `oidc:${result.identity.provider}:${result.identity.subject}`,
+          ...(result.identity.username
+            ? [`oidc:${result.identity.provider}:${result.identity.username}`]
+            : []),
+        ];
+        await applyDeclarativeAdminSeed(account.id, seedCandidates);
+        const user = {
+          id: account.id,
+          name: account.name,
+          ...(account.email ? { email: account.email } : {}),
+          ...(account.localUsername
+            ? { localUsername: account.localUsername }
+            : {}),
+          identities: account.identities,
+          groups: result.identity.groups,
+          provider: result.providerId,
+        };
+        const session = await accounts.createSession(user, result.providerId);
         res.writeHead(302, {
           Location: result.returnTo,
           "Set-Cookie": [
-            sessionCookieHeader(session.token, { secure }),
+            sessionCookieHeader(session.token, auth.cookieSigner, { secure }),
             result.clearStateCookie,
           ],
           "Cache-Control": "no-store",
         });
         res.end();
-      } catch {
+      } catch (error) {
+        const errCode =
+          error instanceof Error && error.message === "account_disabled"
+            ? "account_disabled"
+            : "oidc_failed";
         res.writeHead(302, {
-          Location: "/login?error=oidc_failed",
+          Location: `/login?error=${errCode}`,
           "Cache-Control": "no-store",
         });
         res.end();
+      }
+      return true;
+    }
+
+    // Unlink an OIDC identity from the signed-in user's account
+    if (
+      pathname.startsWith("/api/auth/me/identities/") &&
+      method === "DELETE"
+    ) {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      const rest = pathname.slice("/api/auth/me/identities/".length);
+      const slash = rest.indexOf("/");
+      if (slash <= 0 || slash === rest.length - 1) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      let provider = "";
+      let subject = "";
+      try {
+        provider = decodeURIComponent(rest.slice(0, slash));
+        subject = decodeURIComponent(rest.slice(slash + 1));
+      } catch {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      try {
+        const updated = await accounts.unlinkOidcIdentity(
+          principal.user.id,
+          provider,
+          subject,
+        );
+        ctx.writeJson(
+          res,
+          200,
+          { user: updated },
+          { "Cache-Control": "no-store" },
+        );
+      } catch (error) {
+        const status =
+          typeof error === "object" && error && "status" in error
+            ? Number((error as { status: unknown }).status)
+            : 400;
+        ctx.writeJson(res, status, {
+          error: error instanceof Error ? error.message : "error",
+        });
       }
       return true;
     }
@@ -373,11 +526,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     if (pathname === "/api/auth/tokens" && method === "POST") {
       if (!principal.user) {
         ctx.writeJson(res, 401, { error: "sign_in_required" });
-        return true;
-      }
-      if (principal.patId !== undefined || principal.patScopes !== undefined) {
-        // Prevent any PAT (scoped or unscoped) from minting another PAT.
-        ctx.writeJson(res, 403, { error: "forbidden" });
         return true;
       }
       const body = await readJsonBody(req);
@@ -430,10 +578,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       const id = decodeURIComponent(pathname.slice("/api/auth/tokens/".length));
-      if (principal.patId !== undefined && principal.patId !== id) {
-        ctx.writeJson(res, 403, { error: "forbidden" });
-        return true;
-      }
       const isAdmin = auth.has(principal, "server", "admin");
       const revoked = await accounts.revokePat(
         id,
@@ -448,33 +592,17 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       return true;
     }
 
-    // Admin local user & user-grant management (server:admin only)
+    // Admin user & user-grant management (server:admin only)
     if (pathname === "/api/auth/users" && method === "GET") {
       if (!auth.has(principal, "server", "admin")) {
         ctx.writeJson(res, 403, { error: "forbidden" });
         return true;
       }
-      const localUsers = accounts.listUsers();
-      const seen = new Set(localUsers.map((u) => u.id));
-      const result = localUsers.map((u) => ({
+      const result = accounts.listUsers().map((u) => ({
         ...u,
-        local: true,
+        local: Boolean(u.localUsername),
         grants: auth.listSubjectGrants(userSubject(u.id)),
       }));
-      for (const subject of auth.listSubjectsWithGrants("user:")) {
-        const id = subject.slice("user:".length);
-        if (seen.has(id)) continue;
-        seen.add(id);
-        result.push({
-          id,
-          name: id,
-          groups: [],
-          created: "",
-          updated: "",
-          local: false,
-          grants: auth.listSubjectGrants(subject),
-        });
-      }
       ctx.writeJson(res, 200, result, { "Cache-Control": "no-store" });
       return true;
     }
@@ -490,28 +618,28 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 413, { error: "body_too_large" });
         return true;
       }
+      const rawUsername =
+        typeof body !== "string" && typeof body.username === "string"
+          ? body.username
+          : typeof body !== "string" && typeof body.id === "string"
+            ? body.id
+            : undefined;
       if (
         body === "invalid" ||
-        typeof body.id !== "string" ||
+        rawUsername === undefined ||
         typeof body.password !== "string" ||
         (body.name !== undefined && typeof body.name !== "string") ||
-        (body.email !== undefined && typeof body.email !== "string") ||
-        (body.groups !== undefined &&
-          (!Array.isArray(body.groups) ||
-            body.groups.some((g) => typeof g !== "string")))
+        (body.email !== undefined && typeof body.email !== "string")
       ) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
       try {
         const created = await accounts.createUser({
-          id: body.id,
+          username: rawUsername,
           ...(typeof body.name === "string" ? { name: body.name } : {}),
           ...(typeof body.email === "string" ? { email: body.email } : {}),
           password: body.password,
-          ...(Array.isArray(body.groups)
-            ? { groups: body.groups as string[] }
-            : {}),
         });
         ctx.writeJson(
           res,
@@ -581,7 +709,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
                 : {}),
             },
           );
-          ctx.onSessionChange?.();
           ctx.writeJson(
             res,
             200,
@@ -631,13 +758,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           ...(body.email === null || typeof body.email === "string"
             ? { email: body.email }
             : {}),
-          ...(Array.isArray(body.groups)
-            ? {
-                groups: body.groups.filter(
-                  (g): g is string => typeof g === "string",
-                ),
-              }
-            : {}),
           ...(typeof body.disabled === "boolean"
             ? { disabled: body.disabled }
             : {}),
@@ -652,7 +772,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           200,
           {
             ...updated,
-            local: true,
+            local: Boolean(updated.localUsername),
             grants: auth.listSubjectGrants(userSubject(updated.id)),
           },
           { "Cache-Control": "no-store" },

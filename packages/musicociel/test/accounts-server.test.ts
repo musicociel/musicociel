@@ -92,8 +92,6 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
           "Alice Admin",
           "--password",
           "super-secret-1",
-          "--groups",
-          "band",
           "--admin",
           "--data",
           dir,
@@ -103,7 +101,7 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       ),
     ).toBe(0);
     expect(await runUsersCli(["list", "--data", dir], dir, io)).toBe(0);
-    expect(lines.some((l) => l.includes("alice (Alice Admin)"))).toBe(true);
+    expect(lines.some((l) => l.includes("local:alice"))).toBe(true);
     expect(lines.some((l) => l.includes("server:admin"))).toBe(true);
 
     const server = await startServer({
@@ -132,11 +130,11 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       headers: { Cookie: sessionCookie! },
     });
     const cfg = (await configRes.json()) as {
-      user?: { id: string; name: string };
+      user?: { id: string; name: string; localUsername?: string };
       superuser: boolean;
       auth: { hasLocalAccounts: boolean };
     };
-    expect(cfg.user?.id).toBe("alice");
+    expect(cfg.user?.localUsername).toBe("alice");
     expect(cfg.superuser).toBe(true);
     expect(cfg.auth.hasLocalAccounts).toBe(true);
 
@@ -193,9 +191,55 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       superuser: boolean;
       rights: { libraries: Record<string, string[]> };
     };
-    expect(patCfg.user?.id).toBe("alice");
+    expect(patCfg.user?.id).toBe(cfg.user?.id);
     expect(patCfg.superuser).toBe(false);
     expect(patCfg.rights.libraries.hymns).toEqual(["view"]);
+
+    // Forged cookies are immediately rejected without trusting their value.
+    const forgedCfg = (await (
+      await fetch(`${base}/api/config`, {
+        headers: {
+          Cookie:
+            "musicociel_session=forged-token; musicociel_device=forged-device",
+        },
+      })
+    ).json()) as { user?: unknown; device?: unknown };
+    expect(forgedCfg.user).toBeUndefined();
+    expect(forgedCfg.device).toBeUndefined();
+
+    // Unscoped admin PAT still cannot mutate auth state (links/groups/users).
+    const unscopedPatRes = await fetch(`${base}/api/auth/tokens`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: sessionCookie!,
+      },
+      body: JSON.stringify({ label: "Unscoped admin PAT" }),
+    });
+    expect(unscopedPatRes.status).toBe(201);
+    const { token: unscopedToken } = (await unscopedPatRes.json()) as {
+      token: string;
+    };
+    const patGroupMutation = await fetch(`${base}/api/auth/groups`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${unscopedToken}`,
+      },
+      body: JSON.stringify({ name: "Sneaky" }),
+    });
+    expect(patGroupMutation.status).toBe(403);
+    const patLinkMutation = await fetch(`${base}/api/auth/links`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${unscopedToken}`,
+      },
+      body: JSON.stringify({
+        grants: [{ scope: "library:hymns", rights: ["view"] }],
+      }),
+    });
+    expect(patLinkMutation.status).toBe(403);
 
     // Revoke PAT and verify it stops working.
     const revokeRes = await fetch(`${base}/api/auth/tokens/${pat.id}`, {
@@ -249,15 +293,24 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       }),
     });
     expect(allowedSignup.status).toBe(201);
+    const { user: bobUser } = (await allowedSignup.json()) as {
+      user: { id: string };
+    };
     const bobCookie = allowedSignup.headers.get("set-cookie")?.split(";")[0];
     expect(bobCookie).toBeTruthy();
 
     // Non-server:admin cannot grant server:localSignup on a link or to a device.
-    const libAdminGrant = await fetch(`${base}/api/auth/users/bob/grants`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Cookie: sessionCookie! },
-      body: JSON.stringify({ scope: "library:hymns", add: ["admin"] }),
-    });
+    const libAdminGrant = await fetch(
+      `${base}/api/auth/users/${encodeURIComponent(bobUser.id)}/grants`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: sessionCookie!,
+        },
+        body: JSON.stringify({ scope: "library:hymns", add: ["admin"] }),
+      },
+    );
     expect(libAdminGrant.status).toBe(200);
 
     const bobLinkAttempt = await fetch(`${base}/api/auth/links`, {
@@ -328,17 +381,23 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
     expect(deleteCarol.status).toBe(200);
 
     // Deleting the last server admin is blocked (Invariant I5).
-    const deleteAlice = await fetch(`${base}/api/auth/users/alice`, {
-      method: "DELETE",
-      headers: { Cookie: sessionCookie! },
-    });
+    const deleteAlice = await fetch(
+      `${base}/api/auth/users/${encodeURIComponent(cfg.user!.id)}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: sessionCookie! },
+      },
+    );
     expect(deleteAlice.status).toBe(409);
 
     // Deleting non-admin Bob succeeds.
-    const deleteBob = await fetch(`${base}/api/auth/users/bob`, {
-      method: "DELETE",
-      headers: { Cookie: sessionCookie! },
-    });
+    const deleteBob = await fetch(
+      `${base}/api/auth/users/${encodeURIComponent(bobUser.id)}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: sessionCookie! },
+      },
+    );
     expect(deleteBob.status).toBe(200);
   });
 
@@ -406,7 +465,7 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      admins: ["group:musicociel-admins"],
+      admins: ["group:oidc:authelia:musicociel-admins"],
       oidcProviders: [
         {
           id: "authelia",
@@ -455,11 +514,23 @@ describe("local accounts, OIDC, PATs, config.yml, and users CLI", () => {
         headers: { Cookie: sessionCookie! },
       })
     ).json()) as {
-      user?: { id: string; name: string; groups: string[] };
+      user?: {
+        id: string;
+        name: string;
+        groups: string[];
+        identities?: Array<{
+          provider: string;
+          subject: string;
+          username?: string;
+        }>;
+      };
       superuser: boolean;
     };
-    expect(cfg.user?.id).toBe("carol");
-    expect(cfg.user?.groups).toEqual(["musicociel-admins"]);
+    expect(cfg.user?.name).toBe("Carol OIDC");
+    expect(cfg.user?.identities).toMatchObject([
+      { provider: "authelia", subject: "sub-carol", username: "carol" },
+    ]);
+    expect(cfg.user?.groups).toEqual(["oidc:authelia:musicociel-admins"]);
     expect(cfg.superuser).toBe(true);
   });
 });
