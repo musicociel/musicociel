@@ -1,4 +1,10 @@
 export const deviceNameKey = "musicociel.deviceName";
+export const AUTH_CHANGED_EVENT = "musicociel:auth-changed";
+
+export function notifyAuthChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+}
 
 export interface AuthUserSummary {
   id: string;

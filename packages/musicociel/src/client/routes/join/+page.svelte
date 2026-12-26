@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
-  import { loadApiConfig, type ApiConfig } from "#lib/api";
+  import { loadApiConfig, notifyAuthChanged, type ApiConfig } from "#lib/api";
   import Button from "#lib/ui/Button.svelte";
 
   type Flow = "invite" | "pass" | "client" | "invalid";
@@ -48,6 +48,7 @@
       message = "This guest pass is invalid, paused, or expired.";
       return;
     }
+    notifyAuthChanged();
     const data = (await res.json()) as {
       pass: { grants: Array<{ scope: string; roles: string[] }> };
     };
@@ -88,6 +89,7 @@
       message = "This pairing link is invalid, expired, or already used.";
       return;
     }
+    notifyAuthChanged();
     const data = (await res.json()) as {
       client: { id: string; code: string; label: string; kind?: string };
     };
@@ -108,6 +110,7 @@
       message = "This invite link is invalid, expired, or already used.";
       return;
     }
+    notifyAuthChanged();
     destination = "/";
     status = "done";
     message = "Access granted to your account.";
@@ -136,6 +139,7 @@
           message = data.error || "Could not create account with this invite.";
           return;
         }
+        notifyAuthChanged();
         status = "done";
         message = "Account created and access granted.";
         destination = "/";
@@ -149,6 +153,7 @@
           message = "Invalid username or password.";
           return;
         }
+        notifyAuthChanged();
         await redeemInviteForSignedInUser(secret);
       }
     } finally {
