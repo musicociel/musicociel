@@ -98,6 +98,55 @@ describe("local accounts, sessions, and PATs", () => {
     expect(await store.resolveSession(session3.token)).toBeUndefined();
   });
 
+  it("preserves the current session when local credentials change", async () => {
+    const store = await createAccountStore(await makeTempDir());
+    const oidcUser = await store.findOrProvisionOidcUser({
+      provider: "authelia",
+      subject: "oidc-session-user",
+      username: "oidc-session-user",
+      name: "OIDC User",
+    });
+    const oidcSessionUser = {
+      id: oidcUser.id,
+      name: oidcUser.name,
+      identities: oidcUser.identities,
+      groups: [],
+      provider: "authelia",
+    };
+    const oidcSession = await store.createSession(
+      oidcSessionUser,
+      "authelia",
+      60_000,
+    );
+
+    await store.setLocalCredential(
+      oidcUser.id,
+      "oidc-session-user",
+      "first-local-password",
+    );
+    expect(await store.resolveSession(oidcSession.token)).toBeDefined();
+
+    const verified = await store.verifyLocalCredentials(
+      "oidc-session-user",
+      "first-local-password",
+    );
+    expect(verified).toBeDefined();
+    const sessionA = await store.createSession(verified!, "local", 60_000);
+    const sessionB = await store.createSession(verified!, "local", 60_000);
+    const resolvedA = await store.resolveSession(sessionA.token);
+    expect(resolvedA?.sessionHash).toBeDefined();
+
+    await store.setLocalCredential(
+      oidcUser.id,
+      "oidc-session-user",
+      "second-local-password",
+      { keepSessionHash: resolvedA!.sessionHash! },
+    );
+
+    expect(await store.resolveSession(sessionA.token)).toBeDefined();
+    expect(await store.resolveSession(sessionB.token)).toBeUndefined();
+  });
+
   it("auto-provisions OIDC users and supports multi-provider linking without auto-merge", async () => {
     const dir = await makeTempDir();
     const store = await createAccountStore(dir);
