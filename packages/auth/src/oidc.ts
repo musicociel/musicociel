@@ -375,7 +375,10 @@ export function createOidcManager(
       ...(username ? { username } : {}),
       name,
       ...(email ? { email } : {}),
-      ...(email && claims.email_verified === true
+      ...(email &&
+      claims.email_verified === true &&
+      typeof claims.email === "string" &&
+      claims.email.trim() === email
         ? { emailVerified: true }
         : {}),
       groups: [...groups],

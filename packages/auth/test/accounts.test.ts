@@ -555,6 +555,8 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
             preferred_username: "alice",
             name: "Alice Authelia",
             email: "alice@example.test",
+            preferred_email: "alice+custom@example.test",
+            email_verified: true,
             groups: ["admins", "choir"],
           },
           privateKey,
@@ -577,6 +579,7 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
           issuer,
           clientId: "musicociel-client",
           clientSecret: "super-secret",
+          claims: { email: "preferred_email" },
         },
       ],
       { signer: oidcSigner, fetchImpl: mockFetch },
@@ -635,11 +638,12 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
       subject: "sub-alice",
       username: "alice",
       name: "Alice Authelia",
-      email: "alice@example.test",
+      email: "alice+custom@example.test",
       groups: [
         oidcGroupId("authelia", "admins"),
         oidcGroupId("authelia", "choir"),
       ],
     });
+    expect(result.identity.emailVerified).toBeUndefined();
   });
 });
