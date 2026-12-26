@@ -258,6 +258,112 @@ describe("Musicociel server", () => {
     expect(await reserved.json()).toEqual({ error: "username_reserved" });
   });
 
+  it("throttles login and signup attempts per normalized username", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-throttle-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    for (const username of ["a", "b"]) {
+      const created = await fetch(`${baseUrl}/api/auth/users`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          username,
+          password: `${username}-password-123`,
+        }),
+      });
+      expect(created.status).toBe(201);
+    }
+
+    let loginAStatus = 0;
+    for (let attempt = 0; attempt < 20 && loginAStatus !== 429; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "A", password: "wrong-password" }),
+      });
+      loginAStatus = response.status;
+      if (loginAStatus !== 429) expect(loginAStatus).toBe(401);
+    }
+    expect(loginAStatus).toBe(429);
+
+    const loginB = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "b", password: "b-password-123" }),
+    });
+    expect(loginB.status).toBe(200);
+    const loginA = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "a", password: "a-password-123" }),
+    });
+    expect(loginA.status).toBe(429);
+
+    const inviteResponse = await fetch(`${baseUrl}/api/auth/invites`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        label: "Throttle test",
+        groups: [],
+        allowLocalSignup: true,
+        expiresInMinutes: 24 * 60,
+      }),
+    });
+    expect(inviteResponse.status).toBe(201);
+    const { invite } = (await inviteResponse.json()) as {
+      invite: { secret: string };
+    };
+
+    let signupAStatus = 0;
+    for (let attempt = 0; attempt < 20 && signupAStatus !== 429; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "SIGNUP-A",
+          password: "signup-a-password-123",
+          inviteSecret: "invalid-invite",
+        }),
+      });
+      signupAStatus = response.status;
+      if (signupAStatus !== 429) expect(signupAStatus).toBe(403);
+    }
+    expect(signupAStatus).toBe(429);
+
+    const signupB = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "signup-b",
+        password: "signup-b-password-123",
+        inviteSecret: invite.secret,
+      }),
+    });
+    expect(signupB.status).toBe(201);
+    const signupA = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "signup-a",
+        password: "signup-a-password-123",
+        inviteSecret: invite.secret,
+      }),
+    });
+    expect(signupA.status).toBe(429);
+  });
+
   it("updates the current account and rejects PAT access to profile changes", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-account-"));
     directories.push(dataDir);
@@ -327,10 +433,15 @@ describe("Musicociel server", () => {
         }
       ).user.localUsername,
     ).toBe("route-local-user");
-    expect(
-      (await fetch(`${baseUrl}/api/auth/me`, { headers: cookieHeaders }))
-        .status,
-    ).toBe(200);
+    const currentSession = await fetch(`${baseUrl}/api/auth/me/local`, {
+      method: "POST",
+      headers: cookieHeaders,
+      body: JSON.stringify({
+        username: "route-local-user",
+        password: "local-password-123",
+      }),
+    });
+    expect(currentSession.status).toBe(200);
 
     const patLocalCredential = await fetch(`${baseUrl}/api/auth/me/local`, {
       method: "POST",

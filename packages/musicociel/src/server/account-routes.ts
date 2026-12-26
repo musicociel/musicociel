@@ -170,10 +170,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/login" && method === "POST") {
-      if (!allowAttempt(`login:${remote}`)) {
-        ctx.writeJson(res, 429, { error: "rate_limited" });
-        return true;
-      }
       const body = await readJsonBody(req);
       if (body === "aborted") return true;
       if (body === "too_large") {
@@ -186,6 +182,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         typeof body.password !== "string"
       ) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const normalizedUsername = normalizeUsername(body.username);
+      if (!allowAttempt(`login:${remote}:${normalizedUsername}`)) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
         return true;
       }
       const user = await accounts.verifyLocalCredentials(
@@ -217,10 +218,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/signup" && method === "POST") {
-      if (!allowAttempt(`signup:${remote}`)) {
-        ctx.writeJson(res, 429, { error: "rate_limited" });
-        return true;
-      }
       const body = await readJsonBody(req);
       if (body === "aborted") return true;
       if (body === "too_large") {
@@ -239,6 +236,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
+      const normalizedUsername = normalizeUsername(body.username);
+      if (!allowAttempt(`signup:${remote}:${normalizedUsername}`)) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
       const inviteAllowed =
         typeof body.inviteSecret === "string" &&
         auth.allowsLocalSignupForInvite(body.inviteSecret);
@@ -246,7 +248,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "signup_disabled" });
         return true;
       }
-      const normalizedUsername = normalizeUsername(body.username);
       if (adminIdentities.has(`local:${normalizedUsername}`)) {
         ctx.writeJson(res, 409, { error: "username_reserved" });
         return true;
