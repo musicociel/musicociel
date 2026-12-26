@@ -6,23 +6,11 @@ import { expect, test } from "./fixtures.js";
 import {
   createGuestPass,
   desktopViewport,
+  openLibraryActions,
   phoneViewport,
   redeemGuestPass,
   setPseudo,
 } from "./helpers.js";
-
-async function openLibraryActions(page: Page, name: string): Promise<void> {
-  const librariesButton = page.getByRole("button", {
-    name: "Libraries",
-    exact: true,
-  });
-  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
-    await librariesButton.click();
-  await page
-    .locator("summary")
-    .filter({ hasText: `Actions for ${name}` })
-    .click();
-}
 
 async function openNewFileMenu(page: Page): Promise<void> {
   const librariesButton = page.getByRole("button", {
