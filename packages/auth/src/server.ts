@@ -1088,8 +1088,8 @@ export async function createDeviceAuth(
     if (!token) return {};
     const tokenHash = hash(token);
     const device = devices.find((item) => item.hash === tokenHash);
-    if (!device) return {};
-    const now = Date.now();
+    if (!device || isDeviceIdleExpired(device)) return {};
+    const now = nowMs();
     const lastSaved = lastSeenSaved.get(device.id) ?? 0;
     if (now - lastSaved >= 60_000) {
       const updatedDevice = {
