@@ -450,7 +450,9 @@ describe("Musicociel server", () => {
   });
 
   it("throttles email verification by user and normalized recipient", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-verify-throttle-"));
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-verify-throttle-"),
+    );
     directories.push(dataDir);
     const server = await startServer({
       dataDir,
@@ -514,9 +516,7 @@ describe("Musicociel server", () => {
         },
         body: JSON.stringify({
           email:
-            attempt % 2 === 0
-              ? "Shared@example.test"
-              : "shared@example.test",
+            attempt % 2 === 0 ? "Shared@example.test" : "shared@example.test",
         }),
       });
       expect(response.status).toBe(attempt < 5 ? 200 : 429);
