@@ -368,6 +368,33 @@ describe("@musicociel/auth generic engine", () => {
     expect(auth.can(alice, "server", "admin")).toBe(false);
   });
 
+  it("invalidates bootstrap invites after a server admin exists", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const bootstrap = await auth.ensureBootstrapInvite();
+    expect(bootstrap?.kind).toBe("bootstrap");
+    await auth.seedAdmins([userSubject("first-admin")]);
+
+    expect(auth.previewInvite(bootstrap!.secret)).toEqual({
+      ok: false,
+      status: 410,
+      error: "bootstrap_used",
+    });
+    expect(auth.allowsLocalSignupForInvite(bootstrap!.secret)).toBe(false);
+    expect(
+      await auth.redeemInvite(bootstrap!.secret, userPrincipal("other-user")),
+    ).toEqual({ ok: false, status: 410, error: "bootstrap_used" });
+    await auth.flush();
+
+    const firstAdmin = userPrincipal("first-admin");
+    expect(
+      auth.listInvites(firstAdmin).find((invite) => invite.id === bootstrap!.id)
+        ?.disabled,
+    ).toBe(true);
+  });
+
   it("enforces Invariant 6: Display Group cast grants temporary operator (never host) only while cast", async () => {
     const castGroups = new Map<string, string>();
     const auth = await createAuth({

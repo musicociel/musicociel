@@ -909,9 +909,24 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return invite;
   }
 
+  function disableUsedBootstrapInvite(invite: InviteRecord): void {
+    if (invite.disabled) return;
+    invites = invites.map((candidate) =>
+      candidate.id === invite.id ? { ...candidate, disabled: true } : candidate,
+    );
+    void save().catch(() => undefined);
+  }
+
+  function bootstrapInviteUsed(invite: InviteRecord): boolean {
+    if (invite.kind !== "bootstrap" || !hasAnyAdminUser()) return false;
+    disableUsedBootstrapInvite(invite);
+    return true;
+  }
+
   function allowsLocalSignupForInvite(secret: string): boolean {
     const invite = invites.find((i) => i.secret === secret);
-    if (!invite || invite.disabled || !invite.allowLocalSignup) return false;
+    if (!invite || bootstrapInviteUsed(invite)) return false;
+    if (invite.disabled || !invite.allowLocalSignup) return false;
     if (isExpired(invite.expires)) return false;
     if (invite.maxUses !== undefined && invite.uses >= invite.maxUses)
       return false;
@@ -1324,7 +1339,10 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     | { ok: true; invite: Omit<InviteRecord, "secret"> }
     | { ok: false; status: number; error: string } {
     const invite = invites.find((i) => i.secret === secret);
-    if (!invite || isExpired(invite.expires))
+    if (!invite) return { ok: false, status: 404, error: "invalid_invite" };
+    if (bootstrapInviteUsed(invite))
+      return { ok: false, status: 410, error: "bootstrap_used" };
+    if (isExpired(invite.expires))
       return { ok: false, status: 404, error: "invalid_invite" };
     if (invite.disabled)
       return { ok: false, status: 403, error: "invite_disabled" };
@@ -1352,7 +1370,10 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       return { ok: false, status: 401, error: "sign_in_required" };
     }
     const invite = invites.find((i) => i.secret === secret);
-    if (!invite || isExpired(invite.expires))
+    if (!invite) return { ok: false, status: 404, error: "invalid_invite" };
+    if (bootstrapInviteUsed(invite))
+      return { ok: false, status: 410, error: "bootstrap_used" };
+    if (isExpired(invite.expires))
       return { ok: false, status: 404, error: "invalid_invite" };
     if (invite.disabled)
       return { ok: false, status: 403, error: "invite_disabled" };
