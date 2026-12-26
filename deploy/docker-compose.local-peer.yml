@@ -28,6 +28,7 @@ services:
     environment:
       - MUSICOCIEL_COOKIE_SECRET=${MUSICOCIEL_COOKIE_SECRET:?Set shared 64-hex-char MUSICOCIEL_COOKIE_SECRET}
       - MUSICOCIEL_PEER_TOKEN=${MUSICOCIEL_PEER_TOKEN:?Set shared MUSICOCIEL_PEER_TOKEN}
+      - MUSICOCIEL_TRUST_PROXY=1
     volumes:
       - musicociel_data:/data
       - ./config.local-peer.yml:/data/config.yml:ro
