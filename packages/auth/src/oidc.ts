@@ -167,10 +167,17 @@ export function createOidcManager(
   const jwksCache = new Map<string, { keys: JwkEntry[]; expiresAt: number }>();
   const pending = new Map<string, PendingAuth>();
 
+  const MAX_PENDING_LOGINS = 1000;
+
   function prunePending(): void {
     const current = now();
     for (const [key, value] of pending) {
       if (value.expiresAt <= current) pending.delete(key);
+    }
+    while (pending.size >= MAX_PENDING_LOGINS) {
+      const oldest = pending.keys().next().value;
+      if (oldest === undefined) break;
+      pending.delete(oldest);
     }
   }
 
