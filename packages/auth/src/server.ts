@@ -485,16 +485,13 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       .catch(() => undefined)
       .then(async () => {
         await mkdir(authDir, { recursive: true, mode: 0o700 });
-        const activePairings = pairings.filter(
-          (p) => !p.used && !isExpired(p.expires),
-        );
         await atomicWriteJson(paths.clients, clients);
         await atomicWriteJson(paths.grants, grants);
         await atomicWriteJson(paths.groups, groups);
         await atomicWriteJson(paths.invites, invites);
         await atomicWriteJson(paths.passes, passes);
-        await atomicWriteJson(paths.pairings, activePairings);
-        pairings = activePairings;
+        pairings = pairings.filter((p) => !p.used && !isExpired(p.expires));
+        await atomicWriteJson(paths.pairings, pairings);
       });
     saveQueue = next;
     return next;
