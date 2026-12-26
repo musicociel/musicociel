@@ -64,6 +64,8 @@ export interface MusicocielPolicyOptions {
   isPublicLibrariesAllowed?: () => boolean;
   /** Returns all display group IDs currently casting `room`. */
   getDisplayGroupsForRoom?: (room: string) => readonly string[];
+  /** Returns all display client IDs belonging to groups currently casting `room`. */
+  getDisplayClientsForRoom?: (room: string) => readonly string[];
 }
 
 export function createMusicocielAuthPolicy(
@@ -120,6 +122,14 @@ export function createMusicocielAuthPolicy(
       // (and implied `follower`), NEVER `host`, while the session is cast.
       if (role !== "follower" && role !== "operator") return false;
       const room = scope.slice("session:".length);
+      if (role === "follower") {
+        const displayClientIds = options.getDisplayClientsForRoom?.(room) ?? [];
+        for (const clientId of displayClientIds) {
+          if (baseCan(principal, displayScope(clientId), "output")) {
+            return true;
+          }
+        }
+      }
       const groupIds = options.getDisplayGroupsForRoom?.(room) ?? [];
       for (const groupId of groupIds) {
         if (baseCan(principal, displayGroupScope(groupId), "cast")) {
