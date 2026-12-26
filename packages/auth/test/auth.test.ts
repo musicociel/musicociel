@@ -1835,4 +1835,29 @@ describe("device authentication and scoped access", () => {
       ),
     ).toBe(true);
   });
+
+  it("notifies access refresh when revoking a device that only has group grants", async () => {
+    const dataDir = await createDataDir();
+    const refreshed: Array<{ deviceId: string; scope: string }> = [];
+    const auth = await createAuth(dataDir, (deviceId, scope) => {
+      refreshed.push({ deviceId, scope });
+    });
+    const admin = await auth.createDevice("Admin");
+    await auth.grant(admin.device.id, "server", ["admin"]);
+    const group = await auth.createGroup(
+      { device: admin.device },
+      "Session Guests",
+    );
+    await auth.grantSubject(`group:${group.id}`, "session:room-1", ["view"]);
+    const guest = await auth.createDevice("Guest");
+    await auth.updateGroup({ device: admin.device }, group.id, {
+      addMembers: [`device:${guest.device.id}`],
+    });
+    refreshed.length = 0;
+
+    expect(await auth.revokeDevice(guest.device.id)).toBe(true);
+    expect(refreshed).toEqual([
+      { deviceId: guest.device.id, scope: "session:room-1" },
+    ]);
+  });
 });

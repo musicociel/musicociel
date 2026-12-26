@@ -2203,7 +2203,17 @@ export async function createDeviceAuth(
       groups = previousGroups;
       throw error;
     }
-    for (const scope of new Set(removed.map((item) => item.scope)))
+    const groupScopes = previousGroups
+      .filter((group) => group.members.includes(sub))
+      .flatMap((group) =>
+        previousGrants
+          .filter((item) => item.subject === groupSubject(group.id))
+          .map((item) => item.scope),
+      );
+    for (const scope of new Set([
+      ...removed.map((item) => item.scope),
+      ...groupScopes,
+    ]))
       await notifyGrants(id, scope);
     return true;
   }
