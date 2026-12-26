@@ -380,5 +380,17 @@
   "audioDecodeError": "Impossible de décoder ce fichier audio.",
   "seekTimeline": "Position de lecture",
   "inputLevel": "Niveau d’entrée",
-  "exportTrack": "Télécharger"
+  "exportTrack": "Télécharger",
+  "returnToStart": "Revenir au début",
+  "zoomIn": "Zoomer",
+  "zoomOut": "Dézoomer",
+  "zoomFit": "Ajuster",
+  "dragToAlignHint": "Glissez une forme d’onde horizontalement pour aligner les pistes.",
+  "nudgeEarlier": "Avancer de 10 ms",
+  "nudgeLater": "Retarder de 10 ms",
+  "resetOffset": "Réinitialiser le décalage",
+  "spatialAudio": "Mode spatial",
+  "spatialStereo": "Stéréo",
+  "spatialHrtf": "HRTF 3D",
+  "backToSong": "Retour au chant"
 }

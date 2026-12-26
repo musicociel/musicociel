@@ -11,6 +11,7 @@ export interface TrackConfig {
 export interface TrackState extends TrackConfig {
   duration: number;
   loaded: boolean;
+  peaks: number[];
   error?: string;
 }
 
@@ -34,6 +35,14 @@ export interface RecordedTake {
   suggestedOffset: number;
 }
 
+export type SpatialMode = "stereo" | "hrtf";
+
+export interface HrtfPosition {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface MultitrackState {
   playing: boolean;
   recording: boolean;
@@ -43,6 +52,7 @@ export interface MultitrackState {
   currentTime: number;
   duration: number;
   loop: LoopRange | null;
+  spatialMode: SpatialMode;
   activeSection: number | undefined;
   inputLevel: number;
   tracks: TrackState[];
@@ -74,6 +84,17 @@ export function clampGain(gain: number): number {
 export function clampPan(pan: number): number {
   if (!Number.isFinite(pan)) return 0;
   return Math.max(-1, Math.min(1, pan));
+}
+
+export function panToHrtfPosition(pan: number, radius = 1.6): HrtfPosition {
+  const clamped = clampPan(pan);
+  const angle = clamped * (Math.PI / 2);
+  const safeRadius = Number.isFinite(radius) && radius > 0 ? radius : 1.6;
+  return {
+    x: Math.round(Math.sin(angle) * safeRadius * 1000) / 1000,
+    y: 0,
+    z: Math.round(-Math.cos(angle) * safeRadius * 1000) / 1000,
+  };
 }
 
 export function clampOffset(offset: number): number {
@@ -231,6 +252,70 @@ export function formatTime(seconds: number): string {
   const mins = Math.floor(rounded / 60);
   const secs = rounded % 60;
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function formatTimePrecise(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00.0";
+  const tenths = Math.floor(seconds * 10);
+  const mins = Math.floor(tenths / 600);
+  const secs = Math.floor((tenths % 600) / 10);
+  const frac = tenths % 10;
+  return `${mins}:${secs.toString().padStart(2, "0")}.${frac}`;
+}
+
+const RULER_STEPS = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120] as const;
+
+export function computeRulerStep(
+  pxPerSec: number,
+  minMajorPx = 72,
+): { major: number; minor: number } {
+  const safePx = Number.isFinite(pxPerSec) && pxPerSec > 0 ? pxPerSec : 40;
+  for (const step of RULER_STEPS) {
+    if (step * safePx >= minMajorPx) {
+      const minor = step >= 10 ? step / 5 : step >= 2 ? step / 2 : step / 4;
+      return { major: step, minor };
+    }
+  }
+  return { major: 120, minor: 30 };
+}
+
+export function computeWaveformPeaks(
+  channels: readonly ArrayLike<number>[],
+  bucketCount = 320,
+): number[] {
+  const count = Math.max(1, Math.min(2000, Math.floor(bucketCount)));
+  const length = channels[0]?.length ?? 0;
+  if (channels.length === 0 || length === 0) return [];
+  const samplesPerBucket = length / count;
+  const raw = new Array<number>(count);
+  let maxPeak = 0;
+
+  for (let bucket = 0; bucket < count; bucket += 1) {
+    const start = Math.floor(bucket * samplesPerBucket);
+    const end = Math.max(
+      start + 1,
+      Math.floor((bucket + 1) * samplesPerBucket),
+    );
+    const stride = Math.max(1, Math.floor((end - start) / 64));
+    let peak = 0;
+    for (let ch = 0; ch < channels.length; ch += 1) {
+      const data = channels[ch];
+      if (!data) continue;
+      for (let i = start; i < end && i < data.length; i += stride) {
+        const value = Math.abs(data[i] ?? 0);
+        if (value > peak) peak = value;
+      }
+    }
+    raw[bucket] = peak;
+    if (peak > maxPeak) maxPeak = peak;
+  }
+
+  if (maxPeak < 1e-4) return raw.fill(0);
+  const scale = 1 / maxPeak;
+  for (let i = 0; i < count; i += 1) {
+    raw[i] = Math.round(raw[i]! * scale * 1000) / 1000;
+  }
+  return raw;
 }
 
 export function normalizeTrackName(name: string, fallback: string): string {

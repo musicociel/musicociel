@@ -6,13 +6,16 @@ import {
   computeLoopWrap,
   computeTotalDuration,
   computeTrackSchedule,
+  computeWaveformPeaks,
   effectiveTrackGains,
+  panToHrtfPosition,
   selectRecordingMimeType,
   sortMarkers,
   type LoopRange,
   type MultitrackState,
   type RecordedTake,
   type SectionMarker,
+  type SpatialMode,
   type TrackConfig,
   type TrackState,
 } from "./model.js";
@@ -39,13 +42,42 @@ interface LoadedTrack {
   buffer?: AudioBuffer;
   duration: number;
   loaded: boolean;
+  peaks: number[];
   error?: string;
+}
+
+function extractBufferPeaks(buffer: AudioBuffer): number[] {
+  if (typeof buffer.getChannelData !== "function" || !buffer.numberOfChannels) {
+    return [];
+  }
+  const channels: Float32Array[] = [];
+  const count = Math.min(2, buffer.numberOfChannels);
+  for (let i = 0; i < count; i += 1) {
+    channels.push(buffer.getChannelData(i));
+  }
+  return computeWaveformPeaks(channels, 320);
 }
 
 interface ActiveTrackNode {
   source: AudioBufferSourceNode;
   gain: GainNode;
-  panner?: StereoPannerNode;
+  stereoPanner?: StereoPannerNode;
+  hrtfPanner?: PannerNode;
+}
+
+function applyHrtfPosition(
+  panner: PannerNode,
+  pan: number,
+  time: number,
+): void {
+  const pos = panToHrtfPosition(pan);
+  if (panner.positionX && panner.positionY && panner.positionZ) {
+    panner.positionX.setValueAtTime(pos.x, time);
+    panner.positionY.setValueAtTime(pos.y, time);
+    panner.positionZ.setValueAtTime(pos.z, time);
+  } else if (typeof panner.setPosition === "function") {
+    panner.setPosition(pos.x, pos.y, pos.z);
+  }
 }
 
 const START_AHEAD_SECONDS = 0.03;
@@ -61,6 +93,7 @@ export class MultitrackEngine {
 
   private markers: SectionMarker[] = [];
   private loop: LoopRange | null = null;
+  private spatialMode: SpatialMode = "stereo";
   private playing = false;
   private recording = false;
   private countingIn = false;
@@ -105,6 +138,7 @@ export class MultitrackEngine {
         ...entry.config,
         duration: entry.duration,
         loaded: entry.loaded,
+        peaks: entry.peaks,
         ...(entry.error ? { error: entry.error } : {}),
       }));
     const duration = computeTotalDuration(trackStates);
@@ -117,6 +151,7 @@ export class MultitrackEngine {
       currentTime: this.currentTime,
       duration,
       loop: this.loop ? { ...this.loop } : null,
+      spatialMode: this.spatialMode,
       activeSection: activeMarkerSection(this.markers, this.currentTime),
       inputLevel: this.inputLevel,
       tracks: trackStates,
@@ -141,6 +176,7 @@ export class MultitrackEngine {
       config: normalized,
       duration: 0,
       loaded: false,
+      peaks: [],
     };
     if (!this.tracks.has(config.id)) this.trackOrder.push(config.id);
     this.tracks.set(config.id, entry);
@@ -150,21 +186,29 @@ export class MultitrackEngine {
       const ctx = this.ensureContext();
       const raw = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
       const buffer = await ctx.decodeAudioData(raw.slice(0));
+      const peaks = extractBufferPeaks(buffer);
       const latest = this.tracks.get(config.id);
       if (!latest || latest !== entry) {
         return {
           ...normalized,
           duration: buffer.duration,
           loaded: true,
+          peaks,
         };
       }
       entry.buffer = buffer;
       entry.duration = buffer.duration;
       entry.loaded = true;
+      entry.peaks = peaks;
       delete entry.error;
       if (this.playing) this.restartPlaybackAt(this.computePlayhead());
       this.emit();
-      return { ...entry.config, duration: entry.duration, loaded: true };
+      return {
+        ...entry.config,
+        duration: entry.duration,
+        loaded: true,
+        peaks: entry.peaks,
+      };
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "Could not decode audio";
@@ -175,6 +219,7 @@ export class MultitrackEngine {
         ...entry.config,
         duration: 0,
         loaded: false,
+        peaks: [],
         error: message,
       };
     }
@@ -236,6 +281,14 @@ export class MultitrackEngine {
 
   setMarkers(markers: readonly SectionMarker[]): void {
     this.markers = sortMarkers(markers);
+    this.emit();
+  }
+
+  setSpatialMode(mode: SpatialMode): void {
+    const next: SpatialMode = mode === "hrtf" ? "hrtf" : "stereo";
+    if (this.spatialMode === next) return;
+    this.spatialMode = next;
+    if (this.playing) this.restartPlaybackAt(this.computePlayhead());
     this.emit();
   }
 
@@ -588,13 +641,30 @@ export class MultitrackEngine {
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(gains.get(id) ?? 0, baseContextTime);
 
-      let panner: StereoPannerNode | undefined;
-      if (typeof ctx.createStereoPanner === "function") {
-        panner = ctx.createStereoPanner();
-        panner.pan.setValueAtTime(clampPan(entry.config.pan), baseContextTime);
+      let stereoPanner: StereoPannerNode | undefined;
+      let hrtfPanner: PannerNode | undefined;
+      if (
+        this.spatialMode === "hrtf" &&
+        typeof ctx.createPanner === "function"
+      ) {
+        hrtfPanner = ctx.createPanner();
+        hrtfPanner.panningModel = "HRTF";
+        hrtfPanner.distanceModel = "inverse";
+        hrtfPanner.refDistance = 1;
+        hrtfPanner.rolloffFactor = 0.5;
+        applyHrtfPosition(hrtfPanner, entry.config.pan, baseContextTime);
         source.connect(gain);
-        gain.connect(panner);
-        panner.connect(ctx.destination);
+        gain.connect(hrtfPanner);
+        hrtfPanner.connect(ctx.destination);
+      } else if (typeof ctx.createStereoPanner === "function") {
+        stereoPanner = ctx.createStereoPanner();
+        stereoPanner.pan.setValueAtTime(
+          clampPan(entry.config.pan),
+          baseContextTime,
+        );
+        source.connect(gain);
+        gain.connect(stereoPanner);
+        stereoPanner.connect(ctx.destination);
       } else {
         source.connect(gain);
         gain.connect(ctx.destination);
@@ -608,7 +678,8 @@ export class MultitrackEngine {
       this.activeNodes.set(id, {
         source,
         gain,
-        ...(panner ? { panner } : {}),
+        ...(stereoPanner ? { stereoPanner } : {}),
+        ...(hrtfPanner ? { hrtfPanner } : {}),
       });
     }
   }
@@ -625,8 +696,10 @@ export class MultitrackEngine {
       const entry = this.tracks.get(id);
       if (!entry) continue;
       node.gain.gain.setValueAtTime(gains.get(id) ?? 0, now);
-      if (node.panner) {
-        node.panner.pan.setValueAtTime(clampPan(entry.config.pan), now);
+      if (node.hrtfPanner) {
+        applyHrtfPosition(node.hrtfPanner, entry.config.pan, now);
+      } else if (node.stereoPanner) {
+        node.stereoPanner.pan.setValueAtTime(clampPan(entry.config.pan), now);
       }
     }
   }
@@ -646,7 +719,8 @@ export class MultitrackEngine {
     }
     node.source.disconnect();
     node.gain.disconnect();
-    node.panner?.disconnect();
+    node.stereoPanner?.disconnect();
+    node.hrtfPanner?.disconnect();
   }
 
   private setupMeter(ctx: AudioContext, stream: MediaStream): void {

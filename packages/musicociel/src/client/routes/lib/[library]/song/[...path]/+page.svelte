@@ -20,6 +20,7 @@
     upsertSectionMarker,
     type MultitrackState,
     type RecordedTake,
+    type SpatialMode,
     type TrackConfig,
   } from "@musicociel/multitrack";
   import { parseSong } from "../../../../../../core/index.js";
@@ -295,6 +296,7 @@
     engine.clearTracks();
     engine.setMarkers([]);
     engine.setLoop(null);
+    engine.setSpatialMode("stereo");
     trackBlobs = {};
     pendingTake = null;
     pendingTakeName = "";
@@ -311,6 +313,7 @@
       );
       if (generation !== tracksLoadGeneration) return;
       latencyMs = loaded.latencyMs;
+      engine.setSpatialMode(loaded.spatialMode);
       engine.setMarkers(loaded.markers);
       if (loaded.tracks.length > 0) rehearsalOpen = true;
       for (const item of loaded.tracks) {
@@ -333,13 +336,19 @@
     engine.seek(time);
   }
 
+  function handleSpatialModeChange(mode: SpatialMode) {
+    engine.setSpatialMode(mode);
+    void getTrackStore()
+      .saveSpatialMode(library, path, mode)
+      .catch(() => undefined);
+  }
+
   async function handleRecordStart() {
     rehearsalError = "";
     if (!canRecord) {
       rehearsalError = m.microphoneNeedsHttps();
       return;
     }
-    mixerOpen = false;
     rehearsalOpen = true;
     const parsedTempo = Number(songMetadata.tempo);
     const bpm =
@@ -1028,6 +1037,7 @@
 
 <RehearsalDrawer
   open={mixerOpen}
+  songTitle={songMetadata.title ?? ""}
   state={mtState}
   {canRecord}
   error={rehearsalError}
@@ -1038,8 +1048,14 @@
   {pendingTake}
   {pendingTakeName}
   {markMode}
+  {loopDraftStart}
   sections={songSectionItems}
   onClose={() => (mixerOpen = false)}
+  onPlayPause={handlePlayPause}
+  onSeek={handleSeek}
+  onReturnToStart={() => handleSeek(0)}
+  onLoopClick={handleLoopClick}
+  onSpatialModeChange={handleSpatialModeChange}
   onRecordStart={() => void handleRecordStart()}
   onRecordStop={() => void handleRecordStop()}
   onImportFiles={(files) => void handleImportFiles(files)}
@@ -1058,7 +1074,6 @@
   onClearSectionMarker={handleClearSectionMarker}
   onJumpToMarker={(time) => {
     engine.seek(time);
-    mixerOpen = false;
   }}
 />
 

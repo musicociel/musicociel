@@ -11,6 +11,7 @@ describe("LocalTrackStore", () => {
         tracks: [],
         markers: [],
         latencyMs: undefined,
+        spatialMode: "stereo",
       });
 
       const blob1 = new Blob([new Uint8Array([10, 20, 30, 40])], {
@@ -43,6 +44,7 @@ describe("LocalTrackStore", () => {
         { time: 0, position: { section: 0 } },
       ]);
       await store.saveLatencyMs("main", "grace.cho", 42);
+      await store.saveSpatialMode("main", "grace.cho", "hrtf");
 
       const loaded = await store.loadSong("main", "grace.cho");
       expect(loaded.tracks).toHaveLength(1);
@@ -64,6 +66,7 @@ describe("LocalTrackStore", () => {
         { time: 14.5, position: { section: 1 } },
       ]);
       expect(loaded.latencyMs).toBe(42);
+      expect(loaded.spatialMode).toBe("hrtf");
 
       // Songs are isolated from each other
       expect((await store.loadSong("main", "other.cho")).tracks).toHaveLength(
@@ -80,6 +83,7 @@ describe("LocalTrackStore", () => {
         tracks: [],
         markers: [],
         latencyMs: undefined,
+        spatialMode: "stereo",
       });
     } finally {
       await store.close();

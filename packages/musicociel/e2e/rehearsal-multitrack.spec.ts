@@ -79,6 +79,8 @@ test.describe("local multitrack rehearsal", () => {
 
     const tracks = drawer.locator("[data-track-row]");
     await expect(tracks).toHaveCount(2);
+    await expect(drawer.locator("[data-track-clip]")).toHaveCount(2);
+    await expect(drawer.locator("[data-daw-ruler]")).toBeVisible();
 
     const firstTrack = tracks.nth(0);
     const secondTrack = tracks.nth(1);
@@ -88,6 +90,31 @@ test.describe("local multitrack rehearsal", () => {
     await expect(secondTrack.getByLabel("Track name")).toHaveValue(
       "vocal-harmony",
     );
+
+    // Drag the second track's waveform clip horizontally to align it
+    const secondClip = secondTrack.locator("[data-track-clip]");
+    const clipBox = await secondClip.boundingBox();
+    expect(clipBox).not.toBeNull();
+    await page.mouse.move(
+      clipBox!.x + clipBox!.width / 2,
+      clipBox!.y + clipBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      clipBox!.x + clipBox!.width / 2 + 40,
+      clipBox!.y + clipBox!.height / 2,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+    await expect(secondTrack.locator("[data-track-offset]")).toHaveText(
+      /^\+\d+ ms$/,
+    );
+
+    // Switch spatial playback mode to HRTF 3D
+    await drawer.getByRole("button", { name: "HRTF 3D", exact: true }).click();
+    await expect(
+      drawer.getByRole("button", { name: "HRTF 3D", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
 
     await firstTrack
       .getByRole("button", { name: "Mute guitar-guide", exact: true })
@@ -109,7 +136,7 @@ test.describe("local multitrack rehearsal", () => {
       }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    await drawer.locator("summary", { hasText: /Section markers/i }).click();
+    await drawer.getByRole("button", { name: /Section markers/i }).click();
     await drawer
       .getByRole("button", { name: "Set to current time" })
       .first()
@@ -151,6 +178,12 @@ test.describe("local multitrack rehearsal", () => {
       .getByRole("button", { name: "Mixer & tracks", exact: true })
       .click();
     await expect(drawer.locator("[data-track-row]")).toHaveCount(2);
+    await expect(
+      drawer.getByRole("button", { name: "HRTF 3D", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      drawer.locator("[data-track-row]").nth(1).locator("[data-track-offset]"),
+    ).toHaveText(/^\+\d+ ms$/);
     await expect(
       drawer
         .locator("[data-track-row]")

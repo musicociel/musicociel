@@ -380,5 +380,17 @@
   "audioDecodeError": "Could not decode this audio file.",
   "seekTimeline": "Seek playback",
   "inputLevel": "Input level",
-  "exportTrack": "Download"
+  "exportTrack": "Download",
+  "returnToStart": "Return to start",
+  "zoomIn": "Zoom in",
+  "zoomOut": "Zoom out",
+  "zoomFit": "Fit",
+  "dragToAlignHint": "Drag any waveform clip horizontally to align tracks.",
+  "nudgeEarlier": "Nudge 10 ms earlier",
+  "nudgeLater": "Nudge 10 ms later",
+  "resetOffset": "Reset offset",
+  "spatialAudio": "Spatial mode",
+  "spatialStereo": "Stereo",
+  "spatialHrtf": "HRTF 3D",
+  "backToSong": "Back to song"
 }

@@ -4,6 +4,7 @@ import {
   clampPan,
   sortMarkers,
   type SectionMarker,
+  type SpatialMode,
   type TrackConfig,
 } from "@musicociel/multitrack";
 import { transactionResult } from "./storage.js";
@@ -15,6 +16,7 @@ interface StoredSongMultitrack {
   tracks: TrackConfig[];
   markers: SectionMarker[];
   latencyMs?: number;
+  spatialMode?: SpatialMode;
   updatedAt: number;
 }
 
@@ -36,6 +38,7 @@ export interface LoadedSongMultitrack {
   tracks: LoadedTrackRecord[];
   markers: SectionMarker[];
   latencyMs: number | undefined;
+  spatialMode: SpatialMode;
 }
 
 function songKey(library: string, path: string): string {
@@ -92,7 +95,12 @@ export class LocalTrackStore {
       metaTx.objectStore("songs").get(key),
     )) as StoredSongMultitrack | undefined;
     if (!song) {
-      return { tracks: [], markers: [], latencyMs: undefined };
+      return {
+        tracks: [],
+        markers: [],
+        latencyMs: undefined,
+        spatialMode: "stereo",
+      };
     }
 
     const tracks: LoadedTrackRecord[] = [];
@@ -118,6 +126,7 @@ export class LocalTrackStore {
         typeof song.latencyMs === "number" && Number.isFinite(song.latencyMs)
           ? song.latencyMs
           : undefined,
+      spatialMode: song.spatialMode === "hrtf" ? "hrtf" : "stereo",
     };
   }
 
@@ -239,12 +248,31 @@ export class LocalTrackStore {
       tracks: existing.tracks,
       markers: existing.markers,
       updatedAt: Date.now(),
+      ...(existing.spatialMode ? { spatialMode: existing.spatialMode } : {}),
       ...(latencyMs !== undefined && Number.isFinite(latencyMs)
         ? { latencyMs }
         : {}),
     };
     const tx = database.transaction("songs", "readwrite");
     await transactionResult(tx, tx.objectStore("songs").put(next));
+  }
+
+  async saveSpatialMode(
+    library: string,
+    path: string,
+    spatialMode: SpatialMode,
+  ): Promise<void> {
+    const database = await this.databasePromise;
+    const existing = await this.getSongRecord(database, library, path);
+    const tx = database.transaction("songs", "readwrite");
+    await transactionResult(
+      tx,
+      tx.objectStore("songs").put({
+        ...existing,
+        spatialMode: spatialMode === "hrtf" ? "hrtf" : "stereo",
+        updatedAt: Date.now(),
+      } satisfies StoredSongMultitrack),
+    );
   }
 
   async clearSong(library: string, path: string): Promise<void> {

@@ -5,14 +5,18 @@ import {
   clampOffset,
   clampPan,
   computeLoopWrap,
+  computeRulerStep,
   computeTotalDuration,
   computeTrackSchedule,
+  computeWaveformPeaks,
   effectiveTrackGains,
   formatTime,
+  formatTimePrecise,
   markerTimeForSection,
   MultitrackEngine,
   newTrackId,
   normalizeTrackName,
+  panToHrtfPosition,
   removeSectionMarker,
   selectRecordingMimeType,
   sortMarkers,
@@ -59,6 +63,27 @@ describe("multitrack model helpers", () => {
       b: 0.8,
       c: 0,
     });
+  });
+
+  it("extracts normalized waveform peaks and ruler steps", () => {
+    expect(computeWaveformPeaks([], 16)).toEqual([]);
+    expect(computeWaveformPeaks([new Float32Array(16)], 4)).toEqual([
+      0, 0, 0, 0,
+    ]);
+
+    const left = new Float32Array([0.1, -0.2, 0.5, 0.0, 0.0, 0.0, -0.4, 0.2]);
+    const right = new Float32Array([0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0]);
+    expect(computeWaveformPeaks([left, right], 4)).toEqual([0.4, 1, 0.5, 0.8]);
+
+    expect(formatTimePrecise(0)).toBe("0:00.0");
+    expect(formatTimePrecise(65.49)).toBe("1:05.4");
+    expect(computeRulerStep(160).major).toBe(0.5);
+    expect(computeRulerStep(40).major).toBe(2);
+    expect(computeRulerStep(10).major).toBe(10);
+
+    expect(panToHrtfPosition(0)).toEqual({ x: 0, y: 0, z: -1.6 });
+    expect(panToHrtfPosition(-1)).toEqual({ x: -1.6, y: 0, z: -0 });
+    expect(panToHrtfPosition(1)).toEqual({ x: 1.6, y: 0, z: -0 });
   });
 
   it("computes track playback schedules for positive, zero, and negative offsets", () => {
@@ -382,6 +407,73 @@ describe("MultitrackEngine", () => {
     expect(stopTrack).toHaveBeenCalledTimes(1);
     expect(engine.getState().recording).toBe(false);
     expect(engine.getState().currentTime).toBe(2);
+
+    engine.dispose();
+  });
+
+  it("uses HRTF PannerNode when spatialMode is hrtf", async () => {
+    const hrtfPanners: Array<{
+      panningModel: string;
+      posX: number;
+      posZ: number;
+    }> = [];
+    const fake = createFakeAudioContext();
+    const ctxWithHrtf = Object.assign(fake.ctx, {
+      createPanner: () => {
+        const record = { panningModel: "equalpower", posX: 0, posZ: 0 };
+        hrtfPanners.push(record);
+        return {
+          get panningModel() {
+            return record.panningModel;
+          },
+          set panningModel(value: string) {
+            record.panningModel = value;
+          },
+          distanceModel: "inverse",
+          refDistance: 1,
+          rolloffFactor: 1,
+          positionX: {
+            setValueAtTime: (value: number) => {
+              record.posX = value;
+            },
+          },
+          positionY: { setValueAtTime: vi.fn() },
+          positionZ: {
+            setValueAtTime: (value: number) => {
+              record.posZ = value;
+            },
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        } as unknown as PannerNode;
+      },
+    });
+
+    const engine = new MultitrackEngine({
+      createAudioContext: () => ctxWithHrtf,
+    });
+    await engine.loadTrack(
+      {
+        id: "t1",
+        name: "Guitar",
+        gain: 1,
+        pan: -0.5,
+        mute: false,
+        solo: false,
+        offset: 0,
+      },
+      new ArrayBuffer(4000),
+    );
+    engine.setSpatialMode("hrtf");
+    expect(engine.getState().spatialMode).toBe("hrtf");
+    await engine.play();
+    expect(hrtfPanners).toHaveLength(1);
+    expect(hrtfPanners[0]?.panningModel).toBe("HRTF");
+    expect(hrtfPanners[0]?.posX).toBeLessThan(0);
+    expect(hrtfPanners[0]?.posZ).toBeLessThan(0);
+
+    engine.setTrackConfig("t1", { pan: 1 });
+    expect(hrtfPanners[0]?.posX).toBeCloseTo(1.6, 2);
 
     engine.dispose();
   });
