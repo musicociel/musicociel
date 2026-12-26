@@ -286,6 +286,7 @@ export const test = base.extend<{
     try {
       await server.start();
       await context.clearCookies();
+      await expect.poll(() => server.bootstrapUrl()).toBeTruthy();
       await use(server);
     } finally {
       await server.stop();

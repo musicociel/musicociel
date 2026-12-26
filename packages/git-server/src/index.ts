@@ -4,10 +4,13 @@ import {
   chmod,
   lstat,
   mkdir,
+  mkdtemp,
   open,
   realpath,
   rename,
+  rm,
   unlink,
+  writeFile,
 } from "node:fs/promises";
 import {
   basename,
@@ -19,6 +22,7 @@ import {
   resolve,
   sep,
 } from "node:path";
+import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { promisify } from "node:util";
 import { createGunzip } from "node:zlib";
@@ -352,6 +356,8 @@ function parseCatFileBatch(
 
 export interface WorkingCopy {
   readonly dir: string;
+  /** Path inside the enclosing repository (`songs/`), empty at its root. */
+  readonly prefix: string;
   head(): Promise<string>;
   listFiles(commit?: string): Promise<GitFile[]>;
   readFile(path: string, commit?: string): Promise<Buffer>;
@@ -558,6 +564,7 @@ export async function openWorkingCopy(
 
   return {
     dir: absolute,
+    prefix,
     async head() {
       return (await run(repoDir, ["rev-parse", "HEAD"])).toString().trim();
     },
@@ -1348,4 +1355,281 @@ export async function handleSmartHttp(
   }
 
   return false;
+}
+
+/** Gives Git the header in a private file: arguments and variables are easier to leak. */
+async function withRemoteGitEnv<T>(
+  authHeader: string | undefined,
+  use: (env: NodeJS.ProcessEnv) => Promise<T>,
+): Promise<T> {
+  if (!authHeader) return use(gitEnv);
+  const dir = await mkdtemp(join(tmpdir(), "git-auth-"));
+  try {
+    const path = join(dir, "config");
+    await writeFile(
+      path,
+      `[http]\n\textraHeader = ${JSON.stringify(authHeader)}\n`,
+      { mode: 0o600 },
+    );
+    return await use({
+      ...gitEnv,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "include.path",
+      GIT_CONFIG_VALUE_0: path,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export type PeerRepoSyncResult =
+  | { status: "up-to-date"; head: string }
+  | { status: "updated"; head: string }
+  | { status: "pushed"; head: string }
+  | { status: "merged"; head: string }
+  | { status: "conflict"; head: string; conflictBranch: string };
+
+/** Text files of one commit, by path. */
+export type RepoFiles = ReadonlyMap<string, string>;
+
+export type RepoFilesMerger = (
+  base: RepoFiles,
+  ours: RepoFiles,
+  theirs: RepoFiles,
+) => ReadonlyMap<string, string>;
+
+async function runWithInput(
+  dir: string,
+  args: string[],
+  input: string,
+  env: NodeJS.ProcessEnv = gitEnv,
+): Promise<string> {
+  const pending = exec("git", args, { cwd: dir, env, windowsHide: true });
+  // A command that exits without reading its input reports through its status.
+  pending.child.stdin?.on("error", () => undefined);
+  pending.child.stdin?.end(input);
+  return stripTrailingNewline((await pending).stdout);
+}
+
+async function readRepoFiles(
+  dir: string,
+  commit: string | undefined,
+): Promise<Map<string, string>> {
+  if (!commit) return new Map();
+  const entries = (await run(dir, ["ls-tree", "-r", "-z", commit]))
+    .toString()
+    .split("\0")
+    .flatMap((line) => {
+      const match = /^\d+ blob ([0-9a-f]+)\t(.+)$/su.exec(line);
+      return match ? [{ oid: match[1]!, path: match[2]! }] : [];
+    });
+  if (!entries.length) return new Map();
+  const oids = [...new Set(entries.map(({ oid }) => oid))];
+  const blobs = parseCatFileBatch(await catFileBatch(dir, oids), oids);
+  return new Map(
+    entries.map(({ oid, path }) => [path, blobs.get(oid)!.toString("utf8")]),
+  );
+}
+
+/** Commits the merger's result on top of both heads, without touching the working tree. */
+async function createMergeCommit(
+  dir: string,
+  heads: { base?: string; ours: string; theirs: string },
+  merger: RepoFilesMerger,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  const [base, ours, theirs] = await Promise.all([
+    readRepoFiles(dir, heads.base),
+    readRepoFiles(dir, heads.ours),
+    readRepoFiles(dir, heads.theirs),
+  ]);
+  const merged = merger(base, ours, theirs);
+  const updates: string[] = [];
+  for (const path of theirs.keys())
+    if (!merged.has(path))
+      updates.push(`0 ${"0".repeat(heads.theirs.length)}\t${path}\0`);
+  for (const [path, content] of merged) {
+    if (theirs.get(path) === content) continue;
+    const oid = await runWithInput(
+      dir,
+      ["hash-object", "-w", "--stdin"],
+      content,
+    );
+    updates.push(`100644 ${oid}\t${safePath(path)}\0`);
+  }
+  // Nothing of ours survives: adopt their commit instead of an empty merge.
+  if (!updates.length) return heads.theirs;
+  const gitDir = stripTrailingNewline(
+    (await run(dir, ["rev-parse", "--absolute-git-dir"])).toString(),
+  );
+  const indexFile = join(
+    gitDir,
+    `merge-index-${randomBytes(8).toString("hex")}`,
+  );
+  const indexEnv = { ...env, GIT_INDEX_FILE: indexFile };
+  try {
+    await runWithInput(dir, ["read-tree", heads.theirs], "", indexEnv);
+    await runWithInput(
+      dir,
+      ["update-index", "-z", "--index-info"],
+      updates.join(""),
+      indexEnv,
+    );
+    const tree = await runWithInput(dir, ["write-tree"], "", indexEnv);
+    return await runWithInput(
+      dir,
+      ["commit-tree", tree, "-p", heads.ours, "-p", heads.theirs],
+      "Merge peer changes",
+      env,
+    );
+  } finally {
+    await unlink(indexFile).catch(() => undefined);
+  }
+}
+
+const MAX_SYNC_ATTEMPTS = 3;
+
+/**
+ * Synchronizes `main` with a remote in both directions. Diverged histories are
+ * merged by `mergeFiles` when given, otherwise by Git, where a conflict keeps
+ * the remote version and saves ours in a `conflict/<peer>/<time>` branch.
+ */
+export async function syncRepoWithRemote(
+  repoDir: string,
+  options: {
+    remoteUrl: string;
+    authHeader?: string;
+    peerId: string;
+    author?: { name: string; email: string };
+    mergeFiles?: RepoFilesMerger;
+  },
+): Promise<PeerRepoSyncResult> {
+  const realDir = await realPathOrResolved(resolve(repoDir));
+  const runRemote = (args: string[]) =>
+    withRemoteGitEnv(options.authHeader, (env) =>
+      exec("git", args, {
+        cwd: realDir,
+        env,
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+      }),
+    );
+  const author = options.author ?? {
+    name: "Musicociel Peer Sync",
+    email: "sync@musicociel.local",
+  };
+  const authorEnv = {
+    ...gitEnv,
+    GIT_AUTHOR_NAME: author.name,
+    GIT_AUTHOR_EMAIL: author.email,
+    GIT_COMMITTER_NAME: author.name,
+    GIT_COMMITTER_EMAIL: author.email,
+  };
+  const remoteRef = "refs/remotes/peer/main";
+  const revParse = async (ref: string) =>
+    stripTrailingNewline((await run(realDir, ["rev-parse", ref])).toString());
+  const isEmpty = async (commit: string) =>
+    !(await run(realDir, ["ls-tree", commit])).toString();
+
+  async function syncOnce(): Promise<{
+    result: PeerRepoSyncResult;
+    push: boolean;
+  }> {
+    await runRemote([
+      "fetch",
+      "--no-tags",
+      options.remoteUrl,
+      `+refs/heads/main:${remoteRef}`,
+    ]);
+    const localHead = await revParse("HEAD");
+    const remoteHead = await revParse(remoteRef);
+    const done = (result: PeerRepoSyncResult, push = false) => ({
+      result,
+      push,
+    });
+    if (localHead === remoteHead)
+      return done({ status: "up-to-date", head: localHead });
+
+    const base =
+      stripTrailingNewline(
+        (
+          await run(realDir, ["merge-base", localHead, remoteHead], {
+            allowFailure: true,
+          })
+        ).toString(),
+      ) || undefined;
+    if (base === localHead) {
+      await run(realDir, ["merge", "--ff-only", remoteRef]);
+      return done({ status: "updated", head: remoteHead });
+    }
+    if (base === remoteHead)
+      return done({ status: "pushed", head: localHead }, true);
+
+    if (options.mergeFiles) {
+      const merged = await createMergeCommit(
+        realDir,
+        { ...(base ? { base } : {}), ours: localHead, theirs: remoteHead },
+        options.mergeFiles,
+        authorEnv,
+      );
+      await run(realDir, ["reset", "--keep", merged]);
+      return merged === remoteHead
+        ? done({ status: "updated", head: remoteHead })
+        : done({ status: "merged", head: merged }, true);
+    }
+
+    if (!base && (await isEmpty(localHead))) {
+      await run(realDir, ["reset", "--hard", remoteRef]);
+      return done({ status: "updated", head: remoteHead });
+    }
+    try {
+      await exec(
+        "git",
+        [
+          "merge",
+          "--no-edit",
+          ...(base ? [] : ["--allow-unrelated-histories"]),
+          remoteRef,
+        ],
+        {
+          cwd: realDir,
+          env: authorEnv,
+          maxBuffer: 64 * 1024 * 1024,
+          windowsHide: true,
+        },
+      );
+    } catch {
+      await run(realDir, ["merge", "--abort"], { allowFailure: true });
+      const safePeerId =
+        options.peerId.replace(/[^a-zA-Z0-9._-]+/gu, "-") || "local";
+      const ts = new Date().toISOString().replace(/[:.]/gu, "-");
+      const conflictBranch = `conflict/${safePeerId}/${ts}`;
+      await runRemote([
+        "push",
+        options.remoteUrl,
+        `HEAD:refs/heads/${conflictBranch}`,
+      ]);
+      await run(realDir, ["reset", "--hard", remoteRef]);
+      return done({ status: "conflict", head: remoteHead, conflictBranch });
+    }
+    return done({ status: "merged", head: await revParse("HEAD") }, true);
+  }
+
+  return withLock(realDir, async () => {
+    if (await hasHooksInsideWorkingTree(realDir))
+      throw new Error(
+        "Sync is disabled while Git hooks live inside the working tree",
+      );
+    for (let attempt = 1; ; attempt += 1) {
+      const { result, push } = await syncOnce();
+      if (!push) return result;
+      try {
+        await runRemote(["push", options.remoteUrl, "HEAD:refs/heads/main"]);
+        return result;
+      } catch (error) {
+        // The remote may have moved since the fetch: merge again.
+        if (attempt >= MAX_SYNC_ATTEMPTS) throw error;
+      }
+    }
+  });
 }

@@ -23,7 +23,7 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 - Clients (`client:<id>`) can never hold `server:admin`, `server:createLibraries`, or `library:<name>:owner`; Passes are restricted by `passAllowed`.
 - **Library paths**: the UI/API never registers arbitrary filesystem paths. Managed libraries live under the server data directory; external paths are CLI-only (`--lib name=path`).
 - **Git smart-HTTP** (`/git/<library>`): enforces `git_pull`/`git_push` rights and blocks working-tree hooks / `refs/replace` bypasses.
-- **Secrets**: read only from files whose paths are configurable (`cookieSecretFile`, `smtp.passwordFile`, OIDC `clientSecretFile`), or from stdin (CLI passwords); never from environment variables, command-line arguments, or inline values. Store only a hash when the clear-text value is not needed.
+- **Secrets**: read only from files whose paths are configurable (`cookieSecretFile`, `smtp.passwordFile`, OIDC `clientSecretFile`, `peer.tokenFile`, `peer.peers[].tokenHashFile`), or from stdin (CLI passwords); never from environment variables, command-line arguments, or inline values. Store only a hash when the clear-text value is not needed.
 
 ## Browser, LAN & UI Rules
 

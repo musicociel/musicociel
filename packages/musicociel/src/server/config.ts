@@ -30,6 +30,29 @@ export interface SmtpConfig {
   from: string;
 }
 
+export type PeerRole = "standalone" | "primary" | "local";
+
+/** A venue server the primary accepts. */
+export interface PeerVenueConfig {
+  id: string;
+  /** Hexadecimal SHA-256 of the venue's token. */
+  tokenHash: string;
+  /** Addresses or CIDR ranges it may connect from. */
+  allowedIps?: string[];
+}
+
+export interface PeerConfig {
+  role: PeerRole;
+  id?: string;
+  primaryUrl?: string;
+  /** Local: sent to the primary. */
+  token?: string;
+  /** Primary: the venues it accepts. */
+  peers?: PeerVenueConfig[];
+  syncIntervalSec?: number;
+  /** Local: accept an `http://` primary, for a link that is already encrypted. */
+  allowHttp?: boolean;
+}
 export interface ServerConfig {
   publicUrl?: string;
   ui?: string;
@@ -40,6 +63,7 @@ export interface ServerConfig {
   auth: {
     oidc: OidcProviderConfig[];
   };
+  peer?: PeerConfig;
 }
 
 function asString(value: unknown): string | undefined {
@@ -204,6 +228,87 @@ export function normalizePublicUrl(
   return parsed.origin + parsed.pathname.replace(/\/+$/u, "");
 }
 
+async function parsePeerVenue(
+  raw: unknown,
+  dataDir: string,
+): Promise<PeerVenueConfig> {
+  const obj =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const id = asString(obj.id);
+  const hashFile = asString(obj.tokenHashFile ?? obj.token_hash_file);
+  if (!id || !hashFile)
+    throw new Error("Each peer.peers entry needs an id and a tokenHashFile");
+  const setting = `tokenHashFile of peer "${id}"`;
+  const tokenHash = await readSecretFile(dataDir, hashFile, setting);
+  if (!/^[0-9a-f]{64}$/iu.test(tokenHash))
+    throw new Error(
+      `${setting} must contain only a SHA-256 hash in hexadecimal, without a newline`,
+    );
+  const allowedIps = obj.allowedIps ?? obj.allowed_ips;
+  if (
+    allowedIps !== undefined &&
+    !(
+      Array.isArray(allowedIps) &&
+      allowedIps.every((entry) => typeof entry === "string")
+    )
+  )
+    throw new Error(
+      `allowedIps of peer "${id}" must be a list of IP addresses or ranges`,
+    );
+  return { id, tokenHash, ...(allowedIps ? { allowedIps } : {}) };
+}
+
+async function parsePeerConfig(
+  raw: unknown,
+  dataDir: string,
+): Promise<PeerConfig | undefined> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawRole = asString(obj.role);
+  const role: PeerRole =
+    rawRole === "primary" || rawRole === "local" || rawRole === "standalone"
+      ? rawRole
+      : "standalone";
+  const id = asString(obj.id);
+  const primaryUrl = normalizePublicUrl(
+    asString(obj.primaryUrl ?? obj.primary_url),
+  );
+  const tokenFile = asString(obj.tokenFile ?? obj.token_file);
+  const token =
+    role === "local" && tokenFile
+      ? await readSecretFile(dataDir, tokenFile, "peer.tokenFile")
+      : undefined;
+  // The primary stores a fast hash, which only protects a long random token.
+  if (token && !/^[!-~]{32,}$/u.test(token))
+    throw new Error(
+      "peer.tokenFile must contain at least 32 characters, without spaces or newlines",
+    );
+  if (obj.peers !== undefined && !Array.isArray(obj.peers))
+    throw new Error("peer.peers must be a list");
+  const peers =
+    role === "primary" && obj.peers
+      ? await Promise.all(
+          (obj.peers as unknown[]).map((peer) => parsePeerVenue(peer, dataDir)),
+        )
+      : undefined;
+  const rawInterval = obj.syncIntervalSec ?? obj.sync_interval_sec;
+  const syncIntervalSec =
+    typeof rawInterval === "number" &&
+    Number.isFinite(rawInterval) &&
+    rawInterval >= 5
+      ? Math.floor(rawInterval)
+      : undefined;
+  return {
+    role,
+    ...(id ? { id } : {}),
+    ...(primaryUrl ? { primaryUrl } : {}),
+    ...(token ? { token } : {}),
+    ...(peers ? { peers } : {}),
+    ...(syncIntervalSec !== undefined ? { syncIntervalSec } : {}),
+    ...((obj.allowHttp ?? obj.allow_http) === true ? { allowHttp: true } : {}),
+  };
+}
+
 export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const empty: ServerConfig = {
     trustProxy: false,
@@ -238,6 +343,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const oidc = (
     await Promise.all(rawOidc.map((raw) => parseOidcProvider(raw, dataDir)))
   ).filter((item): item is OidcProviderConfig => item !== undefined);
+  const peer = await parsePeerConfig(root.peer, dataDir);
   return {
     ...(publicUrl ? { publicUrl } : {}),
     ...(ui ? { ui } : {}),
@@ -247,5 +353,6 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
       : {}),
     ...(smtp ? { smtp } : {}),
     auth: { oidc },
+    ...(peer ? { peer } : {}),
   };
 }

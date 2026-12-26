@@ -8,6 +8,7 @@ import {
   clearSessionCookieHeader,
   createAccountStore,
   createCookieSigner,
+  createDirFileStore,
   createAuth,
   createOidcManager,
   hashPassword,
@@ -250,6 +251,35 @@ describe("local accounts, sessions, and PATs", () => {
     expect(
       await store.resetPassword(nextReset!.token, "another-password"),
     ).toBeUndefined();
+  });
+
+  it("invalidates reset tokens when a reload brings in a new password", async () => {
+    const dir = await makeTempDir();
+    const store = await createAccountStore(dir);
+    const alice = await store.createUser({ username: "alice" });
+    const createReset = () =>
+      store.createUserToken({
+        userId: alice.id,
+        purpose: "password-reset",
+        expiresInMs: 60_000,
+      });
+    const reset = await createReset();
+    const admin = createDirFileStore(dir);
+    const path = `users/${alice.id}.json`;
+    const record = JSON.parse((await admin.read(path))!) as object;
+    await admin.commit(
+      [{ path, content: JSON.stringify({ ...record, passwordHash: "new" }) }],
+      "Sync",
+    );
+    await store.reload();
+    expect(
+      await store.resetPassword(reset!.token, "another-password"),
+    ).toBeUndefined();
+    const later = await createReset();
+    await store.reload();
+    expect(
+      await store.resetPassword(later!.token, "another-password"),
+    ).toBeDefined();
   });
 
   it("verifies the e-mail address only for an e-mailed reset token", async () => {

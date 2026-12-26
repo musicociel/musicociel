@@ -12,6 +12,11 @@ import { dirname, join } from "node:path";
 export interface AdminFileChange {
   path: string;
   content: string | null;
+  /**
+   * Content this change was based on (`undefined` for a new file). A store that
+   * other servers also write to merges the change when the file has moved on.
+   */
+  previous?: string | undefined;
 }
 
 export interface AdminFileStore {
@@ -139,14 +144,15 @@ export function diffEntityChanges<T>(
     const path = `${dir}${keyOf(item)}.json`;
     const serialized = formatEntityJson(serialize(item));
     nextMap.set(path, serialized);
-    if (prev.get(path) !== serialized) {
-      changes.push({ path, content: serialized });
+    const previous = prev.get(path);
+    if (previous !== serialized) {
+      changes.push({ path, content: serialized, previous });
     }
   }
 
-  for (const oldPath of prev.keys()) {
+  for (const [oldPath, previous] of prev) {
     if (!nextMap.has(oldPath)) {
-      changes.push({ path: oldPath, content: null });
+      changes.push({ path: oldPath, content: null, previous });
     }
   }
 

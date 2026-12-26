@@ -13,6 +13,7 @@ import {
   formatEntityJson,
   readJsonEntities,
   scopeFileId,
+  type AdminFileChange,
   type AdminFileStore,
 } from "./store.js";
 import {
@@ -43,6 +44,7 @@ import { paginate, parsePageParams } from "./pagination.js";
 export * from "./cookies.js";
 export * from "./accounts.js";
 export * from "./directory.js";
+export * from "./merge.js";
 export * from "./oidc.js";
 export * from "./pagination.js";
 export * from "./store.js";
@@ -527,7 +529,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
   const clientLastSeen = new Map<string, string>();
 
-  async function loadFromStore(): Promise<void> {
+  async function loadFromStore(
+    hasUnsavedChanges: () => boolean = () => false,
+  ): Promise<boolean> {
     const [
       loadedClients,
       loadedGrantFiles,
@@ -546,6 +550,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       readJsonEntities<PassLinkRecord>(store, "passes"),
       readJsonEntities<PairingRecord>(store, "pairings"),
     ]);
+    if (hasUnsavedChanges()) return false;
     clients = loadedClients.map((c) => ({
       ...c,
       lastSeen: clientLastSeen.get(c.id) ?? c.lastSeen ?? c.created,
@@ -577,11 +582,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       invites.map((i) => [`invites/${i.id}.json`, formatEntityJson(i)]),
     );
     savedPasses = new Map(
-      passes.map((p) => [`passes/${p.id}.json`, formatEntityJson(p)]),
+      loadedPasses.map((p) => [`passes/${p.id}.json`, formatEntityJson(p)]),
     );
     savedPairings = new Map(
       pairings.map((p) => [`pairings/${p.id}.json`, formatEntityJson(p)]),
     );
+    return true;
   }
 
   await loadFromStore();
@@ -653,88 +659,100 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     };
   }
 
+  function pendingChanges(): {
+    changes: AdminFileChange[];
+    markSaved: () => void;
+  } {
+    const now = nowMs();
+    pairings = pairings
+      .filter(
+        (pairing) =>
+          Date.parse(pairing.expires) + PAIRING_STATUS_RETENTION_MS > now,
+      )
+      .map((pairing) =>
+        pairing.used || isExpired(pairing.expires)
+          ? { ...pairing, secret: "", grants: [], groups: [] }
+          : pairing,
+      );
+    const clientDiff = diffEntityChanges(
+      "clients",
+      savedClients,
+      clients,
+      (c) => c.id,
+      serializeClient,
+    );
+    const grantDiff = diffEntityChanges(
+      "grants",
+      savedGrants,
+      groupGrantsByScope(grants),
+      (file) => scopeFileId(file.scope),
+    );
+    const groupDiff = diffEntityChanges(
+      "groups",
+      savedGroups,
+      groups,
+      (g) => g.id,
+    );
+    const inviteDiff = diffEntityChanges(
+      "invites",
+      savedInvites,
+      invites,
+      (i) => i.id,
+    );
+    const passDiff = diffEntityChanges(
+      "passes",
+      savedPasses,
+      passes,
+      (p) => p.id,
+    );
+    const pairingDiff = diffEntityChanges(
+      "pairings",
+      savedPairings,
+      pairings,
+      (p) => p.id,
+    );
+    const changes = [
+      ...clientDiff.changes,
+      ...grantDiff.changes,
+      ...groupDiff.changes,
+      ...inviteDiff.changes,
+      ...passDiff.changes,
+      ...pairingDiff.changes,
+    ];
+    return {
+      changes,
+      markSaved() {
+        savedClients = clientDiff.nextMap;
+        savedGrants = grantDiff.nextMap;
+        savedGroups = groupDiff.nextMap;
+        savedInvites = inviteDiff.nextMap;
+        savedPasses = passDiff.nextMap;
+        savedPairings = pairingDiff.nextMap;
+      },
+    };
+  }
+
+  async function writePendingChanges(): Promise<void> {
+    const { changes, markSaved } = pendingChanges();
+    if (!changes.length) return;
+    await store.commit(changes, "Update auth state");
+    markSaved();
+  }
+
+  function enqueue(action: () => Promise<void>): Promise<void> {
+    saveQueue = saveQueue.catch(() => undefined).then(action);
+    return saveQueue;
+  }
+
   function save(): Promise<void> {
-    const next = saveQueue
-      .catch(() => undefined)
-      .then(async () => {
-        const now = nowMs();
-        pairings = pairings
-          .filter(
-            (pairing) =>
-              Date.parse(pairing.expires) + PAIRING_STATUS_RETENTION_MS > now,
-          )
-          .map((pairing) =>
-            pairing.used || isExpired(pairing.expires)
-              ? { ...pairing, secret: "", grants: [], groups: [] }
-              : pairing,
-          );
-        const clientDiff = diffEntityChanges(
-          "clients",
-          savedClients,
-          clients,
-          (c) => c.id,
-          serializeClient,
-        );
-        const grantDiff = diffEntityChanges(
-          "grants",
-          savedGrants,
-          groupGrantsByScope(grants),
-          (file) => scopeFileId(file.scope),
-        );
-        const groupDiff = diffEntityChanges(
-          "groups",
-          savedGroups,
-          groups,
-          (g) => g.id,
-        );
-        const inviteDiff = diffEntityChanges(
-          "invites",
-          savedInvites,
-          invites,
-          (i) => i.id,
-        );
-        const passDiff = diffEntityChanges(
-          "passes",
-          savedPasses,
-          passes,
-          (p) => p.id,
-        );
-        const pairingDiff = diffEntityChanges(
-          "pairings",
-          savedPairings,
-          pairings,
-          (p) => p.id,
-        );
-        const changes = [
-          ...clientDiff.changes,
-          ...grantDiff.changes,
-          ...groupDiff.changes,
-          ...inviteDiff.changes,
-          ...passDiff.changes,
-          ...pairingDiff.changes,
-        ];
-        if (changes.length > 0) {
-          await store.commit(changes, "Update auth state");
-          savedClients = clientDiff.nextMap;
-          savedGrants = grantDiff.nextMap;
-          savedGroups = groupDiff.nextMap;
-          savedInvites = inviteDiff.nextMap;
-          savedPasses = passDiff.nextMap;
-          savedPairings = pairingDiff.nextMap;
-        }
-      });
-    saveQueue = next;
-    return next;
+    return enqueue(writePendingChanges);
   }
 
   async function reload(): Promise<void> {
-    const next = saveQueue
-      .catch(() => undefined)
-      .then(async () => {
-        await loadFromStore();
-      });
-    saveQueue = next;
-    await next;
+    await enqueue(async () => {
+      do await writePendingChanges();
+      while (!(await loadFromStore(() => pendingChanges().changes.length > 0)));
+    });
     await notify("*", "*");
   }
 

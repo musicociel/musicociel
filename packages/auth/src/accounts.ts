@@ -1263,7 +1263,11 @@ export async function createAccountStore(
 
     async reload() {
       await serialize(async () => {
+        const before = new Map(users.map((u) => [u.id, u.passwordHash]));
         await loadFromStore();
+        for (const { id, passwordHash } of users)
+          if (before.has(id) && before.get(id) !== passwordHash)
+            await clearPasswordResetTokens(id);
       });
     },
   };

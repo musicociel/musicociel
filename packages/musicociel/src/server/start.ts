@@ -86,10 +86,19 @@ import {
   loadServerConfig,
   normalizePublicUrl,
   type OidcProviderConfig,
+  type PeerConfig,
   type SmtpConfig,
 } from "./config.js";
 import { createDisplayGroupStore } from "./display-groups.js";
 import { createSmtpMailer, mailConfigured, type Mailer } from "./mailer.js";
+import {
+  createPeerSyncService,
+  createPeerAuthenticator,
+  peerLibraryVersion,
+  type PeerManifest,
+  type PeerSyncService,
+  type PeerSyncStatus,
+} from "./peer.js";
 
 export { runUsersCli } from "./users-cli.js";
 
@@ -165,6 +174,7 @@ export interface ServerConfig {
   allowPublicLibraries?: boolean;
   allowGitAccess?: boolean;
   configPath?: string;
+  peer?: PeerConfig;
 }
 
 export interface ServerLibraryFile {
@@ -206,6 +216,7 @@ export interface RunningServer {
   readonly libraries: ReadonlyMap<string, ServerLibrary>;
   createAccessLink(rights?: string[]): Promise<string>;
   getBootstrapUrl(): Promise<string | undefined>;
+  syncPeerNow?(): Promise<PeerSyncStatus>;
   close(): Promise<void>;
 }
 
@@ -643,9 +654,19 @@ export async function startServer(
       release();
     }
   }
+  const cliLibraryNames = new Set(
+    cliLibraryConfigs.map(({ name }) => name.toLowerCase()),
+  );
+  /** A peer can bring a managed library whose name `--lib` already uses here. */
+  const hiddenByCliLibrary = (name: string) =>
+    (config.peer?.role ?? "standalone") !== "standalone" &&
+    cliLibraryNames.has(name.toLowerCase());
+  const openedManagedLibraries = managedLibraries.filter(
+    ({ name }) => !hiddenByCliLibrary(name),
+  );
   const libraryConfigs = [
     ...cliLibraryConfigs,
-    ...managedLibraries.map((library) => ({
+    ...openedManagedLibraries.map((library) => ({
       name: library.name,
       path: join(realDataDir, "libraries", library.name),
     })),
@@ -654,7 +675,7 @@ export async function startServer(
   const libraryMetadata = new Map<string, LibraryMetadata>();
   for (const library of cliLibraryConfigs)
     libraryMetadata.set(library.name, { source: "cli", public: true });
-  for (const library of managedLibraries)
+  for (const library of openedManagedLibraries)
     libraryMetadata.set(library.name, {
       source: "managed",
       public: library.public,
@@ -704,14 +725,26 @@ export async function startServer(
     store: adminStore,
   });
 
-  let serverSettings = {
-    allowPublicLibraries: Boolean(config.allowPublicLibraries),
-    allowGitAccess: Boolean(config.allowGitAccess),
+  const peerConfig: PeerConfig = {
+    role: config.peer?.role ?? "standalone",
+    id: config.peer?.id ?? "local",
+    ...(config.peer?.primaryUrl ? { primaryUrl: config.peer.primaryUrl } : {}),
+    ...(config.peer?.token ? { token: config.peer.token } : {}),
+    syncIntervalSec: config.peer?.syncIntervalSec ?? 60,
   };
-  const rawSettings = await adminStore.read("settings.json");
-  if (rawSettings !== undefined) {
+  const authenticatePeer = createPeerAuthenticator(
+    config.peer?.peers ?? [],
+    peerConfig.id,
+  );
+  const isLocalPeer = peerConfig.role === "local";
+  const isPrimaryPeer = peerConfig.role === "primary";
+
+  async function reloadServerSettingsFromAdmin(): Promise<void> {
+    const raw = await adminStore.read("settings.json");
+    savedServerSettings = raw;
+    if (raw === undefined) return;
     try {
-      const parsed = JSON.parse(rawSettings) as {
+      const parsed = JSON.parse(raw) as {
         allowPublicLibraries?: boolean;
         allowGitAccess?: boolean;
       };
@@ -726,14 +759,23 @@ export async function startServer(
             : serverSettings.allowGitAccess,
       };
     } catch {
-      // Ignore malformed settings file and keep defaults.
+      // Ignore malformed settings file and keep current settings.
     }
   }
+
+  let serverSettings = {
+    allowPublicLibraries: Boolean(config.allowPublicLibraries),
+    allowGitAccess: Boolean(config.allowGitAccess),
+  };
+  let savedServerSettings: string | undefined;
+  await reloadServerSettingsFromAdmin();
   async function saveServerSettings(): Promise<void> {
+    const content = formatEntityJson(serverSettings);
     await adminStore.commit(
-      [{ path: "settings.json", content: formatEntityJson(serverSettings) }],
+      [{ path: "settings.json", content, previous: savedServerSettings }],
       "Update server settings",
     );
+    savedServerSettings = content;
   }
 
   function pairingDisplayGroupId(extra: unknown): string | undefined {
@@ -1358,6 +1400,91 @@ export async function startServer(
     const index = stopWatching.indexOf(stop);
     if (index >= 0) stopWatching.splice(index, 1);
   }
+  async function libraryArchivePath(name: string): Promise<string> {
+    const archiveRoot = join(realDataDir, "libraries-removed");
+    await mkdir(archiveRoot, { recursive: true });
+    const base = join(archiveRoot, `${name}-${String(Date.now())}`);
+    let path = base;
+    for (let suffix = 1; await pathExists(path); suffix += 1)
+      path = `${base}-${String(suffix)}`;
+    return path;
+  }
+
+  /** Opens, renames or archives managed libraries to match the admin repository. */
+  async function reconcileManagedLibraries(): Promise<void> {
+    const loaded = await loadManagedLibraries(adminStore);
+    managedLibraries = loaded.libraries;
+    savedManagedLibraries = loaded.saved;
+    const librariesRoot = join(realDataDir, "libraries");
+    const moved: { from: string; to?: string }[] = [];
+    for (const [name, meta] of [...libraryMetadata]) {
+      if (meta.source !== "managed") continue;
+      // The creation date identifies a library: a sync can rename it, or
+      // replace it by another library of the same name.
+      const current = managedLibraries.find(
+        (library) => library.createdAt === meta.createdAt,
+      );
+      if (current?.name === name) continue;
+      stopWatchingLibrary(name);
+      libraries.delete(name);
+      libraryMetadata.delete(name);
+      moved.push({ from: name, ...(current ? { to: current.name } : {}) });
+    }
+    for (const { from, to } of moved) {
+      const target = to
+        ? join(librariesRoot, to)
+        : await libraryArchivePath(from);
+      await rename(join(librariesRoot, from), target);
+    }
+    for (const { name, public: isPublic, createdAt } of managedLibraries) {
+      if (hiddenByCliLibrary(name)) continue;
+      if (!libraries.has(name)) {
+        const library = await openWorkingCopy(join(librariesRoot, name), {
+          init: true,
+          standalone: true,
+        });
+        const stop = await library.watch((commit) => {
+          void scheduleLibraryRefresh(name, commit).catch(() => undefined);
+        });
+        stopWatching.push(stop);
+        stopWatchingByLibrary.set(name, stop);
+        libraries.set(name, library);
+        void scheduleLibraryRefresh(name, await library.head()).catch(
+          () => undefined,
+        );
+      }
+      libraryMetadata.set(name, {
+        source: "managed",
+        public: isPublic,
+        createdAt,
+      });
+    }
+  }
+
+  /** Git syncs whole repositories: a library in a subfolder would leak the rest. */
+  function peerSyncedLibrary(name: string): GitWorkingCopy | undefined {
+    const library = libraries.get(name);
+    return library?.prefix ? undefined : library;
+  }
+
+  let appliedAdminHead = await adminStore.head();
+  /** Reloads everything kept in memory when the admin repository has changed. */
+  async function applyAdminChanges(): Promise<void> {
+    await withLibraryMutationLock(async () => {
+      const head = await adminStore.head();
+      if (head === appliedAdminHead) return;
+      await Promise.all([
+        accounts.reload(),
+        displayGroups.reload(),
+        reloadServerSettingsFromAdmin(),
+      ]);
+      await auth.reload();
+      await reconcileManagedLibraries();
+      // Not the current head: a push received meanwhile is not loaded yet.
+      appliedAdminHead = head;
+    });
+  }
+
   const server = createHttpServer((req, res) => {
     void route(req, res).catch((error: unknown) => {
       if (res.headersSent) {
@@ -1373,6 +1500,8 @@ export async function startServer(
       });
     });
   });
+
+  let peerSync: PeerSyncService | undefined;
 
   async function route(
     req: IncomingMessage,
@@ -1463,9 +1592,99 @@ export async function startServer(
         onPushComplete: async () => {
           const head = await library.head();
           await scheduleLibraryRefresh(libName, head);
+          peerSync?.scheduleSync();
         },
       });
       if (!handled) res.writeHead(404).end("Not found");
+      return;
+    }
+    if (url.pathname === "/api/peer/status" && req.method === "GET") {
+      const principal = await resolveRequestPrincipal(req);
+      if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
+      writeJson(
+        res,
+        200,
+        peerSync?.getStatus() ?? {
+          role: peerConfig.role,
+          id: peerConfig.id ?? peerConfig.role,
+          connected: isPrimaryPeer,
+          conflicts: [],
+        },
+      );
+      return;
+    }
+    if (url.pathname.startsWith("/api/peer/")) {
+      if (!isPrimaryPeer) {
+        writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      const peerId = authenticatePeer(req);
+      if (typeof peerId === "number") {
+        writeJson(res, peerId, {
+          error: peerId === 403 ? "forbidden" : "unauthorized",
+        });
+        return;
+      }
+      if (url.pathname === "/api/peer/manifest" && req.method === "GET") {
+        await applyAdminChanges();
+        const adminHead = await adminStore.head();
+        const libEntries: PeerManifest["libraries"] = [];
+        for (const name of libraries.keys()) {
+          const lib = peerSyncedLibrary(name);
+          if (!lib) continue;
+          const metadata = libraryMetadata.get(name);
+          libEntries.push({
+            name,
+            head: await lib.head(),
+            public: metadata?.public ?? false,
+            ...(metadata?.createdAt ? { createdAt: metadata.createdAt } : {}),
+          });
+        }
+        writeJson(res, 200, { adminHead, libraries: libEntries });
+        return;
+      }
+      if (url.pathname.startsWith("/api/peer/git/admin/")) {
+        const subPath = url.pathname.slice("/api/peer/git/admin/".length);
+        const handled = await handleSmartHttp(adminStore.dir, req, res, {
+          subPath,
+          allowPush: true,
+          onPushComplete: applyAdminChanges,
+        });
+        if (!handled) writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      const libGitMatch =
+        /^\/api\/peer\/git\/libraries\/([^/]+)\/([^/]+)\/(.+)$/u.exec(
+          url.pathname,
+        );
+      if (libGitMatch) {
+        const libName = decodeURIComponent(libGitMatch[1] ?? "");
+        const version = decodeURIComponent(libGitMatch[2] ?? "");
+        const subPath = libGitMatch[3] ?? "";
+        const library = peerSyncedLibrary(libName);
+        // The library may have been replaced since the peer read the manifest.
+        if (
+          !library ||
+          version !== peerLibraryVersion(libraryMetadata.get(libName) ?? {})
+        ) {
+          writeJson(res, 404, { error: "not_found" });
+          return;
+        }
+        const handled = await handleSmartHttp(library.dir, req, res, {
+          subPath,
+          allowPush: true,
+          onPushComplete: async () => {
+            const head = await library.head();
+            await scheduleLibraryRefresh(libName, head);
+          },
+        });
+        if (!handled) writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      writeJson(res, 404, { error: "not_found" });
       return;
     }
     if (
@@ -1976,11 +2195,23 @@ export async function startServer(
             createdAt: new Date().toISOString(),
           };
           const next = [...managedLibraries, record];
-          savedManagedLibraries = await saveManagedLibraries(
+          const saved = await saveManagedLibraries(
             adminStore,
             savedManagedLibraries,
             next,
           );
+          // A sync that isn't loaded yet can hold another library of that name.
+          const kept = await adminStore.read(`libraries/${name}.json`);
+          if (
+            (JSON.parse(kept ?? "{}") as Partial<ManagedLibrary>).createdAt !==
+            record.createdAt
+          ) {
+            stop();
+            await rm(libraryPath, { recursive: true, force: true });
+            writeJson(res, 409, { error: "exists" });
+            return;
+          }
+          savedManagedLibraries = saved;
           managedLibraries = next;
           libraries.set(record.name, library);
           libraryMetadata.set(record.name, {
@@ -2033,8 +2264,9 @@ export async function startServer(
         writeJson(res, 403, { error: "pat_forbidden" });
         return;
       }
-      const isLibraryOwner = auth.can(principal, libraryScope(name), "owner");
-      if (!isLibraryOwner) {
+      const isLibraryOwner = () =>
+        auth.can(principal, libraryScope(name), "owner");
+      if (!isLibraryOwner()) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
@@ -2060,6 +2292,11 @@ export async function startServer(
         }
       }
       await withLibraryMutationLock(async () => {
+        // A sync may have replaced the library while waiting for the lock.
+        if (!isLibraryOwner()) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
         const metadata = libraryMetadata.get(name);
         if (!metadata) {
           writeJson(res, 404, { error: "not_found" });
@@ -2098,15 +2335,7 @@ export async function startServer(
           return;
         }
         const managedPath = join(realDataDir, "libraries", name);
-        const archiveRoot = join(realDataDir, "libraries-removed");
-        await mkdir(archiveRoot, { recursive: true });
-        const timestamp = Date.now();
-        let suffix = 0;
-        let archivePath = join(archiveRoot, `${name}-${timestamp}`);
-        while (await pathExists(archivePath)) {
-          suffix += 1;
-          archivePath = join(archiveRoot, `${name}-${timestamp}-${suffix}`);
-        }
+        const archivePath = await libraryArchivePath(name);
         const previous = managedLibraries;
         const next = previous.filter((item) => item.name !== name);
         libraries.delete(name);
@@ -2225,6 +2454,7 @@ export async function startServer(
                 );
               },
             );
+            peerSync?.scheduleSync();
             writeJson(res, 200, { commit });
           } catch (error) {
             if (error instanceof ConflictError) {
@@ -2300,6 +2530,31 @@ export async function startServer(
     testLiveAccessRefreshInterval(config) ?? 30_000,
   );
   liveAccessRefreshTimer.unref();
+  if (isLocalPeer && peerConfig.primaryUrl && peerConfig.token) {
+    peerSync = createPeerSyncService({
+      peerId: peerConfig.id ?? "local",
+      primaryUrl: peerConfig.primaryUrl,
+      allowHttp: config.peer?.allowHttp,
+      token: peerConfig.token,
+      syncIntervalSec: peerConfig.syncIntervalSec ?? 60,
+      adminDir: adminStore.dir,
+      getLibraryDir: ({ name, createdAt }) => {
+        const local = libraryMetadata.get(name)?.createdAt;
+        // `--lib` libraries have no creation date: their name identifies them.
+        return local === undefined ||
+          createdAt === undefined ||
+          local === createdAt
+          ? peerSyncedLibrary(name)?.dir
+          : undefined;
+      },
+      applyAdminChanges,
+      onLibraryUpdated: async (name, result) => {
+        await scheduleLibraryRefresh(name, result.head);
+      },
+    });
+    adminStore.onCommit(() => peerSync?.scheduleSync());
+    void peerSync.syncNow();
+  }
   let serverClosePromise: Promise<void> | undefined;
   async function closeHttpServer(): Promise<void> {
     const attempt =
@@ -2347,12 +2602,15 @@ export async function startServer(
       return appLink(publicBaseUrl(), "/join", { i: created.secret });
     },
     async getBootstrapUrl() {
+      if (isLocalPeer) return undefined;
       const invite = await auth.ensureBootstrapInvite();
       if (!invite) return undefined;
       return appLink(publicBaseUrl(), "/join", { i: invite.secret });
     },
+    ...(peerSync ? { syncPeerNow: () => peerSync!.syncNow() } : {}),
     async close() {
       clearInterval(liveAccessRefreshTimer);
+      peerSync?.stop();
       for (const stop of stopWatching) stop();
       let liveFailure: unknown;
       let liveFailed = false;
@@ -2555,6 +2813,7 @@ export async function runCli(
     ...(smtp ? { smtp } : {}),
     ...(uiOverride ? { uiOverride } : {}),
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
+    ...(fileConfig.peer ? { peer: fileConfig.peer } : {}),
   };
   const running = await startServer(mergedConfig);
   const urls = advertisedUrls(running.host, running.port);
