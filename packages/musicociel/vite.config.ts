@@ -21,6 +21,7 @@ export default defineConfig({
         assets: "build/client",
         precompress: false,
       }),
+      version: { pollInterval: 60_000 },
       preprocess: vitePreprocess(),
       files: {
         src: "src/client",

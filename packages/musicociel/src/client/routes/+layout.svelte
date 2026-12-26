@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { page } from "$app/state";
+  import { beforeNavigate } from "$app/navigation";
+  import { page, updated } from "$app/state";
   import { onMount, setContext } from "svelte";
   import "../lib/app.css";
   import {
@@ -22,6 +23,7 @@
   let globalSearchOpen = $state(false);
   let headerTitle = $state<string | undefined>();
   let headerActions = $state<AppHeaderAction[]>([]);
+  const preloadReloadKey = "musicociel.preload-reload";
   setContext<AppHeaderContext>(APP_HEADER_CONTEXT, {
     setTitle(title) {
       headerTitle = title;
@@ -62,7 +64,21 @@
       page.url.pathname !== "/obs" &&
       page.url.pathname !== "/display",
   );
+  beforeNavigate(({ willUnload, to }) => {
+    if (updated.current && !willUnload && to?.url) {
+      window.location.href = to.url.href;
+    }
+  });
   onMount(() => {
+    const handlePreloadError = (event: Event) => {
+      event.preventDefault();
+      if (sessionStorage.getItem(preloadReloadKey) === "1") return;
+      sessionStorage.setItem(preloadReloadKey, "1");
+      window.location.reload();
+    };
+    window.addEventListener("vite:preloadError", handlePreloadError);
+    if (sessionStorage.getItem(preloadReloadKey) === "1")
+      sessionStorage.removeItem(preloadReloadKey);
     if (
       "serviceWorker" in navigator &&
       (location.protocol === "https:" || location.hostname === "localhost")
@@ -72,6 +88,8 @@
         .catch((error: unknown) =>
           console.error("Could not register the service worker", error),
         );
+    return () =>
+      window.removeEventListener("vite:preloadError", handlePreloadError);
   });
 </script>
 
