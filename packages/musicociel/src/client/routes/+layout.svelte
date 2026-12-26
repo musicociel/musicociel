@@ -72,13 +72,13 @@
   onMount(() => {
     const handlePreloadError = (event: Event) => {
       event.preventDefault();
-      if (sessionStorage.getItem(preloadReloadKey) === "1") return;
-      sessionStorage.setItem(preloadReloadKey, "1");
+      if (window.sessionStorage.getItem(preloadReloadKey) === "1") return;
+      window.sessionStorage.setItem(preloadReloadKey, "1");
       window.location.reload();
     };
     window.addEventListener("vite:preloadError", handlePreloadError);
-    if (sessionStorage.getItem(preloadReloadKey) === "1")
-      sessionStorage.removeItem(preloadReloadKey);
+    if (window.sessionStorage.getItem(preloadReloadKey) === "1")
+      window.sessionStorage.removeItem(preloadReloadKey);
     if (
       "serviceWorker" in navigator &&
       (location.protocol === "https:" || location.hostname === "localhost")

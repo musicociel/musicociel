@@ -536,6 +536,11 @@ async function serveStatic(
     res.writeHead(400).end();
     return;
   }
+  const routeSegments = decodedRawPath.split("/").filter(Boolean);
+  const isLibraryContentRoute =
+    routeSegments[0] === "lib" &&
+    ["song", "edit", "setlist", "daw"].includes(routeSegments[2] ?? "") &&
+    routeSegments.length > 3;
   const shouldFallback =
     req.method === "GET" &&
     url.pathname !== "/api" &&
@@ -543,7 +548,7 @@ async function serveStatic(
     url.pathname !== "/server.json" &&
     url.pathname !== "/ws" &&
     !decodedRawPath.startsWith("/_app/") &&
-    !extname(decodedRawPath.split("/").at(-1) ?? "");
+    (!extname(decodedRawPath.split("/").at(-1) ?? "") || isLibraryContentRoute);
   const serveAppShell = async () => {
     const index = join(root, "index.html");
     try {
