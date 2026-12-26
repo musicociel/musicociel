@@ -154,6 +154,29 @@ describe("local accounts, sessions, and PATs", () => {
     ).toBeUndefined();
   });
 
+  it("preserves existing reset tokens when replacement is disabled", async () => {
+    const store = await createAccountStore(await makeTempDir());
+    const alice = await store.createUser({ username: "alice" });
+    const adminToken = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 60_000,
+    });
+    const forgotToken = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 60_000,
+      replaceExisting: false,
+    });
+
+    expect(
+      (await store.consumeUserToken(adminToken!.token, "password-reset"))?.id,
+    ).toBe(alice.id);
+    expect(
+      (await store.consumeUserToken(forgotToken!.token, "password-reset"))?.id,
+    ).toBe(alice.id);
+  });
+
   it("resets a password once and revokes all existing sessions", async () => {
     const store = await createAccountStore(await makeTempDir());
     const alice = await store.createUser({

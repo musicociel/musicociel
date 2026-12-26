@@ -322,6 +322,7 @@ export interface AccountStore {
     purpose: UserTokenPurpose;
     expiresInMs: number;
     bindEmail?: boolean;
+    replaceExisting?: boolean;
   }): Promise<CreatedUserToken | undefined>;
   consumeUserToken(
     token: string,
@@ -573,10 +574,12 @@ export async function createAccountStore(
           owner.email && (input.bindEmail || input.purpose === "email-verify")
             ? owner.email
             : undefined;
-        userTokens = userTokens.filter(
-          (entry) =>
-            entry.userId !== owner.id || entry.purpose !== input.purpose,
-        );
+        if (input.replaceExisting !== false) {
+          userTokens = userTokens.filter(
+            (entry) =>
+              entry.userId !== owner.id || entry.purpose !== input.purpose,
+          );
+        }
         userTokens.push({
           id: randomUUID(),
           userId: owner.id,
