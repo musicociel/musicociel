@@ -19,13 +19,13 @@
   );
   let open = $state(false);
   let activeIndex = $state(-1);
-  let listboxId = $state("");
+  const componentId = $props.id();
+  const listboxId = `subject-picker-${componentId}`;
   const visibleItems = $derived(
     list.items.filter((item) => !exclude.includes(item.subject)),
   );
 
   onMount(() => {
-    listboxId = `subject-picker-${crypto.randomUUID()}`;
     void list.reload();
   });
 

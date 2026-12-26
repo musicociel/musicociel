@@ -119,6 +119,26 @@ export default tseslint.config(
     },
   },
   {
+    files: ["packages/*/src/client/**/*.{ts,js,svelte}"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        {
+          object: "crypto",
+          property: "randomUUID",
+          message:
+            "Unavailable outside secure contexts (http on a LAN IP); use a fallback.",
+        },
+        {
+          object: "crypto",
+          property: "subtle",
+          message:
+            "Unavailable outside secure contexts (http on a LAN IP); use a fallback.",
+        },
+      ],
+    },
+  },
+  {
     files: [
       "packages/musicociel/src/core/**/*.{ts,js}",
       "packages/musicociel/src/protocol/**/*.{ts,js}",
