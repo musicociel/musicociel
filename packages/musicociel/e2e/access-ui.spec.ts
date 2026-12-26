@@ -24,7 +24,7 @@ test("named access management, pagination, and Band Tablet pairing", async ({
   await userDrawer.getByLabel("Username").fill("access-owner");
   await userDrawer.getByLabel("Display name").fill("Access Owner");
   await userDrawer
-    .getByLabel("Password (at least 8 characters)")
+    .getByLabel("Password (optional)")
     .fill("access-owner-password");
   await userDrawer.getByRole("button", { name: "Add user" }).click();
   await expect(userDrawer).toHaveCount(0);
