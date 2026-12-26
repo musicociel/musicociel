@@ -24,6 +24,12 @@ export interface LiveRoomSnapshot {
   lastActivity: number;
 }
 
+const SAFE_ROOM_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+
+function isSafeRoomId(id: unknown): id is string {
+  return typeof id === "string" && SAFE_ROOM_ID.test(id);
+}
+
 type PersistedRoom = LiveRoomSnapshot;
 
 interface Room extends PersistedRoom {
@@ -225,6 +231,7 @@ export async function createLiveServer(
     await previous.catch(() => undefined);
     try {
       if (rooms.get(room.id) !== room || endingRooms.has(room.id)) return;
+      if (!isSafeRoomId(room.id)) return;
       if (touchActivity) room.lastActivity = now();
       const path = join(sessionsDir, `${room.id}.json`);
       const temporary = `${path}.${process.pid}.${idToken(6)}.tmp`;
@@ -480,8 +487,7 @@ export async function createLiveServer(
     snapshot: LiveRoomSnapshot,
   ): Promise<boolean> {
     await ready;
-    if (!snapshot || typeof snapshot.id !== "string" || !snapshot.id)
-      return false;
+    if (!snapshot || !isSafeRoomId(snapshot.id)) return false;
     if (endingRooms.has(snapshot.id)) return false;
     const existing = rooms.get(snapshot.id);
     if (existing) {
