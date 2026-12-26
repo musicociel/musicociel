@@ -87,6 +87,7 @@
       notice = m.emailVerificationSuccess();
       clearRecoveryFragment();
       await refresh();
+      notifyAuthChanged();
     } else {
       error = m.emailVerificationInvalid();
     }

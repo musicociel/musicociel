@@ -395,17 +395,12 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
-      const user = await accounts.verifyUserEmail(body.token);
-      if (!user) {
+      const verified = await accounts.verifyUserEmail(body.token);
+      if (!verified) {
         ctx.writeJson(res, 400, { error: "invalid_token" });
         return true;
       }
-      ctx.writeJson(
-        res,
-        200,
-        { ok: true, user },
-        { "Cache-Control": "no-store" },
-      );
+      ctx.writeJson(res, 200, { ok: true }, { "Cache-Control": "no-store" });
       return true;
     }
 
