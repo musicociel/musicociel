@@ -1,0 +1,12 @@
+# Venue local-peer Musicociel configuration.
+# Uses the exact same publicUrl as the VPS primary (D70) while syncing outbound
+# to the primary's non-split-DNS hostname.
+
+publicUrl: "https://songs.example.org"
+
+peer:
+  role: "local"
+  id: "venue-booth"
+  primaryUrl: "https://primary.songs.example.org"
+  # Prefer setting MUSICOCIEL_PEER_TOKEN in the environment rather than here.
+  syncIntervalSec: 60

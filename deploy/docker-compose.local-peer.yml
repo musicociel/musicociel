@@ -1,0 +1,44 @@
+services:
+  traefik:
+    image: traefik:v3.4
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.websecure.address=:443
+      # DNS-01 obtains a valid public TLS cert for the shared hostname without
+      # opening any inbound port to the internet; the cert stays valid offline.
+      - --certificatesresolvers.dns01.acme.dnschallenge=true
+      - --certificatesresolvers.dns01.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:?Set ACME_DNS_PROVIDER}
+      - --certificatesresolvers.dns01.acme.email=${ACME_EMAIL:?Set ACME_EMAIL}
+      - --certificatesresolvers.dns01.acme.storage=/letsencrypt/acme.json
+    ports:
+      # Bind only to the venue LAN interface if desired (e.g. "192.168.1.50:443:443").
+      - "${LAN_BIND_IP:-0.0.0.0}:443:443"
+    environment:
+      # Pass your DNS provider API token env var here (e.g. CF_DNS_API_TOKEN).
+      - CF_DNS_API_TOKEN=${CF_DNS_API_TOKEN:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_acme:/letsencrypt
+
+  musicociel:
+    image: ${MUSICOCIEL_IMAGE:-ghcr.io/musicociel/musicociel:latest}
+    restart: unless-stopped
+    environment:
+      - MUSICOCIEL_COOKIE_SECRET=${MUSICOCIEL_COOKIE_SECRET:?Set shared 64-hex-char MUSICOCIEL_COOKIE_SECRET}
+      - MUSICOCIEL_PEER_TOKEN=${MUSICOCIEL_PEER_TOKEN:?Set shared MUSICOCIEL_PEER_TOKEN}
+    volumes:
+      - musicociel_data:/data
+      - ./config.local-peer.yml:/data/config.yml:ro
+    command: ["--data", "/data", "--host", "0.0.0.0", "--port", "8080"]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.musicociel.rule=Host(`${MUSICOCIEL_HOST:?Set shared hostname e.g. songs.example.org}`)
+      - traefik.http.routers.musicociel.entrypoints=websecure
+      - traefik.http.routers.musicociel.tls.certresolver=dns01
+      - traefik.http.services.musicociel.loadbalancer.server.port=8080
+
+volumes:
+  traefik_acme:
+  musicociel_data:
