@@ -1330,4 +1330,182 @@ describe("live rooms", () => {
     denied.send(JSON.stringify({ type: "create", plan: [] }));
     expect((await errorMessage).code).toBe("forbidden");
   });
+
+  describe("signed room parts", () => {
+    const HOUR = 60 * 60 * 1000;
+    const start = Date.now();
+    let time = start;
+
+    async function signingServer(name: string) {
+      const dataDir = await mkdtemp(join(tmpdir(), `musicociel-live-${name}-`));
+      directories.push(dataDir);
+      time = start;
+      const options: Partial<LiveServerOptions> = {
+        now: () => time,
+        signSnapshot: (part, value) =>
+          JSON.stringify({ part, value, signedAt: time }),
+        verifySnapshot: (part, token) => {
+          const signed = JSON.parse(token) as {
+            part: string;
+            value: unknown;
+            signedAt: number;
+          };
+          return signed.part === part ? signed : undefined;
+        },
+      };
+      return { dataDir, options, ...(await setup(dataDir, options)) };
+    }
+
+    type Parts = { plan: string; state: string };
+
+    async function createRoom(url: string, ...ids: string[]) {
+      const socket = await connect(url, "leader");
+      const joined = nextMessage(socket, "joined");
+      const plan = ids.map((id) => ({ id }));
+      socket.send(JSON.stringify({ type: "create", plan }));
+      const { room, snapshot } = await joined;
+      return { socket, room: String(room), parts: snapshot as Parts };
+    }
+
+    async function change(
+      socket: WebSocket,
+      type: string,
+      message: Record<string, unknown>,
+    ): Promise<Partial<Parts>> {
+      const changed = nextMessage(socket, type);
+      socket.send(JSON.stringify(message));
+      return (await changed).snapshot as Partial<Parts>;
+    }
+
+    async function rejoin(
+      url: string,
+      device: string,
+      room: string,
+      snapshot: unknown,
+      reply = "joined",
+    ) {
+      const socket = await connect(url, device);
+      const answer = nextMessage(socket, reply);
+      socket.send(JSON.stringify({ type: "join", room, snapshot }));
+      return { socket, answer: await answer };
+    }
+
+    it("sends the plan part only when the plan changes", async () => {
+      const { url } = await signingServer("parts");
+      const { socket, room, parts } = await createRoom(url, "a");
+      expect(Object.keys(parts)).toEqual(["plan", "state"]);
+      const state = await change(socket, "state", {
+        type: "patchState",
+        room,
+        patch: { entry: "a" },
+      });
+      expect(Object.keys(state)).toEqual(["state"]);
+      const plan = await change(socket, "plan", {
+        type: "setPlan",
+        room,
+        baseVersion: 1,
+        plan: [{ id: "a" }, { id: "b" }],
+      });
+      expect(Object.keys(plan)).toEqual(["plan", "state"]);
+    });
+
+    it("replaces a room restored from old parts with a newer one", async () => {
+      const source = await signingServer("source");
+      const { url, live } = await signingServer("restore");
+      const { socket, room, parts } = await createRoom(
+        source.url,
+        "kept",
+        "removed",
+      );
+      const newer = await change(socket, "plan", {
+        type: "setPlan",
+        room,
+        baseVersion: 1,
+        plan: [{ id: "kept" }],
+      });
+      const current = { plan: [{ id: "kept" }], planVersion: 2 };
+      const follower = await rejoin(url, "follower", room, parts);
+      expect(follower.answer).toMatchObject({ planVersion: 1 });
+      const updated = nextMessage(follower.socket, "plan");
+      expect((await rejoin(url, "leader", room, newer)).answer).toMatchObject(
+        current,
+      );
+      expect(await updated).toMatchObject(current);
+      expect((await rejoin(url, "late", room, parts)).answer).toMatchObject(
+        current,
+      );
+      expect(live.getRoomSnapshot(room)).toMatchObject(current);
+    });
+
+    it("ignores a state signed for another plan of the same version", async () => {
+      const source = await signingServer("source");
+      const { url } = await signingServer("mismatch");
+      const { socket, room, parts } = await createRoom(source.url, "a");
+      const state = await change(socket, "state", {
+        type: "patchState",
+        room,
+        patch: { entry: "a" },
+      });
+      const forked = JSON.parse(parts.plan) as { value: { plan: unknown } };
+      forked.value.plan = [{ id: "other" }];
+      const { answer } = await rejoin(url, "follower", room, {
+        plan: JSON.stringify(forked),
+        ...state,
+      });
+      expect(answer).toMatchObject({ plan: [{ id: "other" }], state: null });
+    });
+
+    it("accepts an old plan part while its state part is recent", async () => {
+      const source = await signingServer("source");
+      const { url } = await signingServer("age");
+      const { socket, room, parts } = await createRoom(source.url, "a");
+      for (let hours = 0; hours < 30; hours += 10) {
+        time += 10 * HOUR;
+        const pong = nextMessage(socket, "pong");
+        socket.send(JSON.stringify({ type: "ping", room }));
+        await pong;
+      }
+      const { state } = await change(socket, "state", {
+        type: "patchState",
+        room,
+        patch: { entry: "a" },
+      });
+      await rejoin(url, "old", room, parts, "error");
+      const { answer } = await rejoin(url, "recent", room, { ...parts, state });
+      expect(answer).toMatchObject({ planVersion: 1, state: { entry: "a" } });
+    });
+
+    it("never reopens an ended room, even after a restart", async () => {
+      const first = await signingServer("ended");
+      const { socket, room, parts } = await createRoom(first.url, "a");
+      const copy = first.live.getRoomSnapshot(room)!;
+      const ended = nextMessage(socket, "ended");
+      socket.send(JSON.stringify({ type: "end", room }));
+      await ended;
+      expect(first.live.listEndedRooms()).toEqual({ [room]: start });
+
+      const { url, live } = await setup(first.dataDir, first.options);
+      const { answer } = await rejoin(url, "late", room, parts, "error");
+      expect(answer.code).toBe("not_found");
+      expect(await live.applyRemoteSnapshot(copy)).toBe(false);
+      expect(live.listRooms()).toEqual([]);
+      expect(await live.applyRemoteEnd(room)).toBe(false);
+
+      time += 30 * 24 * HOUR;
+      expect(live.listEndedRooms()).toEqual({});
+    });
+
+    it("ends its copy of a room that another server ended", async () => {
+      const { url, live } = await signingServer("remote-end");
+      const { socket, room } = await createRoom(url, "a");
+      const ended = nextMessage(socket, "ended");
+      expect(await live.applyRemoteEnd(room, start - HOUR)).toBe(true);
+      await ended;
+      expect(await live.applyRemoteEnd("never-seen", start)).toBe(true);
+      expect(live.listEndedRooms()).toEqual({
+        [room]: start - HOUR,
+        "never-seen": start,
+      });
+    });
+  });
 });

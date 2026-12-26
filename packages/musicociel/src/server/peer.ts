@@ -274,12 +274,11 @@ export function createPeerSyncService(
   }
 
   function scheduleSync(): void {
-    if (stopped) return;
-    if (debounceTimer) clearTimeout(debounceTimer);
+    if (stopped || debounceTimer) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
       void syncNow();
-    }, 300);
+    }, 50);
     debounceTimer.unref?.();
   }
 

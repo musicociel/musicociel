@@ -53,7 +53,7 @@ import {
 } from "@musicociel/git-server";
 import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
 import { createLiveServer } from "@musicociel/live/server";
-import type { LiveServer } from "@musicociel/live/server";
+import type { LiveRoomSnapshot, LiveServer } from "@musicociel/live/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
 import { appLink } from "../core/app-link.js";
@@ -99,6 +99,14 @@ import {
   type PeerSyncService,
   type PeerSyncStatus,
 } from "./peer.js";
+import {
+  createPeerLiveClient,
+  createPeerLiveHub,
+  signLiveSnapshot,
+  verifyLiveSnapshot,
+  type PeerLiveClient,
+  type PeerLiveHub,
+} from "./peer-live.js";
 
 export { runUsersCli } from "./users-cli.js";
 
@@ -738,6 +746,9 @@ export async function startServer(
   );
   const isLocalPeer = peerConfig.role === "local";
   const isPrimaryPeer = peerConfig.role === "primary";
+  const hasPeers = isPrimaryPeer
+    ? Boolean(config.peer?.peers?.length)
+    : isLocalPeer && Boolean(peerConfig.primaryUrl && peerConfig.token);
 
   async function reloadServerSettingsFromAdmin(): Promise<void> {
     const raw = await adminStore.read("settings.json");
@@ -1091,8 +1102,29 @@ export async function startServer(
       return undefined;
     }
   }
+  let peerSync: PeerSyncService | undefined;
+  let peerLiveHub: PeerLiveHub | undefined;
+  let peerLiveClient: PeerLiveClient | undefined;
+
   const live = await createLiveServer({
     dataDir,
+    // Without peers, no other server can reopen a session.
+    ...(hasPeers
+      ? {
+          signSnapshot: (part, value) =>
+            signLiveSnapshot(auth.cookieSigner, part, value),
+          verifySnapshot: (part, token) =>
+            verifyLiveSnapshot(auth.cookieSigner, part, token),
+        }
+      : {}),
+    onRoomChanged: (snapshot) => {
+      peerLiveHub?.broadcastSnapshot(snapshot);
+      peerLiveClient?.sendSnapshot(snapshot);
+    },
+    onRoomEnded: (roomId) => {
+      peerLiveHub?.broadcastEnd(roomId);
+      peerLiveClient?.sendEnd(roomId);
+    },
     canCreate: (principalValue) => {
       const principal = principalValue as Principal;
       if (principal.patId !== undefined) return false;
@@ -1320,7 +1352,17 @@ export async function startServer(
         );
     }
   }
+  const announcedCommits = new Map<string, string>();
+  /** Tells the other servers to sync right away. */
+  function announceLibraryChange(name: string, commit: string): void {
+    if (announcedCommits.get(name) === commit) return;
+    announcedCommits.set(name, commit);
+    peerSync?.scheduleSync();
+    peerLiveHub?.broadcastSyncHint("library", name);
+  }
+
   function scheduleLibraryRefresh(name: string, commit: string): Promise<void> {
+    announceLibraryChange(name, commit);
     const previous = refreshQueues.get(name) ?? Promise.resolve();
     const current = previous
       .catch(() => undefined)
@@ -1501,8 +1543,6 @@ export async function startServer(
     });
   });
 
-  let peerSync: PeerSyncService | undefined;
-
   async function route(
     req: IncomingMessage,
     res: ServerResponse,
@@ -1592,7 +1632,6 @@ export async function startServer(
         onPushComplete: async () => {
           const head = await library.head();
           await scheduleLibraryRefresh(libName, head);
-          peerSync?.scheduleSync();
         },
       });
       if (!handled) res.writeHead(404).end("Not found");
@@ -1651,7 +1690,10 @@ export async function startServer(
         const handled = await handleSmartHttp(adminStore.dir, req, res, {
           subPath,
           allowPush: true,
-          onPushComplete: applyAdminChanges,
+          onPushComplete: async () => {
+            await applyAdminChanges();
+            peerLiveHub?.broadcastSyncHint("admin");
+          },
         });
         if (!handled) writeJson(res, 404, { error: "not_found" });
         return;
@@ -2454,7 +2496,7 @@ export async function startServer(
                 );
               },
             );
-            peerSync?.scheduleSync();
+            announceLibraryChange(name, commit);
             writeJson(res, 200, { commit });
           } catch (error) {
             if (error instanceof ConflictError) {
@@ -2484,8 +2526,27 @@ export async function startServer(
     writeJson(res, 404, { error: "not_found" });
   }
 
+  // Songs may not be synced yet, so only the shape can be checked. A new room has no state.
+  const applyPeerSnapshot = async (snapshot: LiveRoomSnapshot) =>
+    isSessionPlan(snapshot?.plan) &&
+    (snapshot.state === null || isSessionState(snapshot.state)) &&
+    live.applyRemoteSnapshot(snapshot);
+
+  if (isPrimaryPeer) {
+    peerLiveHub = createPeerLiveHub({
+      peerId: peerConfig.id ?? "primary",
+      authenticatePeer,
+      listSnapshots: () => live.listRoomSnapshots(),
+      applySnapshot: applyPeerSnapshot,
+      listEnded: () => live.listEndedRooms(),
+      applyEnd: (roomId, endedAt) => live.applyRemoteEnd(roomId, endedAt),
+    });
+    adminStore.onCommit(() => peerLiveHub?.broadcastSyncHint("admin"));
+  }
+
   server.on("upgrade", (req, socket, head) => {
     const stream = socket as Duplex;
+    if (peerLiveHub?.handleUpgrade(req, stream, head)) return;
     if (hasCrossOriginHost(req)) {
       stream.end(
         "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
@@ -2549,11 +2610,25 @@ export async function startServer(
       },
       applyAdminChanges,
       onLibraryUpdated: async (name, result) => {
+        announcedCommits.set(name, result.head);
         await scheduleLibraryRefresh(name, result.head);
       },
     });
     adminStore.onCommit(() => peerSync?.scheduleSync());
     void peerSync.syncNow();
+    peerLiveClient = createPeerLiveClient({
+      peerId: peerConfig.id ?? "local",
+      primaryUrl: peerConfig.primaryUrl,
+      allowHttp: config.peer?.allowHttp,
+      token: peerConfig.token,
+      listSnapshots: () => live.listRoomSnapshots(),
+      applySnapshot: applyPeerSnapshot,
+      listEnded: () => live.listEndedRooms(),
+      applyEnd: (roomId, endedAt) => live.applyRemoteEnd(roomId, endedAt),
+      onSyncHint: () => {
+        peerSync?.scheduleSync();
+      },
+    });
   }
   let serverClosePromise: Promise<void> | undefined;
   async function closeHttpServer(): Promise<void> {
@@ -2611,6 +2686,8 @@ export async function startServer(
     async close() {
       clearInterval(liveAccessRefreshTimer);
       peerSync?.stop();
+      peerLiveClient?.close();
+      await peerLiveHub?.close().catch(() => undefined);
       for (const stop of stopWatching) stop();
       let liveFailure: unknown;
       let liveFailed = false;

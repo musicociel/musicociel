@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -13,16 +13,52 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { LiveParticipant } from "./index.js";
 
-interface PersistedRoom {
+export interface LiveRoomSnapshot {
   id: string;
   created: number;
-  createdBy?: string;
   title?: string;
   plan: unknown;
   planVersion: number;
   state: unknown;
   lastActivity: number;
 }
+
+/**
+ * What clients keep to reopen a room on another server, as two signed tokens:
+ * the plan is big and rarely changes, the state is small and often does.
+ */
+export interface SignedRoomParts {
+  plan: string;
+  state: string;
+}
+
+type PlanPart = Omit<LiveRoomSnapshot, "state" | "lastActivity">;
+
+interface StatePart {
+  id: string;
+  planHash: string;
+  state: unknown;
+  lastActivity: number;
+}
+
+const SIGNED_PART_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** A copy of an ended room can stay in use on a server for as long as it is offline. */
+const ENDED_ROOM_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Servers that were disconnected can give the same version to different plans. */
+function planHash({ plan, planVersion }: PlanPart): string {
+  return createHash("sha256")
+    .update(JSON.stringify([planVersion, plan]))
+    .digest("base64url");
+}
+
+const SAFE_ROOM_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+
+function isSafeRoomId(id: unknown): id is string {
+  return typeof id === "string" && SAFE_ROOM_ID.test(id);
+}
+
+type PersistedRoom = LiveRoomSnapshot;
 
 interface Room extends PersistedRoom {
   sockets: Map<WebSocket, { principal: unknown; participant: LiveParticipant }>;
@@ -40,7 +76,6 @@ export interface LiveRoomInfo {
   id: string;
   title?: string;
   created: number;
-  createdBy?: string;
   lastActivity: number;
   participants: number;
   plan: unknown;
@@ -79,6 +114,13 @@ export interface LiveServerOptions {
   heartbeatIntervalMs?: number;
   removeSessionSnapshot?: (path: string) => Promise<void>;
   writeSessionSnapshot?: (path: string, contents: string) => Promise<void>;
+  signSnapshot?: (part: keyof SignedRoomParts, value: unknown) => string;
+  verifySnapshot?: (
+    part: keyof SignedRoomParts,
+    token: string,
+  ) => { value: unknown; signedAt: number } | undefined;
+  onRoomChanged?: (snapshot: LiveRoomSnapshot) => void;
+  onRoomEnded?: (roomId: string) => void;
 }
 
 export interface LiveServer {
@@ -101,6 +143,13 @@ export interface LiveServer {
     roomId: string,
     update: (currentPlan: unknown) => unknown | undefined,
   ): Promise<boolean>;
+  getRoomSnapshot(roomId: string): LiveRoomSnapshot | undefined;
+  listRoomSnapshots(): LiveRoomSnapshot[];
+  applyRemoteSnapshot(snapshot: LiveRoomSnapshot): Promise<boolean>;
+  /** Rooms ended lately, with the time: older copies must not bring them back. */
+  listEndedRooms(): Record<string, number>;
+  /** Resolves to whether this server did not know yet that the room ended. */
+  applyRemoteEnd(roomId: string, endedAt?: number): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -147,6 +196,9 @@ export async function createLiveServer(
   const removeSessionSnapshot = options.removeSessionSnapshot ?? unlink;
   const rooms = new Map<string, Room>();
   const endingRooms = new Set<string>();
+  const endedRoomsPath = join(options.dataDir, "ended-sessions.json");
+  const endedRooms = new Map<string, number>();
+  let endedRoomsWrite: Promise<void> = Promise.resolve();
   const pendingPersistence = new Map<string, Promise<void>>();
   const lastActivityPersistence = new Map<string, number>();
   const messageQueues = new WeakMap<WebSocket, Promise<void>>();
@@ -163,7 +215,47 @@ export async function createLiveServer(
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000;
   const expirationMs = 12 * 60 * 60 * 1000;
 
+  function pruneEndedRooms(): void {
+    for (const [id, endedAt] of endedRooms)
+      if (now() - endedAt >= ENDED_ROOM_RETENTION_MS) endedRooms.delete(id);
+  }
+
+  function saveEndedRooms(): Promise<void> {
+    const write = endedRoomsWrite.then(async () => {
+      pruneEndedRooms();
+      const temporary = `${endedRoomsPath}.${process.pid}.${idToken(6)}.tmp`;
+      try {
+        await writeFile(
+          temporary,
+          `${JSON.stringify(Object.fromEntries(endedRooms))}\n`,
+          { mode: 0o600 },
+        );
+        await rename(temporary, endedRoomsPath);
+      } catch (cause) {
+        await unlink(temporary).catch(() => undefined);
+        throw cause;
+      }
+    });
+    endedRoomsWrite = write.catch(() => undefined);
+    return write;
+  }
+
+  async function loadEndedRooms(): Promise<void> {
+    try {
+      const stored = JSON.parse(
+        await readFile(endedRoomsPath, "utf8"),
+      ) as object;
+      for (const [id, endedAt] of Object.entries(stored))
+        if (typeof endedAt === "number") endedRooms.set(id, endedAt);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT")
+        console.error("Could not read the ended live rooms", cause);
+    }
+    pruneEndedRooms();
+  }
+
   const ready = (async () => {
+    await loadEndedRooms();
     for (const file of await readdir(sessionsDir)) {
       if (!/^[a-zA-Z0-9_-]+\.json$/.test(file)) continue;
       const path = join(sessionsDir, file);
@@ -184,7 +276,10 @@ export async function createLiveServer(
         await unlink(path).catch(() => undefined);
         continue;
       }
-      if (now() - stored.lastActivity >= expirationMs) {
+      if (
+        endedRooms.has(stored.id) ||
+        now() - stored.lastActivity >= expirationMs
+      ) {
         await Promise.resolve()
           .then(() => options.onEnd?.(undefined, stored.id))
           .catch(() => undefined);
@@ -215,13 +310,13 @@ export async function createLiveServer(
     await previous.catch(() => undefined);
     try {
       if (rooms.get(room.id) !== room || endingRooms.has(room.id)) return;
+      if (!isSafeRoomId(room.id)) return;
       if (touchActivity) room.lastActivity = now();
       const path = join(sessionsDir, `${room.id}.json`);
       const temporary = `${path}.${process.pid}.${idToken(6)}.tmp`;
       const data: PersistedRoom = {
         id: room.id,
         created: room.created,
-        ...(room.createdBy ? { createdBy: room.createdBy } : {}),
         ...(room.title ? { title: room.title } : {}),
         plan: room.plan,
         planVersion: room.planVersion,
@@ -378,6 +473,16 @@ export async function createLiveServer(
     return undefined;
   }
 
+  async function stateForPlan(room: Room, plan: unknown): Promise<unknown> {
+    if (room.state === null) return null;
+    const state = options.normalizeState
+      ? await options.normalizeState(room.state, plan, room.state)
+      : room.state;
+    return options.validateState && !(await options.validateState(state, plan))
+      ? null
+      : state;
+  }
+
   async function planMutation(
     room: Room,
     plan: unknown,
@@ -393,15 +498,7 @@ export async function createLiveServer(
       }))
     )
       return false;
-    let state = room.state;
-    if (state !== null && options.normalizeState)
-      state = await options.normalizeState(state, plan, room.state);
-    if (
-      state !== null &&
-      options.validateState &&
-      !(await options.validateState(state, plan))
-    )
-      state = null;
+    const state = await stateForPlan(room, plan);
     if (beforePersist && !(await beforePersist())) return false;
     const stateChanged = JSON.stringify(state) !== JSON.stringify(room.state);
     const oldPlan = room.plan;
@@ -431,13 +528,173 @@ export async function createLiveServer(
     }
     for (const participant of room.participants.values())
       participant.ready = false;
+    const snap = roomSnapshot(room);
     broadcastToRoom(room, "plan", {
       plan: room.plan,
       planVersion: room.planVersion,
+      ...signedParts(snap, "plan", "state"),
     });
-    if (stateChanged) broadcastToRoom(room, "state", { state: room.state });
+    if (stateChanged) {
+      broadcastToRoom(room, "state", {
+        state: room.state,
+        ...signedParts(snap, "state"),
+      });
+    }
     await broadcastParticipants(room);
+    options.onRoomChanged?.(snap);
     return true;
+  }
+
+  function roomSnapshot(room: Room): LiveRoomSnapshot {
+    return {
+      id: room.id,
+      created: room.created,
+      ...(room.title !== undefined ? { title: room.title } : {}),
+      plan: room.plan,
+      planVersion: room.planVersion,
+      state: room.state,
+      lastActivity: room.lastActivity,
+    };
+  }
+
+  function signedParts(
+    { state, lastActivity, ...plan }: LiveRoomSnapshot,
+    ...parts: (keyof SignedRoomParts)[]
+  ): { snapshot?: Partial<SignedRoomParts> } {
+    const sign = options.signSnapshot;
+    if (!sign) return {};
+    const values: { plan: PlanPart; state: StatePart } = {
+      plan,
+      state: { id: plan.id, planHash: planHash(plan), state, lastActivity },
+    };
+    return {
+      snapshot: Object.fromEntries(
+        parts.map((part) => [part, sign(part, values[part])]),
+      ),
+    };
+  }
+
+  /** The room a client kept, without its state if that belongs to another plan. */
+  async function verifiedRoom(
+    id: string,
+    tokens: unknown,
+  ): Promise<LiveRoomSnapshot | undefined> {
+    const { plan: planToken, state: stateToken } = (tokens ??
+      {}) as Partial<SignedRoomParts>;
+    const verify = options.verifySnapshot;
+    if (!verify || typeof planToken !== "string") return undefined;
+    const fresh = (signedAt: number) =>
+      now() - signedAt <= SIGNED_PART_MAX_AGE_MS;
+    const signedPlan = verify("plan", planToken);
+    const plan = signedPlan?.value as PlanPart | undefined;
+    if (!signedPlan || !plan || plan.id !== id) return undefined;
+    const signedState =
+      typeof stateToken === "string" ? verify("state", stateToken) : undefined;
+    const state = signedState?.value as StatePart | undefined;
+    if (state?.id === id && state.planHash === planHash(plan))
+      // The plan may be older: it was still in use when the state was signed.
+      return fresh(signedState!.signedAt)
+        ? { ...plan, state: state.state, lastActivity: state.lastActivity }
+        : undefined;
+    if (!fresh(signedPlan.signedAt)) return undefined;
+    const existing = rooms.get(id);
+    if (existing && plan.planVersion <= existing.planVersion) return undefined;
+    return {
+      ...plan,
+      state: existing ? await stateForPlan(existing, plan.plan) : null,
+      lastActivity: signedPlan.signedAt,
+    };
+  }
+
+  async function applyRemoteSnapshot(
+    snapshot: LiveRoomSnapshot,
+  ): Promise<boolean> {
+    await ready;
+    if (!isPersistedRoom(snapshot) || !isSafeRoomId(snapshot.id)) return false;
+    if (endingRooms.has(snapshot.id) || endedRooms.has(snapshot.id))
+      return false;
+    const existing = rooms.get(snapshot.id);
+    if (existing) {
+      const planAdvanced = snapshot.planVersion > existing.planVersion;
+      const samePlanNewerState =
+        snapshot.planVersion === existing.planVersion &&
+        snapshot.lastActivity > existing.lastActivity;
+      if (!planAdvanced && !samePlanNewerState) return false;
+      const stateChanged =
+        JSON.stringify(existing.state) !== JSON.stringify(snapshot.state);
+      existing.plan = snapshot.plan;
+      existing.planVersion = snapshot.planVersion;
+      existing.state = snapshot.state;
+      existing.lastActivity = Math.max(
+        existing.lastActivity,
+        snapshot.lastActivity,
+      );
+      if (snapshot.title !== undefined) existing.title = snapshot.title;
+      await persist(existing, { touchActivity: false });
+      const updated = roomSnapshot(existing);
+      if (planAdvanced) {
+        for (const participant of existing.participants.values())
+          participant.ready = false;
+        broadcastToRoom(existing, "plan", {
+          plan: existing.plan,
+          planVersion: existing.planVersion,
+          ...signedParts(updated, "plan", "state"),
+        });
+      }
+      if (stateChanged || !planAdvanced) {
+        broadcastToRoom(existing, "state", {
+          state: existing.state,
+          ...signedParts(updated, "state"),
+        });
+      }
+      if (planAdvanced) await broadcastParticipants(existing);
+      return true;
+    }
+    const created: Room = {
+      ...snapshot,
+      sockets: new Map(),
+      participants: new Map(),
+    };
+    rooms.set(created.id, created);
+    await persist(created, { touchActivity: false });
+    return true;
+  }
+
+  async function applyRemoteEnd(
+    roomId: string,
+    endedAt = now(),
+  ): Promise<boolean> {
+    await ready;
+    if (!isSafeRoomId(roomId)) return false;
+    const isNew = !endedRooms.has(roomId);
+    if (isNew) {
+      endedRooms.set(
+        roomId,
+        Number.isFinite(endedAt) ? Math.min(endedAt, now()) : now(),
+      );
+      await saveEndedRooms().catch((cause: unknown) => {
+        console.error("Could not save the ended live rooms", cause);
+      });
+    }
+    const room = rooms.get(roomId);
+    if (!room) return isNew;
+    endingRooms.add(roomId);
+    try {
+      await pendingPersistence.get(roomId)?.catch(() => undefined);
+      await removeSessionSnapshot(join(sessionsDir, `${roomId}.json`)).catch(
+        () => undefined,
+      );
+      if (rooms.get(roomId) === room) {
+        broadcastToRoom(room, "ended");
+        rooms.delete(roomId);
+        room.sockets.clear();
+        room.participants.clear();
+        lastActivityPersistence.delete(roomId);
+      }
+      return true;
+    } finally {
+      endingRooms.delete(roomId);
+    }
   }
 
   function broadcastToRoom(
@@ -494,7 +751,6 @@ export async function createLiveServer(
         const room: Room = {
           id: roomId,
           created: now(),
-          createdBy: participant.id,
           ...(typeof message.title === "string"
             ? { title: message.title }
             : {}),
@@ -529,16 +785,19 @@ export async function createLiveServer(
           }
           throw cause;
         }
+        const createdSnap = roomSnapshot(room);
         send(socket, "created", { room: room.id });
         send(socket, "joined", {
           room: room.id,
           plan: room.plan,
           planVersion: room.planVersion,
           state: room.state,
+          ...signedParts(createdSnap, "plan", "state"),
           ...((await permitted(principal, room.id, "listParticipants"))
             ? { participants: participants(room) }
             : {}),
         });
+        options.onRoomChanged?.(createdSnap);
       } catch {
         error(socket, "internal_error", "Could not create room");
       }
@@ -546,7 +805,15 @@ export async function createLiveServer(
     }
     if (type === "join") {
       const id = typeof message.room === "string" ? message.room : "";
-      const room = await activeRoom(id, socket);
+      let room = await activeRoom(id, socket);
+      // Also when the room exists: it may come from someone's older snapshot.
+      if (!endingRooms.has(id) && message.snapshot) {
+        const verified = await verifiedRoom(id, message.snapshot);
+        if (verified && (await permitted(principal, id, "join"))) {
+          await applyRemoteSnapshot(verified);
+          room = await activeRoom(id, socket);
+        }
+      }
       if (!room || endingRooms.has(room.id)) {
         error(socket, "not_found", "Room not found");
         return;
@@ -590,6 +857,7 @@ export async function createLiveServer(
         plan: room.plan,
         planVersion: room.planVersion,
         state: room.state,
+        ...signedParts(roomSnapshot(room), "plan", "state"),
         ...(canListParticipants ? { participants: participants(room) } : {}),
       });
       await broadcastParticipants(room);
@@ -672,7 +940,12 @@ export async function createLiveServer(
         room.lastActivity = previousLastActivity;
         throw cause;
       }
-      broadcastToRoom(room, "state", { state });
+      const stateSnap = roomSnapshot(room);
+      broadcastToRoom(room, "state", {
+        state,
+        ...signedParts(stateSnap, "state"),
+      });
+      options.onRoomChanged?.(stateSnap);
     } else if (type === "setPlan") {
       if (!(await permitted(principal, room.id, "setPlan"))) {
         error(socket, "forbidden", "This device cannot update the plan");
@@ -726,11 +999,15 @@ export async function createLiveServer(
       }
       endingRooms.add(room.id);
       await pendingPersistence.get(room.id)?.catch(() => undefined);
+      endedRooms.set(room.id, now());
       try {
+        await saveEndedRooms();
         await removeSessionSnapshot(join(sessionsDir, `${room.id}.json`));
       } catch (cause) {
         endingRooms.delete(room.id);
         if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+          endedRooms.delete(room.id);
+          await saveEndedRooms().catch(() => undefined);
           error(socket, "snapshot_delete_failed", "Could not delete room data");
           return;
         }
@@ -743,6 +1020,7 @@ export async function createLiveServer(
         lastActivityPersistence.delete(room.id);
       }
       await options.onEnd?.(principal, room.id);
+      options.onRoomEnded?.(room.id);
       endingRooms.delete(room.id);
     } else {
       error(socket, "unknown_message", `Unknown message type: ${type}`);
@@ -901,7 +1179,6 @@ export async function createLiveServer(
             id: room.id,
             ...(room.title ? { title: room.title } : {}),
             created: room.created,
-            ...(room.createdBy ? { createdBy: room.createdBy } : {}),
             lastActivity: room.lastActivity,
             participants: room.participants.size,
             plan: room.plan,
@@ -945,6 +1222,19 @@ export async function createLiveServer(
           roomMessageQueues.delete(roomId);
       }
     },
+    getRoomSnapshot(roomId) {
+      const room = rooms.get(roomId);
+      return room ? roomSnapshot(room) : undefined;
+    },
+    listRoomSnapshots() {
+      return [...rooms.values()].map(roomSnapshot);
+    },
+    applyRemoteSnapshot,
+    listEndedRooms() {
+      pruneEndedRooms();
+      return Object.fromEntries(endedRooms);
+    },
+    applyRemoteEnd,
     async close() {
       const attempt =
         closePromise ??
@@ -957,6 +1247,7 @@ export async function createLiveServer(
           );
           for (const room of rooms.values())
             await persist(room, { touchActivity: false });
+          await endedRoomsWrite;
         })());
       try {
         await attempt;
