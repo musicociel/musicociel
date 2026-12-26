@@ -80,6 +80,109 @@ describe("musicociel server access model & Display Groups", () => {
     expect(setCookie).toMatch(/;\s*Secure(?:;|$)/i);
   });
 
+  it("revokes an expired pass socket during periodic access refresh", async () => {
+    const dataDir = await makeTempDir();
+    let now = Date.now();
+    const running = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      testNow: () => now,
+      testLiveAccessRefreshIntervalMs: 25,
+    });
+    servers.push(running);
+    const base = `http://127.0.0.1:${running.port}`;
+    const bootstrapUrl = await running.getBootstrapUrl();
+    const bootstrapSecret = bootstrapUrl?.split("#i=")[1];
+    expect(bootstrapSecret).toBeTruthy();
+
+    const signupRes = await fetch(`${base}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "expiry-admin",
+        name: "Expiry Admin",
+        password: "admin-password-123",
+        inviteSecret: bootstrapSecret,
+      }),
+    });
+    expect(signupRes.status).toBe(201);
+    const adminCookie = cookieFrom(signupRes);
+
+    const roomId = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, {
+        headers: { Cookie: adminCookie },
+      });
+      ws.on("error", reject);
+      ws.on("open", () => {
+        ws.send(JSON.stringify({ type: "create", name: "Admin" }));
+      });
+      ws.on("message", (raw) => {
+        const message = JSON.parse(raw.toString("utf8")) as {
+          type: string;
+          room?: string;
+        };
+        if (message.type === "created" && message.room) {
+          ws.close();
+          resolve(message.room);
+        }
+      });
+    });
+
+    const passCreate = await fetch(`${base}/api/auth/passes`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        grants: [{ scope: `session:${roomId}`, roles: ["follower"] }],
+        expiresInMinutes: 1,
+      }),
+    });
+    expect(passCreate.status).toBe(201);
+    const { pass } = (await passCreate.json()) as {
+      pass: { secret: string };
+    };
+    const redeemRes = await fetch(`${base}/api/auth/passes/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret: pass.secret }),
+    });
+    expect(redeemRes.status).toBe(200);
+    const passCookie = cookieFrom(redeemRes);
+
+    const guestSocket = new WebSocket(`ws://127.0.0.1:${running.port}/ws`, {
+      headers: { Cookie: passCookie },
+    });
+    const guestJoined = new Promise<void>((resolve, reject) => {
+      guestSocket.on("error", reject);
+      guestSocket.on("open", () => {
+        guestSocket.send(JSON.stringify({ type: "join", room: roomId }));
+      });
+      guestSocket.on("message", (raw) => {
+        const message = JSON.parse(raw.toString("utf8")) as { type: string };
+        if (message.type === "joined") resolve();
+        if (message.type === "error")
+          reject(new Error("Pass holder could not join the session"));
+      });
+    });
+    await guestJoined;
+    const guestClosed = new Promise<number>((resolve) => {
+      guestSocket.once("close", (code) => resolve(code));
+    });
+    now += 61_000;
+    let closeTimeout: ReturnType<typeof setTimeout> | undefined;
+    const closeCode = await Promise.race([
+      guestClosed,
+      new Promise<number>((resolve) => {
+        closeTimeout = setTimeout(() => resolve(-1), 1_000);
+      }),
+    ]);
+    if (closeTimeout) clearTimeout(closeTimeout);
+    expect(closeCode).toBe(4003);
+  });
+
   it("supports 1-step bootstrap admin signup, Pass Links (O(1) revoke), Display Groups + booth operator rule, public library gating, and PAT mutation blocking", async () => {
     const dataDir = await makeTempDir();
     const running = await startServer({ dataDir, port: 0, host: "127.0.0.1" });
