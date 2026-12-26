@@ -515,13 +515,18 @@ export function createOidcManager(
               string,
               unknown
             >;
-            // Preserve verified sub from ID token.
-            mergedClaims = { ...uiClaims, ...mergedClaims };
+            // OIDC Core §5.3.4: UserInfo sub MUST match the verified ID token sub.
             if (
-              mergedClaims[groupsClaim] === undefined &&
-              uiClaims[groupsClaim] !== undefined
+              typeof uiClaims.sub === "string" &&
+              uiClaims.sub === mergedClaims.sub
             ) {
-              mergedClaims[groupsClaim] = uiClaims[groupsClaim];
+              mergedClaims = { ...uiClaims, ...mergedClaims };
+              if (
+                mergedClaims[groupsClaim] === undefined &&
+                uiClaims[groupsClaim] !== undefined
+              ) {
+                mergedClaims[groupsClaim] = uiClaims[groupsClaim];
+              }
             }
           }
         } catch {
