@@ -132,11 +132,9 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     await memberPage.goto(
       `${server.localUrl}/login#verify=${encodeURIComponent(verifyToken)}`,
     );
-    await expect(
-      memberPage.getByText("Your e-mail address is verified.", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(memberPage.locator("section").getByRole("status")).toHaveText(
+      "Your e-mail address is verified.",
+    );
 
     await memberPage.goto(`${server.localUrl}/login?manage=1`);
     await memberPage
