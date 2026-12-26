@@ -1133,6 +1133,10 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         grants: p.grants.filter((g) => g.scope !== scope),
       }))
       .filter((p) => p.grants.length > 0);
+    pairings = pairings.map((p) => ({
+      ...p,
+      grants: p.grants.filter((g) => g.scope !== scope),
+    }));
     invites = invites
       .map((i) => ({
         ...i,
