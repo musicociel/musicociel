@@ -61,57 +61,58 @@ export function isLocalReadOnlyAuthMutation(
   pathname: string,
 ): boolean {
   if (!method || !WRITE_METHODS.has(method.toUpperCase())) return false;
+  const normalized = pathname.replace(/\/+/gu, "/").replace(/\/$/u, "") || "/";
 
   // Ephemeral local Guest Pass Links, login/logout, and link redemption stay allowed offline.
   if (
-    pathname === "/api/auth/passes" ||
-    pathname.startsWith("/api/auth/passes/") ||
-    pathname === "/api/auth/login" ||
-    pathname === "/api/auth/logout" ||
-    pathname === "/api/auth/pass/redeem" ||
-    pathname === "/api/auth/passes/redeem"
+    normalized === "/api/auth/passes" ||
+    normalized.startsWith("/api/auth/passes/") ||
+    normalized === "/api/auth/login" ||
+    normalized === "/api/auth/logout" ||
+    normalized === "/api/auth/pass/redeem" ||
+    normalized === "/api/auth/passes/redeem"
   ) {
     return false;
   }
 
   // Live casting to Display Groups stays allowed offline.
-  if (/^\/api\/display-groups\/[^/]+\/cast$/u.test(pathname)) {
+  if (/^\/api\/display-groups\/[^/]+\/cast$/u.test(normalized)) {
     return false;
   }
 
   // Permanent auth & identity mutations require the primary server.
   if (
-    pathname === "/api/auth/signup" ||
-    pathname === "/api/auth/users" ||
-    pathname.startsWith("/api/auth/users/") ||
-    pathname === "/api/auth/groups" ||
-    pathname.startsWith("/api/auth/groups/") ||
-    pathname === "/api/auth/grants" ||
-    pathname.startsWith("/api/auth/grants/") ||
-    pathname === "/api/auth/clients" ||
-    pathname.startsWith("/api/auth/clients/") ||
-    pathname === "/api/auth/pairings" ||
-    pathname.startsWith("/api/auth/pairings/") ||
-    pathname === "/api/auth/invites" ||
-    pathname.startsWith("/api/auth/invites/") ||
-    pathname === "/api/auth/pats" ||
-    pathname.startsWith("/api/auth/pats/") ||
-    pathname === "/api/auth/tokens" ||
-    pathname.startsWith("/api/auth/tokens/") ||
-    pathname === "/api/auth/settings" ||
-    pathname.startsWith("/api/auth/settings/") ||
-    pathname === "/api/auth/account" ||
-    pathname.startsWith("/api/auth/account/") ||
-    pathname === "/api/display-groups" ||
-    pathname.startsWith("/api/display-groups/")
+    normalized === "/api/auth/signup" ||
+    normalized === "/api/auth/users" ||
+    normalized.startsWith("/api/auth/users/") ||
+    normalized === "/api/auth/groups" ||
+    normalized.startsWith("/api/auth/groups/") ||
+    normalized === "/api/auth/grants" ||
+    normalized.startsWith("/api/auth/grants/") ||
+    normalized === "/api/auth/clients" ||
+    normalized.startsWith("/api/auth/clients/") ||
+    normalized === "/api/auth/pairings" ||
+    normalized.startsWith("/api/auth/pairings/") ||
+    normalized === "/api/auth/invites" ||
+    normalized.startsWith("/api/auth/invites/") ||
+    normalized === "/api/auth/pats" ||
+    normalized.startsWith("/api/auth/pats/") ||
+    normalized === "/api/auth/tokens" ||
+    normalized.startsWith("/api/auth/tokens/") ||
+    normalized === "/api/auth/settings" ||
+    normalized.startsWith("/api/auth/settings/") ||
+    normalized === "/api/auth/account" ||
+    normalized.startsWith("/api/auth/account/") ||
+    normalized === "/api/display-groups" ||
+    normalized.startsWith("/api/display-groups/")
   ) {
     return true;
   }
 
   // Managed library creation/deletion/visibility changes require the primary server.
   if (
-    pathname === "/api/libraries" ||
-    /^\/api\/libraries\/[^/]+$/u.test(pathname)
+    normalized === "/api/libraries" ||
+    /^\/api\/libraries\/[^/]+$/u.test(normalized)
   ) {
     return true;
   }
