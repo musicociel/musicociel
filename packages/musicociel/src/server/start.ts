@@ -30,9 +30,13 @@ import {
   createAccountStore,
   createAuth,
   createOidcManager,
+  diffEntityChanges,
+  formatEntityJson,
   normalizeUsername,
   patFromAuthHeader,
+  readJsonEntities,
   sessionTokenFromCookie,
+  type AdminFileStore,
   type AuthEngine,
 } from "@musicociel/auth/server";
 import {
@@ -70,6 +74,7 @@ import {
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 import { createAccountRouteHandler } from "./account-routes.js";
+import { createGitAdminStore } from "./admin-store.js";
 import {
   loadServerConfig,
   normalizePublicUrl,
@@ -220,21 +225,13 @@ function normalizeCliLibraries(config: ServerConfig): LibraryConfig[] {
   return [];
 }
 
-async function loadManagedLibraries(
-  dataDir: string,
-): Promise<ManagedLibrary[]> {
-  let contents: string;
-  try {
-    contents = await readFile(join(dataDir, "libraries.json"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  const value: unknown = JSON.parse(contents);
-  if (!Array.isArray(value))
-    throw new Error("Managed libraries file must contain an array");
+async function loadManagedLibraries(store: AdminFileStore): Promise<{
+  libraries: ManagedLibrary[];
+  saved: Map<string, string>;
+}> {
+  const rawItems = await readJsonEntities<unknown>(store, "libraries");
   const libraries: ManagedLibrary[] = [];
-  for (const item of value) {
+  for (const item of rawItems) {
     if (
       !item ||
       typeof item !== "object" ||
@@ -247,7 +244,7 @@ async function loadManagedLibraries(
       typeof item.createdAt !== "string" ||
       !Number.isFinite(Date.parse(item.createdAt))
     )
-      throw new Error("Managed libraries file contains an invalid library");
+      throw new Error("Managed library file contains an invalid library");
     libraries.push({
       name: item.name,
       public: item.public,
@@ -255,25 +252,29 @@ async function loadManagedLibraries(
     });
   }
   assertUniqueLibraryNames(libraries);
-  return libraries;
+  const saved = new Map(
+    libraries.map((lib) => [
+      `libraries/${lib.name}.json`,
+      formatEntityJson(lib),
+    ]),
+  );
+  return { libraries, saved };
 }
 
 async function saveManagedLibraries(
-  dataDir: string,
+  store: AdminFileStore,
+  saved: Map<string, string>,
   libraries: ManagedLibrary[],
-): Promise<void> {
-  const filePath = join(dataDir, "libraries.json");
-  const temporaryPath = `${filePath}.${randomBytes(8).toString("hex")}.tmp`;
-  try {
-    await writeFile(temporaryPath, `${JSON.stringify(libraries, null, 2)}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    });
-    await rename(temporaryPath, filePath);
-  } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+): Promise<Map<string, string>> {
+  const diff = diffEntityChanges(
+    "libraries",
+    saved,
+    libraries,
+    (lib) => lib.name,
+  );
+  if (diff.changes.length === 0) return saved;
+  await store.commit(diff.changes, "Update managed libraries");
+  return diff.nextMap;
 }
 
 async function loadDisplaysFile(dataDir: string): Promise<DisplaysFile> {
@@ -639,7 +640,10 @@ export async function startServer(
   await mkdir(dataDir, { recursive: true });
   const realDataDir = await realpath(dataDir);
   const cliLibraryConfigs = normalizeCliLibraries(config);
-  let managedLibraries = await loadManagedLibraries(realDataDir);
+  const adminStore = await createGitAdminStore(realDataDir);
+  const initialManaged = await loadManagedLibraries(adminStore);
+  let managedLibraries = initialManaged.libraries;
+  let savedManagedLibraries = initialManaged.saved;
   let displays = await loadDisplaysFile(realDataDir);
   let displayMutationQueue: Promise<void> = Promise.resolve();
   async function mutateDisplays(
@@ -712,36 +716,40 @@ export async function startServer(
       );
   }
   const liveServerRef: { current?: LiveServer } = {};
-  const accounts = await createAccountStore(join(dataDir, "auth"));
-  const displayGroups = await createDisplayGroupStore(dataDir);
+  const accounts = await createAccountStore(join(dataDir, "auth"), {
+    store: adminStore,
+  });
+  const displayGroups = await createDisplayGroupStore(dataDir, {
+    store: adminStore,
+  });
 
-  const settingsPath = join(dataDir, "auth", "settings.json");
   let serverSettings = {
     allowPublicLibraries: Boolean(config.allowPublicLibraries),
   };
-  try {
-    const rawSettings = await readFile(settingsPath, "utf8");
-    const parsed = JSON.parse(rawSettings) as {
-      allowPublicLibraries?: boolean;
-    };
-    if (typeof parsed.allowPublicLibraries === "boolean") {
-      serverSettings = { allowPublicLibraries: parsed.allowPublicLibraries };
+  const rawSettings = await adminStore.read("settings.json");
+  if (rawSettings !== undefined) {
+    try {
+      const parsed = JSON.parse(rawSettings) as {
+        allowPublicLibraries?: boolean;
+      };
+      if (typeof parsed.allowPublicLibraries === "boolean") {
+        serverSettings = { allowPublicLibraries: parsed.allowPublicLibraries };
+      }
+    } catch {
+      // Ignore malformed settings file and keep defaults.
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   async function saveServerSettings(): Promise<void> {
-    await mkdir(join(dataDir, "auth"), { recursive: true, mode: 0o700 });
-    await writeFile(
-      settingsPath,
-      `${JSON.stringify(serverSettings, null, 2)}\n`,
-      { mode: 0o600 },
+    await adminStore.commit(
+      [{ path: "settings.json", content: formatEntityJson(serverSettings) }],
+      "Update server settings",
     );
   }
 
   const authRef: { current?: AuthEngine } = {};
   const auth = await createAuth({
     dataDir,
+    store: adminStore,
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
       getDisplayGroupsForRoom: (room) => displayGroups.getGroupsForRoom(room),
@@ -794,9 +802,13 @@ export async function startServer(
             managedLibraries = managedLibraries.map((lib) =>
               lib.name === libName ? { ...lib, public: isPublic } : lib,
             );
-            void saveManagedLibraries(realDataDir, managedLibraries).catch(
-              () => undefined,
-            );
+            void withLibraryMutationLock(async () => {
+              savedManagedLibraries = await saveManagedLibraries(
+                adminStore,
+                savedManagedLibraries,
+                managedLibraries,
+              );
+            }).catch(() => undefined);
           }
         }
       }
@@ -1825,7 +1837,11 @@ export async function startServer(
             createdAt: new Date().toISOString(),
           };
           const next = [...managedLibraries, record];
-          await saveManagedLibraries(realDataDir, next);
+          savedManagedLibraries = await saveManagedLibraries(
+            adminStore,
+            savedManagedLibraries,
+            next,
+          );
           managedLibraries = next;
           libraries.set(record.name, library);
           libraryMetadata.set(record.name, {
@@ -1921,7 +1937,11 @@ export async function startServer(
               ? { ...library, public: requestedPublic! }
               : library,
           );
-          await saveManagedLibraries(realDataDir, next);
+          savedManagedLibraries = await saveManagedLibraries(
+            adminStore,
+            savedManagedLibraries,
+            next,
+          );
           managedLibraries = next;
           libraryMetadata.set(name, { ...metadata, public: requestedPublic! });
           await auth.setSubjectGrant(
@@ -1957,7 +1977,11 @@ export async function startServer(
         try {
           await rename(managedPath, archivePath);
           moved = true;
-          await saveManagedLibraries(realDataDir, next);
+          savedManagedLibraries = await saveManagedLibraries(
+            adminStore,
+            savedManagedLibraries,
+            next,
+          );
           managedLibraries = next;
           persisted = true;
           await auth.removeScope(`library:${name}`);
@@ -1968,14 +1992,17 @@ export async function startServer(
           libraryMetadata.set(name, metadata);
           if (persisted) {
             managedLibraries = previous;
-            await saveManagedLibraries(realDataDir, previous).catch(
-              (rollbackError: unknown) => {
-                console.error(
-                  "Could not restore managed libraries",
-                  rollbackError,
-                );
-              },
-            );
+            savedManagedLibraries = await saveManagedLibraries(
+              adminStore,
+              savedManagedLibraries,
+              previous,
+            ).catch((rollbackError: unknown) => {
+              console.error(
+                "Could not restore managed libraries",
+                rollbackError,
+              );
+              return savedManagedLibraries;
+            });
           }
           if (moved)
             await rename(archivePath, managedPath).catch(

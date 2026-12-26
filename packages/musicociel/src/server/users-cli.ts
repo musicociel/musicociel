@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { userSubject } from "@musicociel/auth";
 import { createAccountStore, createAuth } from "@musicociel/auth/server";
 import { createMusicocielAuthPolicy } from "../protocol/rights.js";
+import { createGitAdminStore } from "./admin-store.js";
 
 function parseFlagValue(
   args: readonly string[],
@@ -108,9 +109,13 @@ export async function runUsersCli(
       return 1;
     }
 
-    const accounts = await createAccountStore(join(dataDir, "auth"));
+    const adminStore = await createGitAdminStore(dataDir);
+    const accounts = await createAccountStore(join(dataDir, "auth"), {
+      store: adminStore,
+    });
     const auth = await createAuth({
       dataDir,
+      store: adminStore,
       policy: createMusicocielAuthPolicy(),
       isUserActive: (userId) => {
         const u = accounts.getUser(userId);

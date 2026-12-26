@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import {
@@ -7,6 +7,14 @@ import {
   loadOrCreateCookieSecret,
   type CookieSigner,
 } from "./cookies.js";
+import {
+  createDirFileStore,
+  diffEntityChanges,
+  formatEntityJson,
+  readJsonEntities,
+  scopeFileId,
+  type AdminFileStore,
+} from "./store.js";
 import {
   bearerToken,
   clientCode,
@@ -37,6 +45,7 @@ export * from "./accounts.js";
 export * from "./directory.js";
 export * from "./oidc.js";
 export * from "./pagination.js";
+export * from "./store.js";
 
 export const CLIENT_COOKIE_NAME = "musicociel_client";
 export const PASS_COOKIE_NAME = "musicociel_pass";
@@ -150,6 +159,7 @@ export interface CreatePairingOptions {
 export interface AuthOptions {
   dataDir: string;
   policy: AuthPolicy;
+  store?: AdminFileStore;
   cookieSigner?: CookieSigner;
   resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
   isUserActive?: (userId: string) => boolean;
@@ -295,6 +305,7 @@ export interface AuthEngine {
     principalOverride?: Principal,
   ): Promise<boolean>;
   flush(): Promise<void>;
+  reload(): Promise<void>;
 }
 
 function sha256(value: string): string {
@@ -384,34 +395,6 @@ function writeJson(
     .end(JSON.stringify(body));
 }
 
-async function loadJsonArray<T>(filePath: string): Promise<T[]> {
-  try {
-    const raw = await readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-}
-
-async function atomicWriteJson(
-  filePath: string,
-  value: unknown,
-): Promise<void> {
-  const tmp = `${filePath}.${randomId()}.tmp`;
-  try {
-    await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    });
-    await rename(tmp, filePath);
-  } catch (error) {
-    await unlink(tmp).catch(() => undefined);
-    throw error;
-  }
-}
-
 function sanitizeLabel(raw: unknown, fallback: string): string {
   if (typeof raw !== "string") return fallback;
   const trimmed = raw.trim().replace(/\s+/gu, " ").slice(0, 80);
@@ -451,26 +434,114 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     options.cookieSigner ??
     createCookieSigner(await loadOrCreateCookieSecret(authDir));
 
-  const paths = {
-    clients: join(authDir, "clients.json"),
-    grants: join(authDir, "grants.json"),
-    groups: join(authDir, "groups.json"),
-    invites: join(authDir, "invites.json"),
-    passes: join(authDir, "passes.json"),
-    pairings: join(authDir, "pairings.json"),
-  };
+  const store = options.store ?? createDirFileStore(authDir);
 
-  let [clients, grants, groups, invites, passes, pairings] = await Promise.all([
-    loadJsonArray<ClientRecord>(paths.clients),
-    loadJsonArray<GrantRecord>(paths.grants),
-    loadJsonArray<GroupInfo>(paths.groups),
-    loadJsonArray<InviteRecord>(paths.invites),
-    loadJsonArray<PassLinkRecord>(paths.passes),
-    loadJsonArray<PairingRecord>(paths.pairings),
-  ]);
+  interface ScopeGrantsFile {
+    scope: string;
+    records: GrantRecord[];
+  }
+
+  function groupGrantsByScope(list: readonly GrantRecord[]): ScopeGrantsFile[] {
+    const byScope = new Map<string, GrantRecord[]>();
+    for (const grant of list) {
+      const existing = byScope.get(grant.scope);
+      if (existing) existing.push(grant);
+      else byScope.set(grant.scope, [grant]);
+    }
+    return [...byScope.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([scope, records]) => ({
+        scope,
+        records: [...records].sort((a, b) => a.id.localeCompare(b.id)),
+      }));
+  }
+
+  function serializeClient(c: ClientRecord): Omit<ClientRecord, "lastSeen"> {
+    return {
+      id: c.id,
+      label: c.label,
+      ...(c.kind ? { kind: c.kind } : {}),
+      hash: c.hash,
+      created: c.created,
+    };
+  }
+
+  let clients: ClientRecord[] = [];
+  let grants: GrantRecord[] = [];
+  let groups: GroupInfo[] = [];
+  let invites: InviteRecord[] = [];
+  let passes: PassLinkRecord[] = [];
+  let pairings: PairingRecord[] = [];
+
+  let savedClients = new Map<string, string>();
+  let savedGrants = new Map<string, string>();
+  let savedGroups = new Map<string, string>();
+  let savedInvites = new Map<string, string>();
+  let savedPasses = new Map<string, string>();
+  let savedPairings = new Map<string, string>();
+
+  const clientLastSeen = new Map<string, string>();
+
+  async function loadFromStore(): Promise<void> {
+    const [
+      loadedClients,
+      loadedGrantFiles,
+      loadedGroups,
+      loadedInvites,
+      loadedPasses,
+      loadedPairings,
+    ] = await Promise.all([
+      readJsonEntities<Omit<ClientRecord, "lastSeen"> & { lastSeen?: string }>(
+        store,
+        "clients",
+      ),
+      readJsonEntities<ScopeGrantsFile>(store, "grants"),
+      readJsonEntities<GroupInfo>(store, "groups"),
+      readJsonEntities<InviteRecord>(store, "invites"),
+      readJsonEntities<PassLinkRecord>(store, "passes"),
+      readJsonEntities<PairingRecord>(store, "pairings"),
+    ]);
+    clients = loadedClients.map((c) => ({
+      ...c,
+      lastSeen: clientLastSeen.get(c.id) ?? c.lastSeen ?? c.created,
+    }));
+    grants = loadedGrantFiles.flatMap((file) =>
+      Array.isArray(file.records) ? file.records : [],
+    );
+    groups = loadedGroups;
+    invites = loadedInvites;
+    passes = loadedPasses;
+    pairings = loadedPairings;
+
+    savedClients = new Map(
+      clients.map((c) => [
+        `clients/${c.id}.json`,
+        formatEntityJson(serializeClient(c)),
+      ]),
+    );
+    savedGrants = new Map(
+      groupGrantsByScope(grants).map((file) => [
+        `grants/${scopeFileId(file.scope)}.json`,
+        formatEntityJson(file),
+      ]),
+    );
+    savedGroups = new Map(
+      groups.map((g) => [`groups/${g.id}.json`, formatEntityJson(g)]),
+    );
+    savedInvites = new Map(
+      invites.map((i) => [`invites/${i.id}.json`, formatEntityJson(i)]),
+    );
+    savedPasses = new Map(
+      passes.map((p) => [`passes/${p.id}.json`, formatEntityJson(p)]),
+    );
+    savedPairings = new Map(
+      pairings.map((p) => [`pairings/${p.id}.json`, formatEntityJson(p)]),
+    );
+  }
+
+  await loadFromStore();
 
   let saveQueue: Promise<void> = Promise.resolve();
-  const lastSeenSaved = new Map<string, number>();
 
   function isExpired(iso: string | undefined): boolean {
     return iso !== undefined && Date.parse(iso) <= nowMs();
@@ -483,7 +554,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       label: c.label,
       ...(c.kind ? { kind: c.kind } : {}),
       created: c.created,
-      lastSeen: c.lastSeen,
+      lastSeen: clientLastSeen.get(c.id) ?? c.lastSeen ?? c.created,
     };
   }
 
@@ -491,12 +562,6 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const next = saveQueue
       .catch(() => undefined)
       .then(async () => {
-        await mkdir(authDir, { recursive: true, mode: 0o700 });
-        await atomicWriteJson(paths.clients, clients);
-        await atomicWriteJson(paths.grants, grants);
-        await atomicWriteJson(paths.groups, groups);
-        await atomicWriteJson(paths.invites, invites);
-        await atomicWriteJson(paths.passes, passes);
         const now = nowMs();
         pairings = pairings
           .filter(
@@ -508,10 +573,74 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
               ? { ...pairing, secret: "", grants: [], groups: [] }
               : pairing,
           );
-        await atomicWriteJson(paths.pairings, pairings);
+        const clientDiff = diffEntityChanges(
+          "clients",
+          savedClients,
+          clients,
+          (c) => c.id,
+          serializeClient,
+        );
+        const grantDiff = diffEntityChanges(
+          "grants",
+          savedGrants,
+          groupGrantsByScope(grants),
+          (file) => scopeFileId(file.scope),
+        );
+        const groupDiff = diffEntityChanges(
+          "groups",
+          savedGroups,
+          groups,
+          (g) => g.id,
+        );
+        const inviteDiff = diffEntityChanges(
+          "invites",
+          savedInvites,
+          invites,
+          (i) => i.id,
+        );
+        const passDiff = diffEntityChanges(
+          "passes",
+          savedPasses,
+          passes,
+          (p) => p.id,
+        );
+        const pairingDiff = diffEntityChanges(
+          "pairings",
+          savedPairings,
+          pairings,
+          (p) => p.id,
+        );
+        const changes = [
+          ...clientDiff.changes,
+          ...grantDiff.changes,
+          ...groupDiff.changes,
+          ...inviteDiff.changes,
+          ...passDiff.changes,
+          ...pairingDiff.changes,
+        ];
+        if (changes.length > 0) {
+          await store.commit(changes, "Update auth state");
+          savedClients = clientDiff.nextMap;
+          savedGrants = grantDiff.nextMap;
+          savedGroups = groupDiff.nextMap;
+          savedInvites = inviteDiff.nextMap;
+          savedPasses = passDiff.nextMap;
+          savedPairings = pairingDiff.nextMap;
+        }
       });
     saveQueue = next;
     return next;
+  }
+
+  async function reload(): Promise<void> {
+    const next = saveQueue
+      .catch(() => undefined)
+      .then(async () => {
+        await loadFromStore();
+      });
+    saveQueue = next;
+    await next;
+    await notify("*", "*");
   }
 
   async function notify(subject: string, scope: string): Promise<void> {
@@ -845,25 +974,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       const h = sha256(clientToken);
       const record = clients.find((c) => c.hash === h);
       if (record) {
-        const now = nowMs();
-        const prev = lastSeenSaved.get(record.id) ?? 0;
-        if (now - prev >= 60_000) {
-          const updated: ClientRecord = {
-            ...record,
-            lastSeen: new Date(now).toISOString(),
-          };
-          clients = clients.map((c) => (c.id === record.id ? updated : c));
-          lastSeenSaved.set(record.id, now);
-          void save().catch(() => {
-            if (lastSeenSaved.get(record.id) === now)
-              lastSeenSaved.delete(record.id);
-          });
-          client = publicClient(updated);
-          clientTokenHash = updated.hash;
-        } else {
-          client = publicClient(record);
-          clientTokenHash = record.hash;
-        }
+        clientLastSeen.set(record.id, new Date(nowMs()).toISOString());
+        client = publicClient(record);
+        clientTokenHash = record.hash;
       }
     }
 
@@ -2422,5 +2535,6 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     revokeClientSelf,
     handle,
     flush: () => saveQueue,
+    reload,
   };
 }

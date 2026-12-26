@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import {
+  createDirFileStore,
+  diffEntityChanges,
+  formatEntityJson,
+  readJsonEntities,
+} from "@musicociel/auth/server";
+import type { AdminFileStoreLike } from "./admin-store.js";
 
 export interface DisplayGroupRecord {
   id: string;
@@ -24,6 +30,7 @@ export interface DisplayGroupStore {
   assignDisplay(groupId: string, clientId: string): Promise<void>;
   removeDisplay(clientId: string): Promise<void>;
   remove(id: string): Promise<boolean>;
+  reload(): Promise<void>;
   // Runtime casting state (displayGroupId -> session room)
   getCastRoom(groupId: string): string | undefined;
   getCastRoomForDisplay(clientId: string): string | undefined;
@@ -47,41 +54,37 @@ function sanitizeName(raw: string, fallback: string): string {
   return cleaned || fallback;
 }
 
-async function atomicWrite(filePath: string, data: unknown): Promise<void> {
-  const tmp = `${filePath}.${randomId()}.tmp`;
-  try {
-    await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    });
-    await rename(tmp, filePath);
-  } catch (error) {
-    await unlink(tmp).catch(() => undefined);
-    throw error;
-  }
-}
-
 export async function createDisplayGroupStore(
   dataDir: string,
+  options: { store?: AdminFileStoreLike } = {},
 ): Promise<DisplayGroupStore> {
-  const authDir = join(dataDir, "auth");
-  await mkdir(authDir, { recursive: true, mode: 0o700 });
-  const filePath = join(authDir, "display-groups.json");
-
+  const store = options.store ?? createDirFileStore(join(dataDir, "auth"));
   let groups: DisplayGroupRecord[] = [];
-  try {
-    const raw = await readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) groups = parsed as DisplayGroupRecord[];
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-
+  let savedGroups = new Map<string, string>();
   const castByGroup = new Map<string, string>();
 
-  async function save(): Promise<void> {
-    await mkdir(authDir, { recursive: true, mode: 0o700 });
-    await atomicWrite(filePath, groups);
+  async function loadFromStore(): Promise<void> {
+    groups = await readJsonEntities<DisplayGroupRecord>(
+      store,
+      "display-groups",
+    );
+    savedGroups = new Map(
+      groups.map((g) => [`display-groups/${g.id}.json`, formatEntityJson(g)]),
+    );
+  }
+
+  await loadFromStore();
+
+  async function save(message: string): Promise<void> {
+    const diff = diffEntityChanges(
+      "display-groups",
+      savedGroups,
+      groups,
+      (g) => g.id,
+    );
+    if (diff.changes.length === 0) return;
+    await store.commit(diff.changes, message);
+    savedGroups = diff.nextMap;
   }
 
   return {
@@ -119,7 +122,7 @@ export async function createDisplayGroupStore(
         created: new Date().toISOString(),
       };
       groups = [...groups, record];
-      await save();
+      await save(`Create display group ${record.name}`);
       return { ...record, displayClientIds: [...record.displayClientIds] };
     },
     async update(id, patch) {
@@ -146,7 +149,7 @@ export async function createDisplayGroupStore(
           ),
         };
       });
-      await save();
+      await save(`Update display group ${updated.name}`);
       return { ...updated, displayClientIds: [...updated.displayClientIds] };
     },
     async assignDisplay(groupId, clientId) {
@@ -159,7 +162,7 @@ export async function createDisplayGroupStore(
         }
         return { ...g, displayClientIds: filtered };
       });
-      await save();
+      await save(`Assign display ${clientId} to group ${groupId}`);
     },
     async removeDisplay(clientId) {
       let changed = false;
@@ -171,15 +174,18 @@ export async function createDisplayGroupStore(
           displayClientIds: g.displayClientIds.filter((id) => id !== clientId),
         };
       });
-      if (changed) await save();
+      if (changed) await save(`Remove display ${clientId}`);
     },
     async remove(id) {
       const before = groups.length;
       groups = groups.filter((g) => g.id !== id);
       castByGroup.delete(id);
       if (groups.length === before) return false;
-      await save();
+      await save(`Delete display group ${id}`);
       return true;
+    },
+    async reload() {
+      await loadFromStore();
     },
     getCastRoom(groupId) {
       return castByGroup.get(groupId);
