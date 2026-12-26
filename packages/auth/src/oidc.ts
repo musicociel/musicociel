@@ -37,6 +37,7 @@ export interface OidcAuthIdentity {
   username?: string;
   name: string;
   email?: string;
+  emailVerified?: boolean;
   /** Provider-scoped groups (`oidc:<provider>:<group>`) plus any explicitly mapped app groups. */
   groups: string[];
 }
@@ -374,6 +375,9 @@ export function createOidcManager(
       ...(username ? { username } : {}),
       name,
       ...(email ? { email } : {}),
+      ...(email && claims.email_verified === true
+        ? { emailVerified: true }
+        : {}),
       groups: [...groups],
     };
   }

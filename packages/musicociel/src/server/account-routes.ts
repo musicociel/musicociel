@@ -18,6 +18,7 @@ import {
   type OidcManager,
 } from "@musicociel/auth/server";
 import { rolesForScope } from "../protocol/rights.js";
+import type { Mailer } from "./mailer.js";
 
 function isValidScope(scope: string): boolean {
   return rolesForScope(scope).length > 0;
@@ -32,12 +33,19 @@ const RATE_WINDOW_MS = 60_000;
 const MAX_AUTH_ATTEMPTS = 15;
 const MAX_AUTH_ATTEMPTS_PER_ADDRESS = 60;
 const MAX_AUTH_ATTEMPT_KEYS = 10_000;
+const MAX_FORGOT_ATTEMPTS_PER_IDENTIFIER = 5;
+const FORGOT_WINDOW_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
+const SET_PASSWORD_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface AccountRoutesContext {
   auth: unknown;
   accounts: unknown;
   oidc: unknown;
   publicUrl?: string;
+  mailer?: Mailer;
+  now?: () => number;
   clientAddress?: (req: IncomingMessage) => string;
   /** Declarative provider-scoped admin identities (`local:<username>` or `oidc:<provider>:<subOrUsername>`). */
   adminIdentities?: readonly string[];
@@ -124,23 +132,31 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   const oidc = ctx.oidc as OidcManager;
   const directory = createDirectory({ auth, accounts });
   const adminIdentities = new Set(ctx.adminIdentities ?? []);
-  const attempts = new Map<string, number[]>();
+  const attempts = new Map<
+    string,
+    { timestamps: number[]; windowMs: number }
+  >();
   let lastPrune = Number.NEGATIVE_INFINITY;
 
-  function allowAttempt(key: string, maxAttempts = MAX_AUTH_ATTEMPTS): boolean {
-    const now = Date.now();
+  function allowAttempt(
+    key: string,
+    maxAttempts = MAX_AUTH_ATTEMPTS,
+    windowMs = RATE_WINDOW_MS,
+  ): boolean {
+    const now = ctx.now?.() ?? Date.now();
     if (now - lastPrune >= RATE_WINDOW_MS) {
-      for (const [attemptKey, timestamps] of attempts) {
-        if (timestamps.every((ts) => now - ts >= RATE_WINDOW_MS))
+      for (const [attemptKey, entry] of attempts) {
+        if (entry.timestamps.every((ts) => now - ts >= entry.windowMs))
           attempts.delete(attemptKey);
       }
       lastPrune = now;
     }
-    const recent = (attempts.get(key) ?? []).filter(
-      (ts) => now - ts < RATE_WINDOW_MS,
+    const previous = attempts.get(key);
+    const recent = (previous?.timestamps ?? []).filter(
+      (ts) => now - ts < windowMs,
     );
     if (recent.length >= maxAttempts) {
-      attempts.set(key, recent);
+      attempts.set(key, { timestamps: recent, windowMs });
       return false;
     }
     if (!attempts.has(key)) {
@@ -151,8 +167,71 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
     }
     recent.push(now);
-    attempts.set(key, recent);
+    attempts.set(key, { timestamps: recent, windowMs });
     return true;
+  }
+
+  function loginUrl(purpose: "reset" | "verify", token: string): string {
+    const base = ctx.publicUrl?.replace(/\/+$/u, "") ?? "";
+    return `${base}/login#${purpose}=${encodeURIComponent(token)}`;
+  }
+
+  function sendLater(message: {
+    to: string;
+    subject: string;
+    text: string;
+  }): void {
+    const mailer = ctx.mailer;
+    if (!mailer || !ctx.publicUrl) return;
+    setImmediate(() => {
+      void mailer.send(message).catch(() => undefined);
+    });
+  }
+
+  function sendPasswordLink(
+    email: string,
+    name: string,
+    token: string,
+    expiresInMs: number,
+    isSetup: boolean,
+  ): void {
+    const action = isSetup ? "set your password" : "reset your password";
+    const hours = Math.max(1, Math.round(expiresInMs / (60 * 60 * 1000)));
+    sendLater({
+      to: email,
+      subject: isSetup
+        ? "Set your Musicociel password"
+        : "Reset your Musicociel password",
+      text: [
+        `Hello ${name},`,
+        "",
+        `Use this one-time link to ${action}:`,
+        loginUrl("reset", token),
+        "",
+        `The link expires in ${String(hours)} hour${hours === 1 ? "" : "s"}.`,
+        "If you did not request this, you can ignore this message.",
+      ].join("\n"),
+    });
+  }
+
+  function sendVerificationLink(
+    email: string,
+    name: string,
+    token: string,
+  ): void {
+    sendLater({
+      to: email,
+      subject: "Verify your Musicociel e-mail",
+      text: [
+        `Hello ${name},`,
+        "",
+        "Use this one-time link to verify your e-mail address:",
+        loginUrl("verify", token),
+        "",
+        "The link expires in 24 hours.",
+        "If you did not request this, you can ignore this message.",
+      ].join("\n"),
+    });
   }
 
   async function applyDeclarativeAdminSeed(
@@ -185,6 +264,146 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       principal.patId !== undefined
     ) {
       ctx.writeJson(res, 403, { error: "forbidden" });
+      return true;
+    }
+
+    if (pathname === "/api/auth/password/forgot" && method === "POST") {
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      const rawIdentifier =
+        body !== "invalid" && typeof body.username === "string"
+          ? body.username
+          : body !== "invalid" && typeof body.email === "string"
+            ? body.email
+            : undefined;
+      if (
+        body === "invalid" ||
+        rawIdentifier === undefined ||
+        !rawIdentifier.trim() ||
+        rawIdentifier.trim().length > 320
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const isEmail = rawIdentifier.includes("@");
+      const normalizedIdentifier = isEmail
+        ? rawIdentifier.trim().toLowerCase()
+        : normalizeUsername(rawIdentifier);
+      if (
+        !allowAttempt(`forgot-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS) ||
+        !allowAttempt(
+          `forgot:${normalizedIdentifier}`,
+          MAX_FORGOT_ATTEMPTS_PER_IDENTIFIER,
+          FORGOT_WINDOW_MS,
+        )
+      ) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
+
+      ctx.writeJson(res, 202, { ok: true }, { "Cache-Control": "no-store" });
+      if (ctx.mailer && ctx.publicUrl) {
+        setImmediate(() => {
+          void (async () => {
+            const user = isEmail
+              ? accounts
+                  .listUsers()
+                  .find(
+                    (candidate) =>
+                      candidate.email?.trim().toLowerCase() ===
+                      normalizedIdentifier,
+                  )
+              : accounts.findUserByLocalUsername(normalizedIdentifier);
+            if (
+              !user ||
+              user.disabled ||
+              !user.localUsername ||
+              !user.email ||
+              user.emailVerified !== true
+            ) {
+              return;
+            }
+            const created = await accounts.createUserToken({
+              userId: user.id,
+              purpose: "password-reset",
+              expiresInMs: PASSWORD_RESET_TTL_MS,
+            });
+            if (!created) return;
+            sendPasswordLink(
+              user.email,
+              user.name,
+              created.token,
+              PASSWORD_RESET_TTL_MS,
+              false,
+            );
+          })().catch(() => undefined);
+        });
+      }
+      return true;
+    }
+
+    if (pathname === "/api/auth/password/reset" && method === "POST") {
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (
+        body === "invalid" ||
+        typeof body.token !== "string" ||
+        !body.token ||
+        typeof body.password !== "string"
+      ) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      if (!allowAttempt(`reset-ip:${remote}`, MAX_AUTH_ATTEMPTS_PER_ADDRESS)) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
+      try {
+        const user = await accounts.resetPassword(body.token, body.password);
+        if (!user) {
+          ctx.writeJson(res, 400, { error: "invalid_token" });
+          return true;
+        }
+        ctx.onSessionChange?.();
+        ctx.writeJson(res, 200, { ok: true }, { "Cache-Control": "no-store" });
+      } catch (error) {
+        ctx.writeJson(res, 400, {
+          error: error instanceof Error ? error.message : "invalid_password",
+        });
+      }
+      return true;
+    }
+
+    if (pathname === "/api/auth/email/verify" && method === "POST") {
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (body === "invalid" || typeof body.token !== "string" || !body.token) {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const user = await accounts.verifyUserEmail(body.token);
+      if (!user) {
+        ctx.writeJson(res, 400, { error: "invalid_token" });
+        return true;
+      }
+      ctx.writeJson(
+        res,
+        200,
+        { ok: true, user },
+        { "Cache-Control": "no-store" },
+      );
       return true;
     }
 
@@ -597,6 +816,57 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       return true;
     }
 
+    if (pathname === "/api/auth/me/email" && method === "POST") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      const email =
+        body !== "invalid" && typeof body.email === "string"
+          ? body.email.trim()
+          : "";
+      if (!email || email.length > 320 || !/^[^@\s]+@[^@\s]+$/u.test(email)) {
+        ctx.writeJson(res, 400, { error: "invalid_email" });
+        return true;
+      }
+      const updated = await accounts.updateUser(principal.user.id, { email });
+      if (!updated) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      ctx.writeJson(
+        res,
+        200,
+        { user: updated },
+        { "Cache-Control": "no-store" },
+      );
+      if (
+        updated.email &&
+        updated.emailVerified !== true &&
+        ctx.mailer &&
+        ctx.publicUrl
+      ) {
+        setImmediate(() => {
+          void (async () => {
+            const created = await accounts.createUserToken({
+              userId: updated.id,
+              purpose: "email-verify",
+              expiresInMs: EMAIL_VERIFY_TTL_MS,
+            });
+            if (!created) return;
+            sendVerificationLink(updated.email!, updated.name, created.token);
+          })().catch(() => undefined);
+        });
+      }
+      return true;
+    }
+
     // Unlink an OIDC identity from the signed-in user's account
     if (
       pathname.startsWith("/api/auth/me/identities/") &&
@@ -747,6 +1017,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         .map((u) => ({
           ...u,
           local: Boolean(u.localUsername),
+          hasPassword: accounts.hasLocalPassword(u.id),
           grants: auth.listSubjectGrants(userSubject(u.id)),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -819,7 +1090,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       if (
         body === "invalid" ||
         rawUsername === undefined ||
-        typeof body.password !== "string" ||
+        (body.password !== undefined && typeof body.password !== "string") ||
         (body.name !== undefined && typeof body.name !== "string") ||
         (body.email !== undefined && typeof body.email !== "string")
       ) {
@@ -831,14 +1102,47 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           username: rawUsername,
           ...(typeof body.name === "string" ? { name: body.name } : {}),
           ...(typeof body.email === "string" ? { email: body.email } : {}),
-          password: body.password,
+          ...(typeof body.password === "string"
+            ? { password: body.password }
+            : {}),
         });
+        if (created.email && ctx.mailer && ctx.publicUrl) {
+          const isSetup = !accounts.hasLocalPassword(created.id);
+          setImmediate(() => {
+            void (async () => {
+              const createdToken = await accounts.createUserToken({
+                userId: created.id,
+                purpose: isSetup ? "password-reset" : "email-verify",
+                expiresInMs: isSetup
+                  ? SET_PASSWORD_TTL_MS
+                  : EMAIL_VERIFY_TTL_MS,
+              });
+              if (!createdToken) return;
+              if (isSetup) {
+                sendPasswordLink(
+                  created.email!,
+                  created.name,
+                  createdToken.token,
+                  SET_PASSWORD_TTL_MS,
+                  true,
+                );
+              } else {
+                sendVerificationLink(
+                  created.email!,
+                  created.name,
+                  createdToken.token,
+                );
+              }
+            })().catch(() => undefined);
+          });
+        }
         ctx.writeJson(
           res,
           201,
           {
             ...created,
             local: true,
+            hasPassword: accounts.hasLocalPassword(created.id),
             grants: auth.listSubjectGrants(userSubject(created.id)),
           },
           { "Cache-Control": "no-store" },
@@ -859,7 +1163,18 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       const suffix = pathname.slice("/api/auth/users/".length);
       const isGrants = suffix.endsWith("/grants");
-      const rawId = isGrants ? suffix.slice(0, -"/grants".length) : suffix;
+      const isResetLink = suffix.endsWith("/reset-link");
+      const isResetEmail = suffix.endsWith("/reset-email");
+      const actionSuffix = isResetLink
+        ? "/reset-link"
+        : isResetEmail
+          ? "/reset-email"
+          : isGrants
+            ? "/grants"
+            : "";
+      const rawId = actionSuffix
+        ? suffix.slice(0, -actionSuffix.length)
+        : suffix;
       let userId = "";
       try {
         userId = decodeURIComponent(rawId);
@@ -869,6 +1184,81 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       if (!userId || userId.includes("/")) {
         ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+
+      if (isResetLink && method === "POST") {
+        const user = accounts.getUser(userId);
+        if (!user) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        if (!user.localUsername) {
+          ctx.writeJson(res, 409, { error: "local_account_required" });
+          return true;
+        }
+        if (user.disabled) {
+          ctx.writeJson(res, 409, { error: "account_disabled" });
+          return true;
+        }
+        const expiresInMs = accounts.hasLocalPassword(userId)
+          ? PASSWORD_RESET_TTL_MS
+          : SET_PASSWORD_TTL_MS;
+        const created = await accounts.createUserToken({
+          userId,
+          purpose: "password-reset",
+          expiresInMs,
+        });
+        if (!created) {
+          ctx.writeJson(res, 409, { error: "account_unavailable" });
+          return true;
+        }
+        ctx.writeJson(
+          res,
+          200,
+          {
+            url: loginUrl("reset", created.token),
+            expiresAt: created.expiresAt,
+          },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+
+      if (isResetEmail && method === "POST") {
+        const user = accounts.getUser(userId);
+        if (!user) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        if (!ctx.mailer || !ctx.publicUrl) {
+          ctx.writeJson(res, 409, { error: "mail_not_configured" });
+          return true;
+        }
+        if (!user.email || user.emailVerified !== true) {
+          ctx.writeJson(res, 409, { error: "email_not_verified" });
+          return true;
+        }
+        const expiresInMs = accounts.hasLocalPassword(userId)
+          ? PASSWORD_RESET_TTL_MS
+          : SET_PASSWORD_TTL_MS;
+        const created = await accounts.createUserToken({
+          userId,
+          purpose: "password-reset",
+          expiresInMs,
+        });
+        if (!created) {
+          ctx.writeJson(res, 409, { error: "account_unavailable" });
+          return true;
+        }
+        ctx.writeJson(res, 202, { ok: true }, { "Cache-Control": "no-store" });
+        sendPasswordLink(
+          user.email,
+          user.name,
+          created.token,
+          expiresInMs,
+          !accounts.hasLocalPassword(userId),
+        );
         return true;
       }
 

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { userSubject } from "@musicociel/auth";
 import { createAccountStore, createAuth } from "@musicociel/auth/server";
 import { createMusicocielAuthPolicy } from "../protocol/rights.js";
+import { loadServerConfig } from "./config.js";
 
 function parseFlagValue(
   args: readonly string[],
@@ -25,6 +26,7 @@ export function usersCliUsageText(): string {
     "  list                                 List user accounts",
     "  add <username> [options]             Create a local account",
     "      [--name <displayName>] [--email <email>] [--admin]",
+    "  reset-link <username|id>             Create a set-password link",
     "  passwd <username|id> [options]       Change a local account password",
     "  remove <username|id>                 Remove a user account and its grants",
     "",
@@ -155,7 +157,7 @@ export async function runUsersCli(
       return 0;
     }
 
-    async function resolvePassword(): Promise<string> {
+    async function resolvePassword(): Promise<string | undefined> {
       if (password !== undefined) return password;
       if (passwordStdin) {
         const chunks: Buffer[] = [];
@@ -168,11 +170,7 @@ export async function runUsersCli(
           .toString("utf8")
           .replace(/[\r\n]+$/u, "");
       }
-      if (process.env.MUSICOCIEL_PASSWORD)
-        return process.env.MUSICOCIEL_PASSWORD;
-      throw new Error(
-        "Missing password (pass --password-stdin, MUSICOCIEL_PASSWORD, or --password)",
-      );
+      return process.env.MUSICOCIEL_PASSWORD || undefined;
     }
 
     if (command === "add") {
@@ -183,7 +181,7 @@ export async function runUsersCli(
         username,
         ...(name ? { name } : {}),
         ...(email ? { email } : {}),
-        password: resolvedPassword,
+        ...(resolvedPassword ? { password: resolvedPassword } : {}),
       });
       if (grantAdmin) {
         await auth.seedAdmins([userSubject(created.id)]);
@@ -194,10 +192,37 @@ export async function runUsersCli(
       return 0;
     }
 
+    if (command === "reset-link") {
+      const target = positional[1];
+      if (!target) throw new Error("Missing <username|id>");
+      const user =
+        accounts.getUser(target) ?? accounts.findUserByLocalUsername(target);
+      if (!user) throw new Error(`User "${target}" not found`);
+      const { publicUrl } = await loadServerConfig(dataDir);
+      if (!publicUrl) throw new Error("publicUrl must be configured");
+      const expiresInMs = accounts.hasLocalPassword(user.id)
+        ? 60 * 60 * 1000
+        : 24 * 60 * 60 * 1000;
+      const token = await accounts.createUserToken({
+        userId: user.id,
+        purpose: "password-reset",
+        expiresInMs,
+      });
+      if (!token) throw new Error(`User "${target}" not found`);
+      write(
+        `${publicUrl.replace(/\/+$/u, "")}/login#reset=${encodeURIComponent(token.token)}`,
+      );
+      return 0;
+    }
+
     if (command === "passwd") {
       const target = positional[1];
       if (!target) throw new Error("Missing <username|id>");
       const resolvedPassword = await resolvePassword();
+      if (!resolvedPassword)
+        throw new Error(
+          "Missing password (pass --password-stdin, MUSICOCIEL_PASSWORD, or --password)",
+        );
       const ok = await accounts.setPassword(target, resolvedPassword);
       if (!ok) throw new Error(`User "${target}" not found`);
       write(`Updated password for "${target}".`);

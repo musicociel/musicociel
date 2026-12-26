@@ -1,5 +1,5 @@
-import { createSign, generateKeyPairSync } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash, createSign, generateKeyPairSync } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -96,6 +96,130 @@ describe("local accounts, sessions, and PATs", () => {
     const session3 = await store.createSession(verified!, "local", 1_000);
     clock += 2_000;
     expect(await store.resolveSession(session3.token)).toBeUndefined();
+  });
+
+  it("supports passwordless users and hash-only single-use tokens", async () => {
+    const dir = await makeTempDir();
+    let clock = Date.parse("2026-01-01T00:00:00Z");
+    const store = await createAccountStore(dir, { now: () => clock });
+    const alice = await store.createUser({
+      username: "alice",
+      email: "alice@example.test",
+    });
+
+    expect(alice.emailVerified).toBe(false);
+    expect(store.hasLocalUsers()).toBe(true);
+    expect(store.hasLocalPassword(alice.id)).toBe(false);
+    expect(
+      await store.verifyLocalCredentials("alice", "secret-password-1"),
+    ).toBeUndefined();
+
+    const first = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 100,
+    });
+    expect(first).toBeDefined();
+    expect(Buffer.from(first!.token, "base64url")).toHaveLength(32);
+    const firstHash = createHash("sha256").update(first!.token).digest("hex");
+    const stored = JSON.parse(
+      await readFile(join(dir, "user-tokens.json"), "utf8"),
+    ) as Array<{ tokenHash: string }>;
+    expect(stored).toEqual([expect.objectContaining({ tokenHash: firstHash })]);
+    expect(JSON.stringify(stored)).not.toContain(first!.token);
+
+    const replacement = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 100,
+    });
+    expect(
+      await store.consumeUserToken(first!.token, "password-reset"),
+    ).toBeUndefined();
+    expect(
+      (await store.consumeUserToken(replacement!.token, "password-reset"))?.id,
+    ).toBe(alice.id);
+    expect(
+      await store.consumeUserToken(replacement!.token, "password-reset"),
+    ).toBeUndefined();
+
+    const expiring = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 100,
+    });
+    clock += 101;
+    expect(
+      await store.consumeUserToken(expiring!.token, "password-reset"),
+    ).toBeUndefined();
+  });
+
+  it("resets a password once and revokes all existing sessions", async () => {
+    const store = await createAccountStore(await makeTempDir());
+    const alice = await store.createUser({
+      username: "alice",
+      password: "original-password",
+    });
+    const verified = await store.verifyLocalCredentials(
+      "alice",
+      "original-password",
+    );
+    const sessionA = await store.createSession(verified!, "local");
+    const sessionB = await store.createSession(verified!, "local");
+    const reset = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 60_000,
+    });
+
+    expect(
+      (await store.resetPassword(reset!.token, "replacement-password"))?.id,
+    ).toBe(alice.id);
+    expect(await store.resolveSession(sessionA.token)).toBeUndefined();
+    expect(await store.resolveSession(sessionB.token)).toBeUndefined();
+    expect(
+      await store.verifyLocalCredentials("alice", "original-password"),
+    ).toBeUndefined();
+    expect(
+      await store.verifyLocalCredentials("alice", "replacement-password"),
+    ).toBeDefined();
+    expect(
+      await store.resetPassword(reset!.token, "another-password"),
+    ).toBeUndefined();
+  });
+
+  it("clears email verification on change and binds verification tokens to email", async () => {
+    const store = await createAccountStore(await makeTempDir());
+    const alice = await store.findOrProvisionOidcUser({
+      provider: "oidc",
+      subject: "verified-email-user",
+      email: "alice@example.test",
+      emailVerified: true,
+    });
+    expect(alice.emailVerified).toBe(true);
+
+    const changed = await store.updateUser(alice.id, {
+      email: "new-alice@example.test",
+    });
+    expect(changed?.emailVerified).toBe(false);
+
+    const stale = await store.createUserToken({
+      userId: alice.id,
+      purpose: "email-verify",
+      expiresInMs: 60_000,
+    });
+    await store.updateUser(alice.id, { email: "other@example.test" });
+    expect(await store.verifyUserEmail(stale!.token)).toBeUndefined();
+
+    const current = await store.createUserToken({
+      userId: alice.id,
+      purpose: "email-verify",
+      expiresInMs: 60_000,
+    });
+    expect((await store.verifyUserEmail(current!.token))?.emailVerified).toBe(
+      true,
+    );
+    expect(await store.verifyUserEmail(current!.token)).toBeUndefined();
   });
 
   it("preserves the current session when local credentials change", async () => {
