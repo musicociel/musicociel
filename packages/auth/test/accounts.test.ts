@@ -192,6 +192,43 @@ describe("local accounts, sessions, and PATs", () => {
     ).toBeUndefined();
   });
 
+  it("invalidates reset tokens when credentials change but keeps email tokens", async () => {
+    const store = await createAccountStore(await makeTempDir());
+    const alice = await store.createUser({
+      username: "alice",
+      email: "alice@example.test",
+    });
+    const reset = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 60_000,
+    });
+    const verification = await store.createUserToken({
+      userId: alice.id,
+      purpose: "email-verify",
+      expiresInMs: 60_000,
+    });
+
+    await store.setLocalCredential(alice.id, "alice", "replacement-password");
+
+    expect(
+      await store.resetPassword(reset!.token, "another-password"),
+    ).toBeUndefined();
+    expect(
+      (await store.verifyUserEmail(verification!.token))?.emailVerified,
+    ).toBe(true);
+
+    const nextReset = await store.createUserToken({
+      userId: alice.id,
+      purpose: "password-reset",
+      expiresInMs: 60_000,
+    });
+    await store.setPassword(alice.id, "second-replacement-password");
+    expect(
+      await store.resetPassword(nextReset!.token, "another-password"),
+    ).toBeUndefined();
+  });
+
   it("verifies the e-mail address only for an e-mailed reset token", async () => {
     const store = await createAccountStore(await makeTempDir());
     const alice = await store.createUser({
