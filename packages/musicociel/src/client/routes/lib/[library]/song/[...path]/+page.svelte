@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onDestroy, onMount } from "svelte";
   import {
@@ -16,10 +17,8 @@
     MultitrackEngine,
     newTrackId,
     normalizeTrackName,
-    removeSectionMarker,
     upsertSectionMarker,
     type MultitrackState,
-    type SpatialMode,
     type TrackConfig,
   } from "@musicociel/multitrack";
   import { parseSong } from "../../../../../../core/index.js";
@@ -66,10 +65,7 @@
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
   import RehearsalBar from "#lib/RehearsalBar.svelte";
-  import RehearsalDrawer, {
-    type AudioInputOption,
-    type SectionItem,
-  } from "#lib/RehearsalDrawer.svelte";
+  import type { SectionItem } from "#lib/RehearsalDrawer.svelte";
   import { LocalTrackStore } from "#lib/local-tracks";
   import { sectionLabel } from "#lib/section-label";
   import { IndexedDbPublicationStore } from "#lib/storage";
@@ -100,22 +96,19 @@
   let sectionFirstPages = $state<number[]>([]);
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
+  const dawUrl = $derived(
+    `/lib/${encodeURIComponent(library)}/daw/${path.split("/").map(encodeURIComponent).join("/")}`,
+  );
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
 
   const engine = new MultitrackEngine();
   let trackStore: LocalTrackStore | undefined;
-  let trackBlobs: Record<string, Blob> = {};
   let mtState = $state<MultitrackState>(engine.getState());
   let rehearsalOpen = $state(false);
-  let mixerOpen = $state(false);
   let followPlayback = $state(true);
   let markMode = $state(false);
   let loopDraftStart = $state<number | null>(null);
-  let rehearsalError = $state("");
-  let audioInputs = $state<AudioInputOption[]>([]);
-  let selectedDeviceId = $state("");
-  let countInBeats = $state(0);
   let latencyMs = $state<number | undefined>(undefined);
   let canRecord = $state(false);
   let lastFollowedSection: number | undefined;
@@ -265,25 +258,6 @@
     return trackStore;
   }
 
-  async function refreshAudioInputs() {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.enumerateDevices
-    )
-      return;
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      audioInputs = devices
-        .filter((device) => device.kind === "audioinput" && device.deviceId)
-        .map((device, index) => ({
-          deviceId: device.deviceId,
-          label: device.label || `${m.microphone()} ${index + 1}`,
-        }));
-    } catch {
-      // Ignore device enumeration errors before mic permission
-    }
-  }
-
   async function loadLocalTracks(
     requestedLibrary: string,
     requestedPath: string,
@@ -294,10 +268,9 @@
     engine.setMarkers([]);
     engine.setLoop(null);
     engine.setSpatialMode("stereo");
-    trackBlobs = {};
     loopDraftStart = null;
-    markMode = false;
-    rehearsalError = "";
+    markMode = page.url.searchParams.get("mark") === "1";
+    if (markMode) rehearsalOpen = true;
     latencyMs = undefined;
     lastFollowedSection = undefined;
 
@@ -313,7 +286,6 @@
       if (loaded.tracks.length > 0) rehearsalOpen = true;
       for (const item of loaded.tracks) {
         if (generation !== tracksLoadGeneration) return;
-        trackBlobs[item.config.id] = item.blob;
         await engine.loadTrack(item.config, item.blob);
       }
     } catch {
@@ -322,7 +294,6 @@
   }
 
   function handlePlayPause() {
-    rehearsalError = "";
     if (mtState.playing) engine.pause();
     else void engine.play();
   }
@@ -331,19 +302,8 @@
     engine.seek(time);
   }
 
-  function handleSpatialModeChange(mode: SpatialMode) {
-    engine.setSpatialMode(mode);
-    void getTrackStore()
-      .saveSpatialMode(library, path, mode)
-      .catch(() => undefined);
-  }
-
   async function handleRecordStart() {
-    rehearsalError = "";
-    if (!canRecord) {
-      rehearsalError = m.microphoneNeedsHttps();
-      return;
-    }
+    if (!canRecord) return;
     rehearsalOpen = true;
     const parsedTempo = Number(songMetadata.tempo);
     const bpm =
@@ -352,19 +312,16 @@
         : 100;
     try {
       await engine.startRecording({
-        ...(selectedDeviceId ? { deviceId: selectedDeviceId } : {}),
-        countInBeats,
+        countInBeats: 0,
         bpm,
         ...(latencyMs !== undefined ? { latencyMs } : {}),
       });
-      void refreshAudioInputs();
     } catch {
-      rehearsalError = m.microphoneError();
+      // Ignore mic rejection
     }
   }
 
   async function handleRecordStop() {
-    rehearsalError = "";
     const take = await engine.stopRecording();
     if (!take) return;
     const config: TrackConfig = {
@@ -379,12 +336,9 @@
       solo: false,
       offset: take.suggestedOffset,
     };
-    trackBlobs[config.id] = take.blob;
     const loaded = await engine.loadTrack(config, take.blob);
     if (loaded.error) {
-      rehearsalError = m.audioDecodeError();
       engine.removeTrack(config.id);
-      delete trackBlobs[config.id];
       return;
     }
     await getTrackStore()
@@ -394,87 +348,6 @@
 
   function handleRecordCancel() {
     engine.cancelRecording();
-  }
-
-  async function handleImportFiles(files: FileList) {
-    rehearsalError = "";
-    let count = mtState.tracks.length;
-    for (const file of Array.from(files)) {
-      count += 1;
-      const baseName = file.name.replace(/\.[^.]+$/, "");
-      const config: TrackConfig = {
-        id: newTrackId(),
-        name: normalizeTrackName(
-          baseName,
-          m.trackDefaultName({ number: count }),
-        ),
-        gain: 1,
-        pan: 0,
-        mute: false,
-        solo: false,
-        offset: 0,
-      };
-      trackBlobs[config.id] = file;
-      const loaded = await engine.loadTrack(config, file);
-      if (loaded.error) {
-        rehearsalError = m.audioDecodeError();
-        engine.removeTrack(config.id);
-        delete trackBlobs[config.id];
-        continue;
-      }
-      await getTrackStore()
-        .addTrack(library, path, config, file)
-        .catch(() => undefined);
-    }
-  }
-
-  function handleUpdateTrack(
-    id: string,
-    patch: Partial<Omit<TrackConfig, "id">>,
-  ) {
-    const normalizedPatch =
-      patch.name !== undefined
-        ? {
-            ...patch,
-            name: normalizeTrackName(
-              patch.name,
-              m.trackDefaultName({ number: 1 }),
-            ),
-          }
-        : patch;
-    engine.setTrackConfig(id, normalizedPatch);
-    void getTrackStore()
-      .updateTrack(library, path, id, normalizedPatch)
-      .catch(() => undefined);
-  }
-
-  function handleDeleteTrack(id: string) {
-    engine.removeTrack(id);
-    delete trackBlobs[id];
-    void getTrackStore()
-      .deleteTrack(library, path, id)
-      .catch(() => undefined);
-  }
-
-  function handleDownloadTrack(id: string) {
-    const blob = trackBlobs[id];
-    const track = mtState.tracks.find((item) => item.id === id);
-    if (!blob || !track) return;
-    const ext = blob.type.includes("ogg")
-      ? "ogg"
-      : blob.type.includes("mp4")
-        ? "m4a"
-        : blob.type.includes("mpeg")
-          ? "mp3"
-          : blob.type.includes("wav")
-            ? "wav"
-            : "webm";
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${track.name.replace(/[^\w.-]+/g, "-") || "track"}.${ext}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function handleLoopClick() {
@@ -509,14 +382,6 @@
       .catch(() => undefined);
   }
 
-  function handleClearSectionMarker(sectionIndex: number) {
-    const next = removeSectionMarker(mtState.markers, sectionIndex);
-    engine.setMarkers(next);
-    void getTrackStore()
-      .saveMarkers(library, path, next)
-      .catch(() => undefined);
-  }
-
   function handleSectionSelect(sectionIndex: number) {
     if (markMode) {
       handleSetSectionMarkerNow(sectionIndex);
@@ -531,13 +396,6 @@
   function handleMarkNextSection() {
     if (!nextUnmarkedSection) return;
     handleSetSectionMarkerNow(nextUnmarkedSection.index);
-  }
-
-  function handleLatencyChange(ms: number | undefined) {
-    latencyMs = ms;
-    void getTrackStore()
-      .saveLatencyMs(library, path, ms)
-      .catch(() => undefined);
   }
 
   function toggleRehearsal() {
@@ -729,7 +587,6 @@
     const unsubscribeMt = engine.subscribe((value) => {
       mtState = value;
     });
-    void refreshAudioInputs();
     const unsubscribe = currentSessionStore.subscribe((value) => {
       currentSession = value;
       currentSessionPlan = undefined;
@@ -988,51 +845,13 @@
       onRecordCancel={handleRecordCancel}
       onLoopClick={handleLoopClick}
       onToggleFollow={() => (followPlayback = !followPlayback)}
-      onOpenMixer={() => (mixerOpen = true)}
+      onOpenMixer={() => void goto(dawUrl)}
       onMarkNextSection={handleMarkNextSection}
       onToggleMarkMode={() => (markMode = !markMode)}
       onClose={toggleRehearsal}
     />
   {/if}
 </div>
-
-<RehearsalDrawer
-  open={mixerOpen}
-  songTitle={songMetadata.title ?? ""}
-  state={mtState}
-  {canRecord}
-  error={rehearsalError}
-  {audioInputs}
-  {selectedDeviceId}
-  {countInBeats}
-  {latencyMs}
-  {markMode}
-  {loopDraftStart}
-  sections={songSectionItems}
-  getWaveformEnvelope={(id, trimStartSec, durationSec, columnCount) =>
-    engine.getTrackWaveformEnvelope(id, trimStartSec, durationSec, columnCount)}
-  onClose={() => (mixerOpen = false)}
-  onPlayPause={handlePlayPause}
-  onSeek={handleSeek}
-  onReturnToStart={() => handleSeek(0)}
-  onLoopClick={handleLoopClick}
-  onSpatialModeChange={handleSpatialModeChange}
-  onRecordStart={() => void handleRecordStart()}
-  onRecordStop={() => void handleRecordStop()}
-  onImportFiles={(files) => void handleImportFiles(files)}
-  onUpdateTrack={handleUpdateTrack}
-  onDeleteTrack={handleDeleteTrack}
-  onDownloadTrack={handleDownloadTrack}
-  onDeviceChange={(id) => (selectedDeviceId = id)}
-  onCountInChange={(beats) => (countInBeats = beats)}
-  onLatencyChange={handleLatencyChange}
-  onToggleMarkMode={() => (markMode = !markMode)}
-  onSetSectionMarkerNow={handleSetSectionMarkerNow}
-  onClearSectionMarker={handleClearSectionMarker}
-  onJumpToMarker={(time) => {
-    engine.seek(time);
-  }}
-/>
 
 <Drawer
   open={deleteConfirmOpen}
