@@ -808,7 +808,10 @@ export async function createAccountStore(
       }
       const owner = findById(found.userId);
       if (!owner || owner.disabled) return undefined;
-      return toUserInfo(owner, found.provider, found.groups);
+      return {
+        ...toUserInfo(owner, found.provider, found.groups),
+        sessionHash: found.hash,
+      };
     },
 
     async revokeSession(token) {
