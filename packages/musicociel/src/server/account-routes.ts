@@ -512,6 +512,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 401, { error: "sign_in_required" });
         return true;
       }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
       const all =
         url.searchParams.get("all") === "1" && auth.isAdmin(principal);
       const list = accounts.listPats(all ? undefined : principal.user.id);
