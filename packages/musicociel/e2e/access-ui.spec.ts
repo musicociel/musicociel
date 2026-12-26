@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { expect, test } from "./fixtures.js";
 import { openAccessPage, selectSubjectByName } from "./helpers.js";
 
-const screenshots = "/home/ubuntu/ui-shots";
+const screenshots = process.env.CI
+  ? join(process.cwd(), "test-results", "ui-shots")
+  : join(process.env.HOME ?? process.cwd(), "ui-shots");
 
 async function capture(page: import("@playwright/test").Page, name: string) {
   await page.screenshot({ path: join(screenshots, name) });
