@@ -24,6 +24,7 @@ export interface SmtpConfig {
   host: string;
   port: number;
   secure: boolean;
+  requireTls?: boolean;
   user?: string;
   from: string;
 }
@@ -107,6 +108,9 @@ function parseSmtp(raw: unknown): SmtpConfig | undefined {
     parseBoolean(process.env.MUSICOCIEL_SMTP_SECURE) ??
     parseBoolean(obj.secure) ??
     false;
+  const requireTls =
+    parseBoolean(process.env.MUSICOCIEL_SMTP_REQUIRE_TLS) ??
+    parseBoolean(obj.requireTls ?? obj.require_tls);
   const user = asString(process.env.MUSICOCIEL_SMTP_USER) ?? asString(obj.user);
   const from = asString(process.env.MUSICOCIEL_SMTP_FROM) ?? asString(obj.from);
   if (!host || !port || !from) return undefined;
@@ -114,6 +118,7 @@ function parseSmtp(raw: unknown): SmtpConfig | undefined {
     host,
     port,
     secure,
+    ...(requireTls === undefined ? {} : { requireTls }),
     ...(user ? { user } : {}),
     from,
   };

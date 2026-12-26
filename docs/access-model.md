@@ -25,15 +25,19 @@ smtp:
   host: smtp.example.org
   port: 587
   secure: false
+  requireTls: true
   user: musicociel
   from: Musicociel <no-reply@example.org>
 ```
 
 The SMTP settings can also be supplied with `MUSICOCIEL_SMTP_HOST`,
 `MUSICOCIEL_SMTP_PORT`, `MUSICOCIEL_SMTP_SECURE`, `MUSICOCIEL_SMTP_USER`, and
-`MUSICOCIEL_SMTP_FROM`. If SMTP or `publicUrl` is missing, mail actions stay
-disabled. Use `musicociel users reset-link <username>` to generate a
-24-hour set-password link for an account without a password. See
+`MUSICOCIEL_SMTP_FROM`. `requireTls` (or `require_tls`) defaults to true when
+`secure` is false; `MUSICOCIEL_SMTP_REQUIRE_TLS=1|0` overrides it. Disable
+STARTTLS only for a trusted local plaintext relay. If SMTP or `publicUrl` is
+missing, mail actions stay disabled. Use `musicociel users reset-link
+<username>` to generate a 24-hour set-password link for an account without a
+password. See
 [`config.example.yml`](./config.example.yml) for a complete example.
 
 ## 1. Three Generic Actors
