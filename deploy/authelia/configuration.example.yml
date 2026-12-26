@@ -1,0 +1,26 @@
+# Add this client under identity_providers.oidc.clients in Authelia's configuration.yml.
+# Generate the client_secret hash with:
+#   docker run --rm authelia/authelia:4 authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986
+identity_providers:
+  oidc:
+    clients:
+      - client_id: musicociel
+        client_name: Musicociel
+        client_secret: "$pbkdf2-sha512$..."
+        public: false
+        authorization_policy: one_factor
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris:
+          - https://music.example.com/api/auth/oidc/authelia/callback
+        scopes:
+          - openid
+          - profile
+          - email
+          - groups
+        response_types:
+          - code
+        grant_types:
+          - authorization_code
+        userinfo_signed_response_alg: none
+        token_endpoint_auth_method: client_secret_basic

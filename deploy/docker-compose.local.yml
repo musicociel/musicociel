@@ -1,0 +1,13 @@
+# Standalone Musicociel with local accounts, access links, and device tokens (no OIDC / Traefik).
+# See deploy/README.md for setup instructions.
+services:
+  musicociel:
+    image: ghcr.io/musicociel/musicociel:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - musicociel_data:/data
+
+volumes:
+  musicociel_data:
