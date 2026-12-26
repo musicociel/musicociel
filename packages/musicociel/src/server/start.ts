@@ -716,6 +716,10 @@ export async function startServer(
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
       getDisplayGroupsForRoom: (room) => displayGroups.getGroupsForRoom(room),
+      getDisplayClientsForRoom: (room) =>
+        displayGroups
+          .getGroupsForRoom(room)
+          .flatMap((gid) => displayGroups.get(gid)?.displayClientIds ?? []),
     }),
     isUserActive: (userId) => {
       const u = accounts.getUser(userId);
@@ -967,10 +971,14 @@ export async function startServer(
   }
   const live = await createLiveServer({
     dataDir,
-    canCreate: (principal) =>
-      auth.can(principal as Principal, "server", "createSessions"),
+    canCreate: (principalValue) => {
+      const principal = principalValue as Principal;
+      if (principal.patId !== undefined) return false;
+      return auth.can(principal, "server", "createSessions");
+    },
     authorize: (principalValue, roomId, action) => {
       const principal = principalValue as Principal;
+      if (principal.patId !== undefined) return false;
       const scope = sessionScope(roomId);
       if (action === "join") return auth.can(principal, scope, "follower");
       if (action === "listParticipants")
@@ -1508,12 +1516,6 @@ export async function startServer(
         if (!canCast || !auth.can(principal, sessionScope(roomId), "host")) {
           writeJson(res, 403, { error: "forbidden" });
           return;
-        }
-        // Grant follower to every display client in the group so each screen joins the session.
-        for (const cid of group.displayClientIds) {
-          await auth.grantSystem(clientSubject(cid), sessionScope(roomId), [
-            "follower",
-          ]);
         }
         displayGroups.setCastRoom(groupId, roomId);
         if (oldRoom && oldRoom !== roomId) void live.refreshAccess(oldRoom);
