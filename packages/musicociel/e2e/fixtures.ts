@@ -1,9 +1,10 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type BrowserContext } from "@playwright/test";
+import { SMTPServer } from "smtp-server";
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(e2eDir, "../../..");
@@ -22,6 +23,11 @@ export interface E2EServer {
   stop(): Promise<void>;
 }
 
+export interface E2ESmtpCapture {
+  readonly port: number;
+  readonly messages: string[];
+}
+
 function hasRemoteInterface(url: string): boolean {
   const hostname = new URL(url).hostname.toLowerCase();
   return !["localhost", "::1", "127.0.0.1"].includes(hostname);
@@ -37,6 +43,7 @@ function createServer(
   tempDir: string,
   portIndex: number,
   withLibrary = true,
+  smtpPort?: number,
 ): E2EServer {
   const portBase = Number(process.env.MUSICOCIEL_E2E_PORT_BASE ?? 34000);
   if (!Number.isInteger(portBase) || portBase < 1024 || portBase > 64000)
@@ -112,6 +119,19 @@ function createServer(
     },
     async start() {
       if (serverProcess) throw new Error("E2E server is already running");
+      const serverEnv = { ...process.env };
+      if (smtpPort) {
+        await mkdir(dataPath, { recursive: true });
+        await writeFile(
+          join(dataPath, "config.yml"),
+          `publicUrl: ${localUrl}\nsmtp:\n  requireTls: false\n`,
+        );
+        serverEnv.MUSICOCIEL_SMTP_HOST = "127.0.0.1";
+        serverEnv.MUSICOCIEL_SMTP_PORT = String(smtpPort);
+        serverEnv.MUSICOCIEL_SMTP_SECURE = "false";
+        serverEnv.MUSICOCIEL_SMTP_REQUIRE_TLS = "0";
+        serverEnv.MUSICOCIEL_SMTP_FROM = "Musicociel E2E <mail@example.test>";
+      }
       const args = [
         cliPath,
         "--data",
@@ -124,7 +144,7 @@ function createServer(
       if (withLibrary) args.push("--lib", `e2e=${libraryPath}`);
       const child = spawn(process.execPath, args, {
         cwd: repoRoot,
-        env: process.env,
+        env: serverEnv,
         stdio: ["ignore", "pipe", "pipe"],
       });
       serverProcess = child;
@@ -190,6 +210,8 @@ export const test = base.extend<{
   server: E2EServer;
   emptyServer: E2EServer;
   anonymousServer: E2EServer;
+  smtpCapture: E2ESmtpCapture;
+  mailEnabledServer: E2EServer;
 }>({
   server: async ({ context }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-"));
@@ -252,6 +274,89 @@ export const test = base.extend<{
       await use(server);
     } finally {
       await server.stop();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+  smtpCapture: async ({ context }, use) => {
+    void context;
+    const messages: string[] = [];
+    const smtp = new SMTPServer({
+      authOptional: true,
+      allowInsecureAuth: true,
+      hideSTARTTLS: true,
+      onData(stream, _session, callback) {
+        let raw = "";
+        stream.on("data", (chunk: Buffer | string) => {
+          raw += chunk.toString();
+        });
+        stream.on("end", () => {
+          messages.push(raw);
+          callback(null, "Message accepted");
+        });
+      },
+    });
+    await new Promise<void>((resolveListen, reject) => {
+      smtp.listen(0, "127.0.0.1", () => {
+        const address = smtp.server.address();
+        if (!address || typeof address === "string") {
+          reject(new Error("Could not allocate SMTP test port"));
+          return;
+        }
+        (smtp as SMTPServer & { testPort?: number }).testPort = address.port;
+        resolveListen();
+      });
+      smtp.server.once("error", reject);
+    });
+    const port = (smtp as SMTPServer & { testPort: number }).testPort;
+    try {
+      await use({ port, messages });
+    } finally {
+      await new Promise<void>((resolveClose) =>
+        smtp.close(() => resolveClose()),
+      );
+    }
+  },
+  mailEnabledServer: async ({ context, smtpCapture }, use, testInfo) => {
+    const tempDir = await mkdtemp(join(tmpdir(), "musicociel-mail-e2e-"));
+    const libraryPath = join(tempDir, "library");
+    try {
+      await cp(songsPath, libraryPath, { recursive: true });
+      const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Musicociel E2E",
+        GIT_AUTHOR_EMAIL: "e2e@musicociel.invalid",
+        GIT_COMMITTER_NAME: "Musicociel E2E",
+        GIT_COMMITTER_EMAIL: "e2e@musicociel.invalid",
+      };
+      execFileSync("git", ["init", "--quiet", "-b", "main"], {
+        cwd: libraryPath,
+        env: gitEnv,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["add", "--all"], {
+        cwd: libraryPath,
+        env: gitEnv,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["commit", "--quiet", "-m", "E2E fixture"], {
+        cwd: libraryPath,
+        env: gitEnv,
+        stdio: "pipe",
+      });
+      const server = createServer(
+        tempDir,
+        testInfo.workerIndex * 3,
+        true,
+        smtpCapture.port,
+      );
+      try {
+        await server.start();
+        await server.authenticateContext(context);
+        await use(server);
+      } finally {
+        await server.stop();
+      }
+    } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
   },

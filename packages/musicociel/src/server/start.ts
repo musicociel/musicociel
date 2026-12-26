@@ -74,8 +74,10 @@ import {
   loadServerConfig,
   normalizePublicUrl,
   type OidcProviderConfig,
+  type SmtpConfig,
 } from "./config.js";
 import { createDisplayGroupStore } from "./display-groups.js";
+import { createSmtpMailer, mailConfigured, type Mailer } from "./mailer.js";
 
 export { runUsersCli } from "./users-cli.js";
 
@@ -145,6 +147,7 @@ export interface ServerConfig {
   trustProxy?: boolean;
   admins?: string[];
   oidc?: OidcProviderConfig[];
+  smtp?: SmtpConfig;
   allowPublicLibraries?: boolean;
   configPath?: string;
 }
@@ -373,6 +376,11 @@ function testLiveAccessRefreshInterval(
     interval > 0
     ? interval
     : undefined;
+}
+
+function testMailer(config: ServerConfig): Mailer | undefined {
+  if (process.env.NODE_ENV !== "test") return undefined;
+  return (config as ServerConfig & { testMailer?: Mailer }).testMailer;
 }
 
 function webSocketBearerToken(req: IncomingMessage): string | undefined {
@@ -636,6 +644,12 @@ export async function startServer(
   const dataDir = resolve(config.dataDir ?? defaultDataDir());
   const principalResolver = testPrincipalResolver(config);
   const authNow = testAuthNow(config);
+  const password = process.env.MUSICOCIEL_SMTP_PASSWORD?.trim();
+  const mailEnabled = mailConfigured(config.smtp, config.publicUrl, password);
+  const mailer =
+    mailEnabled && config.smtp
+      ? (testMailer(config) ?? createSmtpMailer(config.smtp, password))
+      : undefined;
   await mkdir(dataDir, { recursive: true });
   const realDataDir = await realpath(dataDir);
   const cliLibraryConfigs = normalizeCliLibraries(config);
@@ -712,7 +726,10 @@ export async function startServer(
       );
   }
   const liveServerRef: { current?: LiveServer } = {};
-  const accounts = await createAccountStore(join(dataDir, "auth"));
+  const accounts = await createAccountStore(
+    join(dataDir, "auth"),
+    authNow ? { now: authNow } : {},
+  );
   const displayGroups = await createDisplayGroupStore(dataDir);
 
   const settingsPath = join(dataDir, "auth", "settings.json");
@@ -905,6 +922,8 @@ export async function startServer(
     accounts,
     oidc,
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+    ...(mailer ? { mailer } : {}),
+    ...(authNow ? { now: authNow } : {}),
     clientAddress,
     adminIdentities,
     onSessionChange: () => {
@@ -953,8 +972,9 @@ export async function startServer(
         principal.user.localUsername ||
         `User ${principal.user.id.slice(0, 8)}`;
       const email =
-        principal.user.email?.replace(/[<>\p{Cc}]/gu, "").trim() ||
-        `${principal.user.id}@musicociel.invalid`;
+        (principal.user.emailVerified === true
+          ? principal.user.email?.replace(/[<>\p{Cc}]/gu, "").trim()
+          : undefined) || `${principal.user.id}@musicociel.invalid`;
       return { name, email };
     }
     if (principal.client) {
@@ -1452,6 +1472,7 @@ export async function startServer(
         ...(principal.client ? { client: principal.client } : {}),
         ...(principal.passes ? { passes: principal.passes } : {}),
         hasLocalUsers: accounts.hasLocalUsers(),
+        mail: mailEnabled,
         oidcProviders: oidc.listProviders(),
         allowPublicLibraries: serverSettings.allowPublicLibraries,
         needsBootstrap: !auth.hasAnyAdminUser(),
@@ -2366,10 +2387,12 @@ export async function runCli(
     parsed.config.trustProxy === true ||
     process.env.MUSICOCIEL_TRUST_PROXY === "1" ||
     fileConfig.trustProxy === true;
+  const smtp = parsed.config.smtp ?? fileConfig.smtp;
   const mergedConfig: ServerConfig = {
     ...parsed.config,
     ...(publicUrl ? { publicUrl } : {}),
     trustProxy,
+    ...(smtp ? { smtp } : {}),
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
     admins: [...fileConfig.admins, ...(parsed.config.admins ?? [])],
   };

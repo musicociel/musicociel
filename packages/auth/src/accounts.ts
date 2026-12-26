@@ -47,6 +47,24 @@ interface PatRecord extends PatInfo {
   sessionGroups?: string[];
 }
 
+export type UserTokenPurpose = "password-reset" | "email-verify";
+
+interface UserTokenRecord {
+  id: string;
+  userId: string;
+  purpose: UserTokenPurpose;
+  tokenHash: string;
+  email?: string;
+  expiresAt: string;
+  used: boolean;
+}
+
+export interface CreatedUserToken {
+  token: string;
+  expiresAt: string;
+  email?: string;
+}
+
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -119,6 +137,7 @@ function publicUser(record: UserRecord): AccountUserInfo {
     id: record.id,
     name: record.name,
     ...(record.email ? { email: record.email } : {}),
+    emailVerified: Boolean(record.emailVerified),
     ...(record.localUsername ? { localUsername: record.localUsername } : {}),
     identities: cloneIdentities(record.identities),
     ...(record.disabled ? { disabled: true } : {}),
@@ -136,6 +155,7 @@ function toUserInfo(
     id: record.id,
     name: record.name,
     ...(record.email ? { email: record.email } : {}),
+    emailVerified: Boolean(record.emailVerified),
     ...(record.localUsername ? { localUsername: record.localUsername } : {}),
     identities: cloneIdentities(record.identities),
     groups: [...groups],
@@ -278,10 +298,12 @@ export interface OidcIdentityInput {
   username?: string;
   name?: string;
   email?: string;
+  emailVerified?: boolean;
 }
 
 export interface AccountStore {
   hasLocalUsers(): boolean;
+  hasLocalPassword(userId: string): boolean;
   listUsers(): AccountUserInfo[];
   getUser(id: string): AccountUserInfo | undefined;
   findUserByLocalUsername(username: string): AccountUserInfo | undefined;
@@ -293,8 +315,24 @@ export interface AccountStore {
     username: string;
     name?: string;
     email?: string;
-    password: string;
+    password?: string;
   }): Promise<AccountUserInfo>;
+  createUserToken(input: {
+    userId: string;
+    purpose: UserTokenPurpose;
+    expiresInMs: number;
+    bindEmail?: boolean;
+    replaceExisting?: boolean;
+  }): Promise<CreatedUserToken | undefined>;
+  consumeUserToken(
+    token: string,
+    purpose: UserTokenPurpose,
+  ): Promise<AccountUserInfo | undefined>;
+  resetPassword(
+    token: string,
+    password: string,
+  ): Promise<AccountUserInfo | undefined>;
+  verifyUserEmail(token: string): Promise<AccountUserInfo | undefined>;
   findOrProvisionOidcUser(input: OidcIdentityInput): Promise<AccountUserInfo>;
   linkOidcIdentity(
     userId: string,
@@ -360,6 +398,7 @@ export async function createAccountStore(
     users: join(dataDir, "users.json"),
     sessions: join(dataDir, "sessions.json"),
     pats: join(dataDir, "pats.json"),
+    userTokens: join(dataDir, "user-tokens.json"),
   };
 
   let users = (await readJsonArray<UserRecord>(paths.users)).map((u) => ({
@@ -368,6 +407,7 @@ export async function createAccountStore(
   }));
   let sessions = await readJsonArray<SessionRecord>(paths.sessions);
   let pats = await readJsonArray<PatRecord>(paths.pats);
+  let userTokens = await readJsonArray<UserTokenRecord>(paths.userTokens);
 
   let writeQueue: Promise<void> = Promise.resolve();
   function serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -384,6 +424,51 @@ export async function createAccountStore(
     const before = sessions.length;
     sessions = sessions.filter((s) => Date.parse(s.expiresAt) > current);
     return sessions.length !== before;
+  }
+
+  function saveUserTokens(): Promise<void> {
+    const current = now();
+    userTokens = userTokens.filter(
+      (token) => !token.used && Date.parse(token.expiresAt) > current,
+    );
+    return atomicWriteJson(paths.userTokens, userTokens);
+  }
+
+  async function clearPasswordResetTokens(userId: string): Promise<void> {
+    const previousLength = userTokens.length;
+    userTokens = userTokens.filter(
+      (token) => token.userId !== userId || token.purpose !== "password-reset",
+    );
+    if (userTokens.length !== previousLength) await saveUserTokens();
+  }
+
+  function findValidUserToken(
+    rawToken: string,
+    purpose: UserTokenPurpose,
+  ): { token: UserTokenRecord; owner: UserRecord } | undefined {
+    const hash = sha256Hex(rawToken);
+    const candidate = userTokens.find((entry) => entry.tokenHash === hash);
+    const expectedHash =
+      candidate && /^[0-9a-f]{64}$/iu.test(candidate.tokenHash)
+        ? Buffer.from(candidate.tokenHash, "hex")
+        : Buffer.alloc(32);
+    const hashMatches = timingSafeEqual(expectedHash, Buffer.from(hash, "hex"));
+    if (!candidate || !hashMatches || candidate.purpose !== purpose) {
+      return undefined;
+    }
+    const owner = findById(candidate.userId);
+    if (
+      !owner ||
+      owner.disabled ||
+      candidate.used ||
+      Date.parse(candidate.expiresAt) <= now() ||
+      (purpose === "password-reset" && !owner.localUsername) ||
+      (candidate.email !== undefined && owner.email !== candidate.email) ||
+      (purpose === "email-verify" && !candidate.email)
+    ) {
+      return undefined;
+    }
+    return { token: candidate, owner };
   }
 
   function findById(id: string): UserRecord | undefined {
@@ -408,9 +493,12 @@ export async function createAccountStore(
 
   return {
     hasLocalUsers() {
-      return users.some(
-        (u) => !u.disabled && Boolean(u.localUsername && u.passwordHash),
-      );
+      return users.some((u) => !u.disabled && Boolean(u.localUsername));
+    },
+
+    hasLocalPassword(userId) {
+      const user = findById(userId);
+      return Boolean(user?.localUsername && user.passwordHash);
     },
 
     listUsers() {
@@ -439,7 +527,10 @@ export async function createAccountStore(
           "Username must be 1–63 lowercase letters, digits, '.', '_' or '-'",
         );
       }
-      const passwordHash = await hashPassword(input.password);
+      const passwordHash =
+        input.password === undefined
+          ? undefined
+          : await hashPassword(input.password);
       return serialize(async () => {
         if (users.some((u) => u.localUsername === username)) {
           throw new Error(`User "${username}" already exists`);
@@ -448,9 +539,11 @@ export async function createAccountStore(
         const record: UserRecord = {
           id: randomUUID(),
           name: input.name?.trim() || username,
-          ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+          ...(input.email?.trim()
+            ? { email: input.email.trim(), emailVerified: false }
+            : {}),
           localUsername: username,
-          passwordHash,
+          ...(passwordHash ? { passwordHash } : {}),
           identities: [],
           created: timestamp,
           updated: timestamp,
@@ -458,6 +551,102 @@ export async function createAccountStore(
         users = [...users, record];
         await atomicWriteJson(paths.users, users);
         return publicUser(record);
+      });
+    },
+
+    async createUserToken(input) {
+      if (!Number.isFinite(input.expiresInMs) || input.expiresInMs <= 0) {
+        throw new Error("Token expiry must be a positive duration");
+      }
+      const token = randomBytes(32).toString("base64url");
+      return serialize(async () => {
+        const owner = findById(input.userId);
+        if (
+          !owner ||
+          owner.disabled ||
+          (input.purpose === "password-reset" && !owner.localUsername) ||
+          (input.purpose === "email-verify" && !owner.email)
+        ) {
+          return undefined;
+        }
+        const expiresAt = new Date(now() + input.expiresInMs).toISOString();
+        const email =
+          owner.email && (input.bindEmail || input.purpose === "email-verify")
+            ? owner.email
+            : undefined;
+        if (input.replaceExisting !== false) {
+          userTokens = userTokens.filter(
+            (entry) =>
+              entry.userId !== owner.id || entry.purpose !== input.purpose,
+          );
+        }
+        userTokens.push({
+          id: randomUUID(),
+          userId: owner.id,
+          purpose: input.purpose,
+          tokenHash: sha256Hex(token),
+          ...(email ? { email } : {}),
+          expiresAt,
+          used: false,
+        });
+        await saveUserTokens();
+        return { token, expiresAt, ...(email ? { email } : {}) };
+      });
+    },
+
+    async consumeUserToken(rawToken, purpose) {
+      return serialize(async () => {
+        const found = findValidUserToken(rawToken, purpose);
+        if (!found) return undefined;
+        found.token.used = true;
+        await saveUserTokens();
+        return publicUser(found.owner);
+      });
+    },
+
+    async resetPassword(rawToken, password) {
+      const passwordHash = await hashPassword(password);
+      return serialize(async () => {
+        const found = findValidUserToken(rawToken, "password-reset");
+        if (!found) return undefined;
+        const updated: UserRecord = {
+          ...found.owner,
+          passwordHash,
+          emailVerified: Boolean(
+            found.owner.emailVerified ||
+            (found.token.email && found.owner.email === found.token.email),
+          ),
+          updated: new Date(now()).toISOString(),
+        };
+        users = users.map((user) =>
+          user.id === found.owner.id ? updated : user,
+        );
+        sessions = sessions.filter(
+          (session) => session.userId !== found.owner.id,
+        );
+        await atomicWriteJson(paths.users, users);
+        await atomicWriteJson(paths.sessions, sessions);
+        await clearPasswordResetTokens(found.owner.id);
+        return publicUser(updated);
+      });
+    },
+
+    async verifyUserEmail(rawToken) {
+      return serialize(async () => {
+        const found = findValidUserToken(rawToken, "email-verify");
+        if (!found) return undefined;
+        const updated: UserRecord = {
+          ...found.owner,
+          emailVerified: true,
+          updated: new Date(now()).toISOString(),
+        };
+        users = users.map((user) =>
+          user.id === found.owner.id ? updated : user,
+        );
+        found.token.used = true;
+        await atomicWriteJson(paths.users, users);
+        await saveUserTokens();
+        return publicUser(updated);
       });
     },
 
@@ -492,15 +681,22 @@ export async function createAccountStore(
           });
           const nextName = existing.name || input.name?.trim() || subject;
           const nextEmail = existing.email || input.email?.trim() || undefined;
+          const nextEmailVerified = Boolean(
+            nextEmail &&
+            (existing.emailVerified ||
+              (input.emailVerified && nextEmail === input.email?.trim())),
+          );
           if (
             changed ||
             nextName !== existing.name ||
-            nextEmail !== existing.email
+            nextEmail !== existing.email ||
+            nextEmailVerified !== Boolean(existing.emailVerified)
           ) {
             const updated: UserRecord = {
               ...existing,
               name: nextName,
               ...(nextEmail ? { email: nextEmail } : {}),
+              emailVerified: nextEmailVerified,
               identities: nextIdentities,
               updated: timestamp,
             };
@@ -517,7 +713,12 @@ export async function createAccountStore(
             input.name?.trim() ||
             input.username?.trim() ||
             `${provider}/${subject}`,
-          ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+          ...(input.email?.trim()
+            ? {
+                email: input.email.trim(),
+                emailVerified: input.emailVerified === true,
+              }
+            : {}),
           identities: [
             {
               provider,
@@ -671,6 +872,7 @@ export async function createAccountStore(
         };
         users = users.map((u) => (u.id === userId ? updated : u));
         await atomicWriteJson(paths.users, users);
+        await clearPasswordResetTokens(userId);
         if (target.passwordHash) {
           const previousSessions = sessions.length;
           sessions = sessions.filter(
@@ -717,6 +919,7 @@ export async function createAccountStore(
         };
         users = users.map((u) => (u.id === current.id ? updated : u));
         await atomicWriteJson(paths.users, users);
+        await clearPasswordResetTokens(current.id);
         // Revoke existing sessions on password change.
         sessions = sessions.filter((s) => s.userId !== current.id);
         await atomicWriteJson(paths.sessions, sessions);
@@ -751,11 +954,19 @@ export async function createAccountStore(
               ? patch.email.trim() || undefined
               : current.email;
         if (nextEmail) next.email = nextEmail;
+        const emailChanged = nextEmail !== current.email;
+        next.emailVerified = Boolean(
+          nextEmail && !emailChanged && current.emailVerified,
+        );
         const nextDisabled =
           patch.disabled !== undefined ? patch.disabled : current.disabled;
         if (nextDisabled) next.disabled = true;
         users = users.map((u) => (u.id === id ? next : u));
         await atomicWriteJson(paths.users, users);
+        if (emailChanged) {
+          userTokens = userTokens.filter((token) => token.userId !== id);
+          await saveUserTokens();
+        }
         if (next.disabled) {
           sessions = sessions.filter((s) => s.userId !== id);
           await atomicWriteJson(paths.sessions, sessions);
@@ -770,9 +981,11 @@ export async function createAccountStore(
         users = users.filter((u) => u.id !== id);
         sessions = sessions.filter((s) => s.userId !== id);
         pats = pats.filter((p) => p.userId !== id);
+        userTokens = userTokens.filter((token) => token.userId !== id);
         await atomicWriteJson(paths.users, users);
         await atomicWriteJson(paths.sessions, sessions);
         await atomicWriteJson(paths.pats, pats);
+        await saveUserTokens();
         return true;
       });
     },

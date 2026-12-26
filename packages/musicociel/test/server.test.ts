@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,9 +14,29 @@ import {
   type RunningServer,
 } from "../src/server/start.js";
 import { loadServerConfig } from "../src/server/config.js";
+import type { MailMessage, Mailer } from "../src/server/mailer.js";
 
 const directories: string[] = [];
 const runningServers: RunningServer[] = [];
+
+function makeTestMailer(messages: MailMessage[]): Mailer {
+  return {
+    async send(message) {
+      messages.push(message);
+    },
+  };
+}
+
+function tokenFromMail(
+  message: MailMessage,
+  purpose: "reset" | "verify",
+): string {
+  const token = message.text.match(
+    new RegExp(`#${purpose}=([^\\s]+)`, "u"),
+  )?.[1];
+  if (!token) throw new Error(`Missing ${purpose} token in test mail`);
+  return decodeURIComponent(token);
+}
 
 async function createLibrary(): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "musicociel-library-"));
@@ -429,6 +450,82 @@ describe("Musicociel server", () => {
     expect(signupA.status).toBe(429);
   });
 
+  it("throttles email verification by user and normalized recipient", async () => {
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-verify-throttle-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/me/email`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          email: `user-limit-${String(attempt)}@example.test`,
+        }),
+      });
+      expect(response.status).toBe(200);
+    }
+    const limitedUser = await fetch(`${baseUrl}/api/auth/me/email`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ email: "user-limit-six@example.test" }),
+    });
+    expect(limitedUser.status).toBe(429);
+    expect(await limitedUser.json()).toEqual({ error: "rate_limited" });
+
+    const cookies: string[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const username = `verify-user-${String(attempt)}`;
+      const password = `verify-password-${String(attempt)}`;
+      const created = await fetch(`${baseUrl}/api/auth/users`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ username, password }),
+      });
+      expect(created.status).toBe(201);
+
+      const login = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = login.headers.get("set-cookie")?.split(";")[0];
+      expect(cookie).toBeTruthy();
+      cookies.push(cookie!);
+    }
+
+    for (const [attempt, cookie] of cookies.entries()) {
+      const response = await fetch(`${baseUrl}/api/auth/me/email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: cookie,
+        },
+        body: JSON.stringify({
+          email:
+            attempt % 2 === 0 ? "Shared@example.test" : "shared@example.test",
+        }),
+      });
+      expect(response.status).toBe(attempt < 5 ? 200 : 429);
+      if (attempt === 5)
+        expect(await response.json()).toEqual({ error: "rate_limited" });
+    }
+  });
+
   it("ignores spoofed forwarded addresses when trustProxy is disabled", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-untrusted-"));
     directories.push(dataDir);
@@ -689,6 +786,337 @@ describe("Musicociel server", () => {
     expect(patLocalCredential.status).toBe(403);
   });
 
+  it("supports verified-email password resets and one-time set-password links", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-reset-routes-"));
+    directories.push(dataDir);
+    const messages: MailMessage[] = [];
+    const serverConfig = {
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://musicociel.example/base",
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        secure: false,
+        from: "Musicociel <no-reply@example.test>",
+      },
+      testNow: () => Date.parse("2026-01-01T00:00:00Z"),
+      testMailer: makeTestMailer(messages),
+    } as Parameters<typeof startServer>[0];
+    const server = await startServer(serverConfig);
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    };
+
+    const apiConfig = await fetch(`${baseUrl}/api/config`);
+    expect((await apiConfig.json()).mail).toBe(true);
+
+    const createdResponse = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: "member",
+        name: "Member User",
+        email: "member@example.test",
+        password: "initial-password",
+      }),
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = (await createdResponse.json()) as { id: string };
+    await vi.waitFor(() => expect(messages).toHaveLength(1));
+    const verifyToken = tokenFromMail(messages[0]!, "verify");
+
+    const unknownForgot = await fetch(`${baseUrl}/api/auth/password/forgot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "missing-user" }),
+    });
+    expect(unknownForgot.status).toBe(202);
+    const unverifiedForgot = await fetch(
+      `${baseUrl}/api/auth/password/forgot`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "member@example.test" }),
+      },
+    );
+    expect(unverifiedForgot.status).toBe(202);
+    const unverifiedResetEmail = await fetch(
+      `${baseUrl}/api/auth/users/${created.id}/reset-email`,
+      { method: "POST", headers: adminHeaders },
+    );
+    expect(unverifiedResetEmail.status).toBe(409);
+    expect(await unverifiedResetEmail.json()).toEqual({
+      error: "email_not_verified",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(messages).toHaveLength(1);
+
+    const verified = await fetch(`${baseUrl}/api/auth/email/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: verifyToken }),
+    });
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toEqual({ ok: true });
+
+    const forgot = await fetch(`${baseUrl}/api/auth/password/forgot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "MEMBER@example.test" }),
+    });
+    expect(forgot.status).toBe(202);
+    await vi.waitFor(() => expect(messages).toHaveLength(2));
+    const resetToken = tokenFromMail(messages[1]!, "reset");
+    const reset = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: resetToken,
+        password: "replacement-password",
+      }),
+    });
+    expect(reset.status).toBe(200);
+    const reusedToken = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: resetToken,
+        password: "another-password",
+      }),
+    });
+    expect(reusedToken.status).toBe(400);
+    expect(await reusedToken.json()).toEqual({ error: "invalid_token" });
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "member",
+        password: "replacement-password",
+      }),
+    });
+    expect(login.status).toBe(200);
+
+    const resetEmail = await fetch(
+      `${baseUrl}/api/auth/users/${created.id}/reset-email`,
+      { method: "POST", headers: adminHeaders },
+    );
+    expect(resetEmail.status).toBe(202);
+    await vi.waitFor(() => expect(messages).toHaveLength(3));
+    expect(tokenFromMail(messages[2]!, "reset")).toBeTruthy();
+
+    const pendingResponse = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ username: "pending-user" }),
+    });
+    expect(pendingResponse.status).toBe(201);
+    const pending = (await pendingResponse.json()) as {
+      id: string;
+      hasPassword: boolean;
+    };
+    expect(pending.hasPassword).toBe(false);
+    const passwordlessLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "pending-user",
+        password: "initial-password",
+      }),
+    });
+    expect(passwordlessLogin.status).toBe(401);
+
+    const linkResponse = await fetch(
+      `${baseUrl}/api/auth/users/${pending.id}/reset-link`,
+      { method: "POST", headers: adminHeaders },
+    );
+    expect(linkResponse.status).toBe(200);
+    const linkData = (await linkResponse.json()) as {
+      url: string;
+      expiresAt: string;
+    };
+    expect(linkData.url).toContain(
+      "https://musicociel.example/base/login#reset=",
+    );
+    expect(
+      Date.parse(linkData.expiresAt) - Date.parse("2026-01-01T00:00:00Z"),
+    ).toBe(24 * 60 * 60 * 1000);
+    const setupToken = new URL(linkData.url).hash.slice("#reset=".length);
+    const setup = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: setupToken, password: "created-password" }),
+    });
+    expect(setup.status).toBe(200);
+
+    const changedEmail = await fetch(`${baseUrl}/api/auth/me/email`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ email: "admin@example.test" }),
+    });
+    expect(changedEmail.status).toBe(200);
+    expect((await changedEmail.json()).user.emailVerified).toBe(false);
+    await vi.waitFor(() => expect(messages).toHaveLength(4));
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/password/forgot`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "Throttle-Me" }),
+      });
+      expect(response.status).toBe(202);
+    }
+    const limitedForgot = await fetch(`${baseUrl}/api/auth/password/forgot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "throttle-me" }),
+    });
+    expect(limitedForgot.status).toBe(429);
+
+    for (let attempt = 0; attempt < 57; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/password/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: `invalid-${String(attempt)}`,
+          password: "replacement-password",
+        }),
+      });
+      expect(response.status).toBe(400);
+    }
+    const limitedReset = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: "another-invalid-token",
+        password: "replacement-password",
+      }),
+    });
+    expect(limitedReset.status).toBe(429);
+
+    const patResponse = await fetch(`${baseUrl}/api/auth/tokens`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ label: "reset test" }),
+    });
+    expect(patResponse.status).toBe(201);
+    const pat = (await patResponse.json()) as { token: string };
+    const patReset = await fetch(`${baseUrl}/api/auth/password/forgot`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${pat.token}`,
+      },
+      body: JSON.stringify({ username: "member" }),
+    });
+    expect(patReset.status).toBe(403);
+  });
+
+  it("loads SMTP environment overrides without accepting a config-file password", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-smtp-config-"));
+    directories.push(dataDir);
+    const configPath = join(dataDir, "config.yml");
+    await writeFile(
+      configPath,
+      [
+        "smtp:",
+        "  host: file-smtp.example.test",
+        "  port: 2525",
+        "  secure: false",
+        "  require_tls: false",
+        "  user: file-user",
+        "  from: file@example.test",
+        "  password: forbidden-file-password",
+      ].join("\n"),
+    );
+    vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "");
+    vi.stubEnv("MUSICOCIEL_SMTP_HOST", "env-smtp.example.test");
+    vi.stubEnv("MUSICOCIEL_SMTP_PORT", "2526");
+    vi.stubEnv("MUSICOCIEL_SMTP_SECURE", "true");
+    vi.stubEnv("MUSICOCIEL_SMTP_USER", "env-user");
+    vi.stubEnv("MUSICOCIEL_SMTP_FROM", "env@example.test");
+    vi.stubEnv("MUSICOCIEL_SMTP_PASSWORD", "env-only-password");
+    try {
+      const fileConfigured = await loadServerConfig(dataDir);
+      expect(fileConfigured.smtp?.requireTls).toBe(false);
+
+      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "1");
+      const loaded = await loadServerConfig(dataDir);
+      expect(loaded.smtp).toEqual({
+        host: "env-smtp.example.test",
+        port: 2526,
+        secure: true,
+        requireTls: true,
+        user: "env-user",
+        from: "env@example.test",
+      });
+      expect(loaded.smtp).not.toHaveProperty("password");
+
+      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "0");
+      expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(false);
+
+      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "");
+      const configText = await readFile(configPath, "utf8");
+      await writeFile(
+        configPath,
+        configText.replace("require_tls: false", "requireTls: true"),
+      );
+      expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const emptyDataDir = join(dataDir, "without-public-url");
+    const server = await startServer({
+      dataDir: emptyDataDir,
+      port: 0,
+      host: "127.0.0.1",
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        secure: false,
+        from: "no-reply@example.test",
+      },
+      testMailer: makeTestMailer([]),
+    } as Parameters<typeof startServer>[0]);
+    runningServers.push(server);
+    const response = await fetch(`http://127.0.0.1:${server.port}/api/config`);
+    expect((await response.json()).mail).toBe(false);
+    const { cookie } = await bootstrapAdmin(
+      server,
+      `http://127.0.0.1:${server.port}`,
+    );
+    const created = await fetch(
+      `http://127.0.0.1:${server.port}/api/auth/users`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: cookie,
+        },
+        body: JSON.stringify({
+          username: "mail-unavailable",
+          email: "mail-unavailable@example.test",
+        }),
+      },
+    );
+    expect(created.status).toBe(201);
+    const user = (await created.json()) as { id: string };
+    const resetEmail = await fetch(
+      `http://127.0.0.1:${server.port}/api/auth/users/${user.id}/reset-email`,
+      { method: "POST", headers: { Cookie: cookie } },
+    );
+    expect(resetEmail.status).toBe(409);
+    expect(await resetEmail.json()).toEqual({
+      error: "mail_not_configured",
+    });
+  });
+
   it("creates, protects, archives, and reuses managed libraries", async () => {
     const libraryPath = await createLibrary();
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-managed-"));
@@ -928,6 +1356,106 @@ describe("Musicociel server", () => {
     const created = await createdPromise;
     expect(typeof created.room).toBe("string");
     ws.close();
+  });
+
+  it("uses verified e-mail addresses for API Git commit authors", async () => {
+    const libraryPath = await createLibrary();
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-commit-author-"));
+    directories.push(dataDir);
+    const messages: MailMessage[] = [];
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://musicociel.example",
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        secure: false,
+        from: "Musicociel <no-reply@example.test>",
+      },
+      testMailer: makeTestMailer(messages),
+      libraries: { choir: libraryPath },
+    } as Parameters<typeof startServer>[0]);
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    const created = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: "commit-author",
+        name: "Commit Author",
+        email: "author@example.test",
+        password: "author-password-123",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const user = (await created.json()) as { id: string };
+    await vi.waitFor(() => expect(messages).toHaveLength(1));
+    const verifyToken = tokenFromMail(messages[0]!, "verify");
+
+    const grant = await fetch(`${baseUrl}/api/auth/grants`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        subject: `user:${user.id}`,
+        scope: "library:choir",
+        roles: ["editor"],
+      }),
+    });
+    expect(grant.status).toBe(200);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "commit-author",
+        password: "author-password-123",
+      }),
+    });
+    expect(login.status).toBe(200);
+    const userCookie = login.headers.get("set-cookie")?.split(";")[0];
+    expect(userCookie).toBeTruthy();
+
+    const unverifiedCommit = await fetch(
+      `${baseUrl}/api/libraries/choir/files/unverified.cho`,
+      {
+        method: "PUT",
+        headers: { Cookie: userCookie! },
+        body: "{title: Unverified}\nHello\n",
+      },
+    );
+    expect(unverifiedCommit.status).toBe(200);
+    const authorEmail = () =>
+      execFileSync("git", ["-C", libraryPath, "log", "-1", "--format=%ae"], {
+        encoding: "utf8",
+      }).trim();
+    expect(authorEmail()).toBe(`${user.id}@musicociel.invalid`);
+
+    const verified = await fetch(`${baseUrl}/api/auth/email/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: verifyToken }),
+    });
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toEqual({ ok: true });
+
+    const verifiedCommit = await fetch(
+      `${baseUrl}/api/libraries/choir/files/verified.cho`,
+      {
+        method: "PUT",
+        headers: { Cookie: userCookie! },
+        body: "{title: Verified}\nHello\n",
+      },
+    );
+    expect(verifiedCommit.status).toBe(200);
+    expect(authorEmail()).toBe("author@example.test");
   });
 
   it("rejects cross-origin mutations and WebSocket upgrades", async () => {

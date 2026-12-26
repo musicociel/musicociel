@@ -103,7 +103,7 @@ export async function addUserViaAccess(
   const drawer = page.getByRole("dialog", { name: "Add a user" });
   await drawer.getByLabel("Username").fill(username);
   await drawer.getByLabel("Display name").fill(name);
-  await drawer.getByLabel("Password (at least 8 characters)").fill(password);
+  await drawer.getByLabel("Password (optional)").fill(password);
   await drawer.getByRole("button", { name: "Add user", exact: true }).click();
   await expect(drawer).toHaveCount(0);
 }
