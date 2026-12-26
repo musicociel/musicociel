@@ -753,6 +753,22 @@ export async function startServer(
       return accounts.resolveSession(token);
     },
     onAccessChanged: (subject, scope) => {
+      if (subject === "anonymous" && scope.startsWith("library:")) {
+        const libName = scope.slice("library:".length);
+        const meta = libraryMetadata.get(libName);
+        if (meta && meta.source === "managed") {
+          const isPublic = auth.can({}, scope, "viewer");
+          if (meta.public !== isPublic) {
+            libraryMetadata.set(libName, { ...meta, public: isPublic });
+            managedLibraries = managedLibraries.map((lib) =>
+              lib.name === libName ? { ...lib, public: isPublic } : lib,
+            );
+            void saveManagedLibraries(realDataDir, managedLibraries).catch(
+              () => undefined,
+            );
+          }
+        }
+      }
       if (subject.startsWith("client:") && scope.startsWith("display:")) {
         const clientId = subject.slice("client:".length);
         if (!auth.can({ client: auth.getClient(clientId)! }, scope, "output")) {
@@ -919,6 +935,7 @@ export async function startServer(
     async (req, name, route, path, commit) => {
       const principal = await resolveRequestPrincipal(req);
       if (libraryRightsFor(principal, name).viewer) return true;
+      if (principal.patId !== undefined) return false;
       if (route !== "at" || !path || !commit) return false;
       return Boolean(
         liveServerRef.current
@@ -1623,6 +1640,10 @@ export async function startServer(
     }
     if (url.pathname === "/api/sessions" && req.method === "GET") {
       const principal = await resolveRequestPrincipal(req);
+      if (principal.patId !== undefined) {
+        writeJson(res, 403, { error: "pat_forbidden" });
+        return;
+      }
       const isAdmin = auth.isAdmin(principal);
       const rooms = live.listRooms(
         (roomId) =>
