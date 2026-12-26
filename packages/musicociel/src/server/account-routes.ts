@@ -332,6 +332,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               purpose: "password-reset",
               expiresInMs: PASSWORD_RESET_TTL_MS,
               bindEmail: true,
+              replaceExisting: false,
             });
             if (!created?.email) return;
             sendPasswordLink(
