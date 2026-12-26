@@ -2117,10 +2117,18 @@ export async function createDeviceAuth(
     for (const deviceId of deviceIds) {
       const sub = deviceSubject(deviceId);
       const removedGrants = grants.filter(
-        (g) => g.subject === sub && g.link === id,
+        (g) =>
+          g.subject === sub &&
+          g.link === id &&
+          (admin || canManage(principal, g.scope)),
       );
       const nextGrants = grants.filter(
-        (g) => !(g.subject === sub && g.link === id),
+        (g) =>
+          !(
+            g.subject === sub &&
+            g.link === id &&
+            (admin || canManage(principal, g.scope))
+          ),
       );
       const nextGroups = admin
         ? groups.map((g) =>
