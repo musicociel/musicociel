@@ -850,6 +850,26 @@ describe("Musicociel server", () => {
     expect((await loadServerConfig(dataDir)).trustProxy).toBe(false);
   });
 
+  it("returns 404 for missing static assets and file-like paths", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-static-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    for (const path of [
+      "/_app/immutable/chunks/doesnotexist.js",
+      "/missing/not-found.json",
+    ]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      expect(response.status).toBe(404);
+    }
+  });
+
   it("serves read APIs, protects edits, commits song updates, and creates live rooms", async () => {
     const libraryPath = await createLibrary();
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-api-"));

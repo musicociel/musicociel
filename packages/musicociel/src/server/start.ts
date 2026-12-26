@@ -541,7 +541,9 @@ async function serveStatic(
     url.pathname !== "/api" &&
     !url.pathname.startsWith("/api/") &&
     url.pathname !== "/server.json" &&
-    url.pathname !== "/ws";
+    url.pathname !== "/ws" &&
+    !decodedRawPath.startsWith("/_app/") &&
+    !extname(decodedRawPath.split("/").at(-1) ?? "");
   const serveAppShell = async () => {
     const index = join(root, "index.html");
     try {
