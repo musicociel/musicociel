@@ -26,6 +26,60 @@ function cookieFrom(res: Response): string {
 }
 
 describe("musicociel server access model & Display Groups", () => {
+  it("marks paired client cookies Secure when publicUrl is HTTPS", async () => {
+    const dataDir = await makeTempDir();
+    const running = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://musicociel.example",
+    });
+    servers.push(running);
+    const base = `http://127.0.0.1:${running.port}`;
+    const bootstrapUrl = await running.getBootstrapUrl();
+    const bootstrapSecret = bootstrapUrl?.split("#i=")[1];
+    expect(bootstrapSecret).toBeTruthy();
+
+    const signupRes = await fetch(`${base}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "secure-cookie-admin",
+        name: "Secure Cookie Admin",
+        password: "admin-password-123",
+        inviteSecret: bootstrapSecret,
+      }),
+    });
+    expect(signupRes.status).toBe(201);
+    const adminCookie = cookieFrom(signupRes);
+
+    const pairRes = await fetch(`${base}/api/auth/clients/pair`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        label: "Secure Cookie Display",
+        kind: "display",
+      }),
+    });
+    expect(pairRes.status).toBe(201);
+    const { pairing } = (await pairRes.json()) as {
+      pairing: { secret: string };
+    };
+
+    const redeemRes = await fetch(`${base}/api/auth/clients/pair/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret: pairing.secret }),
+    });
+    expect(redeemRes.status).toBe(200);
+    const setCookie = redeemRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(/^musicociel_client=/);
+    expect(setCookie).toMatch(/;\s*Secure(?:;|$)/i);
+  });
+
   it("supports 1-step bootstrap admin signup, Pass Links (O(1) revoke), Display Groups + booth operator rule, public library gating, and PAT mutation blocking", async () => {
     const dataDir = await makeTempDir();
     const running = await startServer({ dataDir, port: 0, host: "127.0.0.1" });
