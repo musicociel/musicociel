@@ -440,7 +440,13 @@ function validGroup(value: unknown): value is GroupInfo {
         typeof member === "string" &&
         (isDeviceSubject(member) || isUserSubject(member)),
     ) &&
-    typeof record.created === "string"
+    typeof record.created === "string" &&
+    (record.memberExpiries === undefined ||
+      (typeof record.memberExpiries === "object" &&
+        record.memberExpiries !== null &&
+        Object.values(record.memberExpiries).every(
+          (v) => typeof v === "string",
+        )))
   );
 }
 
@@ -844,7 +850,11 @@ export async function createDeviceAuth(
       const sub = deviceSubject(device.id);
       subjects.add(sub);
       for (const group of groups) {
-        if (group.members.includes(sub)) subjects.add(groupSubject(group.id));
+        if (
+          group.members.includes(sub) &&
+          !isExpired(group.memberExpiries?.[sub])
+        )
+          subjects.add(groupSubject(group.id));
       }
     }
     if (
@@ -2185,16 +2195,28 @@ export async function createDeviceAuth(
     if (!devices.some((d) => d.id === deviceId)) return false;
     const sub = deviceSubject(deviceId);
     const previousGrants = grants;
+    const previousGroups = groups;
     grants = grants.map((item) => {
       if (item.subject !== sub || !item.expires) return item;
       const { expires: _removed, ...permanent } = item;
       void _removed;
       return permanent;
     });
+    groups = groups.map((group) => {
+      if (!group.memberExpiries?.[sub]) return group;
+      const nextExpiries = { ...group.memberExpiries };
+      delete nextExpiries[sub];
+      const { memberExpiries: _old, ...rest } = group;
+      void _old;
+      return Object.keys(nextExpiries).length > 0
+        ? { ...rest, memberExpiries: nextExpiries }
+        : rest;
+    });
     try {
       await save();
     } catch (error) {
       grants = previousGrants;
+      groups = previousGroups;
       throw error;
     }
     return true;
@@ -2427,11 +2449,43 @@ export async function createDeviceAuth(
     ];
     if (link.groups.length > 0) {
       const targetGroupSet = new Set(link.groups);
-      groups = groups.map((group) =>
-        targetGroupSet.has(group.id) && !group.members.includes(subject)
-          ? { ...group, members: [...group.members, subject] }
-          : group,
-      );
+      groups = groups.map((group) => {
+        if (!targetGroupSet.has(group.id)) return group;
+        const alreadyMember = group.members.includes(subject);
+        const members = alreadyMember
+          ? group.members
+          : [...group.members, subject];
+        if (!grantExpires) {
+          if (!group.memberExpiries?.[subject])
+            return alreadyMember ? group : { ...group, members };
+          const nextExpiries = { ...group.memberExpiries };
+          delete nextExpiries[subject];
+          const { memberExpiries: _old, ...rest } = group;
+          void _old;
+          return {
+            ...rest,
+            members,
+            ...(Object.keys(nextExpiries).length > 0
+              ? { memberExpiries: nextExpiries }
+              : {}),
+          };
+        }
+        // Keep existing permanent membership permanent; otherwise set/extend expiry.
+        if (alreadyMember && !group.memberExpiries?.[subject]) return group;
+        const existingExpiry = group.memberExpiries?.[subject];
+        const nextExpiry =
+          existingExpiry && Date.parse(existingExpiry) > Date.parse(grantExpires)
+            ? existingExpiry
+            : grantExpires;
+        return {
+          ...group,
+          members,
+          memberExpiries: {
+            ...(group.memberExpiries ?? {}),
+            [subject]: nextExpiry,
+          },
+        };
+      });
     }
     try {
       await save();
