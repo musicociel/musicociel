@@ -802,9 +802,15 @@ export async function startServer(
             managedLibraries = managedLibraries.map((lib) =>
               lib.name === libName ? { ...lib, public: isPublic } : lib,
             );
-            void saveManagedLibraries(realDataDir, managedLibraries).catch(
-              () => undefined,
-            );
+            void saveManagedLibraries(
+              adminStore,
+              savedManagedLibraries,
+              managedLibraries,
+            )
+              .then((nextSaved) => {
+                savedManagedLibraries = nextSaved;
+              })
+              .catch(() => undefined);
           }
         }
       }
