@@ -2,7 +2,7 @@
   import { afterNavigate } from "$app/navigation";
   import { onMount } from "svelte";
   import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
-  import { browserFetch, loadLibraries } from "#lib/api";
+  import { appHref, browserFetch, loadLibraries } from "#lib/api";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     addToCurrentSession,
@@ -276,7 +276,7 @@
 
   function songHref(song: GlobalSearchSong): string {
     const path = song.path.split("/").map(encodeURIComponent).join("/");
-    return `/lib/${encodeURIComponent(song.library)}/song/${path}`;
+    return appHref(`/lib/${encodeURIComponent(song.library)}/song/${path}`);
   }
 
   let dialogElement = $state<HTMLElement>();

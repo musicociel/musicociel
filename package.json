@@ -11,7 +11,7 @@
   "scripts": {
     "paraglide:compile": "npm --workspace musicociel run paraglide:compile",
     "prebuild": "npm run paraglide:compile",
-    "build": "npm --workspace musicociel run sync && tsc -b && npm --workspace musicociel run build:package && npm --workspace musicociel run build:client",
+    "build": "npm --workspace musicociel run sync && tsc -b && npm --workspace musicociel run build:package && npm --workspace musicociel run build:client && npm --workspace musicociel run build:static",
     "pretest": "npm run paraglide:compile",
     "test": "npm run build && vitest run",
     "test:package": "node packages/musicociel/test/package-smoke.mjs",

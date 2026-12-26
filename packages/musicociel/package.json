@@ -38,10 +38,12 @@
   },
   "scripts": {
     "paraglide:compile": "paraglide-js compile --project ../../project.inlang --outdir ./src/client/lib/paraglide --strategy localStorage preferredLanguage baseLocale --emit-ts-declarations",
-    "build": "npm run sync && tsc -b && npm run build:package && npm run build:client",
+    "build": "npm run sync && tsc -b && npm run build:package && npm run build:client && npm run build:static",
     "build:package": "vite build --config vite.server.config.ts",
     "prebuild:client": "npm run paraglide:compile",
     "build:client": "vite build",
+    "prebuild:static": "npm run paraglide:compile",
+    "build:static": "MUSICOCIEL_STATIC=1 vite build",
     "sync": "svelte-kit sync",
     "pretypecheck:client": "npm run paraglide:compile",
     "typecheck:client": "svelte-check --tsconfig ./tsconfig.client.json",

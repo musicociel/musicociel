@@ -5,7 +5,12 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
+const isStaticBuild = process.env.MUSICOCIEL_STATIC === "1";
+
 export default defineConfig({
+  define: {
+    __MUSICOCIEL_HASH_ROUTING__: JSON.stringify(isStaticBuild),
+  },
   plugins: [
     paraglideVitePlugin({
       project: "../../project.inlang",
@@ -16,11 +21,17 @@ export default defineConfig({
     tailwindcss(),
     sveltekit({
       adapter: adapter({
-        fallback: "index.html",
-        pages: "build/client",
-        assets: "build/client",
+        ...(isStaticBuild ? {} : { fallback: "index.html" }),
+        pages: isStaticBuild ? "build/static" : "build/client",
+        assets: isStaticBuild ? "build/static" : "build/client",
         precompress: false,
       }),
+      ...(isStaticBuild
+        ? {
+            router: { type: "hash" as const },
+            paths: { relative: true },
+          }
+        : {}),
       version: { pollInterval: 60_000 },
       preprocess: vitePreprocess(),
       files: {
