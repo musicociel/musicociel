@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1355,6 +1356,106 @@ describe("Musicociel server", () => {
     const created = await createdPromise;
     expect(typeof created.room).toBe("string");
     ws.close();
+  });
+
+  it("uses verified e-mail addresses for API Git commit authors", async () => {
+    const libraryPath = await createLibrary();
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-commit-author-"));
+    directories.push(dataDir);
+    const messages: MailMessage[] = [];
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://musicociel.example",
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        secure: false,
+        from: "Musicociel <no-reply@example.test>",
+      },
+      testMailer: makeTestMailer(messages),
+      libraries: { choir: libraryPath },
+    } as Parameters<typeof startServer>[0]);
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    const created = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: "commit-author",
+        name: "Commit Author",
+        email: "author@example.test",
+        password: "author-password-123",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const user = (await created.json()) as { id: string };
+    await vi.waitFor(() => expect(messages).toHaveLength(1));
+    const verifyToken = tokenFromMail(messages[0]!, "verify");
+
+    const grant = await fetch(`${baseUrl}/api/auth/grants`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        subject: `user:${user.id}`,
+        scope: "library:choir",
+        roles: ["editor"],
+      }),
+    });
+    expect(grant.status).toBe(200);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "commit-author",
+        password: "author-password-123",
+      }),
+    });
+    expect(login.status).toBe(200);
+    const userCookie = login.headers.get("set-cookie")?.split(";")[0];
+    expect(userCookie).toBeTruthy();
+
+    const unverifiedCommit = await fetch(
+      `${baseUrl}/api/libraries/choir/files/unverified.cho`,
+      {
+        method: "PUT",
+        headers: { Cookie: userCookie! },
+        body: "{title: Unverified}\nHello\n",
+      },
+    );
+    expect(unverifiedCommit.status).toBe(200);
+    const authorEmail = () =>
+      execFileSync("git", ["-C", libraryPath, "log", "-1", "--format=%ae"], {
+        encoding: "utf8",
+      }).trim();
+    expect(authorEmail()).toBe(`${user.id}@musicociel.invalid`);
+
+    const verified = await fetch(`${baseUrl}/api/auth/email/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: verifyToken }),
+    });
+    expect(verified.status).toBe(200);
+    expect((await verified.json()).user.emailVerified).toBe(true);
+
+    const verifiedCommit = await fetch(
+      `${baseUrl}/api/libraries/choir/files/verified.cho`,
+      {
+        method: "PUT",
+        headers: { Cookie: userCookie! },
+        body: "{title: Verified}\nHello\n",
+      },
+    );
+    expect(verifiedCommit.status).toBe(200);
+    expect(authorEmail()).toBe("author@example.test");
   });
 
   it("rejects cross-origin mutations and WebSocket upgrades", async () => {

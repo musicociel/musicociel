@@ -972,7 +972,9 @@ export async function startServer(
         principal.user.localUsername ||
         `User ${principal.user.id.slice(0, 8)}`;
       const email =
-        principal.user.email?.replace(/[<>\p{Cc}]/gu, "").trim() ||
+        (principal.user.emailVerified === true
+          ? principal.user.email?.replace(/[<>\p{Cc}]/gu, "").trim()
+          : undefined) ||
         `${principal.user.id}@musicociel.invalid`;
       return { name, email };
     }
