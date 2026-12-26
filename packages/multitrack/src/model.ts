@@ -447,7 +447,9 @@ export function formatTimePrecise(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}.${frac}`;
 }
 
-const RULER_STEPS = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120] as const;
+const RULER_STEPS = [
+  0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600,
+] as const;
 
 export function computeRulerStep(
   pxPerSec: number,
@@ -460,7 +462,7 @@ export function computeRulerStep(
       return { major: step, minor };
     }
   }
-  return { major: 120, minor: 30 };
+  return { major: 600, minor: 120 };
 }
 
 export function computeWaveformPeaks(

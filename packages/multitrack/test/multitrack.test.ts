@@ -87,6 +87,7 @@ describe("multitrack model helpers", () => {
     expect(computeRulerStep(160).major).toBe(0.5);
     expect(computeRulerStep(40).major).toBe(2);
     expect(computeRulerStep(10).major).toBe(10);
+    expect(computeRulerStep(0.5).major).toBe(300);
 
     expect(panToHrtfPosition(0)).toEqual({ x: 0, y: 0, z: -1.6 });
     expect(panToHrtfPosition(-1)).toEqual({ x: -1.6, y: 0, z: -0 });

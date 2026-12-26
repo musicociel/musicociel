@@ -181,7 +181,8 @@
     },
   ] as const;
 
-  const MIN_PX_PER_SEC = 12;
+  const DEFAULT_MIN_PX_PER_SEC = 12;
+  const ABSOLUTE_MIN_PX_PER_SEC = 0.05;
   const MAX_PX_PER_SEC = 480;
 
   type ClipDragMode = "move" | "trim-start" | "trim-end";
@@ -242,10 +243,16 @@
   );
 
   const timelineSeconds = $derived(
-    Math.max(12, Math.ceil(mt.duration + 4), Math.ceil(mt.currentTime + 4)),
+    Math.max(
+      12,
+      Math.ceil(mt.duration * 1.02 + 0.5),
+      Math.ceil(mt.currentTime + 1),
+    ),
   );
 
-  const timelineWidthPx = $derived(Math.round(timelineSeconds * pxPerSec));
+  const timelineWidthPx = $derived(
+    Math.max(1, Math.floor(timelineSeconds * pxPerSec)),
+  );
 
   const rulerStep = $derived(computeRulerStep(pxPerSec, 76));
 
@@ -374,23 +381,37 @@
     }
   }
 
+  function availableTimelineWidth(): number {
+    if (!scrollContainer) return 720;
+    const headerWidth = scrollContainer.clientWidth >= 640 ? 240 : 176;
+    return Math.max(120, scrollContainer.clientWidth - headerWidth);
+  }
+
+  function fitPxPerSec(): number {
+    const span = Math.max(1, timelineSeconds);
+    return Math.max(
+      ABSOLUTE_MIN_PX_PER_SEC,
+      Math.min(MAX_PX_PER_SEC, availableTimelineWidth() / span),
+    );
+  }
+
+  function minPxPerSec(): number {
+    return Math.min(DEFAULT_MIN_PX_PER_SEC, fitPxPerSec());
+  }
+
   function zoomIn() {
-    pxPerSec = Math.min(MAX_PX_PER_SEC, Math.round(pxPerSec * 1.4));
+    pxPerSec = Math.min(MAX_PX_PER_SEC, pxPerSec * 1.4);
   }
 
   function zoomOut() {
-    pxPerSec = Math.max(MIN_PX_PER_SEC, Math.round(pxPerSec / 1.4));
+    pxPerSec = Math.max(minPxPerSec(), pxPerSec / 1.4);
   }
 
   function zoomFit() {
-    const available = scrollContainer
-      ? Math.max(240, scrollContainer.clientWidth - 260)
-      : 720;
-    const span = Math.max(4, mt.duration + 1);
-    pxPerSec = Math.max(
-      MIN_PX_PER_SEC,
-      Math.min(MAX_PX_PER_SEC, Math.round(available / span)),
-    );
+    pxPerSec = fitPxPerSec();
+    if (scrollContainer) {
+      scrollContainer.scrollLeft = 0;
+    }
   }
 
   function seekFromPointerEvent(event: PointerEvent, ruler: HTMLElement) {
@@ -716,7 +737,7 @@
       <!-- Zoom & studio actions -->
       <div class="ml-auto flex flex-wrap items-center gap-1.5">
         <div
-          class="hidden items-center gap-0.5 rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 dark:border-neutral-800 dark:bg-neutral-950 sm:inline-flex"
+          class="inline-flex items-center gap-0.5 rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 dark:border-neutral-800 dark:bg-neutral-950"
         >
           <IconButton
             icon={ZoomOut}

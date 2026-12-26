@@ -336,4 +336,34 @@ test.describe("local multitrack rehearsal", () => {
     );
     expect(drawerOverflow).toBe(false);
   });
+
+  test("zoom fit and zoom out allow viewing a long full song without horizontal scroll", async ({
+    page,
+    server,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await page.goto(`${server.localUrl}/lib/e2e/song/amazing-grace.cho`);
+    await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Mixer & tracks", exact: true })
+      .click();
+    const drawer = page.locator("#rehearsal-drawer");
+    await expect(drawer).toBeVisible();
+
+    await drawer.locator('input[type="file"]').setInputFiles({
+      name: "full-song.wav",
+      mimeType: "audio/wav",
+      buffer: createWavBuffer(180, 220),
+    });
+    await expect(drawer.locator("[data-track-clip]")).toHaveCount(1);
+
+    await drawer.getByRole("button", { name: "Fit", exact: true }).click();
+
+    const clipBox = await drawer
+      .locator("[data-track-clip]")
+      .first()
+      .boundingBox();
+    expect(clipBox).not.toBeNull();
+    expect(clipBox!.x + clipBox!.width).toBeLessThanOrEqual(1024);
+  });
 });
