@@ -91,6 +91,59 @@ afterEach(async () => {
 });
 
 describe("Musicociel server", () => {
+  it("rejects reserved local usernames for non-admin account updates", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-reserved-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      admins: ["reserved-user"],
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+
+    const created = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        username: "member",
+        password: "member-password-123",
+      }),
+    });
+    expect(created.status).toBe(201);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "member",
+        password: "member-password-123",
+      }),
+    });
+    expect(login.status).toBe(200);
+    const memberCookie = login.headers.get("set-cookie")?.split(";")[0];
+    expect(memberCookie).toBeTruthy();
+
+    const reserved = await fetch(`${baseUrl}/api/auth/me/local`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: memberCookie!,
+      },
+      body: JSON.stringify({
+        username: "reserved-user",
+        password: "member-password-123",
+      }),
+    });
+    expect(reserved.status).toBe(409);
+    expect(await reserved.json()).toEqual({ error: "username_reserved" });
+  });
+
   it("updates the current account and rejects PAT access to profile changes", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-account-"));
     directories.push(dataDir);
