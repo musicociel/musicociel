@@ -189,6 +189,7 @@ export interface DeviceAuth {
     secret: string,
     principal: Principal,
     requestedTarget?: "device" | "user",
+    redeemOptions?: { consumeLocalSignup?: boolean },
   ): Promise<
     | { ok: true; result: RedeemResult }
     | { ok: false; status: number; error: string }
@@ -2120,14 +2121,14 @@ export async function createDeviceAuth(
         (g) =>
           g.subject === sub &&
           g.link === id &&
-          (admin || canManage(principal, g.scope)),
+          (admin || requireManage(principal, g.scope)),
       );
       const nextGrants = grants.filter(
         (g) =>
           !(
             g.subject === sub &&
             g.link === id &&
-            (admin || canManage(principal, g.scope))
+            (admin || requireManage(principal, g.scope))
           ),
       );
       const nextGroups = admin
@@ -2296,6 +2297,7 @@ export async function createDeviceAuth(
     secret: string,
     principal: Principal,
     requestedTarget?: "device" | "user",
+    redeemOptions?: { consumeLocalSignup?: boolean },
   ): Promise<
     | { ok: true; result: RedeemResult }
     | { ok: false; status: number; error: string }
@@ -2444,9 +2446,21 @@ export async function createDeviceAuth(
     );
     const grantExpires =
       resolvedTarget === "device" ? deviceGrantExpiresAt(link) : undefined;
+    const persistedLinkGrants = redeemOptions?.consumeLocalSignup
+      ? link.grants
+          .map((grant) =>
+            grant.scope === "server"
+              ? {
+                  ...grant,
+                  rights: grant.rights.filter((r) => r !== "localSignup"),
+                }
+              : grant,
+          )
+          .filter((grant) => grant.rights.length > 0)
+      : link.grants;
     grants = [
       ...grants,
-      ...link.grants.map(({ scope, rights, grantedBy }) => ({
+      ...persistedLinkGrants.map(({ scope, rights, grantedBy }) => ({
         id: randomId(),
         subject,
         scope,

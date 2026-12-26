@@ -267,6 +267,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             body.inviteSecret,
             { user },
             "user",
+            { consumeLocalSignup: true },
           );
           if (!outcome.ok) {
             await accounts.deleteUser(created.id);
