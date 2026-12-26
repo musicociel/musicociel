@@ -1677,6 +1677,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
       throw httpError(403, "forbidden");
     }
+    if (localPassesStore && syncedPassIds.has(id)) {
+      throw httpError(503, "primary_required");
+    }
     const updated: PassLinkRecord = {
       ...existing,
       ...(patch.label !== undefined
@@ -1698,6 +1701,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (!existing) return false;
     if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
       throw httpError(403, "forbidden");
+    }
+    if (localPassesStore && syncedPassIds.has(id)) {
+      throw httpError(503, "primary_required");
     }
     passes = passes.filter((p) => p.id !== id);
     await save();
