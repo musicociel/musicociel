@@ -1,0 +1,26 @@
+# Example /data/config.yml for hosted deployment with Authelia OIDC.
+# Copy into your musicociel data volume as /data/config.yml.
+publicUrl: https://music.example.com
+allowLocalSignup: false
+
+# Declarative server admins (seeded at startup so no first-run bootstrap link is needed)
+admins:
+  - group:admins
+
+oidc:
+  - id: authelia
+    name: Authelia
+    issuer: https://auth.example.com
+    clientId: musicociel
+    clientSecret: env:MUSICOCIEL_OIDC_AUTHELIA_SECRET
+    defaultProvider: true
+    scopes:
+      - openid
+      - profile
+      - email
+      - groups
+    claims:
+      id: preferred_username
+      name: name
+      email: email
+      groups: groups

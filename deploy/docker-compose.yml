@@ -1,0 +1,61 @@
+# Hosted Musicociel with Traefik (TLS termination only, no forwardAuth) + Authelia OIDC.
+# See deploy/README.md for setup instructions.
+services:
+  traefik:
+    image: traefik:v3.4
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_letsencrypt:/letsencrypt
+
+  authelia:
+    image: authelia/authelia:4
+    restart: unless-stopped
+    volumes:
+      - ./authelia:/config
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.authelia.rule=Host(`${AUTHELIA_HOST}`)
+      - traefik.http.routers.authelia.entrypoints=websecure
+      - traefik.http.routers.authelia.tls.certresolver=letsencrypt
+      - traefik.http.services.authelia.loadbalancer.server.port=9091
+
+  musicociel:
+    image: ghcr.io/musicociel/musicociel:latest
+    restart: unless-stopped
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --data
+      - /data
+      - --public-url
+      - https://${MUSICOCIEL_HOST}
+    environment:
+      MUSICOCIEL_OIDC_AUTHELIA_SECRET: ${MUSICOCIEL_OIDC_AUTHELIA_SECRET}
+    volumes:
+      - musicociel_data:/data
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.musicociel.rule=Host(`${MUSICOCIEL_HOST}`)
+      - traefik.http.routers.musicociel.entrypoints=websecure
+      - traefik.http.routers.musicociel.tls.certresolver=letsencrypt
+      - traefik.http.services.musicociel.loadbalancer.server.port=8080
+
+volumes:
+  traefik_letsencrypt:
+  musicociel_data:

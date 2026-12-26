@@ -1,0 +1,7 @@
+# Example /data/config.yml for standalone local accounts + access links.
+# Copy into your musicociel data volume as /data/config.yml.
+publicUrl: https://music.example.com
+allowLocalSignup: false
+
+admins:
+  - user:admin

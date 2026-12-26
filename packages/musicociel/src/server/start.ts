@@ -204,6 +204,8 @@ export async function scanWorkingCopy(
 }
 
 export function defaultDataDir(): string {
+  const fromEnv = process.env.MUSICOCIEL_DATA?.trim();
+  if (fromEnv) return resolve(fromEnv);
   return join(
     process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
     "musicociel",
