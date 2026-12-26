@@ -836,6 +836,21 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 400, { error: "invalid_email" });
         return true;
       }
+      if (
+        !allowAttempt(
+          `verify-user:${principal.user.id}`,
+          MAX_FORGOT_ATTEMPTS_PER_IDENTIFIER,
+          FORGOT_WINDOW_MS,
+        ) ||
+        !allowAttempt(
+          `verify-to:${email.toLowerCase()}`,
+          MAX_FORGOT_ATTEMPTS_PER_IDENTIFIER,
+          FORGOT_WINDOW_MS,
+        )
+      ) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
       const updated = await accounts.updateUser(principal.user.id, { email });
       if (!updated) {
         ctx.writeJson(res, 404, { error: "not_found" });

@@ -449,6 +449,82 @@ describe("Musicociel server", () => {
     expect(signupA.status).toBe(429);
   });
 
+  it("throttles email verification by user and normalized recipient", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-verify-throttle-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/me/email`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          email: `user-limit-${String(attempt)}@example.test`,
+        }),
+      });
+      expect(response.status).toBe(200);
+    }
+    const limitedUser = await fetch(`${baseUrl}/api/auth/me/email`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ email: "user-limit-six@example.test" }),
+    });
+    expect(limitedUser.status).toBe(429);
+    expect(await limitedUser.json()).toEqual({ error: "rate_limited" });
+
+    const cookies: string[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const username = `verify-user-${String(attempt)}`;
+      const password = `verify-password-${String(attempt)}`;
+      const created = await fetch(`${baseUrl}/api/auth/users`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ username, password }),
+      });
+      expect(created.status).toBe(201);
+
+      const login = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = login.headers.get("set-cookie")?.split(";")[0];
+      expect(cookie).toBeTruthy();
+      cookies.push(cookie!);
+    }
+
+    for (const [attempt, cookie] of cookies.entries()) {
+      const response = await fetch(`${baseUrl}/api/auth/me/email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: cookie,
+        },
+        body: JSON.stringify({
+          email:
+            attempt % 2 === 0
+              ? "Shared@example.test"
+              : "shared@example.test",
+        }),
+      });
+      expect(response.status).toBe(attempt < 5 ? 200 : 429);
+      if (attempt === 5)
+        expect(await response.json()).toEqual({ error: "rate_limited" });
+    }
+  });
+
   it("ignores spoofed forwarded addresses when trustProxy is disabled", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-untrusted-"));
     directories.push(dataDir);
