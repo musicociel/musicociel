@@ -1,19 +1,40 @@
 import { expect, test } from "./fixtures.js";
 import { join } from "node:path";
 import {
+  authenticateAsAdmin,
   desktopViewport,
   expectPageFits,
-  openAccessLinks,
+  openAccessPage,
   openSessionPanel,
   startSession,
 } from "./helpers.js";
 
-test("phone home and create-link sheet fit a 390px viewport", async ({
+test("phone home and Guest QR fit a 390px viewport", async ({
   page,
   server,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(server.localUrl);
+  await authenticateAsAdmin(page, server);
+  const usersResponse = await page.request.get(
+    `${server.localUrl}/api/auth/users`,
+  );
+  const userPayload = (await usersResponse.json()) as
+    | Array<{ id: string; localUsername?: string }>
+    | { users: Array<{ id: string; localUsername?: string }> };
+  const users = Array.isArray(userPayload) ? userPayload : userPayload.users;
+  const admin = users.find((user) => user.localUsername === "admin");
+  if (!admin) throw new Error("Admin fixture did not create a local user");
+  const serverRoles = await page.request.put(
+    `${server.localUrl}/api/auth/grants`,
+    {
+      data: {
+        subject: `user:${admin.id}`,
+        scope: "server",
+        roles: ["admin", "createLibraries", "createSessions"],
+      },
+    },
+  );
+  expect(serverRoles.status()).toBe(200);
   await page.getByRole("button", { name: "Setlists", exact: true }).click();
   await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
   await expectPageFits(page);
@@ -24,14 +45,12 @@ test("phone home and create-link sheet fit a 390px viewport", async ({
   await expectPageFits(page);
   await openSessionPanel(page);
   await page.getByRole("tab", { name: "Share", exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "Session", exact: true })
-    .getByRole("button", { name: "Create access link" })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Create access link" });
-  await expect(dialog).toBeVisible();
+  const panel = page.getByRole("dialog", { name: "Session", exact: true });
+  await panel.getByRole("button", { name: "Create Guest QR" }).click();
+  const qr = panel.getByRole("img", { name: "Guest pass QR code" });
+  await expect(qr).toBeVisible();
   await expectPageFits(page);
-  const fits = await dialog.evaluate((element) => {
+  const fits = await qr.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return rect.left >= 0 && rect.right <= window.innerWidth;
   });
@@ -110,7 +129,28 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toHaveCount(0);
   await capture("home-empty");
 
-  await page.goto(server.localUrl);
+  await authenticateAsAdmin(page, server);
+  const usersResponse = await page.request.get(
+    `${server.localUrl}/api/auth/users`,
+  );
+  const userPayload = (await usersResponse.json()) as
+    | Array<{ id: string; localUsername?: string }>
+    | { users: Array<{ id: string; localUsername?: string }> };
+  const users = Array.isArray(userPayload) ? userPayload : userPayload.users;
+  const admin = users.find((user) => user.localUsername === "admin");
+  if (!admin) throw new Error("Admin fixture did not create a local user");
+  const serverRoles = await page.request.put(
+    `${server.localUrl}/api/auth/grants`,
+    {
+      data: {
+        subject: `user:${admin.id}`,
+        scope: "server",
+        roles: ["admin", "createLibraries", "createSessions"],
+      },
+    },
+  );
+  expect(serverRoles.status()).toBe(200);
+  await page.reload();
   await page.getByRole("button", { name: "Setlists", exact: true }).click();
   await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
   await expect(
@@ -202,15 +242,21 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(searchInput).not.toBeFocused();
   await page.keyboard.press("Escape");
 
-  await openAccessLinks(page, server);
+  await openAccessPage(page, server);
   await expect(
-    page.getByRole("tab", { name: "Links", exact: true }),
+    page.getByRole("button", { name: "Users", exact: true }),
   ).toBeVisible();
-  await capture("access-links");
-  await page.goto(`${server.localUrl}/devices`);
-  const devicesTab = page.getByRole("tab", { name: "Devices", exact: true });
+  await expect(
+    page.getByRole("button", { name: "Invites", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Invites", exact: true }).click();
+  await capture("access-invites");
+  const devicesTab = page.getByRole("button", {
+    name: "Devices",
+    exact: true,
+  });
   await devicesTab.click();
-  await expect(devicesTab).toHaveAttribute("aria-selected", "true");
+  await expect(devicesTab).toHaveAttribute("aria-pressed", "true");
   await capture("access-devices");
 
   await page.setViewportSize(desktopViewport);
@@ -367,10 +413,20 @@ test("small-phone routes fit at 320px and 360px", async ({
   await openSessionPanel(page);
   await page.getByRole("tab", { name: "Share", exact: true }).click();
   await capture("session-share");
-  await page
-    .getByRole("dialog", { name: "Session", exact: true })
-    .getByRole("button", { name: "Create access link" })
+  const shareDialog = page.getByRole("dialog", {
+    name: "Session",
+    exact: true,
+  });
+  await shareDialog.getByLabel("Guest role").selectOption("follower");
+  await shareDialog
+    .getByRole("button", {
+      name: "Create Guest QR",
+      exact: true,
+    })
     .click();
+  await expect(
+    shareDialog.getByRole("img", { name: "Guest pass QR code" }),
+  ).toBeVisible();
   await capture("session-share-dialog");
   await page.keyboard.press("Escape");
   await openSessionPanel(page);

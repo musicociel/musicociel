@@ -2134,6 +2134,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       if (pathname === "/api/auth/grants" && method === "GET") {
         const principal = await getPrincipal();
         const scope = url.searchParams.get("scope");
+        const subject = url.searchParams.get("subject");
+        if (subject) {
+          if (!isAuthAdmin(principal)) throw httpError(403, "forbidden");
+          writeJson(res, 200, { grants: listSubjectGrants(subject) });
+          return true;
+        }
         if (!scope) {
           writeJson(res, 400, { error: "invalid_request" });
           return true;

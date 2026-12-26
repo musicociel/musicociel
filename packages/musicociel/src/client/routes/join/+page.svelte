@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import HeaderStart from "#lib/HeaderStart.svelte";
+  import { getContext, onMount } from "svelte";
+  import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import Button from "#lib/ui/Button.svelte";
 
@@ -57,10 +57,19 @@
     const libGrant = data.pass.grants.find((g) =>
       g.scope.startsWith("library:"),
     );
+    const displayParam = new URLSearchParams(window.location.search).get(
+      "display",
+    );
     if (sessionGrant) {
-      destination = `/session/${encodeURIComponent(sessionGrant.scope.slice("session:".length))}`;
+      const room = encodeURIComponent(
+        sessionGrant.scope.slice("session:".length),
+      );
+      destination =
+        displayParam === "projector"
+          ? `/projector?room=${room}`
+          : `/session/${room}`;
     } else if (libGrant) {
-      destination = `/library/${encodeURIComponent(libGrant.scope.slice("library:".length))}`;
+      destination = "/";
     } else {
       destination = "/";
     }
@@ -173,20 +182,19 @@
       }
     }
   });
+  const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
+
+  $effect(() => {
+    appHeader.setTitle("Join Musicociel");
+    return () => appHeader.setTitle();
+  });
 </script>
 
 <svelte:head>
   <title>Join — Musicociel</title>
 </svelte:head>
 
-<header class="app-header">
-  <HeaderStart />
-  <div class="header-title">
-    <h1>Join Musicociel</h1>
-  </div>
-</header>
-
-<main class="join-page">
+<div class="join-page">
   {#if status === "loading"}
     <section class="card">
       <p>Checking access link…</p>
@@ -285,7 +293,7 @@
           {#each config.oidcProviders as provider (provider.id)}
             <a
               class="oidc-link"
-              href={`/api/auth/oidc/${encodeURIComponent(provider.id)}/login?returnTo=${encodeURIComponent(`/join#i=${secret}`)}`}
+              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(`/join#i=${secret}`)}`}
             >
               Continue with {provider.name}
             </a>
@@ -294,7 +302,7 @@
       {/if}
     </section>
   {/if}
-</main>
+</div>
 
 <style>
   .join-page {

@@ -1,11 +1,10 @@
 import type { BrowserContext, Locator } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
-  createAccessLink,
+  authenticateAsAdmin,
+  createGuestPass,
   joinSession,
-  openAccessLinks,
   openSessionPanel,
-  redeemServerLink,
   startSession,
   waitForCurrentSong,
 } from "./helpers.js";
@@ -493,17 +492,6 @@ test("session pages follow live sections and return after local paging", async (
   try {
     await page.emulateMedia({ colorScheme: "light" });
     await page.setViewportSize({ width: 1280, height: 720 });
-    await openAccessLinks(page, server);
-    const adminLink = await createAccessLink(page, {
-      label: "E2E paged reader admin",
-      rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
-    });
-    await page.goto(
-      `${server.localUrl}/join#s=${encodeURIComponent(adminLink.secret)}`,
-    );
-    await expect(
-      page.getByRole("heading", { name: "Access granted.", exact: true }),
-    ).toBeVisible();
     await startSession(
       page,
       server,
@@ -541,9 +529,9 @@ test("session pages follow live sections and return after local paging", async (
 
     await openSessionPanel(page);
     await page.getByRole("tab", { name: "Share", exact: true }).click();
-    const followLink = await createAccessLink(page, {
+    const followLink = await createGuestPass(page, {
       label: "E2E paged reader follower",
-      preset: "follow",
+      roles: ["follower"],
     });
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",
@@ -669,17 +657,6 @@ test("same-song plan entries keep followers on the live page", async ({
   const contexts: BrowserContext[] = [];
   try {
     await page.setViewportSize({ width: 1280, height: 720 });
-    await openAccessLinks(page, server);
-    const adminLink = await createAccessLink(page, {
-      label: "E2E duplicate paged reader admin",
-      rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
-    });
-    await page.goto(
-      `${server.localUrl}/join#s=${encodeURIComponent(adminLink.secret)}`,
-    );
-    await expect(
-      page.getByRole("heading", { name: "Access granted.", exact: true }),
-    ).toBeVisible();
     await startSession(
       page,
       server,
@@ -704,9 +681,9 @@ test("same-song plan entries keep followers on the live page", async ({
 
     await openSessionPanel(page);
     await page.getByRole("tab", { name: "Share", exact: true }).click();
-    const followLink = await createAccessLink(page, {
+    const followLink = await createGuestPass(page, {
       label: "E2E duplicate paged reader follower",
-      preset: "follow",
+      roles: ["follower"],
     });
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",
@@ -781,12 +758,7 @@ test("fragments long passages per viewport and follows every live fragment page"
     await page.setViewportSize({ width: 1280, height: 720 });
     await expect.poll(desktopPartCount).toBe(desktopParts);
 
-    await openAccessLinks(page, server);
-    const adminLink = await createAccessLink(page, {
-      label: "E2E adaptive reader admin",
-      rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
-    });
-    await redeemServerLink(page, server, adminLink.secret);
+    await authenticateAsAdmin(page, server);
     const roomId = await startSession(
       page,
       server,
@@ -859,9 +831,9 @@ test("fragments long passages per viewport and follows every live fragment page"
 
     await openSessionPanel(page);
     await page.getByRole("tab", { name: "Share", exact: true }).click();
-    const followLink = await createAccessLink(page, {
+    const followLink = await createGuestPass(page, {
       label: "E2E adaptive reader follower",
-      preset: "follow",
+      roles: ["follower"],
     });
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",
@@ -922,12 +894,7 @@ test("controllers page through adaptive live fragments", async ({
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto(`${server.localUrl}/lib/e2e/song/adaptive-reader.cho`);
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E adaptive fragment controller",
-    rights: ["admin", "edit", "createSessions", "setSong", "setSlide"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   await startSession(
     page,
     server,

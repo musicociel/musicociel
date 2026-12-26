@@ -144,7 +144,7 @@
 </script>
 
 <section
-  class="grid gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+  class="grid min-w-0 gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
 >
   <div>
     <h3 class="text-sm font-semibold">Temporary Guest QR</h3>
@@ -159,12 +159,15 @@
   {/if}
 
   {#if !ended}
-    <form class="flex flex-wrap items-center gap-2" onsubmit={createPass}>
+    <form
+      class="flex min-w-0 flex-wrap items-center gap-2"
+      onsubmit={createPass}
+    >
       <input
         type="text"
         placeholder="Label (optional)"
         bind:value={label}
-        class="min-h-9 flex-1 rounded-lg border border-neutral-200 px-2.5 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+        class="min-h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 px-2.5 text-sm dark:border-neutral-700 dark:bg-neutral-900"
       />
       {#if isSession}
         <select
@@ -197,15 +200,15 @@
         <img
           src={qrDataUrl}
           alt="Guest pass QR code"
-          class="h-44 w-44 rounded"
+          class="h-44 w-44 max-w-full rounded"
         />
       {/if}
-      <div class="flex w-full items-center gap-2">
+      <div class="flex w-full min-w-0 items-center gap-2">
         <input
           type="text"
           readonly
           value={createdUrl}
-          class="min-h-8 flex-1 rounded border border-neutral-200 bg-white px-2 text-xs dark:border-neutral-700 dark:bg-neutral-900"
+          class="min-h-8 min-w-0 flex-1 rounded border border-neutral-200 bg-white px-2 text-xs dark:border-neutral-700 dark:bg-neutral-900"
         />
         <Button size="sm" onclick={copyUrl}>
           {copied ? "Copied" : "Copy"}

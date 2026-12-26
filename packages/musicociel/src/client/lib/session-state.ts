@@ -167,9 +167,14 @@ export function sessionSongActions(
   const liveIndex = plan.findIndex((entry) => entry.id === liveEntryId);
   const target = matching.find(({ index }) => index > liveIndex) ?? matching[0];
   const inPlan = matching.length > 0;
-  const addToPlan = rights.includes("editPlan");
-  const addAndMakeCurrent = !inPlan && addToPlan && rights.includes("setSong");
-  const makeCurrent = inPlan && rights.includes("setSong");
+  const canEditPlan = rights.includes("host") || rights.includes("editPlan");
+  const canSetSong =
+    rights.includes("operator") ||
+    rights.includes("host") ||
+    rights.includes("setSong");
+  const addToPlan = canEditPlan;
+  const addAndMakeCurrent = !inPlan && addToPlan && canSetSong;
+  const makeCurrent = inPlan && canSetSong;
 
   return {
     inPlan,
@@ -185,7 +190,11 @@ export function sessionPlanRowActions(
   liveEntryId: string | undefined,
   rights: readonly string[],
 ): SessionSongActions {
-  const makeCurrent = entry.id !== liveEntryId && rights.includes("setSong");
+  const makeCurrent =
+    entry.id !== liveEntryId &&
+    (rights.includes("operator") ||
+      rights.includes("host") ||
+      rights.includes("setSong"));
   return {
     inPlan: true,
     addToPlan: false,

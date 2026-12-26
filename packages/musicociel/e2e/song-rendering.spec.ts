@@ -1,7 +1,7 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
-  createAccessLink,
+  createGuestPass,
   desktopViewport,
   joinSession,
   openSessionPanel,
@@ -332,9 +332,9 @@ test("making a planned song current from its page updates a follower", async ({
     await startSession(page, server, "Song page current");
     await openSessionPanel(page);
     await page.getByRole("tab", { name: "Share", exact: true }).click();
-    const followLink = await createAccessLink(page, {
+    const followLink = await createGuestPass(page, {
       label: "E2E song page follower",
-      preset: "follow",
+      roles: ["follower"],
     });
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",

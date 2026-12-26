@@ -1,14 +1,12 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
-  createAccessLink,
+  authenticateAsAdmin,
+  createGuestPass,
   closeSessionPanel,
   desktopViewport,
   joinSession,
-  openAccessLinks,
   openSessionPanel,
-  redeemServerLink,
-  revokeAccessLink,
   startSession,
 } from "./helpers.js";
 
@@ -18,28 +16,18 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     await startSession(leader, server, "Projector leader");
     const roomId = new URL(leader.url()).pathname.split("/").at(-1);
     if (!roomId) throw new Error("Session route has no room id");
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
-    const slidesLink = await createAccessLink(leader, {
+    const slidesLink = await createGuestPass(leader, {
       label: "E2E projector slide control",
-      preset: "slides",
+      roles: ["operator"],
     });
     await closeSessionPanel(leader);
     const projector = await leaderContext.newPage();
@@ -109,12 +97,7 @@ test("projector omits chord-only lines when chords are hidden", async ({
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E chord-only projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   const roomId = await startSession(
     page,
     server,
@@ -140,56 +123,32 @@ test("projector omits chord-only lines when chords are hidden", async ({
   await projector.close();
 });
 
-test("projector retries device startup after coming online", async ({
-  browser,
+test("projector retries its session connection after a dropped WebSocket", async ({
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E offline projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Offline projector");
     const projector = await leaderContext.newPage();
-    let failBootstrap = true;
-    await projector.route("**/api/auth/device", async (route) => {
-      if (failBootstrap) {
-        failBootstrap = false;
-        await projector.context().setOffline(true);
-        await route.abort();
+    let failFirstConnection = true;
+    let connectionAttempts = 0;
+    await projector.routeWebSocket("**/ws", async (socket) => {
+      connectionAttempts += 1;
+      if (failFirstConnection) {
+        failFirstConnection = false;
+        await socket.close();
       } else {
-        await route.continue();
+        socket.connectToServer();
       }
     });
-    const bootstrapRequest = projector.waitForRequest("**/api/auth/device");
-    const startupFailure = projector.waitForEvent("console", (message) =>
-      message.text().includes("Could not connect projector"),
-    );
     await projector.goto(
       `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
     );
-    await Promise.all([bootstrapRequest, startupFailure]);
-    await projector.evaluate(
-      () =>
-        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
-    );
-    await expect(projector.locator(".projector-screen")).toHaveAttribute(
-      "data-connected",
-      "false",
-    );
-
-    await projector.context().setOffline(false);
+    await expect.poll(() => connectionAttempts).toBeGreaterThanOrEqual(2);
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
       "true",
@@ -203,60 +162,36 @@ test("projector retries device startup after coming online", async ({
   }
 });
 
-test("projector retries startup after the server becomes available", async ({
-  browser,
+test("projector retries session startup while its WebSocket is unavailable", async ({
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E projector startup retry",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(
       leader,
       server,
       "Projector startup retry",
     );
     const projector = await leaderContext.newPage();
-    let blockDeviceRequests = true;
-    let failedRequests = 0;
-    await projector.route("**/api/auth/device", async (route) => {
-      if (blockDeviceRequests) {
-        failedRequests += 1;
-        await route.abort();
+    let allowConnection = false;
+    let failedConnections = 0;
+    await projector.routeWebSocket("**/ws", async (socket) => {
+      if (allowConnection) {
+        socket.connectToServer();
       } else {
-        await route.continue();
+        failedConnections += 1;
+        await socket.close();
       }
     });
-    const bootstrapRequest = projector.waitForRequest("**/api/auth/device");
-    const startupFailure = projector.waitForEvent("console", (message) =>
-      message.text().includes("Could not connect projector"),
-    );
     await projector.goto(
       `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
     );
-    await Promise.all([bootstrapRequest, startupFailure]);
-    await expect(projector.locator(".projector-screen")).toHaveAttribute(
-      "data-connected",
-      "false",
-    );
-    await expect(
-      projector.locator(".projector-screen .song-line").first(),
-    ).toBeVisible();
-    await expect.poll(() => failedRequests).toBeGreaterThanOrEqual(2);
-
-    blockDeviceRequests = false;
+    await expect.poll(() => failedConnections).toBeGreaterThanOrEqual(2);
+    allowConnection = true;
     await expect(projector.locator(".projector-screen")).toHaveAttribute(
       "data-connected",
       "true",
@@ -271,25 +206,14 @@ test("projector retries startup after the server becomes available", async ({
 });
 
 test("projector displays cached session content before joining while offline", async ({
-  browser,
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E cached offline projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(
       leader,
       server,
@@ -324,25 +248,14 @@ test("projector displays cached session content before joining while offline", a
 });
 
 test("projector follows local slide changes while disconnected", async ({
-  browser,
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E offline slide projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Offline slide leader");
     const projector = await leaderContext.newPage();
     await projector.goto(
@@ -380,25 +293,14 @@ test("projector follows local slide changes while disconnected", async ({
 });
 
 test("projector preserves the live slide when the line limit is removed", async ({
-  browser,
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E projector reflow admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(
       leader,
       server,
@@ -445,25 +347,14 @@ test("projector preserves the live slide when the line limit is removed", async 
 });
 
 test("projector scrolls oversized sections to their last line", async ({
-  browser,
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E long projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    const leaderContext = page.context();
+    await authenticateAsAdmin(leader, server);
     await startSession(
       leader,
       server,
@@ -521,20 +412,9 @@ test("projector persists the current slide for an offline reload", async ({
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E projector snapshot admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Projector snapshot");
     const initialSnapshot = await leader.evaluate(
       (room) => localStorage.getItem(`musicociel.session.${room}`),
@@ -547,6 +427,7 @@ test("projector persists the current slide for an offline reload", async ({
       viewport: desktopViewport,
     });
     contexts.push(projectorContext);
+    await server.authenticateContext(projectorContext);
     await projectorContext.addInitScript(
       ({ room, snapshot }: { room: string; snapshot: string }) => {
         const key = `musicociel.session.${room}`;
@@ -569,9 +450,9 @@ test("projector persists the current slide for an offline reload", async ({
 
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
-    const slidesLink = await createAccessLink(leader, {
+    const slidesLink = await createGuestPass(leader, {
       label: "E2E projector snapshot slide control",
-      preset: "slides",
+      roles: ["operator"],
     });
     await closeSessionPanel(leader);
     const slideContext = await browser.newContext({
@@ -616,32 +497,21 @@ test("projector persists the current slide for an offline reload", async ({
   }
 });
 
-test("projector keeps access already granted by a revoked link", async ({
+test("projector clears cached content when a Guest Pass is paused", async ({
   browser,
   page,
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E projector revocation admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Revoked projector");
     await openSessionPanel(leader);
     await leader.getByRole("tab", { name: "Share", exact: true }).click();
-    const followLink = await createAccessLink(leader, {
+    const followLink = await createGuestPass(leader, {
       label: "E2E revoked projector viewer",
-      preset: "follow",
+      roles: ["follower"],
     });
 
     const viewerContext = await browser.newContext({
@@ -673,16 +543,21 @@ test("projector keeps access already granted by a revoked link", async ({
       ),
     ).not.toBeNull();
 
-    await revokeAccessLink(leader, "E2E revoked projector viewer");
-    await expect(
-      projector.locator(".projector-screen .song-line").first(),
-    ).toBeVisible({ timeout: 15_000 });
+    const paused = await leader.request.patch(
+      `${server.localUrl}/api/auth/passes/${encodeURIComponent(followLink.id)}`,
+      { data: { disabled: true } },
+    );
+    expect(paused.status()).toBe(200);
+    await expect(projector.locator(".projector-screen .song-line")).toHaveCount(
+      0,
+      { timeout: 15_000 },
+    );
     expect(
       await projector.evaluate(
         (room) => localStorage.getItem(`musicociel.session.${room}`),
         roomId,
       ),
-    ).not.toBeNull();
+    ).toBeNull();
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -729,26 +604,16 @@ test("projector handles the host ending a connected session", async ({
   server,
 }) => {
   const contexts: BrowserContext[] = [];
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E live-ending projector admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  const leaderContext = await browser.newContext({
-    serviceWorkers: "allow",
-    viewport: desktopViewport,
-  });
-  contexts.push(leaderContext);
-
   try {
-    const leader = await leaderContext.newPage();
-    await redeemServerLink(leader, server, adminLink.secret);
+    const leader = page;
+    await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Live-ending projector");
     const projectorContext = await browser.newContext({
       serviceWorkers: "allow",
       viewport: desktopViewport,
     });
     contexts.push(projectorContext);
+    await server.authenticateContext(projectorContext);
     await projectorContext.addInitScript((room) => {
       localStorage.setItem(
         `musicociel.session.${room}`,
@@ -813,12 +678,7 @@ test("projector retries a pinned song after a transient download failure", async
   page,
   server,
 }) => {
-  await openAccessLinks(page, server);
-  const adminLink = await createAccessLink(page, {
-    label: "E2E projector retry admin",
-    rights: ["admin", "edit", "createSessions"],
-  });
-  await redeemServerLink(page, server, adminLink.secret);
+  await authenticateAsAdmin(page, server);
   const roomId = await startSession(page, server, "Projector retry");
   const entry = await page.evaluate((room) => {
     const raw = localStorage.getItem(`musicociel.session.${room}`);
