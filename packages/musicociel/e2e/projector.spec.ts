@@ -554,6 +554,16 @@ test("projector persists the current slide for an offline reload", async ({
       },
       { room: roomId, snapshot: initialSnapshot },
     );
+    const projectorReg = await projectorContext.request.post(
+      `${server.localUrl}/api/auth/device`,
+      { data: { name: "Guest" } },
+    );
+    expect(projectorReg.status()).toBe(201);
+    const projectorRedeem = await projectorContext.request.post(
+      `${server.localUrl}/api/auth/links/redeem`,
+      { data: { secret: adminLink.secret } },
+    );
+    expect(projectorRedeem.status()).toBe(200);
     const projector = await projectorContext.newPage();
     await projector.goto(
       `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,
@@ -761,6 +771,16 @@ test("projector handles the host ending a connected session", async ({
       localStorage.setItem(`musicociel.viewed.${room}`, "cached");
       localStorage.setItem(`musicociel.pendingPlan.${room}`, "{}");
     }, roomId);
+    const projectorReg = await projectorContext.request.post(
+      `${server.localUrl}/api/auth/device`,
+      { data: { name: "Guest" } },
+    );
+    expect(projectorReg.status()).toBe(201);
+    const projectorRedeem = await projectorContext.request.post(
+      `${server.localUrl}/api/auth/links/redeem`,
+      { data: { secret: adminLink.secret } },
+    );
+    expect(projectorRedeem.status()).toBe(200);
     const projector = await projectorContext.newPage();
     await projector.goto(
       `${server.localUrl}/projector?room=${encodeURIComponent(roomId)}`,

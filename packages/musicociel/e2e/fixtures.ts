@@ -147,14 +147,32 @@ async function authenticateAdmin(page: Page, server: E2EServer): Promise<void> {
   if (!secret) return;
   const registered = await page.request.post(
     `${server.localUrl}/api/auth/device`,
-    { data: { name: "E2E Admin" } },
+    { data: { name: "Guest" } },
   );
   expect(registered.status()).toBe(201);
+  const { token } = (await registered.json()) as { token: string };
   const redeemed = await page.request.post(
     `${server.localUrl}/api/auth/links/redeem`,
-    { data: { secret } },
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { secret },
+    },
   );
   expect(redeemed.status()).toBe(200);
+  const origin = new URL(server.localUrl).origin;
+  await page.addInitScript(
+    ({
+      targetOrigin,
+      deviceToken,
+    }: {
+      targetOrigin: string;
+      deviceToken: string;
+    }) => {
+      if (window.location.origin === targetOrigin)
+        localStorage.setItem("musicociel.deviceToken", deviceToken);
+    },
+    { targetOrigin: origin, deviceToken: token },
+  );
 }
 
 export const test = base.extend<{
