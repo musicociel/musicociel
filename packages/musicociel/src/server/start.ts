@@ -1327,7 +1327,7 @@ export async function startServer(
         return;
       }
       const mode: DisplayMode = payload.mode === "obs" ? "obs" : "projector";
-      if (!auth.effectiveRightsForDevice(device.id, "server").has("display")) {
+      if (!auth.has(principal, "server", "display")) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
