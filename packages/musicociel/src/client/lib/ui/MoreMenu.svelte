@@ -230,7 +230,9 @@
             class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
           >
             <span>Account</span>
-            <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
+            <span
+              class="max-w-28 truncate text-xs font-normal text-neutral-500"
+            >
               {apiConfig.user.name}
             </span>
           </a>
