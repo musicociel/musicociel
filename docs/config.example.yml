@@ -1,0 +1,11 @@
+publicUrl: https://music.example.org
+
+smtp:
+  host: smtp.example.org
+  port: 587
+  secure: false
+  user: musicociel
+  from: "Musicociel <no-reply@example.org>"
+
+# Set MUSICOCIEL_SMTP_PASSWORD in the server environment; passwords in this
+# file are ignored.

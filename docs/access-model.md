@@ -13,6 +13,29 @@ header. Direct requests without that header use the socket address.
 
 ---
 
+## Email verification and password recovery
+
+Configure `publicUrl` and SMTP to enable verification and password-reset mail.
+SMTP passwords are read only from `MUSICOCIEL_SMTP_PASSWORD`; do not put a
+password in `config.yml`.
+
+```yaml
+publicUrl: https://music.example.org
+smtp:
+  host: smtp.example.org
+  port: 587
+  secure: false
+  user: musicociel
+  from: Musicociel <no-reply@example.org>
+```
+
+The SMTP settings can also be supplied with `MUSICOCIEL_SMTP_HOST`,
+`MUSICOCIEL_SMTP_PORT`, `MUSICOCIEL_SMTP_SECURE`, `MUSICOCIEL_SMTP_USER`, and
+`MUSICOCIEL_SMTP_FROM`. If SMTP or `publicUrl` is missing, mail actions stay
+disabled. Use `musicociel users reset-link <username>` to generate a
+24-hour set-password link for an account without a password. See
+[`config.example.yml`](./config.example.yml) for a complete example.
+
 ## 1. Three Generic Actors
 
 | Actor      | Subject format              | Lifetime                         | Admin?    | Groups?         | Use case                                                                                                                                                                                            |

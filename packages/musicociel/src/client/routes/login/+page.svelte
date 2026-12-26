@@ -8,6 +8,7 @@
     notifyAuthChanged,
     type ApiConfig,
   } from "#lib/api";
+  import * as m from "#lib/paraglide/messages.js";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
 
@@ -38,6 +39,13 @@
   let patLabel = $state("");
   let patExpiresDays = $state("90");
   let createdPatToken = $state("");
+  let recoveryMode = $state<
+    "login" | "forgot" | "forgot-sent" | "reset" | "verify"
+  >("login");
+  let recoveryIdentifier = $state("");
+  let recoveryPassword = $state("");
+  let oneTimeToken = $state("");
+  let accountEmail = $state("");
 
   const returnTo = $derived(page.url.searchParams.get("returnTo"));
 
@@ -46,6 +54,7 @@
     error = "";
     try {
       config = await loadApiConfig();
+      accountEmail = config.user?.email ?? "";
       if (config.user) {
         const res = await fetch("/api/auth/tokens", { cache: "no-store" });
         if (res.ok) {
@@ -60,7 +69,41 @@
     }
   }
 
+  function clearRecoveryFragment() {
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${window.location.search}`,
+    );
+  }
+
+  async function verifyEmailToken(token: string) {
+    const res = await fetch("/api/auth/email/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (res.ok) {
+      notice = m.emailVerificationSuccess();
+      clearRecoveryFragment();
+      await refresh();
+    } else {
+      error = m.emailVerificationInvalid();
+    }
+  }
+
   onMount(() => {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/u, ""));
+    const resetToken = params.get("reset");
+    const verifyToken = params.get("verify");
+    if (resetToken) {
+      oneTimeToken = resetToken;
+      recoveryMode = "reset";
+    } else if (verifyToken) {
+      oneTimeToken = verifyToken;
+      recoveryMode = "verify";
+      void verifyEmailToken(verifyToken);
+    }
     void refresh();
   });
 
@@ -99,6 +142,74 @@
     } finally {
       submitting = false;
     }
+  }
+
+  async function requestPasswordReset(event: Event) {
+    event.preventDefault();
+    error = "";
+    const res = await fetch("/api/auth/password/forgot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: recoveryIdentifier.trim() }),
+    });
+    if (res.status === 429) {
+      error = m.passwordResetFailed();
+      return;
+    }
+    if (!res.ok) {
+      error = m.passwordResetFailed();
+      return;
+    }
+    recoveryMode = "forgot-sent";
+  }
+
+  async function submitPasswordReset(event: Event) {
+    event.preventDefault();
+    error = "";
+    const res = await fetch("/api/auth/password/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: oneTimeToken,
+        password: recoveryPassword,
+      }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      error =
+        data.error === "invalid_token"
+          ? m.passwordResetInvalid()
+          : m.passwordResetFailed();
+      return;
+    }
+    clearRecoveryFragment();
+    oneTimeToken = "";
+    recoveryPassword = "";
+    recoveryMode = "login";
+    notice = m.passwordResetSuccess();
+    await refresh();
+    notifyAuthChanged();
+  }
+
+  async function updateEmail(event: Event) {
+    event.preventDefault();
+    error = "";
+    notice = "";
+    const res = await fetch("/api/auth/me/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: accountEmail.trim() }),
+    });
+    if (!res.ok) {
+      error = m.emailUpdateFailed();
+      return;
+    }
+    await refresh();
+    notice = config?.mail
+      ? m.emailVerificationSent()
+      : m.emailSavedWithoutMail();
   }
 
   async function signOut() {
@@ -204,6 +315,60 @@
 
   {#if loading}
     <p class="muted">Loading…</p>
+  {:else if recoveryMode === "forgot"}
+    <section class="card">
+      <h2>{m.forgotPasswordTitle()}</h2>
+      <form class="stack" onsubmit={requestPasswordReset}>
+        <label class="field">
+          <span>{m.usernameOrEmail()}</span>
+          <input
+            type="text"
+            bind:value={recoveryIdentifier}
+            autocomplete="username"
+            required
+          />
+        </label>
+        <Button type="submit" variant="primary">{m.sendResetLink()}</Button>
+      </form>
+      <Button variant="secondary" onclick={() => (recoveryMode = "login")}>
+        {m.backToSignIn()}
+      </Button>
+    </section>
+  {:else if recoveryMode === "forgot-sent"}
+    <section class="card">
+      <h2>{m.forgotPasswordTitle()}</h2>
+      <p>{m.forgotPasswordConfirmation()}</p>
+      <Button variant="secondary" onclick={() => (recoveryMode = "login")}>
+        {m.backToSignIn()}
+      </Button>
+    </section>
+  {:else if recoveryMode === "reset"}
+    <section class="card">
+      <h2>{m.forgotPasswordTitle()}</h2>
+      <form class="stack" onsubmit={submitPasswordReset}>
+        <label class="field">
+          <span>{m.newPassword()}</span>
+          <input
+            type="password"
+            bind:value={recoveryPassword}
+            minlength="8"
+            autocomplete="new-password"
+            required
+          />
+        </label>
+        <Button type="submit" variant="primary">{m.setNewPassword()}</Button>
+      </form>
+    </section>
+  {:else if recoveryMode === "verify"}
+    <section class="card">
+      <h2>{m.emailVerified()}</h2>
+      <p role={error ? "alert" : "status"}>
+        {error || notice || m.emailVerificationFailed()}
+      </p>
+      <Button variant="secondary" onclick={() => (recoveryMode = "login")}>
+        {m.backToSignIn()}
+      </Button>
+    </section>
   {:else if !config?.user}
     <section class="card">
       <h2>Sign in with local account</h2>
@@ -230,6 +395,16 @@
           {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
+      <Button
+        variant="secondary"
+        onclick={() => {
+          recoveryMode = "forgot";
+          error = "";
+          notice = "";
+        }}
+      >
+        {m.forgotPassword()}
+      </Button>
 
       {#if config && config.oidcProviders.length > 0}
         <hr />
@@ -264,6 +439,28 @@
         </div>
         <Button onclick={signOut}>Sign out</Button>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>{m.emailAddress()}</h2>
+      {#if config.user.email}
+        <Badge>
+          {config.user.emailVerified ? m.emailVerified() : m.emailNotVerified()}
+        </Badge>
+      {/if}
+      <form class="row" onsubmit={updateEmail}>
+        <input
+          type="email"
+          autocomplete="email"
+          bind:value={accountEmail}
+          required
+        />
+        <Button type="submit" variant="primary">
+          {config.mail && config.user.email && !config.user.emailVerified
+            ? m.resendVerificationEmail()
+            : m.saveEmail()}
+        </Button>
+      </form>
     </section>
 
     <section class="card">
