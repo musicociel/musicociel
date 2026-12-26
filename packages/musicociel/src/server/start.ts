@@ -356,6 +356,25 @@ function testPrincipalResolver(
     .testPrincipalOf;
 }
 
+function testAuthNow(config: ServerConfig): (() => number) | undefined {
+  if (process.env.NODE_ENV !== "test") return undefined;
+  return (config as ServerConfig & { testNow?: () => number }).testNow;
+}
+
+function testLiveAccessRefreshInterval(
+  config: ServerConfig,
+): number | undefined {
+  if (process.env.NODE_ENV !== "test") return undefined;
+  const interval = (
+    config as ServerConfig & { testLiveAccessRefreshIntervalMs?: number }
+  ).testLiveAccessRefreshIntervalMs;
+  return typeof interval === "number" &&
+    Number.isFinite(interval) &&
+    interval > 0
+    ? interval
+    : undefined;
+}
+
 function webSocketBearerToken(req: IncomingMessage): string | undefined {
   const header = req.headers["sec-websocket-protocol"];
   const protocols = (Array.isArray(header) ? header : header ? [header] : [])
@@ -609,6 +628,7 @@ export async function startServer(
   let serverPort = requestedPort;
   const dataDir = resolve(config.dataDir ?? defaultDataDir());
   const principalResolver = testPrincipalResolver(config);
+  const authNow = testAuthNow(config);
   await mkdir(dataDir, { recursive: true });
   const realDataDir = await realpath(dataDir);
   const cliLibraryConfigs = normalizeCliLibraries(config);
@@ -743,6 +763,7 @@ export async function startServer(
       return true;
     },
     isSecureRequest: (req) => isSecureReq(req),
+    ...(authNow ? { now: authNow } : {}),
     resolveUser: async (req) => {
       const pat = patFromAuthHeader(req.headers.authorization);
       if (pat) {
@@ -2100,6 +2121,13 @@ export async function startServer(
   const port =
     address && typeof address !== "string" ? address.port : requestedPort;
   serverPort = port;
+  const liveAccessRefreshTimer = setInterval(
+    () => {
+      void liveServerRef.current?.refreshAccess();
+    },
+    testLiveAccessRefreshInterval(config) ?? 30_000,
+  );
+  liveAccessRefreshTimer.unref();
   let serverClosePromise: Promise<void> | undefined;
   async function closeHttpServer(): Promise<void> {
     const attempt =
@@ -2157,6 +2185,7 @@ export async function startServer(
       return `${baseUrl}/join#i=${invite.secret}`;
     },
     async close() {
+      clearInterval(liveAccessRefreshTimer);
       for (const stop of stopWatching) stop();
       let liveFailure: unknown;
       let liveFailed = false;
