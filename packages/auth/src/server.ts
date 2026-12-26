@@ -2101,22 +2101,77 @@ export async function createDeviceAuth(
       if (grant.link === id && isDeviceSubject(grant.subject))
         deviceIds.add(grant.subject.slice("device:".length));
     }
+    const admin = isAuthAdmin(principal);
+    const linkGroupIds = new Set(link.groups);
     let revokedCount = 0;
     for (const deviceId of deviceIds) {
-      const candidateDevices = devices.filter((d) => d.id !== deviceId);
       const sub = deviceSubject(deviceId);
-      const candidateGrants = grants.filter((g) => g.subject !== sub);
-      const candidateGroups = groups.map((g) => ({
-        ...g,
-        members: g.members.filter((m) => m !== sub),
-      }));
+      const removedGrants = grants.filter(
+        (g) => g.subject === sub && g.link === id,
+      );
+      const nextGrants = grants.filter(
+        (g) => !(g.subject === sub && g.link === id),
+      );
+      const nextGroups = admin
+        ? groups.map((g) =>
+            linkGroupIds.has(g.id)
+              ? {
+                  ...g,
+                  members: g.members.filter((m) => m !== sub),
+                }
+              : g,
+          )
+        : groups;
+      const hasRemainingAccess =
+        nextGrants.some((g) => g.subject === sub && !isExpired(g.expires)) ||
+        nextGroups.some((g) => g.members.includes(sub));
+      const nextDevices =
+        admin && !hasRemainingAccess
+          ? devices.filter((d) => d.id !== deviceId)
+          : devices;
       if (
         hasAnyAdmin() &&
-        !hasAnyAdminIn(candidateDevices, candidateGrants, candidateGroups)
+        !hasAnyAdminIn(nextDevices, nextGrants, nextGroups)
       ) {
         continue;
       }
-      if (await revokeDevice(deviceId)) revokedCount += 1;
+      const changed =
+        removedGrants.length > 0 ||
+        nextDevices.length !== devices.length ||
+        nextGroups.some((g, i) => g.members.length !== groups[i]?.members.length);
+      if (!changed) continue;
+      const previousDevices = devices;
+      const previousGrants = grants;
+      const previousGroups = groups;
+      const previousLinks = links;
+      devices = nextDevices;
+      grants = nextGrants;
+      groups = nextGroups;
+      links = links.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              redeemedBy: item.redeemedBy.filter((s) => s !== sub),
+            }
+          : item,
+      );
+      try {
+        await save();
+      } catch (error) {
+        devices = previousDevices;
+        grants = previousGrants;
+        groups = previousGroups;
+        links = previousLinks;
+        throw error;
+      }
+      const affectedScopes = new Set(removedGrants.map((g) => g.scope));
+      if (admin) {
+        for (const gid of link.groups) {
+          for (const g of listGroupGrants(gid)) affectedScopes.add(g.scope);
+        }
+      }
+      for (const scope of affectedScopes) await notifyGrants(sub, scope);
+      revokedCount += 1;
     }
     return { revokedCount };
   }
