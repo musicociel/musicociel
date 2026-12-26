@@ -106,6 +106,7 @@
     list={users}
     placeholder={m.searchUsers()}
     emptyText={m.noUsers()}
+    key={(user) => user.id}
   >
     {#snippet row(user: UserRow)}
       <article
@@ -134,12 +135,17 @@
           <div class="flex flex-wrap gap-2">
             <Button
               size="sm"
+              variant="secondary"
               onclick={() =>
                 (expandedUser = expandedUser === user.id ? undefined : user.id)}
             >
               {m.access()}
             </Button>
-            <Button size="sm" onclick={() => void setDisabled(user)}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onclick={() => void setDisabled(user)}
+            >
               {user.disabled ? m.enable() : m.disable()}
             </Button>
             <Button
@@ -193,7 +199,9 @@
       />
     </label>
     <div class="flex justify-end gap-2">
-      <Button onclick={() => (addOpen = false)}>{m.cancel()}</Button>
+      <Button size="sm" variant="secondary" onclick={() => (addOpen = false)}>
+        {m.cancel()}
+      </Button>
       <Button type="submit" variant="primary">{m.addUser()}</Button>
     </div>
   </form>

@@ -219,6 +219,7 @@
                 </select>
                 <Button
                   size="sm"
+                  variant="secondary"
                   disabled={!displayChoice[group.id]}
                   onclick={() => {
                     const id = displayChoice[group.id];
@@ -267,6 +268,7 @@
       list={clients}
       placeholder={m.searchDevices()}
       emptyText={m.noPairedDevices()}
+      key={(row) => row.client.id}
     >
       {#snippet row(row: ListedClient)}
         <article
@@ -295,6 +297,7 @@
             <div class="flex flex-wrap gap-2">
               <Button
                 size="sm"
+                variant="secondary"
                 onclick={() =>
                   (expandedClient =
                     expandedClient === row.client.id
@@ -303,7 +306,11 @@
               >
                 {m.access()}
               </Button>
-              <Button size="sm" onclick={() => openPairing(row.client.id)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onclick={() => openPairing(row.client.id)}
+              >
                 {m.reconnectDevice()}
               </Button>
               <Button

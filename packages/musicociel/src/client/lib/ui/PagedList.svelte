@@ -8,15 +8,16 @@
     list: PagedListState<T>;
     placeholder: string;
     emptyText: string;
+    key: (item: T) => string;
     row: Snippet<[T]>;
   }
 
-  let { list, placeholder, emptyText, row }: Props<T> = $props();
+  let { list, placeholder, emptyText, key, row }: Props<T> = $props();
 </script>
 
 <div class="grid min-w-0 gap-3">
-  <label class="sr-only">
-    {placeholder}
+  <label class="grid min-w-0">
+    <span class="sr-only">{placeholder}</span>
     <input
       type="search"
       aria-label={placeholder}
@@ -39,7 +40,7 @@
     <p class="text-sm text-neutral-500">{emptyText}</p>
   {:else}
     <ul class="grid min-w-0 gap-2">
-      {#each list.items as item, index (`${index}`)}
+      {#each list.items as item (key(item))}
         <li>{@render row(item)}</li>
       {/each}
     </ul>
@@ -52,6 +53,7 @@
     {#if list.hasMore}
       <Button
         size="sm"
+        variant="secondary"
         disabled={list.loading}
         onclick={() => void list.loadMore()}
       >
