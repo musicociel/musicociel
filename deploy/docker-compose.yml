@@ -47,6 +47,7 @@ services:
       - https://${MUSICOCIEL_HOST}
     environment:
       MUSICOCIEL_OIDC_AUTHELIA_SECRET: ${MUSICOCIEL_OIDC_AUTHELIA_SECRET}
+      MUSICOCIEL_TRUST_PROXY: "1"
     volumes:
       - musicociel_data:/data
     labels:

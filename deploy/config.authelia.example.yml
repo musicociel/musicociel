@@ -2,6 +2,7 @@
 # Copy into your musicociel data volume as /data/config.yml.
 publicUrl: https://music.example.com
 allowLocalSignup: false
+trustProxy: true
 
 # Declarative server admins (seeded at startup so no first-run bootstrap link is needed)
 admins:
