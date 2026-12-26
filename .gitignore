@@ -10,3 +10,6 @@ packages/musicociel/src/client/lib/paraglide/
 project.inlang/cache/
 playwright-report/
 test-results/
+.env
+.env.*
+!.env.example
