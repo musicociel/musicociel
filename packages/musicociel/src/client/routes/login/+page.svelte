@@ -92,10 +92,12 @@
     }
   }
 
-  onMount(() => {
+  function handleRecoveryHash() {
     const params = new URLSearchParams(window.location.hash.replace(/^#/u, ""));
     const resetToken = params.get("reset");
     const verifyToken = params.get("verify");
+    error = "";
+    notice = "";
     if (resetToken) {
       oneTimeToken = resetToken;
       recoveryMode = "reset";
@@ -103,8 +105,17 @@
       oneTimeToken = verifyToken;
       recoveryMode = "verify";
       void verifyEmailToken(verifyToken);
+    } else if (recoveryMode === "reset" || recoveryMode === "verify") {
+      oneTimeToken = "";
+      recoveryMode = "login";
     }
+  }
+
+  onMount(() => {
+    window.addEventListener("hashchange", handleRecoveryHash);
+    handleRecoveryHash();
     void refresh();
+    return () => window.removeEventListener("hashchange", handleRecoveryHash);
   });
 
   async function signIn(event: Event) {
