@@ -406,16 +406,18 @@
           {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
-      <Button
-        variant="secondary"
-        onclick={() => {
-          recoveryMode = "forgot";
-          error = "";
-          notice = "";
-        }}
-      >
-        {m.forgotPassword()}
-      </Button>
+      {#if config?.mail}
+        <Button
+          variant="secondary"
+          onclick={() => {
+            recoveryMode = "forgot";
+            error = "";
+            notice = "";
+          }}
+        >
+          {m.forgotPassword()}
+        </Button>
+      {/if}
 
       {#if config && config.oidcProviders.length > 0}
         <hr />

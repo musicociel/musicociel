@@ -5,6 +5,21 @@ import { openAccessPage } from "./helpers.js";
 
 const screenshots = process.env.MUSICOCIEL_UI_SHOTS;
 
+test("hides password recovery when mail is unavailable", async ({
+  anonymousServer,
+  page,
+}) => {
+  const response = await page.request.get(
+    `${anonymousServer.localUrl}/api/config`,
+  );
+  expect((await response.json()).mail).toBe(false);
+
+  await page.goto(`${anonymousServer.localUrl}/login`);
+  await expect(
+    page.getByRole("button", { name: "Forgot password?", exact: true }),
+  ).toHaveCount(0);
+});
+
 async function capture(page: import("@playwright/test").Page, name: string) {
   if (!screenshots) return;
   await mkdir(screenshots, { recursive: true });
@@ -90,6 +105,49 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     ).toBeVisible();
 
     await memberPage.goto(`${server.localUrl}/login`);
+    await memberPage.getByLabel("Username").fill("reset-member");
+    await memberPage.getByLabel("Password").fill("initial-reset-password");
+    await memberPage
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    await expect(
+      memberPage.getByRole("button", { name: "Sign out", exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      memberRow.getByText("E-mail not verified", { exact: true }).first(),
+    ).toBeVisible();
+
+    await memberPage.goto(`${server.localUrl}/login?manage=1`);
+    const resendVerification = memberPage.getByRole("button", {
+      name: "Resend verification e-mail",
+      exact: true,
+    });
+    await expect(resendVerification).toBeVisible();
+    await resendVerification.click();
+    await expect
+      .poll(() => smtpCapture.messages.length, { timeout: 10_000 })
+      .toBe(2);
+    const verifyToken = mailToken(smtpCapture.messages[1]!, "verify");
+    await memberPage.goto(
+      `${server.localUrl}/login#verify=${encodeURIComponent(verifyToken)}`,
+    );
+    await expect(
+      memberPage.getByText("Your e-mail address is verified.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    await memberPage.goto(`${server.localUrl}/login?manage=1`);
+    await memberPage
+      .getByRole("button", { name: "Sign out", exact: true })
+      .click();
+    await expect(
+      memberPage.getByRole("button", {
+        name: "Forgot password?",
+        exact: true,
+      }),
+    ).toBeVisible();
     await memberPage
       .getByRole("button", { name: "Forgot password?", exact: true })
       .click();
@@ -106,8 +164,8 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     ).toBeVisible();
     await expect
       .poll(() => smtpCapture.messages.length, { timeout: 10_000 })
-      .toBe(2);
-    const resetToken = mailToken(smtpCapture.messages[1]!, "reset");
+      .toBe(3);
+    const resetToken = mailToken(smtpCapture.messages[2]!, "reset");
     await memberPage.goto(
       `${server.localUrl}/login#reset=${encodeURIComponent(resetToken)}`,
     );
