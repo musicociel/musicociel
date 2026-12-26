@@ -164,6 +164,38 @@ describe("cookie secret & stateless sessions & AdminFileStore", () => {
     expect(store.commits.length).toBe(commitsAfterSetup);
   });
 
+  it("persists single-session revocation across restarts without committing to AdminFileStore", async () => {
+    const dir = await makeDir();
+    const storeDir = await makeDir();
+    const store = countingStore(createDirFileStore(storeDir));
+    const accountsA = await createAccountStore(dir, { store });
+
+    await accountsA.createUser({
+      username: "bob",
+      password: "password123",
+    });
+    const verified = await accountsA.verifyLocalCredentials(
+      "bob",
+      "password123",
+    );
+    expect(verified).toBeDefined();
+    if (!verified) return;
+
+    const { token: t1 } = await accountsA.createSession(verified, "local");
+    const { token: t2 } = await accountsA.createSession(verified, "local");
+    const commitsBefore = store.commits.length;
+
+    await accountsA.revokeSession(t1);
+    expect(store.commits.length).toBe(commitsBefore);
+    expect(await accountsA.resolveSession(t1)).toBeUndefined();
+    expect(await accountsA.resolveSession(t2)).toBeDefined();
+
+    // Simulate process restart with the same dataDir and store.
+    const accountsRestarted = await createAccountStore(dir, { store });
+    expect(await accountsRestarted.resolveSession(t1)).toBeUndefined();
+    expect(await accountsRestarted.resolveSession(t2)).toBeDefined();
+  });
+
   it("reloads auth engine state after external store changes", async () => {
     const dir = await makeDir();
     const store = createDirFileStore(dir);
