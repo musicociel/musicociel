@@ -73,11 +73,23 @@
         error = "Invalid username or password.";
         return;
       }
-      if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
-        window.location.href = returnTo;
-      } else {
-        await refresh();
+      if (
+        returnTo &&
+        returnTo.startsWith("/") &&
+        !returnTo.startsWith("//") &&
+        !returnTo.includes("\\")
+      ) {
+        try {
+          const target = new URL(returnTo, window.location.origin);
+          if (target.origin === window.location.origin) {
+            window.location.href = `${target.pathname}${target.search}${target.hash}`;
+            return;
+          }
+        } catch {
+          // Fall through to refresh on malformed returnTo.
+        }
       }
+      await refresh();
     } finally {
       submitting = false;
     }
