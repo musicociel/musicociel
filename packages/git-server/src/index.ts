@@ -21,9 +21,14 @@ import {
 } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
 
 const exec = promisify(execFile);
-const gitEnv = { ...process.env, GIT_LITERAL_PATHSPECS: "1" };
+const gitEnv = {
+  ...process.env,
+  GIT_LITERAL_PATHSPECS: "1",
+  GIT_TERMINAL_PROMPT: "0",
+};
 const locks = new Map<string, Promise<void>>();
 export const gitObjectIdPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
@@ -1102,4 +1107,268 @@ function contentType(path: string): string {
       } as Record<string, string>
     )[ext] ?? (ext ? "application/octet-stream" : "text/plain; charset=utf-8")
   );
+}
+
+export interface SmartHttpOptions {
+  subPath: string;
+  allowPush: boolean;
+  onPushComplete?: () => void | Promise<void>;
+}
+
+function pktLine(line: string): string {
+  return `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+}
+
+export async function handleSmartHttp(
+  repoDir: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: SmartHttpOptions,
+): Promise<boolean> {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const subPath = options.subPath.replace(/^\/+/u, "");
+  const realDir = await realPathOrResolved(resolve(repoDir));
+
+  if (req.method === "GET" && subPath === "info/refs") {
+    const service = url.searchParams.get("service");
+    if (service !== "git-upload-pack" && service !== "git-receive-pack") {
+      res.writeHead(400).end("Unsupported git service");
+      return true;
+    }
+    if (service === "git-receive-pack" && !options.allowPush) {
+      res.writeHead(403).end("Push is disabled for this repository");
+      return true;
+    }
+    const subcommand = service.slice(4);
+    const output = (await run(
+      realDir,
+      [subcommand, "--stateless-rpc", "--advertise-refs", realDir],
+      { encoding: null },
+    )) as Buffer;
+    res.writeHead(200, {
+      "Content-Type": `application/x-${service}-advertisement`,
+      "Cache-Control": "no-cache",
+    });
+    res.write(`${pktLine(`# service=${service}\n`)}0000`);
+    res.end(output);
+    return true;
+  }
+
+  if (
+    req.method === "POST" &&
+    (subPath === "git-upload-pack" || subPath === "git-receive-pack")
+  ) {
+    const service = subPath;
+    if (service === "git-receive-pack" && !options.allowPush) {
+      res.writeHead(403).end("Push is disabled for this repository");
+      return true;
+    }
+    const subcommand = service.slice(4);
+    const executeRpc = async (): Promise<void> => {
+      if (service === "git-receive-pack") {
+        await run(realDir, [
+          "config",
+          "receive.denyCurrentBranch",
+          "updateInstead",
+        ]);
+      }
+      await new Promise<void>((resolveRpc, rejectRpc) => {
+        const child = spawn("git", [subcommand, "--stateless-rpc", realDir], {
+          cwd: realDir,
+          env: gitEnv,
+          windowsHide: true,
+        });
+        const stderrChunks: Buffer[] = [];
+        child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+        child.on("error", rejectRpc);
+
+        res.writeHead(200, {
+          "Content-Type": `application/x-${service}-result`,
+          "Cache-Control": "no-cache",
+        });
+        child.stdout.pipe(res);
+
+        child.stdin.on("error", () => undefined);
+        const encoding = (req.headers["content-encoding"] ?? "").toLowerCase();
+        if (encoding === "gzip") {
+          const gunzip = createGunzip();
+          gunzip.on("error", (err) => {
+            child.kill();
+            rejectRpc(err);
+          });
+          req.pipe(gunzip).pipe(child.stdin);
+        } else {
+          req.pipe(child.stdin);
+        }
+
+        child.on("close", (code) => {
+          if (code === 0) resolveRpc();
+          else {
+            const msg = Buffer.concat(stderrChunks).toString("utf8").trim();
+            rejectRpc(new GitError(msg || `git ${subcommand} failed`, msg));
+          }
+        });
+      });
+    };
+
+    if (service === "git-receive-pack") {
+      await withLock(realDir, executeRpc);
+      await options.onPushComplete?.();
+    } else {
+      await executeRpc();
+    }
+    return true;
+  }
+
+  return false;
+}
+
+function remoteConfigArgs(authHeader?: string): string[] {
+  return authHeader ? ["-c", `http.extraHeader=${authHeader}`] : [];
+}
+
+export async function cloneRepoFromRemote(
+  targetDir: string,
+  options: { remoteUrl: string; authHeader?: string },
+): Promise<void> {
+  const abs = resolve(targetDir);
+  await mkdir(dirname(abs), { recursive: true });
+  await exec(
+    "git",
+    [
+      ...remoteConfigArgs(options.authHeader),
+      "clone",
+      "--branch",
+      "main",
+      "--single-branch",
+      options.remoteUrl,
+      abs,
+    ],
+    {
+      env: gitEnv,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    },
+  );
+  await run(abs, ["config", "receive.denyCurrentBranch", "updateInstead"]);
+}
+
+export type PeerRepoSyncResult =
+  | { status: "up-to-date"; head: string }
+  | { status: "updated"; head: string }
+  | { status: "pushed"; head: string }
+  | { status: "merged"; head: string }
+  | { status: "conflict"; head: string; conflictBranch: string };
+
+export async function syncRepoWithRemote(
+  repoDir: string,
+  options: {
+    remoteUrl: string;
+    authHeader?: string;
+    mode: "read-only" | "bidirectional";
+    peerId: string;
+    author?: { name: string; email: string };
+  },
+): Promise<PeerRepoSyncResult> {
+  const realDir = await realPathOrResolved(resolve(repoDir));
+  const authArgs = remoteConfigArgs(options.authHeader);
+  const author = options.author ?? {
+    name: "Musicociel Peer Sync",
+    email: "sync@musicociel.local",
+  };
+  const remoteRef = "refs/remotes/peer/main";
+
+  return withLock(realDir, async () => {
+    await run(realDir, [
+      ...authArgs,
+      "fetch",
+      "--no-tags",
+      options.remoteUrl,
+      `+refs/heads/main:${remoteRef}`,
+    ]);
+
+    const localHead = stripTrailingNewline(
+      (await run(realDir, ["rev-parse", "HEAD"])).toString(),
+    );
+    const remoteHead = stripTrailingNewline(
+      (await run(realDir, ["rev-parse", remoteRef])).toString(),
+    );
+
+    if (localHead === remoteHead) {
+      return { status: "up-to-date", head: localHead };
+    }
+
+    if (options.mode === "read-only") {
+      await run(realDir, ["reset", "--hard", remoteRef]);
+      return { status: "updated", head: remoteHead };
+    }
+
+    const isAncestor = async (a: string, b: string): Promise<boolean> => {
+      try {
+        await exec("git", ["merge-base", "--is-ancestor", a, b], {
+          cwd: realDir,
+          env: gitEnv,
+          windowsHide: true,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (await isAncestor(localHead, remoteHead)) {
+      await run(realDir, ["merge", "--ff-only", remoteRef]);
+      return { status: "updated", head: remoteHead };
+    }
+
+    if (await isAncestor(remoteHead, localHead)) {
+      await run(realDir, [
+        ...authArgs,
+        "push",
+        options.remoteUrl,
+        "HEAD:refs/heads/main",
+      ]);
+      return { status: "pushed", head: localHead };
+    }
+
+    // Diverged: attempt a clean merge first.
+    try {
+      await exec("git", ["merge", "--no-edit", remoteRef], {
+        cwd: realDir,
+        env: {
+          ...gitEnv,
+          GIT_AUTHOR_NAME: author.name,
+          GIT_AUTHOR_EMAIL: author.email,
+          GIT_COMMITTER_NAME: author.name,
+          GIT_COMMITTER_EMAIL: author.email,
+        },
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+      });
+      const mergedHead = stripTrailingNewline(
+        (await run(realDir, ["rev-parse", "HEAD"])).toString(),
+      );
+      await run(realDir, [
+        ...authArgs,
+        "push",
+        options.remoteUrl,
+        "HEAD:refs/heads/main",
+      ]);
+      return { status: "merged", head: mergedHead };
+    } catch {
+      await run(realDir, ["merge", "--abort"], { allowFailure: true });
+      const safePeerId =
+        options.peerId.replace(/[^a-zA-Z0-9._-]+/gu, "-") || "local";
+      const ts = new Date().toISOString().replace(/[:.]/gu, "-");
+      const conflictBranch = `conflict/${safePeerId}/${ts}`;
+      await run(realDir, [
+        ...authArgs,
+        "push",
+        options.remoteUrl,
+        `HEAD:refs/heads/${conflictBranch}`,
+      ]);
+      await run(realDir, ["reset", "--hard", remoteRef]);
+      return { status: "conflict", head: remoteHead, conflictBranch };
+    }
+  });
 }

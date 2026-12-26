@@ -29,6 +29,7 @@ import { clientSubject, userSubject, type Principal } from "@musicociel/auth";
 import {
   createAccountStore,
   createAuth,
+  createDirFileStore,
   createOidcManager,
   diffEntityChanges,
   formatEntityJson,
@@ -43,6 +44,7 @@ import {
   ConflictError,
   createReadApi,
   DirtyError,
+  handleSmartHttp,
   IgnoredPathError,
   IsDirectoryError,
   isGitObjectId,
@@ -79,8 +81,17 @@ import {
   loadServerConfig,
   normalizePublicUrl,
   type OidcProviderConfig,
+  type PeerConfig,
 } from "./config.js";
 import { createDisplayGroupStore } from "./display-groups.js";
+import {
+  createPeerSyncService,
+  isLocalReadOnlyAuthMutation,
+  verifyPeerToken,
+  type PeerManifest,
+  type PeerSyncService,
+  type PeerSyncStatus,
+} from "./peer.js";
 
 export { runUsersCli } from "./users-cli.js";
 
@@ -152,6 +163,7 @@ export interface ServerConfig {
   oidc?: OidcProviderConfig[];
   allowPublicLibraries?: boolean;
   configPath?: string;
+  peer?: PeerConfig;
 }
 
 export interface ServerLibraryFile {
@@ -193,6 +205,7 @@ export interface RunningServer {
   readonly libraries: ReadonlyMap<string, ServerLibrary>;
   createAccessLink(rights?: string[]): Promise<string>;
   getBootstrapUrl(): Promise<string | undefined>;
+  syncPeerNow?(): Promise<PeerSyncStatus>;
   close(): Promise<void>;
 }
 
@@ -723,22 +736,35 @@ export async function startServer(
     store: adminStore,
   });
 
-  let serverSettings = {
-    allowPublicLibraries: Boolean(config.allowPublicLibraries),
+  const resolvedPeerToken =
+    config.peer?.token ?? process.env.MUSICOCIEL_PEER_TOKEN?.trim();
+  const peerConfig: PeerConfig = {
+    role: config.peer?.role ?? "standalone",
+    id: config.peer?.id ?? "local",
+    ...(config.peer?.primaryUrl ? { primaryUrl: config.peer.primaryUrl } : {}),
+    ...(resolvedPeerToken ? { token: resolvedPeerToken } : {}),
+    syncIntervalSec: config.peer?.syncIntervalSec ?? 60,
   };
-  const rawSettings = await adminStore.read("settings.json");
-  if (rawSettings !== undefined) {
+  const isLocalPeer = peerConfig.role === "local";
+  const isPrimaryPeer = peerConfig.role === "primary";
+
+  async function reloadServerSettingsFromAdmin(): Promise<void> {
+    const raw = await adminStore.read("settings.json");
+    if (raw === undefined) return;
     try {
-      const parsed = JSON.parse(rawSettings) as {
-        allowPublicLibraries?: boolean;
-      };
+      const parsed = JSON.parse(raw) as { allowPublicLibraries?: boolean };
       if (typeof parsed.allowPublicLibraries === "boolean") {
         serverSettings = { allowPublicLibraries: parsed.allowPublicLibraries };
       }
     } catch {
-      // Ignore malformed settings file and keep defaults.
+      // Ignore malformed settings file and keep current settings.
     }
   }
+
+  let serverSettings = {
+    allowPublicLibraries: Boolean(config.allowPublicLibraries),
+  };
+  await reloadServerSettingsFromAdmin();
   async function saveServerSettings(): Promise<void> {
     await adminStore.commit(
       [{ path: "settings.json", content: formatEntityJson(serverSettings) }],
@@ -750,6 +776,13 @@ export async function startServer(
   const auth = await createAuth({
     dataDir,
     store: adminStore,
+    ...(isLocalPeer
+      ? {
+          localPassesStore: createDirFileStore(
+            join(dataDir, "auth", "local-passes"),
+          ),
+        }
+      : {}),
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
       getDisplayGroupsForRoom: (room) => displayGroups.getGroupsForRoom(room),
@@ -1366,6 +1399,8 @@ export async function startServer(
     });
   });
 
+  let peerSync: PeerSyncService | undefined;
+
   async function route(
     req: IncomingMessage,
     res: ServerResponse,
@@ -1378,6 +1413,87 @@ export async function startServer(
       return;
     }
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname === "/api/peer/status" && req.method === "GET") {
+      const principal = await resolveRequestPrincipal(req);
+      if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
+      writeJson(
+        res,
+        200,
+        peerSync?.getStatus() ?? {
+          role: peerConfig.role,
+          id: peerConfig.id ?? peerConfig.role,
+          connected: isPrimaryPeer,
+          conflicts: [],
+        },
+      );
+      return;
+    }
+    if (url.pathname.startsWith("/api/peer/")) {
+      if (!isPrimaryPeer) {
+        writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      if (!verifyPeerToken(req, peerConfig.token)) {
+        writeJson(res, 401, { error: "unauthorized" });
+        return;
+      }
+      if (url.pathname === "/api/peer/manifest" && req.method === "GET") {
+        const adminHead = await adminStore.head();
+        const libEntries: PeerManifest["libraries"] = [];
+        for (const [name, lib] of libraries.entries()) {
+          libEntries.push({
+            name,
+            head: await lib.head(),
+            public: libraryMetadata.get(name)?.public ?? false,
+          });
+        }
+        writeJson(res, 200, { adminHead, libraries: libEntries });
+        return;
+      }
+      if (url.pathname.startsWith("/api/peer/git/_admin/")) {
+        const subPath = url.pathname.slice("/api/peer/git/_admin/".length);
+        const handled = await handleSmartHttp(adminStore.dir, req, res, {
+          subPath,
+          allowPush: false,
+        });
+        if (!handled) writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      const libGitMatch = /^\/api\/peer\/git\/libraries\/([^/]+)\/(.+)$/u.exec(
+        url.pathname,
+      );
+      if (libGitMatch) {
+        const libName = decodeURIComponent(libGitMatch[1] ?? "");
+        const subPath = libGitMatch[2] ?? "";
+        const library = libraries.get(libName);
+        if (!library) {
+          writeJson(res, 404, { error: "not_found" });
+          return;
+        }
+        const handled = await handleSmartHttp(library.dir, req, res, {
+          subPath,
+          allowPush: true,
+          onPushComplete: async () => {
+            const head = await library.head();
+            await scheduleLibraryRefresh(libName, head);
+          },
+        });
+        if (!handled) writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      writeJson(res, 404, { error: "not_found" });
+      return;
+    }
+    if (isLocalPeer && isLocalReadOnlyAuthMutation(req.method, url.pathname)) {
+      writeJson(res, 503, {
+        error: "primary_required",
+        message: "Permanent auth changes require the primary server",
+      });
+      return;
+    }
     if (url.pathname.startsWith("/api/auth/")) {
       const principal = await resolveRequestPrincipal(req);
       if (url.pathname === "/api/auth/settings" && req.method === "GET") {
@@ -1409,6 +1525,7 @@ export async function startServer(
         app: "musicociel",
         version: "0.0.0",
         capabilities: { edit: true, sessions: true },
+        peerRole: peerConfig.role,
         auth: {
           localAccounts: accounts.hasLocalUsers(),
           oidcProviders: oidc.listProviders(),
@@ -2086,6 +2203,7 @@ export async function startServer(
                 );
               },
             );
+            peerSync?.scheduleSync();
             writeJson(res, 200, { commit });
           } catch (error) {
             if (error instanceof ConflictError) {
@@ -2161,6 +2279,59 @@ export async function startServer(
     testLiveAccessRefreshInterval(config) ?? 30_000,
   );
   liveAccessRefreshTimer.unref();
+  if (isLocalPeer && peerConfig.primaryUrl && peerConfig.token) {
+    peerSync = createPeerSyncService({
+      peerId: peerConfig.id ?? "local",
+      primaryUrl: peerConfig.primaryUrl,
+      token: peerConfig.token,
+      syncIntervalSec: peerConfig.syncIntervalSec ?? 60,
+      adminDir: adminStore.dir,
+      librariesRoot: join(realDataDir, "libraries"),
+      hasLibrary: (name) => libraries.has(name),
+      getLibraryDir: (name) => libraries.get(name)?.dir,
+      onAdminUpdated: async () => {
+        await Promise.all([
+          accounts.reload(),
+          auth.reload(),
+          displayGroups.reload(),
+          reloadServerSettingsFromAdmin(),
+        ]);
+        const reloadedManaged = await loadManagedLibraries(adminStore);
+        managedLibraries = reloadedManaged.libraries;
+        savedManagedLibraries = reloadedManaged.saved;
+        for (const lib of managedLibraries) {
+          libraryMetadata.set(lib.name, {
+            source: "managed",
+            public: lib.public,
+            createdAt: lib.createdAt,
+          });
+        }
+      },
+      onLibraryAdded: async (entry, dir) => {
+        const wc = await openWorkingCopy(dir, {
+          init: false,
+          standalone: true,
+        });
+        const stop = await wc.watch((commit) => {
+          void scheduleLibraryRefresh(entry.name, commit).catch(
+            () => undefined,
+          );
+        });
+        stopWatching.push(stop);
+        stopWatchingByLibrary.set(entry.name, stop);
+        libraries.set(entry.name, wc);
+        libraryMetadata.set(entry.name, {
+          source: "managed",
+          public: entry.public,
+        });
+        await scheduleLibraryRefresh(entry.name, await wc.head());
+      },
+      onLibraryUpdated: async (name, result) => {
+        await scheduleLibraryRefresh(name, result.head);
+      },
+    });
+    void peerSync.syncNow();
+  }
   let serverClosePromise: Promise<void> | undefined;
   async function closeHttpServer(): Promise<void> {
     const attempt =
@@ -2217,8 +2388,10 @@ export async function startServer(
         `http://localhost:${serverPort}`;
       return `${baseUrl}/join#i=${invite.secret}`;
     },
+    ...(peerSync ? { syncPeerNow: () => peerSync!.syncNow() } : {}),
     async close() {
       clearInterval(liveAccessRefreshTimer);
+      peerSync?.stop();
       for (const stop of stopWatching) stop();
       let liveFailure: unknown;
       let liveFailed = false;
@@ -2398,6 +2571,7 @@ export async function runCli(
     ...(publicUrl ? { publicUrl } : {}),
     trustProxy,
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
+    ...(fileConfig.peer ? { peer: fileConfig.peer } : {}),
     admins: [...fileConfig.admins, ...(parsed.config.admins ?? [])],
   };
   const running = await startServer(mergedConfig);
