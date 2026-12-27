@@ -27,6 +27,7 @@ const exec = promisify(execFile);
 const gitEnv = {
   ...process.env,
   GIT_LITERAL_PATHSPECS: "1",
+  GIT_NO_REPLACE_OBJECTS: "1",
   GIT_TERMINAL_PROMPT: "0",
 };
 const locks = new Map<string, Promise<void>>();
