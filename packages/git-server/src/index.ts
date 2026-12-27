@@ -952,6 +952,7 @@ export type ReadApiAuthorizer = (
 export interface ReadApiOptions {
   parseLfsPointer?: (bytes: Uint8Array) => LfsPointerInfo | undefined;
   serveLfsObject?: (
+    library: string,
     oid: string,
     req: IncomingMessage,
     res: ServerResponse,
@@ -1129,10 +1130,16 @@ export function createReadApi(
       ) {
         const pointer = options.parseLfsPointer(bytes);
         if (pointer) {
-          const served = await options.serveLfsObject(pointer.oid, req, res, {
-            contentType: contentType(path),
-            cacheControl: `${authorize ? "private" : "public"}, max-age=31536000, immutable`,
-          });
+          const served = await options.serveLfsObject(
+            name,
+            pointer.oid,
+            req,
+            res,
+            {
+              contentType: contentType(path),
+              cacheControl: `${authorize ? "private" : "public"}, max-age=31536000, immutable`,
+            },
+          );
           if (!served) res.writeHead(404).end();
           return true;
         }

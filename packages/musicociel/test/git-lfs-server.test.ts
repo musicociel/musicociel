@@ -276,6 +276,91 @@ describe("Server Git LFS endpoints and transparent read-API resolution", () => {
     }
   });
 
+  it("isolates LFS objects per library so pull access on one library cannot read another library's objects", async () => {
+    const dataDir = await tempDir();
+    const publicDir = await tempDir("musicociel-lfs-pub-");
+    const privateDir = await tempDir("musicociel-lfs-priv-");
+    await writeFile(join(publicDir, "pub.cho"), "{title: Public}\n");
+    await writeFile(join(privateDir, "priv.cho"), "{title: Private}\n");
+    await openWorkingCopy(publicDir, { init: true });
+    await openWorkingCopy(privateDir, { init: true });
+
+    const server = await startServer({
+      dataDir,
+      host: "127.0.0.1",
+      port: 0,
+      libraries: { pub: publicDir, priv: privateDir },
+    });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    try {
+      const bootstrapSecret = (await server.getBootstrapUrl())?.split("#i=")[1];
+      if (!bootstrapSecret) throw new Error("Missing bootstrap invite URL");
+      const signup = await fetch(`${baseUrl}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "admin",
+          name: "Admin",
+          password: "admin-password-123",
+          inviteSecret: bootstrapSecret,
+        }),
+      });
+      expect(signup.status).toBe(201);
+      const adminCookie = cookieFrom(signup);
+
+      const privPushPat = await createPat(baseUrl, adminCookie, "priv-push", [
+        { scope: "library:priv", rights: ["git_push"] },
+      ]);
+      const pubPullPat = await createPat(baseUrl, adminCookie, "pub-pull", [
+        { scope: "library:pub", rights: ["git_pull"] },
+      ]);
+
+      const secretAudio = Buffer.from("PRIVATE-LIBRARY-AUDIO-SECRET");
+      const secretOid = sha256Hex(secretAudio);
+
+      // Upload secretAudio to priv library
+      const putRes = await fetch(
+        `${baseUrl}/git/priv/info/lfs/objects/${secretOid}`,
+        {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${privPushPat}` },
+          body: secretAudio,
+        },
+      );
+      expect(putRes.status).toBe(200);
+
+      // Caller with git_pull on pub cannot download priv's object via pub's LFS endpoint
+      const crossGet = await fetch(
+        `${baseUrl}/git/pub/info/lfs/objects/${secretOid}`,
+        { headers: { Authorization: `Bearer ${pubPullPat}` } },
+      );
+      expect(crossGet.status).toBe(404);
+
+      const crossBatch = await fetch(
+        `${baseUrl}/git/pub/info/lfs/objects/batch`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": LFS_MEDIA_TYPE,
+            Authorization: `Bearer ${pubPullPat}`,
+          },
+          body: JSON.stringify({
+            operation: "download",
+            objects: [{ oid: secretOid, size: secretAudio.byteLength }],
+          }),
+        },
+      );
+      expect(crossBatch.status).toBe(200);
+      const crossBatchJson = (await crossBatch.json()) as {
+        objects: Array<{ error?: { code: number } }>;
+      };
+      expect(crossBatchJson.objects[0]?.error?.code).toBe(404);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("supports real git-lfs push and clone over /git/<library>", async () => {
     if (!(await hasGitLfs())) return;
 

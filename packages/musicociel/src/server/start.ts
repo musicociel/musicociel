@@ -56,6 +56,7 @@ import {
   handleLfsHttp,
   openLfsStore,
   parseLfsPointer,
+  type LfsStore,
 } from "@musicociel/git-lfs/server";
 import { createLiveServer } from "@musicociel/live/server";
 import type { LiveRoomSnapshot, LiveServer } from "@musicociel/live/server";
@@ -1046,11 +1047,19 @@ export async function startServer(
     }
     return { name: "Musicociel", email: "musicociel@musicociel.invalid" };
   }
-  const lfsStore = await openLfsStore(join(dataDir, "lfs"), {
-    ...(config.lfs?.maxObjectBytes !== undefined
-      ? { maxObjectBytes: config.lfs.maxObjectBytes }
-      : {}),
-  });
+  const lfsStores = new Map<string, Promise<LfsStore>>();
+  function lfsStoreFor(libraryName: string): Promise<LfsStore> {
+    let store = lfsStores.get(libraryName);
+    if (!store) {
+      store = openLfsStore(join(dataDir, "lfs", libraryName), {
+        ...(config.lfs?.maxObjectBytes !== undefined
+          ? { maxObjectBytes: config.lfs.maxObjectBytes }
+          : {}),
+      });
+      lfsStores.set(libraryName, store);
+    }
+    return store;
+  }
   const libraries = new Map<string, GitWorkingCopy>();
   for (const library of libraryConfigs) {
     const options =
@@ -1084,8 +1093,10 @@ export async function startServer(
     },
     {
       parseLfsPointer,
-      serveLfsObject: (oid, req, res, opts) =>
-        lfsStore.serveObject(oid, req, res, opts),
+      serveLfsObject: async (libraryName, oid, req, res, opts) => {
+        const store = await lfsStoreFor(libraryName);
+        return store.serveObject(oid, req, res, opts);
+      },
     },
   );
   const sessionSectionCounts = new Map<string, number>();
@@ -1631,7 +1642,8 @@ export async function startServer(
           libraryScope(libName),
           "git_push",
         );
-        const handled = await handleLfsHttp(lfsStore, req, res, {
+        const store = await lfsStoreFor(libName);
+        const handled = await handleLfsHttp(store, req, res, {
           subPath: subPath.slice("info/lfs/".length),
           baseUrl: `${baseUrlOf(req)}/git/${encodeURIComponent(rawName)}/info/lfs`,
           canDownload,
