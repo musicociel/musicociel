@@ -501,6 +501,15 @@ describe("local accounts, sessions, and PATs", () => {
     expect(accounts.isSessionActive(resolvedKept!.sessionHash!)).toBe(true);
     expect(await accounts.resolveSession(midSession.token)).toBeUndefined();
     expect(accounts.isSessionActive(resolvedMid!.sessionHash!)).toBe(false);
+
+    // An already-revoked session (e.g. invalidated by password reset or revokeUserSessions)
+    // must not be restored if passed as keepSessionHash.
+    await accounts.revokeUserSessions(alice.id);
+    await accounts.setLocalCredential(alice.id, "alice", "password-four", {
+      keepSessionHash: resolvedKept!.sessionHash!,
+    });
+    expect(await accounts.resolveSession(keptSession.token)).toBeUndefined();
+    expect(accounts.isSessionActive(resolvedKept!.sessionHash!)).toBe(false);
   });
 
   it("auto-provisions OIDC users and supports multi-provider linking without auto-merge", async () => {

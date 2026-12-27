@@ -999,10 +999,14 @@ export async function createAccountStore(
           rotatingPassword && opts?.keepSessionHash
             ? opts.keepSessionHash
             : undefined;
-        const keepHash = keptRef ? sha256Hex(keptRef) : undefined;
-        const keptVersion = keptRef
-          ? (decodeSessionRef(keptRef)?.ver ?? currentVersion)
-          : undefined;
+        const parsedKept = keptRef ? decodeSessionRef(keptRef) : undefined;
+        const keepActive =
+          keptRef !== undefined &&
+          parsedKept !== undefined &&
+          parsedKept.uid === target.id &&
+          parsedKept.exp > now() &&
+          !revokedJtis.has(parsedKept.jti) &&
+          isSessionVersionAllowed(target, parsedKept.ver, keptRef);
         const updated: UserRecord = {
           ...target,
           localUsername: username,
@@ -1011,9 +1015,9 @@ export async function createAccountStore(
           updated: new Date(now()).toISOString(),
         };
         if (rotatingPassword) {
-          if (keepHash && keptVersion !== undefined) {
-            updated.keptSessionHash = keepHash;
-            updated.keptSessionVersion = keptVersion;
+          if (keepActive && keptRef && parsedKept) {
+            updated.keptSessionHash = sha256Hex(keptRef);
+            updated.keptSessionVersion = parsedKept.ver;
           } else {
             delete updated.keptSessionHash;
             delete updated.keptSessionVersion;
