@@ -244,10 +244,18 @@ test("adds a home search result to the current live session", async ({
   ).toHaveCount(0);
   await result.getByRole("button", { name: "Add to plan" }).click();
   await expect(search).toHaveCount(0);
-  await expect(
-    page.getByRole("status").filter({ hasText: "Added to" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/session\/[^/]+$/u);
+  await waitForCurrentSong(page, /Chord Style/u);
+  const sessionSong = page.locator(".session-song");
+  await expect
+    .poll(
+      async () =>
+        (await sessionSong.getAttribute("data-viewed-entry")) !==
+        (await sessionSong.getAttribute("data-live-entry")),
+    )
+    .toBe(true);
 
+  await page.goto(server.localUrl);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const plannedSearch = page.getByRole("dialog", { name: "Search" });
   const plannedResult = plannedSearch
@@ -265,13 +273,15 @@ test("adds a home search result to the current live session", async ({
   await plannedResult
     .getByRole("button", { name: "Make current", exact: true })
     .click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Added to" }),
-  ).toBeVisible();
-
-  await returnButton.click();
   await expect(page).toHaveURL(/\/session\/[^/]+$/u);
   await waitForCurrentSong(page, /Chord Style/u);
+  await expect
+    .poll(
+      async () =>
+        (await sessionSong.getAttribute("data-viewed-entry")) ===
+        (await sessionSong.getAttribute("data-live-entry")),
+    )
+    .toBe(true);
   await openSessionPanel(page);
   await expect(
     page.locator(".plan-row").filter({ hasText: /Chord Style|chord-style/u }),
@@ -340,13 +350,8 @@ test("making a planned song current from its page updates a follower", async ({
       page.getByRole("button", { name: "Add and make current" }),
     ).toHaveCount(0);
     await makeCurrent.click();
-    await expect(
-      page.getByRole("status").filter({ hasText: "Added to" }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "Open", exact: true }),
-    ).toHaveAttribute("href", `/session/${room}`);
-    await expect(page).toHaveURL(/\/lib\/e2e\/song\/be-thou-my-vision\.cho$/u);
+    await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+    await waitForCurrentSong(page, "Be Thou My Vision");
     await expect
       .poll(() => followerSong.getAttribute("data-live-entry"))
       .not.toBe(liveEntryBefore);

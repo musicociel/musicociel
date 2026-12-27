@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { afterNavigate } from "$app/navigation";
+  import { afterNavigate, goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
   import { browserFetch, loadLibraries } from "#lib/api";
@@ -243,25 +243,27 @@
     if (!handler && !currentSession) return;
     addingKey = `${song.library}\0${song.path}`;
     try {
+      let sessionHref: string | undefined;
       if (action === "makeCurrent") {
         if (onMakeCurrent) await onMakeCurrent(song, entryId ?? "");
-        else if (entryId) await makeCurrentInSession(entryId);
+        else if (entryId) sessionHref = await makeCurrentInSession(entryId);
       } else if (action === "add") {
         if (onAddToPlan) await onAddToPlan(song);
         else
-          await addToCurrentSession(
+          sessionHref = await addToCurrentSession(
             { library: song.library, path: song.path, commit: song.commit },
             false,
           );
       } else if (onAddAndMakeCurrent) {
         await onAddAndMakeCurrent(song);
       } else {
-        await addToCurrentSession(
+        sessionHref = await addToCurrentSession(
           { library: song.library, path: song.path, commit: song.commit },
           true,
         );
       }
       open = false;
+      if (sessionHref) await goto(sessionHref);
     } catch (cause) {
       if (handler) throw cause;
     } finally {

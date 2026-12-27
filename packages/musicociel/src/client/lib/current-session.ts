@@ -181,6 +181,25 @@ export function persistCurrentSessionFollowing(
   }
 }
 
+export function prepareSessionEntryView(
+  room: string,
+  entryId: string,
+  live: boolean,
+  storage?: StorageLike,
+): string {
+  if (live) persistCurrentSessionFollowing(room, storage);
+  else
+    try {
+      storageTarget(storage)?.setItem(
+        `musicociel.viewed.${room}`,
+        JSON.stringify({ entry: entryId, following: false }),
+      );
+    } catch (error) {
+      void error;
+    }
+  return `/session/${encodeURIComponent(room)}`;
+}
+
 export async function validateCurrentSession(): Promise<void> {
   const current = getCurrentSession();
   if (!current || (typeof navigator !== "undefined" && !navigator.onLine))
@@ -405,7 +424,7 @@ export async function loadCurrentSessionEntry(
 export async function addToCurrentSession(
   song: { library: string; path: string; commit: string },
   makeCurrent: boolean,
-): Promise<void> {
+): Promise<string> {
   const current = getCurrentSession();
   if (!current) throw new Error(m.sessionEnded());
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -527,12 +546,7 @@ export async function addToCurrentSession(
         });
       },
     );
-    if (makeCurrent) persistCurrentSessionFollowing(current.room);
-    showCurrentSessionToast({
-      message: m.addedToCurrentSession({ name: current.name }),
-      href: `/session/${encodeURIComponent(current.room)}`,
-      linkLabel: m.open(),
-    });
+    return prepareSessionEntryView(current.room, newEntry.id, makeCurrent);
   } catch (cause) {
     const error = cause instanceof Error ? cause : new Error(String(cause));
     showCurrentSessionToast({
@@ -542,7 +556,7 @@ export async function addToCurrentSession(
   }
 }
 
-export async function makeCurrentInSession(entryId: string): Promise<void> {
+export async function makeCurrentInSession(entryId: string): Promise<string> {
   const current = getCurrentSession();
   if (!current) throw new Error(m.sessionEnded());
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -599,12 +613,7 @@ export async function makeCurrentInSession(entryId: string): Promise<void> {
         });
       },
     );
-    persistCurrentSessionFollowing(current.room);
-    showCurrentSessionToast({
-      message: m.addedToCurrentSession({ name: current.name }),
-      href: `/session/${encodeURIComponent(current.room)}`,
-      linkLabel: m.open(),
-    });
+    return prepareSessionEntryView(current.room, entryId, true);
   } catch (cause) {
     const error = cause instanceof Error ? cause : new Error(String(cause));
     showCurrentSessionToast({

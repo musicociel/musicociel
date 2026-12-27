@@ -58,10 +58,7 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   await sessionResult
     .getByRole("button", { name: "Add and make current" })
     .click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Added to" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: /^Back to session:/u }).click();
+  await expect(page).toHaveURL(new RegExp(`/session/${roomId}$`, "u"));
   await waitForCurrentSong(page, "Lantern Way");
 
   const projector = await page.context().newPage();

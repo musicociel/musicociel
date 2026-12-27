@@ -72,6 +72,7 @@ import {
   currentSessionRecordAfterJoin,
   currentSessionStore,
   persistCurrentSessionFollowing,
+  prepareSessionEntryView,
   readCurrentSession,
   refreshCurrentSessionRecord,
   setCurrentSession,
@@ -1678,6 +1679,27 @@ describe("client helpers", () => {
     expect(readCurrentSession(storage)).toEqual(record);
     clearCurrentSession(record.room, storage);
     expect(readCurrentSession(storage)).toBeNull();
+  });
+
+  it("prepares the session page to show an added or live entry", () => {
+    const values = new Map([["musicociel.viewed.a room", "old"]]);
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+
+    expect(prepareSessionEntryView("a room", "added", false, storage)).toBe(
+      "/session/a%20room",
+    );
+    expect(JSON.parse(values.get("musicociel.viewed.a room") ?? "")).toEqual({
+      entry: "added",
+      following: false,
+    });
+    expect(prepareSessionEntryView("a room", "live", true, storage)).toBe(
+      "/session/a%20room",
+    );
+    expect(values.has("musicociel.viewed.a room")).toBe(false);
   });
 
   it("refreshes current-session rights only for the stored room", () => {

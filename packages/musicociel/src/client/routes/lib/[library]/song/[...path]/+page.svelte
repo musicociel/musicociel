@@ -412,19 +412,13 @@
   function updateCurrentSession(makeCurrent: boolean) {
     if (!currentSession || !baseCommit) return;
     void addToCurrentSession({ library, path, commit: baseCommit }, makeCurrent)
-      .then(() => loadCurrentSessionPlan())
-      .then((plan) => {
-        currentSessionPlan = plan;
-      })
+      .then((href) => goto(href))
       .catch(() => {});
   }
 
   function makeCurrentInCurrentSession(entryId: string) {
     void makeCurrentInSession(entryId)
-      .then(() => loadCurrentSessionPlan())
-      .then((plan) => {
-        currentSessionPlan = plan;
-      })
+      .then((href) => goto(href))
       .catch(() => {});
   }
 

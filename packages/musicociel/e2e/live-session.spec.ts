@@ -756,9 +756,8 @@ test("external search actions update the offline session snapshot", async ({
   const result = search.locator("li").filter({ hasText: "Chord Style" });
   await expect(result).toBeVisible();
   await result.getByRole("button", { name: "Add and make current" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Added to" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));
+  await waitForCurrentSong(page, /Chord Style/u);
 
   const snapshot = await page.evaluate((sessionRoom) => {
     const stored = localStorage.getItem(`musicociel.session.${sessionRoom}`);
@@ -1107,13 +1106,13 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
   if (!horizontalTargetId)
     throw new Error("Horizontal swipe page has no selectable section");
   const horizontalTarget = reader.locator(`[id="${horizontalTargetId}"]`);
-  const touchTap = await dispatchSwipeThenTouchTap(
+  const touchTap = await touchSwipeThenTap(
     follower,
     "left",
     horizontalTargetId,
   );
-  expect(touchTap.clickPrevented).toBe(false);
-  expect(touchTap.reachedSection).toBe(true);
+  expect(touchTap.targetInert).toBe(false);
+  expect(touchTap.tapDelayMs).toBeLessThan(400);
   await expect(reader).toHaveAttribute("data-current-page", "1");
   await expect(horizontalTarget).toBeVisible();
   await expect(horizontalTarget).toHaveAttribute("aria-current", "true", {
@@ -1784,87 +1783,59 @@ async function dispatchSwipe(
     );
 }
 
-async function dispatchSwipeThenTouchTap(
+async function touchSwipeThenTap(
   page: Page,
   direction: "left" | "right",
   targetId: string,
 ) {
-  const swipeStartedAt = Date.now();
-  const tapResult = await page
+  await page.addStyleTag({
+    content:
+      ".session-song .paged-view [data-page-item] { transition: none !important; }",
+  });
+  const bounds = await page
     .locator(".session-song .paged-view")
     .first()
-    .evaluate(
-      async (element, options) => {
-        const root = element as HTMLElement;
-        const originalSetPointerCapture = root.setPointerCapture;
-        root.setPointerCapture = () => {};
-        const bounds = root.getBoundingClientRect();
-        const startX = bounds.left + bounds.width / 2;
-        const startY = bounds.top + bounds.height / 2;
-        const endX = startX + (options.direction === "left" ? -100 : 100);
-        const dispatchPointer = (
-          target: HTMLElement,
-          type: "pointerdown" | "pointermove" | "pointerup",
-          pointerId: number,
-          clientX: number,
-          clientY: number,
-        ) => {
-          target.dispatchEvent(
-            new PointerEvent(type, {
-              bubbles: true,
-              cancelable: true,
-              pointerId,
-              pointerType: "touch",
-              isPrimary: true,
-              button: 0,
-              clientX,
-              clientY,
-            }),
-          );
-        };
-        const startedAt = performance.now();
-        dispatchPointer(root, "pointerdown", 55, startX, startY);
-        dispatchPointer(root, "pointermove", 55, endX, startY);
-        dispatchPointer(root, "pointerup", 55, endX, startY);
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 190));
-        const section = document.getElementById(options.targetId);
-        if (!section || section.inert)
-          throw new Error("Swipe tap target is not ready");
-        if (performance.now() - startedAt >= 250)
-          throw new Error("Swipe tap was not dispatched within 250ms");
-        const tapBounds = section.getBoundingClientRect();
-        const tapX = tapBounds.left + tapBounds.width / 2;
-        const tapY = tapBounds.top + tapBounds.height / 2;
-        let reachedSection = false;
-        section.addEventListener(
-          "click",
-          () => {
-            reachedSection = true;
-          },
-          { once: true },
-        );
-        dispatchPointer(section, "pointerdown", 56, tapX, tapY);
-        dispatchPointer(section, "pointerup", 56, tapX, tapY);
-        const clickEvent = new PointerEvent("click", {
-          bubbles: true,
-          cancelable: true,
-          pointerId: 56,
-          pointerType: "touch",
-          isPrimary: true,
-          button: 0,
-          clientX: tapX,
-          clientY: tapY,
-        });
-        section.dispatchEvent(clickEvent);
-        root.setPointerCapture = originalSetPointerCapture;
-        return {
-          clickPrevented: clickEvent.defaultPrevented,
-          reachedSection,
-        };
-      },
-      { direction, targetId },
-    );
-  if (Date.now() - swipeStartedAt >= 250)
-    throw new Error("Swipe tap was not dispatched within 250ms");
-  return tapResult;
+    .boundingBox();
+  if (!bounds) throw new Error("Paged view has no measurable bounds");
+  const startX = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  const endX = startX + (direction === "left" ? -120 : 120);
+  const touch = await page.context().newCDPSession(page);
+  try {
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: startX, y, id: 1 }],
+    });
+    for (let step = 1; step <= 4; step += 1)
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: startX + ((endX - startX) * step) / 4, y, id: 1 }],
+      });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    const swipeEndedAt = Date.now();
+    const target = await page.evaluate((id) => {
+      const section = document.getElementById(id);
+      if (!section) throw new Error("Swipe tap target is missing");
+      const rect = section.getBoundingClientRect();
+      return {
+        inert: section.inert,
+        x: rect.left + rect.width / 2,
+        y: rect.top + Math.min(rect.height / 2, 20),
+      };
+    }, targetId);
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: target.x, y: target.y, id: 2 }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    return { targetInert: target.inert, tapDelayMs: Date.now() - swipeEndedAt };
+  } finally {
+    await touch.detach();
+  }
 }

@@ -37,7 +37,6 @@
   let pagerElement: HTMLDivElement | undefined = $state();
   let pageCount = $state(1);
   let dragging = $state(false);
-  let transitioning = $state(false);
   let measuring = $state(false);
   let measured = $state(false);
   let layout: Pagination | undefined;
@@ -47,7 +46,6 @@
   let measurementFrame = 0;
   let measurementReleaseFrame = 0;
   let transformFrame = 0;
-  let transitionTimer = 0;
   let lastObservedPage = page;
   let userPageChange: number | undefined;
   let dragOffset = 0;
@@ -123,25 +121,13 @@
   }
 
   function applyInert() {
-    if (!layout || dragging || transitioning) return;
+    if (!layout || dragging) return;
     for (const [index, element] of elements.entries()) {
       const hidden = layout.items[index]?.page !== page;
       element.inert = hidden;
       if (hidden) element.setAttribute("aria-hidden", "true");
       else element.removeAttribute("aria-hidden");
     }
-  }
-
-  function startTransition() {
-    transitioning = true;
-    window.clearTimeout(transitionTimer);
-    transitionTimer = window.setTimeout(
-      () => {
-        transitioning = false;
-        applyInert();
-      },
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 170,
-    );
   }
 
   function measure() {
@@ -265,8 +251,6 @@
         pointer.axis = "horizontal";
         suppressNextClick();
         dragging = true;
-        transitioning = false;
-        window.clearTimeout(transitionTimer);
         container?.setPointerCapture(event.pointerId);
       } else {
         pointer.axis = "vertical";
@@ -308,7 +292,7 @@
         ? page + (deltaX < 0 ? 1 : -1)
         : page;
     event.preventDefault();
-    if (nextPage === page) startTransition();
+    if (nextPage === page) applyInert();
     setPage(nextPage, true);
     scheduleTransforms();
   }
@@ -320,7 +304,7 @@
     if (axis !== "horizontal") return;
     dragging = false;
     dragOffset = 0;
-    startTransition();
+    applyInert();
     scheduleTransforms();
   }
 
@@ -331,7 +315,7 @@
     userPageChange = undefined;
     lastObservedPage = currentPage;
     onPageChange?.(currentPage, { byUser });
-    startTransition();
+    applyInert();
     scheduleTransforms();
   });
 
@@ -370,7 +354,6 @@
       window.cancelAnimationFrame(measurementFrame);
       window.cancelAnimationFrame(measurementReleaseFrame);
       window.cancelAnimationFrame(transformFrame);
-      window.clearTimeout(transitionTimer);
       window.clearTimeout(clickSuppressionTimer);
     };
   });

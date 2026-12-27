@@ -75,8 +75,11 @@
   let fragmentPages = $state<number[]>([]);
   let sectionPartCounts = $state<number[]>([]);
   let previousFragmentationSettings: unknown[] | undefined;
-  let pointerOrigin: { x: number; y: number } | undefined;
+  let pointerOrigin:
+    | { x: number; y: number; time: number; section: number; touch: boolean }
+    | undefined;
   let pointerDragged = false;
+  let touchTapSelectedAt = Number.NEGATIVE_INFINITY;
   const songSections = $derived(sections(song, { maxLines }));
   const visibleSections = $derived(
     onlySection === undefined
@@ -348,8 +351,21 @@
     );
   }
 
-  function handlePointerDown(event: MouseEvent) {
-    pointerOrigin = { x: event.clientX, y: event.clientY };
+  function isInteractiveTarget(target: unknown) {
+    return (
+      target instanceof Element &&
+      target.closest("a,button,input,select,textarea") !== null
+    );
+  }
+
+  function handlePointerDown(event: PointerEvent, sectionIndex: number) {
+    pointerOrigin = {
+      x: event.clientX,
+      y: event.clientY,
+      time: event.timeStamp,
+      section: sectionIndex,
+      touch: event.pointerType === "touch" || event.pointerType === "pen",
+    };
     pointerDragged = false;
   }
 
@@ -364,22 +380,33 @@
       pointerDragged = true;
   }
 
-  function handlePointerUp(event: MouseEvent) {
+  function handlePointerUp(event: PointerEvent) {
     handlePointerMove(event);
+    const origin = pointerOrigin;
     pointerOrigin = undefined;
+    // Chromium drops the click of a tap that stops a swipe fling, so touch taps select on pointerup.
+    if (
+      !origin?.touch ||
+      pointerDragged ||
+      event.timeStamp - origin.time > 500 ||
+      isInteractiveTarget(event.target)
+    )
+      return;
+    touchTapSelectedAt = event.timeStamp;
+    onSelectSection?.(origin.section);
   }
 
   function handleSectionClick(event: MouseEvent, sectionIndex: number) {
+    if (event.detail > 0 && event.timeStamp - touchTapSelectedAt < 1000) {
+      touchTapSelectedAt = Number.NEGATIVE_INFINITY;
+      return;
+    }
     const selection = window.getSelection()?.toString();
     if (selection || pointerDragged) {
       pointerDragged = false;
       return;
     }
-    if (
-      event.target instanceof HTMLElement &&
-      event.target.closest("a,button,input,select,textarea")
-    )
-      return;
+    if (isInteractiveTarget(event.target)) return;
     onSelectSection?.(sectionIndex);
   }
 
@@ -500,7 +527,8 @@
         handleSectionClick(event, fragmentLayout.sectionLayout.section.index)}
       onkeydown={(event) =>
         handleSectionKeydown(event, fragmentLayout.sectionLayout.section.index)}
-      onpointerdown={handlePointerDown}
+      onpointerdown={(event) =>
+        handlePointerDown(event, fragmentLayout.sectionLayout.section.index)}
       onpointermove={handlePointerMove}
       onpointerup={handlePointerUp}
       onpointercancel={() => {
