@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccountStore } from "@musicociel/auth/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createGitAdminStore } from "../src/server/admin-store.js";
 import { runUsersCli } from "../src/server/users-cli.js";
 
 const tempDirs: string[] = [];
@@ -32,7 +33,10 @@ describe("users CLI password setup", () => {
     ).toBe(0);
     expect(errors).toEqual([]);
     expect(output[0]).toContain("Created user");
-    const accounts = await createAccountStore(join(dataDir, "auth"));
+    const adminStore = await createGitAdminStore(dataDir);
+    const accounts = await createAccountStore(join(dataDir, "auth"), {
+      store: adminStore,
+    });
     const user = accounts.findUserByLocalUsername("pending-user");
     expect(user).toBeDefined();
     expect(accounts.hasLocalPassword(user!.id)).toBe(false);
