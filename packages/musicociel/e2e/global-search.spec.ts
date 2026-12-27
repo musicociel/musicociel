@@ -110,6 +110,49 @@ test("global search keeps result positions stable while refreshing", async ({
   }
 });
 
+test("global search shows previous results without waiting for the server", async ({
+  page,
+  server,
+}) => {
+  await page.goto(server.localUrl);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Amazing Grace");
+  const result = search.locator("li").filter({ hasText: "Amazing Grace" });
+  await expect(result).toBeVisible();
+  await result.locator("a").click();
+  await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
+
+  let releaseLibraries = () => {};
+  const librariesGate = new Promise<void>(
+    (resolve) => (releaseLibraries = resolve),
+  );
+  await page.route("**/api/libraries", async (route) => {
+    await librariesGate;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await page.keyboard.press("Control+k");
+    const reopened = page.getByRole("dialog", { name: "Search" });
+    await expect(
+      reopened.locator("li").filter({ hasText: "Amazing Grace" }),
+    ).toBeVisible({ timeout: 1000 });
+    await page.keyboard.press("Escape");
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.keyboard.press("Control+k");
+    const reloaded = page.getByRole("dialog", { name: "Search" });
+    await expect(
+      reloaded.locator("li").filter({ hasText: "Amazing Grace" }),
+    ).toBeVisible();
+  } finally {
+    releaseLibraries();
+    await page.unroute("**/api/libraries");
+  }
+});
+
 test("global search preserves its query across navigation and reload until cleared", async ({
   page,
   server,

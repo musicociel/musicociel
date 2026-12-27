@@ -177,7 +177,10 @@ export async function checkServerReachability(
   }
 }
 
-function cachedLibraries(): { libraries: LibraryHead[]; error?: unknown } {
+export function cachedLibraries(): {
+  libraries: LibraryHead[];
+  error?: unknown;
+} {
   try {
     const saved = localStorage.getItem("musicociel.libraries");
     if (!saved) return { libraries: [] };

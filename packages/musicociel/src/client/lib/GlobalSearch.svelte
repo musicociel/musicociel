@@ -2,7 +2,6 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
-  import { browserFetch, loadLibraries } from "#lib/api";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     addToCurrentSession,
@@ -11,9 +10,7 @@
     makeCurrentInSession,
     type CurrentSessionRecord,
   } from "#lib/current-session";
-  import { readLibraryCache, syncLibraryPublication } from "#lib/library";
   import {
-    extractGlobalSearchSong,
     globalSearchActionsEnabled,
     globalSearchQueryMatchesLyrics,
     globalSearchResultPage,
@@ -24,8 +21,11 @@
   import { sessionSongActions } from "#lib/session-state";
   import type { SessionPlanEntry } from "../../protocol/index.js";
   import { globalSearchQuery } from "#lib/global-search-state";
+  import {
+    globalSearchIndex,
+    refreshGlobalSearchIndex,
+  } from "#lib/global-search-index.svelte";
   import { GLOBAL_SEARCH_OPEN_EVENT } from "#lib/header-search";
-  import { IndexedDbPublicationStore } from "#lib/storage";
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
@@ -67,18 +67,19 @@
   afterNavigate(() => {
     open = false;
   });
-  let loading = $state(false);
-  let error = $state("");
+  const loading = $derived(globalSearchIndex.loading);
+  const error = $derived(
+    globalSearchIndex.cacheUnavailable ? m.searchCacheUnavailable() : "",
+  );
   let searchInput = $state<HTMLInputElement>();
   let addingKey = $state("");
   let currentSession = $state<CurrentSessionRecord | null>(null);
   let currentSessionPlan = $state<SessionPlanEntry[]>([]);
   let currentSessionLiveEntryId = $state<string | undefined>();
   let currentSessionPlanLoaded = $state(false);
-  let songs = $state<GlobalSearchSong[]>([]);
-  let debouncedQuery = $state("");
+  const songs = $derived(globalSearchIndex.songs);
+  let debouncedQuery = $state($globalSearchQuery);
   let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
-  let indexGeneration = 0;
   let sessionPlanGeneration = 0;
   const results = $derived(searchGlobalSongs(songs, debouncedQuery));
   const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
@@ -98,7 +99,7 @@
     onAddToPlan !== undefined || currentSessionPlanLoaded,
   );
   const searchActionsDisabled = $derived(
-    !globalSearchActionsEnabled(!loading, actionPlanLoaded),
+    !globalSearchActionsEnabled(globalSearchIndex.ready, actionPlanLoaded),
   );
   const externalOffline = $derived(
     !onAddToPlan &&
@@ -113,10 +114,6 @@
       song,
       actionRights,
     );
-  }
-
-  function markServerReachable() {
-    connectivityState.server = "online";
   }
 
   function openSongFromResult(event: MouseEvent, song: GlobalSearchSong) {
@@ -141,71 +138,8 @@
     return () => clearTimeout(timeout);
   });
 
-  async function loadIndex() {
-    const generation = ++indexGeneration;
-    loading = true;
-    error = "";
-    const loaded: GlobalSearchSong[] = [];
-    let cacheUnavailable = false;
-    try {
-      const libraryResult = await loadLibraries(browserFetch);
-      if (libraryResult.reachable) markServerReachable();
-      if (libraryResult.error && !libraryResult.libraries.length)
-        throw libraryResult.error;
-      await Promise.all(
-        libraryResult.libraries.map(async (library) => {
-          const store = new IndexedDbPublicationStore(library.name);
-          try {
-            await syncLibraryPublication(
-              library,
-              store,
-              location.origin,
-              browserFetch,
-            ).catch(() => undefined);
-            const cached = await readLibraryCache(store);
-            await Promise.all(
-              cached.songs.map(async (item) => {
-                const file = await store.get(item.path);
-                if (!file?.version) {
-                  cacheUnavailable = true;
-                  return;
-                }
-                try {
-                  loaded.push(
-                    extractGlobalSearchSong(
-                      library.name,
-                      item.path,
-                      file.version,
-                      new TextDecoder().decode(file.bytes),
-                      file.bytes,
-                    ),
-                  );
-                } catch {
-                  return;
-                }
-              }),
-            );
-          } catch {
-            cacheUnavailable = true;
-          } finally {
-            await store.close().catch(() => {});
-          }
-        }),
-      );
-      if (generation !== indexGeneration) return;
-      songs = loaded;
-      if (cacheUnavailable) error = m.searchCacheUnavailable();
-    } catch {
-      if (generation !== indexGeneration) return;
-      songs = loaded;
-      error = m.searchCacheUnavailable();
-    } finally {
-      if (generation === indexGeneration) loading = false;
-    }
-  }
-
   $effect(() => {
-    if (open) void loadIndex();
+    if (open) void refreshGlobalSearchIndex();
   });
 
   $effect(() => {
@@ -402,7 +336,7 @@
         class="h-full min-h-0 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
         onscroll={() => searchInput?.blur()}
       >
-        {#if !loading && $globalSearchQuery.trim() && results.length === 0}
+        {#if globalSearchIndex.ready && !loading && $globalSearchQuery.trim() && results.length === 0}
           <p class="px-2 py-6 text-center text-sm text-neutral-500">
             {m.noSongsFound()}
           </p>
