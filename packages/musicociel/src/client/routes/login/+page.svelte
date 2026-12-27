@@ -188,10 +188,7 @@
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
       };
-      error =
-        data.error === "invalid_token"
-          ? m.passwordResetInvalid()
-          : m.passwordResetFailed();
+      error = apiErrorMessage(data.error, () => m.passwordResetFailed());
       return;
     }
     clearRecoveryFragment();

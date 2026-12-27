@@ -710,5 +710,6 @@
   "resendVerificationEmail": "Resend verification e-mail",
   "emailVerificationSent": "If mail is configured, a verification link has been sent.",
   "emailSavedWithoutMail": "E-mail saved. Configure mail to verify it.",
-  "emailUpdateFailed": "Could not update the e-mail address."
+  "emailUpdateFailed": "Could not update the e-mail address.",
+  "mailNotConfigured": "Mail is not configured on this server."
 }
