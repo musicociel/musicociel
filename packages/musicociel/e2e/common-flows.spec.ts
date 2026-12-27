@@ -257,15 +257,25 @@ async function pairDeviceThroughDrawer(
   const context = await browser.newContext({ serviceWorkers: "allow" });
   try {
     const devicePage = await context.newPage();
+    await devicePage.goto(`${server.localUrl}/join#c=bad`);
+    await expect(
+      devicePage.getByRole("heading", { name: "Link unavailable" }),
+    ).toBeVisible();
+    const timeOrigin = await devicePage.evaluate(() => performance.timeOrigin);
     const redeemedResponse = devicePage.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
         response.request().method() === "POST",
     );
-    await devicePage.goto(pairingUrl);
+    await devicePage.evaluate((hash) => {
+      window.location.hash = hash;
+    }, new URL(pairingUrl).hash);
     await expect(
       devicePage.getByRole("link", { name: "Continue", exact: true }),
     ).toBeVisible();
+    expect(await devicePage.evaluate(() => performance.timeOrigin)).toBe(
+      timeOrigin,
+    );
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
     const code = (

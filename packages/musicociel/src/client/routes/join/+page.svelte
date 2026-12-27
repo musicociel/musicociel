@@ -180,7 +180,20 @@
     }
   }
 
-  onMount(async () => {
+  let hashRequestId = 0;
+
+  async function processHash() {
+    const requestId = ++hashRequestId;
+    status = "loading";
+    message = "";
+    destination = "/";
+    mode = "signup";
+    username = "";
+    displayName = "";
+    password = "";
+    submitting = false;
+    pairedClient = undefined;
+    config = undefined;
     const parsed = parseHash();
     flow = parsed.flow;
     secret = parsed.secret;
@@ -194,17 +207,25 @@
     } catch {
       // continue
     }
-    if (flow === "pass") {
-      await redeemPass(secret);
-    } else if (flow === "client") {
-      await redeemClient(secret);
-    } else if (flow === "invite") {
+    if (requestId !== hashRequestId) return;
+    if (parsed.flow === "pass") {
+      await redeemPass(parsed.secret);
+    } else if (parsed.flow === "client") {
+      await redeemClient(parsed.secret);
+    } else if (parsed.flow === "invite") {
       if (config?.user) {
-        await redeemInviteForSignedInUser(secret);
+        await redeemInviteForSignedInUser(parsed.secret);
       } else {
         status = "ready";
       }
     }
+  }
+
+  onMount(() => {
+    const handleHashChange = () => void processHash();
+    void processHash();
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
   });
   const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
 
