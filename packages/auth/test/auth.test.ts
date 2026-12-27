@@ -572,11 +572,52 @@ describe("@musicociel/auth generic engine", () => {
     ).toBe(true);
   });
 
-  it("reports pairing status as pending, redeemed, and expired", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+  it("keeps a client paired when the onClientPaired hook fails", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
       policy: makePolicy(),
+      onClientPaired: async () => {
+        throw new Error("group assignment unavailable");
+      },
+    });
+    const admin = userPrincipal("admin");
+    await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+    const pairing = await auth.createPairing(admin, {
+      label: "Unassigned device",
+      extra: { displayGroupId: "unavailable" },
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      const redeemed = await auth.redeemPairing(pairing.secret, {});
+      expect(redeemed.ok).toBe(true);
+      if (!redeemed.ok) return;
+      expect(auth.getClient(redeemed.client.id)).toMatchObject({
+        id: redeemed.client.id,
+        label: "Unassigned device",
+      });
+      expect(auth.previewPairing(pairing.secret)).toMatchObject({
+        ok: false,
+        status: 404,
+      });
+      expect(warning).toHaveBeenCalledOnce();
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining("the client remains paired"),
+      );
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it("reports pairing status as pending, redeemed, and expired", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let receivedExtra: unknown;
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+      validatePairingExtra: (extra) => {
+        receivedExtra = extra;
+      },
     });
     const admin = userPrincipal("admin");
     await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
@@ -592,12 +633,26 @@ describe("@musicociel/auth generic engine", () => {
     const base = `http://127.0.0.1:${port}`;
 
     try {
+      for (const extra of [null, [], "invalid"]) {
+        const invalidExtra = await fetch(`${base}/api/auth/clients/pair`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ extra }),
+        });
+        expect(invalidExtra.status).toBe(400);
+        expect(await invalidExtra.json()).toEqual({ error: "invalid_request" });
+      }
       const created = await fetch(`${base}/api/auth/clients/pair`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: "Paired device", kind: "tablet" }),
+        body: JSON.stringify({
+          label: "Paired device",
+          kind: "tablet",
+          extra: { metadata: "opaque" },
+        }),
       });
       expect(created.status).toBe(201);
+      expect(receivedExtra).toEqual({ metadata: "opaque" });
       const { pairing } = (await created.json()) as {
         pairing: { id: string; secret: string; expires: string };
       };

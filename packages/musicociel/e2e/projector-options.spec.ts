@@ -93,7 +93,7 @@ test("projector options and paired displays follow live sessions", async ({
       `${server.localUrl}/api/auth/clients/pair`,
       {
         data: {
-          displayGroupId: displayGroup.id,
+          extra: { displayGroupId: displayGroup.id },
           label: "Phase three display",
           grants: [
             { scope: "library:e2e", roles: ["viewer"] },

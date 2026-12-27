@@ -125,7 +125,7 @@
             entry.subject.slice("group:".length),
           ),
           ...(selectedDisplayGroup
-            ? { displayGroupId: selectedDisplayGroup }
+            ? { extra: { displayGroupId: selectedDisplayGroup } }
             : {}),
         };
     const response = await fetch("/api/auth/clients/pair", {

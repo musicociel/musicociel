@@ -473,6 +473,14 @@ function patAllows(
   return expandScopeRoles(policy, scope, direct, patAdmin).has(role);
 }
 
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   const { policy } = options;
   const nowMs = options.now ?? Date.now;
@@ -501,8 +509,6 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     loadJsonArray<PassLinkRecord>(paths.passes),
     loadJsonArray<PairingRecord>(paths.pairings),
   ]);
-  const redeemingPairingIds = new Set<string>();
-
   function deviceBlockedRoles(
     roleGrants: readonly Pick<PassGrant, "scope" | "roles">[],
   ): BlockedRole[] {
@@ -1775,91 +1781,88 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const pairing = pairings.find((p) => p.secret === secret);
     if (!pairing || pairing.used || isExpired(pairing.expires))
       return { ok: false, status: 404, error: "invalid_pairing" };
-    if (redeemingPairingIds.has(pairing.id)) {
-      return { ok: false, status: 409, error: "invalid_pairing" };
-    }
-    redeemingPairingIds.add(pairing.id);
 
     const token = randomBytes(32).toString("base64url");
     const now = new Date(nowMs()).toISOString();
-    const previousState = { clients, grants, groups, pairings };
 
-    try {
-      if (pairing.reconnectClientId) {
-        const target = clients.find((c) => c.id === pairing.reconnectClientId);
-        if (!target)
-          return { ok: false, status: 404, error: "invalid_pairing" };
-        const rotated: ClientRecord = {
-          ...target,
-          hash: sha256(token),
-          lastSeen: now,
-        };
-        clients = clients.map((c) => (c.id === target.id ? rotated : c));
-        const sub = clientSubject(target.id);
-        const pub = publicClient(rotated);
-        await options.onClientPaired?.(pub, pairing.extra);
-        pairings = pairings.map((p) =>
-          p.id === pairing.id
-            ? { ...p, used: true, redeemedClientId: target.id }
-            : p.reconnectClientId === target.id
-              ? { ...p, used: true }
-              : p,
-        );
-        await save();
-        for (const g of listSubjectGrants(sub)) await notify(sub, g.scope);
-        await options.onClientChanged?.(pub);
-        return { ok: true, token, client: pub };
-      }
-
-      const record: ClientRecord = {
-        id: randomId(),
-        label: pairing.label,
-        ...(pairing.kind ? { kind: pairing.kind } : {}),
+    if (pairing.reconnectClientId) {
+      const target = clients.find((c) => c.id === pairing.reconnectClientId);
+      if (!target) return { ok: false, status: 404, error: "invalid_pairing" };
+      const rotated: ClientRecord = {
+        ...target,
         hash: sha256(token),
-        created: now,
         lastSeen: now,
       };
-      clients = [...clients, record];
-      const sub = clientSubject(record.id);
-      for (const g of pairing.grants) {
-        grants = [
-          ...grants,
-          {
-            id: randomId(),
-            subject: sub,
-            scope: g.scope,
-            roles: [...g.roles],
-            grantedBy: pairing.createdBy,
-            created: now,
-          },
-        ];
-      }
-      if (pairing.groups.length > 0) {
-        const set = new Set(pairing.groups);
-        groups = groups.map((g) =>
-          set.has(g.id) && !g.members.includes(sub)
-            ? { ...g, members: [...g.members, sub] }
-            : g,
-        );
-      }
-      const pub = publicClient(record);
-      await options.onClientPaired?.(pub, pairing.extra);
+      clients = clients.map((c) => (c.id === target.id ? rotated : c));
+      const sub = clientSubject(target.id);
+      const pub = publicClient(rotated);
       pairings = pairings.map((p) =>
         p.id === pairing.id
-          ? { ...p, used: true, redeemedClientId: record.id }
-          : p,
+          ? { ...p, used: true, redeemedClientId: target.id }
+          : p.reconnectClientId === target.id
+            ? { ...p, used: true }
+            : p,
       );
       await save();
+      await runClientPairedHook(pub, pairing.extra);
+      for (const g of listSubjectGrants(sub)) await notify(sub, g.scope);
       await options.onClientChanged?.(pub);
       return { ok: true, token, client: pub };
-    } catch (error) {
-      clients = previousState.clients;
-      grants = previousState.grants;
-      groups = previousState.groups;
-      pairings = previousState.pairings;
-      throw error;
-    } finally {
-      redeemingPairingIds.delete(pairing.id);
+    }
+
+    const record: ClientRecord = {
+      id: randomId(),
+      label: pairing.label,
+      ...(pairing.kind ? { kind: pairing.kind } : {}),
+      hash: sha256(token),
+      created: now,
+      lastSeen: now,
+    };
+    clients = [...clients, record];
+    const sub = clientSubject(record.id);
+    for (const g of pairing.grants) {
+      grants = [
+        ...grants,
+        {
+          id: randomId(),
+          subject: sub,
+          scope: g.scope,
+          roles: [...g.roles],
+          grantedBy: pairing.createdBy,
+          created: now,
+        },
+      ];
+    }
+    if (pairing.groups.length > 0) {
+      const set = new Set(pairing.groups);
+      groups = groups.map((g) =>
+        set.has(g.id) && !g.members.includes(sub)
+          ? { ...g, members: [...g.members, sub] }
+          : g,
+      );
+    }
+    const pub = publicClient(record);
+    pairings = pairings.map((p) =>
+      p.id === pairing.id
+        ? { ...p, used: true, redeemedClientId: record.id }
+        : p,
+    );
+    await save();
+    await runClientPairedHook(pub, pairing.extra);
+    await options.onClientChanged?.(pub);
+    return { ok: true, token, client: pub };
+  }
+
+  async function runClientPairedHook(
+    client: ClientInfo,
+    extra: unknown,
+  ): Promise<void> {
+    try {
+      await options.onClientPaired?.(client, extra);
+    } catch {
+      console.warn(
+        "[musicociel/auth] onClientPaired failed after pairing; the client remains paired.",
+      );
     }
   }
 
@@ -2187,10 +2190,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
-        if (
-          body.displayGroupId !== undefined &&
-          typeof body.displayGroupId !== "string"
-        ) {
+        if (body.extra !== undefined && !isPlainJsonObject(body.extra)) {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
@@ -2210,9 +2210,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
                 ),
               }
             : {}),
-          ...(typeof body.displayGroupId === "string"
-            ? { extra: { displayGroupId: body.displayGroupId } }
-            : {}),
+          ...(body.extra !== undefined ? { extra: body.extra } : {}),
         });
         writeJson(res, 201, { pairing });
         return true;
