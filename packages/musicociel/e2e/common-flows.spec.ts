@@ -245,7 +245,7 @@ async function pairDeviceThroughDrawer(
   const pairingUrl = (
     await drawer
       .locator("code")
-      .filter({ hasText: /\/join(?:\?display=projector)?#c=/u })
+      .filter({ hasText: /\/join#c=/u })
       .textContent()
   )?.trim();
   if (!pairingUrl) throw new Error("Pairing link was not displayed");
@@ -254,9 +254,7 @@ async function pairDeviceThroughDrawer(
   try {
     const devicePage = await context.newPage();
     const pairingUrlValue = new URL(pairingUrl);
-    await devicePage.goto(
-      `${server.localUrl}/join${pairingUrlValue.search}#c=bad`,
-    );
+    await devicePage.goto(`${server.localUrl}/join#c=bad`);
     await expect(
       devicePage.getByRole("heading", { name: "Link unavailable" }),
     ).toBeVisible();

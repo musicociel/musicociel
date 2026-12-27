@@ -81,10 +81,19 @@ test("projector options and paired displays follow live sessions", async ({
       "projector-header-library-background-1280x720.png",
     );
 
+    const groupResponse = await page.request.post(
+      `${server.localUrl}/api/display-groups`,
+      { data: { name: "Phase three screens" } },
+    );
+    expect(groupResponse.status()).toBe(201);
+    const { displayGroup } = (await groupResponse.json()) as {
+      displayGroup: { id: string };
+    };
     const pairingResponse = await page.request.post(
       `${server.localUrl}/api/auth/clients/pair`,
       {
         data: {
+          displayGroupId: displayGroup.id,
           label: "Phase three display",
           grants: [
             { scope: "library:e2e", roles: ["viewer"] },
@@ -110,7 +119,7 @@ test("projector options and paired displays follow live sessions", async ({
     );
     await display.setViewportSize({ width: 1280, height: 720 });
     await display.goto(
-      `${server.localUrl}/join?display=projector#c=${encodeURIComponent(pairing.secret)}`,
+      `${server.localUrl}/join#c=${encodeURIComponent(pairing.secret)}`,
     );
     const continueLink = display.getByRole("link", {
       name: "Continue",
@@ -120,32 +129,7 @@ test("projector options and paired displays follow live sessions", async ({
     await continueLink.click();
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
-    const { client } = (await redeemed.json()) as {
-      client: { id: string };
-    };
     await display.waitForURL((url) => url.pathname === "/display");
-
-    const outputGrant = await page.request.put(
-      `${server.localUrl}/api/auth/grants`,
-      {
-        data: {
-          subject: `client:${client.id}`,
-          scope: `display:${client.id}`,
-          roles: ["output"],
-        },
-      },
-    );
-    expect(outputGrant.status()).toBe(200);
-    const groupResponse = await page.request.post(
-      `${server.localUrl}/api/display-groups`,
-      {
-        data: {
-          name: "Phase three screens",
-          displayClientIds: [client.id],
-        },
-      },
-    );
-    expect(groupResponse.status()).toBe(201);
 
     await expect(
       display.getByRole("heading", { name: "Waiting for a session" }),

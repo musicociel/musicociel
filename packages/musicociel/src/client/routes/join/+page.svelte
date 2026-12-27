@@ -63,17 +63,11 @@
     const libGrant = data.pass.grants.find((g) =>
       g.scope.startsWith("library:"),
     );
-    const displayParam = new URLSearchParams(window.location.search).get(
-      "display",
-    );
     if (sessionGrant) {
       const room = encodeURIComponent(
         sessionGrant.scope.slice("session:".length),
       );
-      destination =
-        displayParam === "projector"
-          ? `/projector?room=${room}`
-          : `/session/${room}`;
+      destination = `/session/${room}`;
     } else if (libGrant) {
       destination = "/";
     } else {
@@ -102,9 +96,6 @@
       client: { id: string; code: string; label: string };
     };
     pairedClient = data.client;
-    const requestedDisplay =
-      new URLSearchParams(window.location.search).get("display") ===
-      "projector";
     let canShowSessions = false;
     try {
       const displayResponse = await fetch("/api/displays/me", {
@@ -119,7 +110,7 @@
     } catch {
       canShowSessions = false;
     }
-    destination = requestedDisplay || canShowSessions ? "/display" : "/";
+    destination = canShowSessions ? "/display" : "/";
     status = "done";
     message = m.pairedAs({
       label: data.client.label,

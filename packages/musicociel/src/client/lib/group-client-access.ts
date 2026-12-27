@@ -14,13 +14,17 @@ export interface GroupAccessInfo {
   members: string[];
 }
 
+function isClientRoleDisallowed(scope: string, role: string): boolean {
+  return !clientAllowed(scope, role);
+}
+
 export function blockedClientRoles(
   grants: readonly Pick<PassGrant, "scope" | "roles">[],
 ): BlockedRole[] {
   const blocked = new Map<string, BlockedRole>();
   for (const grant of grants) {
     for (const role of grant.roles) {
-      if (!clientAllowed(grant.scope, role)) {
+      if (isClientRoleDisallowed(grant.scope, role)) {
         blocked.set(`${grant.scope}\u0000${role}`, {
           scope: grant.scope,
           role,
@@ -35,7 +39,7 @@ export function clientDisallowedRoles(
   scope: string,
   roles: readonly string[],
 ): string[] {
-  return roles.filter((role) => !clientAllowed(scope, role));
+  return roles.filter((role) => isClientRoleDisallowed(scope, role));
 }
 
 export function formatBlockedRoles(roles: readonly BlockedRole[]): string {

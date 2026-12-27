@@ -300,20 +300,6 @@ describe("musicociel server access model & Display Groups", () => {
       client: { id: string; code: string; label: string };
     };
 
-    // Grant display:<id>:output to display client
-    await fetch(`${base}/api/auth/grants`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: adminCookie,
-      },
-      body: JSON.stringify({
-        subject: `client:${displayClient.id}`,
-        scope: `display:${displayClient.id}`,
-        roles: ["output"],
-      }),
-    });
-
     // Create Display Group containing Front Projector
     const dgRes = await fetch(`${base}/api/display-groups`, {
       method: "POST",
@@ -330,6 +316,10 @@ describe("musicociel server access model & Display Groups", () => {
     const { displayGroup } = (await dgRes.json()) as {
       displayGroup: { id: string };
     };
+    const displayMeBefore = (await fetch(`${base}/api/displays/me`, {
+      headers: { Cookie: displayCookie },
+    }).then((r) => r.json())) as { display: boolean };
+    expect(displayMeBefore.display).toBe(true);
     const otherGroupRes = await fetch(`${base}/api/display-groups`, {
       method: "POST",
       headers: {
@@ -466,14 +456,14 @@ describe("musicociel server access model & Display Groups", () => {
       displaySocket.once("close", (code) => resolve(code));
     });
     const updateGroupRes = await fetch(
-      `${base}/api/display-groups/${otherGroup.id}`,
+      `${base}/api/display-groups/${displayGroup.id}`,
       {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Cookie: adminCookie,
         },
-        body: JSON.stringify({ displayClientIds: [displayClient.id] }),
+        body: JSON.stringify({ displayClientIds: [] }),
       },
     );
     expect(updateGroupRes.status).toBe(200);
@@ -486,6 +476,27 @@ describe("musicociel server access model & Display Groups", () => {
     ]);
     if (closeTimeout) clearTimeout(closeTimeout);
     expect(displayCloseCode).toBe(4003);
+    const displayMeAfterRemoval = (await fetch(`${base}/api/displays/me`, {
+      headers: { Cookie: displayCookie },
+    }).then((r) => r.json())) as { display: boolean };
+    expect(displayMeAfterRemoval.display).toBe(false);
+
+    const addToOtherGroupRes = await fetch(
+      `${base}/api/display-groups/${otherGroup.id}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({ displayClientIds: [displayClient.id] }),
+      },
+    );
+    expect(addToOtherGroupRes.status).toBe(200);
+    const displayMeAfterAdd = (await fetch(`${base}/api/displays/me`, {
+      headers: { Cookie: displayCookie },
+    }).then((r) => r.json())) as { display: boolean };
+    expect(displayMeAfterAdd.display).toBe(true);
 
     // Booth tech can uncast -> immediately loses `operator`
     const uncastRes = await fetch(

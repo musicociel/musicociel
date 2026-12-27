@@ -77,6 +77,7 @@ export interface MusicocielPolicyOptions {
   getDisplayGroupsForRoom?: (room: string) => readonly string[];
   /** Returns all display client IDs belonging to groups currently casting `room`. */
   getDisplayClientsForRoom?: (room: string) => readonly string[];
+  isDisplayGroupMember?: (clientId: string) => boolean;
 }
 
 export function createMusicocielAuthPolicy(
@@ -121,6 +122,20 @@ export function createMusicocielAuthPolicy(
       role: string,
       baseCan: (principal: P, scope: string, role: string) => boolean,
     ): boolean {
+      const clientId =
+        typeof principal === "object" &&
+        principal !== null &&
+        "client" in principal
+          ? (principal as { client?: { id?: string } }).client?.id
+          : undefined;
+      if (
+        role === "output" &&
+        clientId &&
+        scope === displayScope(clientId) &&
+        options.isDisplayGroupMember?.(clientId)
+      ) {
+        return true;
+      }
       if (scopeKind(scope) !== "session") return false;
       // Booth operator rule: displayGroup:<id>:cast grants temporary `operator`
       // (and implied `follower`), NEVER `host`, while the session is cast.
@@ -128,6 +143,13 @@ export function createMusicocielAuthPolicy(
       const room = scope.slice("session:".length);
       if (role === "follower") {
         const displayClientIds = options.getDisplayClientsForRoom?.(room) ?? [];
+        if (
+          clientId &&
+          displayClientIds.includes(clientId) &&
+          options.isDisplayGroupMember?.(clientId)
+        ) {
+          return true;
+        }
         for (const clientId of displayClientIds) {
           if (baseCan(principal, displayScope(clientId), "output")) {
             return true;

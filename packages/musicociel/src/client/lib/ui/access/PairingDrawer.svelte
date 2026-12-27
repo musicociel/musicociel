@@ -124,6 +124,9 @@
           groups: memberGroups.map((entry) =>
             entry.subject.slice("group:".length),
           ),
+          ...(selectedDisplayGroup
+            ? { displayGroupId: selectedDisplayGroup }
+            : {}),
         };
     const response = await fetch("/api/auth/clients/pair", {
       method: "POST",
@@ -150,9 +153,6 @@
     pairingId = data.pairing.id;
     pairingExpires = data.pairing.expires;
     const url = new SvelteURL("/join", window.location.origin);
-    if (selectedDisplayGroup) {
-      url.searchParams.set("display", "projector");
-    }
     url.hash = `c=${encodeURIComponent(data.pairing.secret)}`;
     pairingUrl = url.href;
     try {
@@ -194,46 +194,9 @@
     if (status.status === "redeemed" && status.client) {
       pairedClient = status.client;
       stopPolling();
-      await completePairing(status.client);
       onComplete();
     } else if (status.status === "expired") {
       stopPolling();
-    }
-  }
-
-  async function completePairing(client: ListedClient["client"]) {
-    if (!selectedDisplayGroup || reconnectClientId) return;
-    try {
-      const grantResponse = await fetch("/api/auth/grants", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject: `client:${client.id}`,
-          scope: `display:${client.id}`,
-          roles: ["output"],
-        }),
-      });
-      if (!grantResponse.ok) throw new Error("display_grant_failed");
-      if (!selectedDisplayGroup || reconnectClientId) return;
-      const group = displayGroups.find(
-        (candidate) => candidate.id === selectedDisplayGroup,
-      );
-      if (!group) throw new Error("display_group_not_found");
-      const groupResponse = await fetch(
-        `/api/display-groups/${encodeURIComponent(group.id)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            displayClientIds: [
-              ...new Set([...group.displayClientIds, client.id]),
-            ],
-          }),
-        },
-      );
-      if (!groupResponse.ok) throw new Error("display_group_update_failed");
-    } catch {
-      error = "pairing_complete_failed";
     }
   }
 

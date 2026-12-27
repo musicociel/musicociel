@@ -7,46 +7,51 @@ interface ApiErrorDetails {
   devices?: Array<{ id: string; label: string }>;
 }
 
+function isStringRecordArray(
+  value: unknown,
+  keys: readonly string[],
+): value is Array<Record<string, string>> {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        !Array.isArray(entry) &&
+        keys.every(
+          (key) => typeof (entry as Record<string, unknown>)[key] === "string",
+        ),
+    )
+  );
+}
+
 function parseErrorDetails(details: unknown): ApiErrorDetails | undefined {
   if (typeof details !== "object" || details === null) return undefined;
   const value = details as Record<string, unknown>;
   if (
-    !Array.isArray(value.blockedRoles) ||
+    !isStringRecordArray(value.blockedRoles, ["scope", "role"]) ||
     !value.blockedRoles.every(
       (entry) =>
-        typeof entry === "object" &&
-        entry !== null &&
-        typeof (entry as Record<string, unknown>).scope === "string" &&
-        typeof (entry as Record<string, unknown>).role === "string" &&
-        rolesForScope((entry as Record<string, string>).scope).includes(
-          (entry as Record<string, string>).role,
-        ) &&
-        !clientAllowed(
-          (entry as Record<string, string>).scope,
-          (entry as Record<string, string>).role,
-        ),
+        rolesForScope(entry.scope).includes(entry.role) &&
+        !clientAllowed(entry.scope, entry.role),
     )
   ) {
     return undefined;
   }
   if (
     value.devices !== undefined &&
-    (!Array.isArray(value.devices) ||
-      !value.devices.every(
-        (entry) =>
-          typeof entry === "object" &&
-          entry !== null &&
-          typeof (entry as Record<string, unknown>).id === "string" &&
-          typeof (entry as Record<string, unknown>).label === "string",
-      ))
+    !isStringRecordArray(value.devices, ["id", "label"])
   ) {
     return undefined;
   }
   return {
-    blockedRoles: value.blockedRoles as BlockedRole[],
+    blockedRoles: value.blockedRoles.map(({ scope, role }) => ({
+      scope,
+      role,
+    })),
     ...(value.devices
       ? {
-          devices: value.devices as Array<{ id: string; label: string }>,
+          devices: value.devices.map(({ id, label }) => ({ id, label })),
         }
       : {}),
   };

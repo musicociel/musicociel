@@ -272,6 +272,29 @@ test("named access management, pagination, and device pairing", async ({
     (item) => item.client.label === "Access device",
   );
   expect(device).toBeDefined();
+  await pairingDrawer.getByRole("button", { name: "Close" }).first().click();
+  const addDisplaySelect = page.getByLabel("Add display", { exact: true });
+  await expect(
+    addDisplaySelect.locator("option").filter({ hasText: "Access device" }),
+  ).toHaveCount(1);
+  const deviceCard = page
+    .locator("article")
+    .filter({ hasText: "Access device" })
+    .first();
+  await expect(deviceCard.getByText("Screen", { exact: true })).toHaveCount(0);
+  await addDisplaySelect.selectOption(device!.client.id);
+  const displayGroupRow = page
+    .getByRole("listitem")
+    .filter({ hasText: "Main Stage" })
+    .last();
+  await displayGroupRow
+    .getByRole("button", { name: "Add display", exact: true })
+    .click();
+  await expect(deviceCard.getByText("Screen", { exact: true })).toBeVisible();
+  await displayGroupRow
+    .getByRole("button", { name: /Remove Access device/u })
+    .click();
+  await expect(deviceCard.getByText("Screen", { exact: true })).toHaveCount(0);
   const deviceGrants = (await (
     await page.request.get(
       `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`client:${device!.client.id}`)}`,
@@ -281,7 +304,6 @@ test("named access management, pagination, and device pairing", async ({
     scope: "library:e2e",
     roles: ["viewer"],
   });
-  await pairingDrawer.getByRole("button", { name: "Close" }).first().click();
 
   for (const [width, height, suffix] of [
     [1280, 800, "1280x800"],

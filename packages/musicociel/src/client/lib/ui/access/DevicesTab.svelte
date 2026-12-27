@@ -55,22 +55,6 @@
   }
 
   async function setDisplays(group: DisplayGroupRow, ids: string[]) {
-    const added = ids.filter((id) => !group.displayClientIds.includes(id));
-    for (const id of added) {
-      const grantResponse = await fetch("/api/auth/grants", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject: `client:${id}`,
-          scope: `display:${id}`,
-          roles: ["output"],
-        }),
-      });
-      if (!grantResponse.ok) {
-        error = "group_update_failed";
-        return;
-      }
-    }
     const response = await fetch(
       `/api/display-groups/${encodeURIComponent(group.id)}`,
       {
@@ -84,6 +68,15 @@
       return;
     }
     await refreshDisplayGroups();
+  }
+
+  async function reloadClients() {
+    await clients.reload();
+    while (clients.hasMore && !clients.error) {
+      const count = clients.items.length;
+      await clients.loadMore();
+      if (clients.items.length === count) break;
+    }
   }
 
   async function deleteDisplayGroup(group: DisplayGroupRow) {
@@ -111,7 +104,7 @@
       error = "client_revoke_failed";
       return;
     }
-    await Promise.all([clients.reload(), refreshDisplayGroups()]);
+    await Promise.all([reloadClients(), refreshDisplayGroups()]);
   }
 
   function clientEntry(
@@ -136,7 +129,7 @@
   }
 
   onMount(() => {
-    void Promise.all([clients.reload(), refreshDisplayGroups()]);
+    void Promise.all([reloadClients(), refreshDisplayGroups()]);
   });
 </script>
 
@@ -359,6 +352,6 @@
     {reconnectClientId}
     onClose={() => (pairingOpen = false)}
     onComplete={() =>
-      void Promise.all([clients.reload(), refreshDisplayGroups()])}
+      void Promise.all([reloadClients(), refreshDisplayGroups()])}
   />
 {/if}

@@ -739,6 +739,13 @@ export async function startServer(
     );
   }
 
+  function pairingDisplayGroupId(extra: unknown): string | undefined {
+    if (typeof extra !== "object" || extra === null) return undefined;
+    const displayGroupId = (extra as { displayGroupId?: unknown })
+      .displayGroupId;
+    return typeof displayGroupId === "string" ? displayGroupId : undefined;
+  }
+
   const authRef: { current?: AuthEngine } = {};
   const auth = await createAuth({
     dataDir,
@@ -749,6 +756,8 @@ export async function startServer(
         displayGroups
           .getGroupsForRoom(room)
           .flatMap((gid) => displayGroups.get(gid)?.displayClientIds ?? []),
+      isDisplayGroupMember: (clientId) =>
+        displayGroups.groupOfDisplay(clientId) !== undefined,
     }),
     isUserActive: (userId) => {
       const u = accounts.getUser(userId);
@@ -816,6 +825,23 @@ export async function startServer(
     },
     onClientChanged: (client) => {
       void liveServerRef.current?.renameParticipant(client.id, client.label);
+    },
+    validatePairingExtra: (extra) => {
+      const displayGroupId = pairingDisplayGroupId(extra);
+      if (!displayGroupId) {
+        throw Object.assign(new Error("invalid_request"), { status: 400 });
+      }
+      if (!displayGroups.get(displayGroupId)) {
+        throw Object.assign(new Error("not_found"), { status: 404 });
+      }
+    },
+    onClientPaired: async (client, extra) => {
+      const displayGroupId = pairingDisplayGroupId(extra);
+      if (!displayGroupId) return;
+      if (!displayGroups.get(displayGroupId)) {
+        throw Object.assign(new Error("not_found"), { status: 404 });
+      }
+      await displayGroups.assignDisplay(displayGroupId, client.id);
     },
   });
   authRef.current = auth;
@@ -1468,15 +1494,23 @@ export async function startServer(
       groupId?: string,
     ): () => void {
       const rooms = new Set<string>();
+      const clientIds = new Set(displayClientIds);
       if (groupId) {
         const room = displayGroups.getCastRoom(groupId);
         if (room) rooms.add(room);
+        for (const clientId of displayGroups.get(groupId)?.displayClientIds ??
+          []) {
+          clientIds.add(clientId);
+        }
       }
-      for (const clientId of displayClientIds) {
+      for (const clientId of clientIds) {
         const room = displayGroups.getCastRoomForDisplay(clientId);
         if (room) rooms.add(room);
       }
       return () => {
+        for (const clientId of clientIds) {
+          void live.refreshAccess(undefined, clientId);
+        }
         for (const room of rooms) void live.refreshAccess(room);
       };
     }
@@ -1642,14 +1676,14 @@ export async function startServer(
           writeJson(res, 403, { error: "forbidden" });
           return;
         }
-        const oldRoom = displayGroups.getCastRoom(groupId);
+        const refreshAccess = prepareDisplayGroupAccessRefresh([], groupId);
         const removed = await displayGroups.remove(groupId);
         if (!removed) {
           writeJson(res, 404, { error: "not_found" });
           return;
         }
         await auth.removeScope(displayGroupScope(groupId));
-        if (oldRoom) void live.refreshAccess(oldRoom);
+        refreshAccess();
         res.writeHead(204).end();
         return;
       }
