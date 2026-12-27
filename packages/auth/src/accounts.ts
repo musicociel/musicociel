@@ -35,8 +35,6 @@ const SCRYPT_KEYLEN = 64;
 interface UserRecord extends AccountUserInfo {
   passwordHash?: string;
   sessionVersion?: number;
-  keptSessionHash?: string;
-  keptSessionVersion?: number;
 }
 
 interface StatelessSessionPayload {
@@ -100,19 +98,6 @@ function decodeSessionRef(
   if (!uid || !jti || !Number.isFinite(ver) || !Number.isFinite(exp))
     return undefined;
   return { uid, ver, exp, jti };
-}
-
-function isSessionVersionAllowed(
-  owner: UserRecord,
-  ver: number,
-  sessionRef: string,
-): boolean {
-  if ((owner.sessionVersion ?? 1) === ver) return true;
-  return (
-    owner.keptSessionHash !== undefined &&
-    owner.keptSessionVersion === ver &&
-    sha256Hex(sessionRef) === owner.keptSessionHash
-  );
 }
 
 interface PatRecord extends PatInfo {
@@ -398,7 +383,6 @@ export interface AccountStore {
     userId: string,
     username: string,
     password: string,
-    opts?: { keepSessionHash?: string },
   ): Promise<AccountUserInfo>;
   verifyLocalCredentials(
     username: string,
@@ -758,8 +742,6 @@ export async function createAccountStore(
           ),
           updated: new Date(now()).toISOString(),
         };
-        delete updated.keptSessionHash;
-        delete updated.keptSessionVersion;
         users = users.map((user) =>
           user.id === found.owner.id ? updated : user,
         );
@@ -960,8 +942,6 @@ export async function createAccountStore(
           sessionVersion: (target.sessionVersion ?? 1) + 1,
           updated: new Date(now()).toISOString(),
         };
-        delete updated.keptSessionHash;
-        delete updated.keptSessionVersion;
         users = users.map((u) => (u.id === userId ? updated : u));
         pats = pats.filter(
           (p) => !(p.userId === userId && p.sessionGroups !== undefined),
@@ -971,7 +951,7 @@ export async function createAccountStore(
       });
     },
 
-    async setLocalCredential(userId, rawUsername, password, opts) {
+    async setLocalCredential(userId, rawUsername, password) {
       const username = normalizeUsername(rawUsername);
       if (!isValidUsername(username)) {
         throw Object.assign(
@@ -995,18 +975,6 @@ export async function createAccountStore(
         }
         const currentVersion = target.sessionVersion ?? 1;
         const rotatingPassword = Boolean(target.passwordHash);
-        const keptRef =
-          rotatingPassword && opts?.keepSessionHash
-            ? opts.keepSessionHash
-            : undefined;
-        const parsedKept = keptRef ? decodeSessionRef(keptRef) : undefined;
-        const keepActive =
-          keptRef !== undefined &&
-          parsedKept !== undefined &&
-          parsedKept.uid === target.id &&
-          parsedKept.exp > now() &&
-          !revokedJtis.has(parsedKept.jti) &&
-          isSessionVersionAllowed(target, parsedKept.ver, keptRef);
         const updated: UserRecord = {
           ...target,
           localUsername: username,
@@ -1014,15 +982,6 @@ export async function createAccountStore(
           ...(rotatingPassword ? { sessionVersion: currentVersion + 1 } : {}),
           updated: new Date(now()).toISOString(),
         };
-        if (rotatingPassword) {
-          if (keepActive && keptRef && parsedKept) {
-            updated.keptSessionHash = sha256Hex(keptRef);
-            updated.keptSessionVersion = parsedKept.ver;
-          } else {
-            delete updated.keptSessionHash;
-            delete updated.keptSessionVersion;
-          }
-        }
         users = users.map((u) => (u.id === userId ? updated : u));
         await saveEntities(`Set local credential for ${userId}`);
         await clearPasswordResetTokens(userId);
@@ -1061,8 +1020,6 @@ export async function createAccountStore(
           sessionVersion: (current.sessionVersion ?? 1) + 1,
           updated: new Date(now()).toISOString(),
         };
-        delete updated.keptSessionHash;
-        delete updated.keptSessionVersion;
         users = users.map((u) => (u.id === current.id ? updated : u));
         await saveEntities(`Update password for ${current.id}`);
         await clearPasswordResetTokens(current.id);
@@ -1103,19 +1060,11 @@ export async function createAccountStore(
         );
         const nextDisabled =
           patch.disabled !== undefined ? patch.disabled : current.disabled;
-        const newlyDisabled = Boolean(nextDisabled && !current.disabled);
-        const nextVersion = newlyDisabled
-          ? (current.sessionVersion ?? 1) + 1
-          : (current.sessionVersion ?? 1);
+        const nextVersion =
+          nextDisabled && !current.disabled
+            ? (current.sessionVersion ?? 1) + 1
+            : (current.sessionVersion ?? 1);
         next.sessionVersion = nextVersion;
-        if (!newlyDisabled) {
-          if (current.keptSessionHash !== undefined) {
-            next.keptSessionHash = current.keptSessionHash;
-          }
-          if (current.keptSessionVersion !== undefined) {
-            next.keptSessionVersion = current.keptSessionVersion;
-          }
-        }
         if (nextDisabled) next.disabled = true;
         users = users.map((u) => (u.id === id ? next : u));
         await saveEntities(`Update user ${id}`);
@@ -1168,13 +1117,10 @@ export async function createAccountStore(
       if (revokedJtis.has(payload.jti)) return undefined;
       const owner = findById(payload.uid);
       if (!owner || owner.disabled) return undefined;
-      const sessionRef = encodeSessionRef(payload);
-      if (!isSessionVersionAllowed(owner, payload.ver, sessionRef)) {
-        return undefined;
-      }
+      if ((owner.sessionVersion ?? 1) !== payload.ver) return undefined;
       return {
         ...toUserInfo(owner, payload.prv, payload.grp),
-        sessionHash: sessionRef,
+        sessionHash: encodeSessionRef(payload),
       };
     },
 
@@ -1199,8 +1145,6 @@ export async function createAccountStore(
           sessionVersion: (current.sessionVersion ?? 1) + 1,
           updated: new Date(now()).toISOString(),
         };
-        delete updated.keptSessionHash;
-        delete updated.keptSessionVersion;
         users = users.map((u) => (u.id === userId ? updated : u));
         await saveEntities(`Revoke sessions for ${userId}`);
       });
@@ -1271,7 +1215,7 @@ export async function createAccountStore(
       if (revokedJtis.has(parsed.jti)) return false;
       const owner = findById(parsed.uid);
       if (!owner || owner.disabled) return false;
-      return isSessionVersionAllowed(owner, parsed.ver, sessionRef);
+      return (owner.sessionVersion ?? 1) === parsed.ver;
     },
 
     isPatActive(id) {

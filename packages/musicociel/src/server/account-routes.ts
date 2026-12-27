@@ -804,21 +804,26 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       try {
+        const rotatingPassword = accounts.hasLocalPassword(principal.user.id);
         const updated = await accounts.setLocalCredential(
           principal.user.id,
           body.username,
           body.password,
-          principal.user.sessionHash
-            ? { keepSessionHash: principal.user.sessionHash }
-            : undefined,
         );
+        const headers: Record<string, string> = { "Cache-Control": "no-store" };
+        if (rotatingPassword && principal.user.sessionHash) {
+          const session = await accounts.createSession(
+            principal.user,
+            principal.user.provider ?? "local",
+          );
+          headers["Set-Cookie"] = sessionCookieHeader(
+            session.token,
+            auth.cookieSigner,
+            { secure },
+          );
+        }
         ctx.onSessionChange?.();
-        ctx.writeJson(
-          res,
-          200,
-          { user: updated },
-          { "Cache-Control": "no-store" },
-        );
+        ctx.writeJson(res, 200, { user: updated }, headers);
       } catch (error) {
         const status =
           typeof error === "object" && error && "status" in error

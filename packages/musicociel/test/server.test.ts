@@ -758,6 +758,10 @@ describe("Musicociel server", () => {
       }),
     });
     expect(localCredential.status).toBe(200);
+    const rotatedCookie =
+      localCredential.headers.get("set-cookie")?.split(";")[0] ?? "";
+    expect(rotatedCookie).toContain("musicociel_session=");
+    expect(rotatedCookie).not.toBe(cookie);
     expect(
       (
         (await localCredential.json()) as {
@@ -765,15 +769,55 @@ describe("Musicociel server", () => {
         }
       ).user.localUsername,
     ).toBe("route-local-user");
-    const currentSession = await fetch(`${baseUrl}/api/auth/me/local`, {
+
+    // Old session cookie is invalidated after password rotation.
+    const oldSessionUsers = await fetch(`${baseUrl}/api/auth/users`, {
+      headers: { Cookie: cookie },
+    });
+    expect(oldSessionUsers.status).toBe(403);
+
+    // New session cookie preserves admin permissions, survives profile edits, and supports repeated rotations.
+    const rotatedHeaders = {
+      "Content-Type": "application/json",
+      Cookie: rotatedCookie,
+    };
+    const renamedAfterRotation = await fetch(`${baseUrl}/api/auth/me`, {
+      method: "PATCH",
+      headers: rotatedHeaders,
+      body: JSON.stringify({ name: "Rotated User" }),
+    });
+    expect(renamedAfterRotation.status).toBe(200);
+    expect(
+      ((await renamedAfterRotation.json()) as { user: { name: string } }).user
+        .name,
+    ).toBe("Rotated User");
+    const usersAfterRename = await fetch(`${baseUrl}/api/auth/users`, {
+      headers: { Cookie: rotatedCookie },
+    });
+    expect(usersAfterRename.status).toBe(200);
+
+    const secondRotation = await fetch(`${baseUrl}/api/auth/me/local`, {
       method: "POST",
-      headers: cookieHeaders,
+      headers: rotatedHeaders,
       body: JSON.stringify({
         username: "route-local-user",
-        password: "local-password-123",
+        password: "local-password-789",
       }),
     });
-    expect(currentSession.status).toBe(200);
+    expect(secondRotation.status).toBe(200);
+    const rotatedCookie2 =
+      secondRotation.headers.get("set-cookie")?.split(";")[0] ?? "";
+    expect(rotatedCookie2).toContain("musicociel_session=");
+    expect(rotatedCookie2).not.toBe(rotatedCookie);
+
+    const prevRotatedUsers = await fetch(`${baseUrl}/api/auth/users`, {
+      headers: { Cookie: rotatedCookie },
+    });
+    expect(prevRotatedUsers.status).toBe(403);
+    const secondRotatedUsers = await fetch(`${baseUrl}/api/auth/users`, {
+      headers: { Cookie: rotatedCookie2 },
+    });
+    expect(secondRotatedUsers.status).toBe(200);
 
     const patLocalCredential = await fetch(`${baseUrl}/api/auth/me/local`, {
       method: "POST",
