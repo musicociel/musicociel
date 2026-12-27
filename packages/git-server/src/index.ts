@@ -1119,6 +1119,23 @@ function pktLine(line: string): string {
   return `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
 }
 
+async function hasHooksInsideWorkingTree(realDir: string): Promise<boolean> {
+  const [gitDirOut, hooksOut] = await Promise.all([
+    run(realDir, ["rev-parse", "--git-dir"]),
+    run(realDir, ["rev-parse", "--git-path", "hooks"]),
+  ]);
+  const realGitDir = await realPathOrResolved(
+    resolve(realDir, stripTrailingNewline(gitDirOut.toString())),
+  );
+  const realHooksDir = await realPathOrResolved(
+    resolve(realDir, stripTrailingNewline(hooksOut.toString())),
+  );
+  return (
+    isWithinPath(realDir, realHooksDir) &&
+    !isWithinPath(realGitDir, realHooksDir)
+  );
+}
+
 export async function handleSmartHttp(
   repoDir: string,
   req: IncomingMessage,
@@ -1135,9 +1152,17 @@ export async function handleSmartHttp(
       res.writeHead(400).end("Unsupported git service");
       return true;
     }
-    if (service === "git-receive-pack" && !options.allowPush) {
-      res.writeHead(403).end("Push is disabled for this repository");
-      return true;
+    if (service === "git-receive-pack") {
+      if (!options.allowPush) {
+        res.writeHead(403).end("Push is disabled for this repository");
+        return true;
+      }
+      if (await hasHooksInsideWorkingTree(realDir)) {
+        res
+          .writeHead(403)
+          .end("Push is disabled while Git hooks live inside the working tree");
+        return true;
+      }
     }
     const subcommand = service.slice(4);
     const output = (await run(
@@ -1159,9 +1184,17 @@ export async function handleSmartHttp(
     (subPath === "git-upload-pack" || subPath === "git-receive-pack")
   ) {
     const service = subPath;
-    if (service === "git-receive-pack" && !options.allowPush) {
-      res.writeHead(403).end("Push is disabled for this repository");
-      return true;
+    if (service === "git-receive-pack") {
+      if (!options.allowPush) {
+        res.writeHead(403).end("Push is disabled for this repository");
+        return true;
+      }
+      if (await hasHooksInsideWorkingTree(realDir)) {
+        res
+          .writeHead(403)
+          .end("Push is disabled while Git hooks live inside the working tree");
+        return true;
+      }
     }
     const subcommand = service.slice(4);
     const executeRpc = async (): Promise<void> => {
@@ -1180,6 +1213,8 @@ export async function handleSmartHttp(
                 "receive.denyNonFastForwards=true",
                 "-c",
                 "receive.denyDeletes=true",
+                "-c",
+                "receive.fsckObjects=true",
                 subcommand,
                 "--stateless-rpc",
                 realDir,
