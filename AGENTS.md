@@ -39,9 +39,8 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 
 ## Commands & Workflow
 
-- **Build**: `npm run build`
-- **Unit tests**: `npm test` (or `npx vitest run [file]` during iteration when TypeScript outputs are already built)
-- **Checks**: `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm run test:package`
-- **E2E**: run targeted specs during iteration (`npx playwright test --config packages/musicociel/playwright.config.ts <spec>`) and the full `npm run test:e2e` once before pushing.
+- **Build**: `npm run build` (full build) or `npm run build:ts` (TypeScript/Paraglide/SvelteKit outputs only, enough for unit tests and typecheck).
+- **Iteration**: `npm test -- <file>` and targeted E2E via `npm run test:e2e -- <spec>` (run `npm run build:ts` or `npm run build` first when generated/built outputs changed).
+- **Pre-push checks** (matching CI, runs `build:ts` once): `npm run build && npm run test:package && npm run lint && npm run typecheck && npm run format:check && npm test`, plus the full `npm run test:e2e` once before pushing.
 - **Code quality**: factor shared logic to avoid duplication and include unit/E2E tests.
 - **PR branches**: keep one squashed commit per PR branch; when rebasing a stack, push with `--force-with-lease`. Do not commit external design specs or unrelated files.

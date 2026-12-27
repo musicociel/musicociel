@@ -39,14 +39,12 @@
   },
   "scripts": {
     "paraglide:compile": "paraglide-js compile --project ../../project.inlang --outdir ./src/client/lib/paraglide --strategy localStorage preferredLanguage baseLocale --emit-ts-declarations",
-    "build": "npm run sync && tsc -b && npm run build:package && npm run build:client",
-    "build:package": "vite build --config vite.server.config.ts",
-    "prebuild:client": "npm run paraglide:compile",
-    "build:client": "vite build",
     "sync": "svelte-kit sync",
-    "pretypecheck:client": "npm run paraglide:compile",
+    "build:ts": "npm run paraglide:compile && npm run sync && tsc -b --pretty false",
+    "build:package": "vite build --config vite.server.config.ts",
+    "build:client": "vite build",
+    "build": "npm run build:ts && npm run build:package && npm run build:client",
     "typecheck:client": "svelte-check --tsconfig ./tsconfig.client.json",
-    "pretest": "npm run paraglide:compile",
     "test": "vitest run"
   },
   "devDependencies": {
