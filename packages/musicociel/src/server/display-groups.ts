@@ -75,6 +75,16 @@ export async function createDisplayGroupStore(
 
   await loadFromStore();
 
+  let writeQueue: Promise<void> = Promise.resolve();
+  function serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const result = writeQueue.then(fn, fn);
+    writeQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   async function save(message: string): Promise<void> {
     const diff = diffEntityChanges(
       "display-groups",
@@ -107,85 +117,99 @@ export async function createDisplayGroupStore(
         : undefined;
     },
     async create(name, displayClientIds = []) {
-      const cleanedIds = [...new Set(displayClientIds)];
-      // Each display belongs to at most one Display Group.
-      groups = groups.map((g) => ({
-        ...g,
-        displayClientIds: g.displayClientIds.filter(
-          (id) => !cleanedIds.includes(id),
-        ),
-      }));
-      const record: DisplayGroupRecord = {
-        id: randomId(),
-        name: sanitizeName(name, "Display Group"),
-        displayClientIds: cleanedIds,
-        created: new Date().toISOString(),
-      };
-      groups = [...groups, record];
-      await save(`Create display group ${record.name}`);
-      return { ...record, displayClientIds: [...record.displayClientIds] };
-    },
-    async update(id, patch) {
-      const existing = groups.find((g) => g.id === id);
-      if (!existing) return undefined;
-      const nextIds =
-        patch.displayClientIds !== undefined
-          ? [...new Set(patch.displayClientIds)]
-          : existing.displayClientIds;
-      const updated: DisplayGroupRecord = {
-        ...existing,
-        name:
-          patch.name !== undefined
-            ? sanitizeName(patch.name, existing.name)
-            : existing.name,
-        displayClientIds: nextIds,
-      };
-      groups = groups.map((g) => {
-        if (g.id === id) return updated;
-        return {
+      return serialize(async () => {
+        const cleanedIds = [...new Set(displayClientIds)];
+        // Each display belongs to at most one Display Group.
+        groups = groups.map((g) => ({
           ...g,
           displayClientIds: g.displayClientIds.filter(
-            (cid) => !nextIds.includes(cid),
+            (id) => !cleanedIds.includes(id),
           ),
+        }));
+        const record: DisplayGroupRecord = {
+          id: randomId(),
+          name: sanitizeName(name, "Display Group"),
+          displayClientIds: cleanedIds,
+          created: new Date().toISOString(),
         };
+        groups = [...groups, record];
+        await save(`Create display group ${record.name}`);
+        return { ...record, displayClientIds: [...record.displayClientIds] };
       });
-      await save(`Update display group ${updated.name}`);
-      return { ...updated, displayClientIds: [...updated.displayClientIds] };
+    },
+    async update(id, patch) {
+      return serialize(async () => {
+        const existing = groups.find((g) => g.id === id);
+        if (!existing) return undefined;
+        const nextIds =
+          patch.displayClientIds !== undefined
+            ? [...new Set(patch.displayClientIds)]
+            : existing.displayClientIds;
+        const updated: DisplayGroupRecord = {
+          ...existing,
+          name:
+            patch.name !== undefined
+              ? sanitizeName(patch.name, existing.name)
+              : existing.name,
+          displayClientIds: nextIds,
+        };
+        groups = groups.map((g) => {
+          if (g.id === id) return updated;
+          return {
+            ...g,
+            displayClientIds: g.displayClientIds.filter(
+              (cid) => !nextIds.includes(cid),
+            ),
+          };
+        });
+        await save(`Update display group ${updated.name}`);
+        return { ...updated, displayClientIds: [...updated.displayClientIds] };
+      });
     },
     async assignDisplay(groupId, clientId) {
-      const target = groups.find((g) => g.id === groupId);
-      if (!target) return;
-      groups = groups.map((g) => {
-        const filtered = g.displayClientIds.filter((id) => id !== clientId);
-        if (g.id === groupId) {
-          return { ...g, displayClientIds: [...filtered, clientId] };
-        }
-        return { ...g, displayClientIds: filtered };
+      await serialize(async () => {
+        const target = groups.find((g) => g.id === groupId);
+        if (!target) return;
+        groups = groups.map((g) => {
+          const filtered = g.displayClientIds.filter((id) => id !== clientId);
+          if (g.id === groupId) {
+            return { ...g, displayClientIds: [...filtered, clientId] };
+          }
+          return { ...g, displayClientIds: filtered };
+        });
+        await save(`Assign display ${clientId} to group ${groupId}`);
       });
-      await save(`Assign display ${clientId} to group ${groupId}`);
     },
     async removeDisplay(clientId) {
-      let changed = false;
-      groups = groups.map((g) => {
-        if (!g.displayClientIds.includes(clientId)) return g;
-        changed = true;
-        return {
-          ...g,
-          displayClientIds: g.displayClientIds.filter((id) => id !== clientId),
-        };
+      await serialize(async () => {
+        let changed = false;
+        groups = groups.map((g) => {
+          if (!g.displayClientIds.includes(clientId)) return g;
+          changed = true;
+          return {
+            ...g,
+            displayClientIds: g.displayClientIds.filter(
+              (id) => id !== clientId,
+            ),
+          };
+        });
+        if (changed) await save(`Remove display ${clientId}`);
       });
-      if (changed) await save(`Remove display ${clientId}`);
     },
     async remove(id) {
-      const before = groups.length;
-      groups = groups.filter((g) => g.id !== id);
-      castByGroup.delete(id);
-      if (groups.length === before) return false;
-      await save(`Delete display group ${id}`);
-      return true;
+      return serialize(async () => {
+        const before = groups.length;
+        groups = groups.filter((g) => g.id !== id);
+        castByGroup.delete(id);
+        if (groups.length === before) return false;
+        await save(`Delete display group ${id}`);
+        return true;
+      });
     },
     async reload() {
-      await loadFromStore();
+      await serialize(async () => {
+        await loadFromStore();
+      });
     },
     getCastRoom(groupId) {
       return castByGroup.get(groupId);

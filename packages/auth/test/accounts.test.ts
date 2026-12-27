@@ -357,7 +357,150 @@ describe("local accounts, sessions, and PATs", () => {
     );
 
     expect(await store.resolveSession(sessionA.token)).toBeDefined();
+    expect(store.isSessionActive(resolvedA!.sessionHash!)).toBe(true);
     expect(await store.resolveSession(sessionB.token)).toBeUndefined();
+  });
+
+  it("keeps retained session active and preserves permissions after password change", async () => {
+    const dir = await makeTempDir();
+    const accounts = await createAccountStore(dir);
+    const auth = await createAuth({
+      dataDir: dir,
+      policy: {
+        roles: {
+          server: { flat: ["admin"] },
+          "library:": { ordered: ["viewer", "editor", "owner"] },
+        },
+        admin: { scope: "server", role: "admin" },
+        passAllowed: () => false,
+        clientAllowed: () => false,
+      },
+      isUserPrincipalActive: (principal) =>
+        !principal.user?.sessionHash ||
+        accounts.isSessionActive(principal.user.sessionHash),
+    });
+
+    const alice = await accounts.createUser({
+      username: "alice",
+      password: "password-one",
+    });
+    await auth.grantSystem(userSubject(alice.id), "library:private", [
+      "viewer",
+    ]);
+
+    const verified = await accounts.verifyLocalCredentials(
+      "alice",
+      "password-one",
+    );
+    const kept = await accounts.createSession(verified!, "local", 60_000);
+    const other = await accounts.createSession(verified!, "local", 60_000);
+    const resolvedKept = await accounts.resolveSession(kept.token);
+    const resolvedOther = await accounts.resolveSession(other.token);
+
+    await accounts.setLocalCredential(alice.id, "alice", "password-two", {
+      keepSessionHash: resolvedKept!.sessionHash!,
+    });
+
+    expect(accounts.isSessionActive(resolvedKept!.sessionHash!)).toBe(true);
+    expect(accounts.isSessionActive(resolvedOther!.sessionHash!)).toBe(false);
+    expect(auth.can({ user: resolvedKept! }, "library:private", "viewer")).toBe(
+      true,
+    );
+    expect(
+      auth.can({ user: resolvedOther! }, "library:private", "viewer"),
+    ).toBe(false);
+  });
+
+  it("preserves a retained session across profile edits but drops it when disabling", async () => {
+    const dir = await makeTempDir();
+    const accounts = await createAccountStore(dir);
+    const alice = await accounts.createUser({
+      username: "alice",
+      name: "Alice",
+      email: "alice@example.test",
+      password: "password-one",
+    });
+    const verified = await accounts.verifyLocalCredentials(
+      "alice",
+      "password-one",
+    );
+    const session = await accounts.createSession(verified!, "local", 60_000);
+    const resolved = await accounts.resolveSession(session.token);
+
+    await accounts.setLocalCredential(alice.id, "alice", "password-two", {
+      keepSessionHash: resolved!.sessionHash!,
+    });
+
+    await accounts.updateUser(alice.id, {
+      name: "Alice Renamed",
+      email: "alice.new@example.test",
+    });
+    expect(await accounts.resolveSession(session.token)).toMatchObject({
+      id: alice.id,
+      name: "Alice Renamed",
+      email: "alice.new@example.test",
+    });
+    expect(accounts.isSessionActive(resolved!.sessionHash!)).toBe(true);
+
+    // Reloading from disk preserves the retained session after profile edit.
+    const reloaded = await createAccountStore(dir);
+    expect(await reloaded.resolveSession(session.token)).toBeDefined();
+    expect(reloaded.isSessionActive(resolved!.sessionHash!)).toBe(true);
+
+    // Newly disabling the user revokes the retained session even if re-enabled later.
+    await accounts.updateUser(alice.id, { disabled: true });
+    expect(await accounts.resolveSession(session.token)).toBeUndefined();
+    expect(accounts.isSessionActive(resolved!.sessionHash!)).toBe(false);
+    await accounts.updateUser(alice.id, { disabled: false });
+    expect(await accounts.resolveSession(session.token)).toBeUndefined();
+    expect(accounts.isSessionActive(resolved!.sessionHash!)).toBe(false);
+  });
+
+  it("keeps a retained session valid across repeated password changes", async () => {
+    const dir = await makeTempDir();
+    const accounts = await createAccountStore(dir);
+    const alice = await accounts.createUser({
+      username: "alice",
+      password: "password-one",
+    });
+    const verified1 = await accounts.verifyLocalCredentials(
+      "alice",
+      "password-one",
+    );
+    const keptSession = await accounts.createSession(
+      verified1!,
+      "local",
+      60_000,
+    );
+    const resolvedKept = await accounts.resolveSession(keptSession.token);
+
+    // First password change retains keptSession (ver 1 -> user sessionVersion 2).
+    await accounts.setLocalCredential(alice.id, "alice", "password-two", {
+      keepSessionHash: resolvedKept!.sessionHash!,
+    });
+    expect(await accounts.resolveSession(keptSession.token)).toBeDefined();
+    expect(accounts.isSessionActive(resolvedKept!.sessionHash!)).toBe(true);
+
+    // Another session minted at version 2 should be revoked by the second password change.
+    const verified2 = await accounts.verifyLocalCredentials(
+      "alice",
+      "password-two",
+    );
+    const midSession = await accounts.createSession(
+      verified2!,
+      "local",
+      60_000,
+    );
+    const resolvedMid = await accounts.resolveSession(midSession.token);
+
+    // Second password change in the same retained session (ver 1 -> user sessionVersion 3).
+    await accounts.setLocalCredential(alice.id, "alice", "password-three", {
+      keepSessionHash: resolvedKept!.sessionHash!,
+    });
+    expect(await accounts.resolveSession(keptSession.token)).toBeDefined();
+    expect(accounts.isSessionActive(resolvedKept!.sessionHash!)).toBe(true);
+    expect(await accounts.resolveSession(midSession.token)).toBeUndefined();
+    expect(accounts.isSessionActive(resolvedMid!.sessionHash!)).toBe(false);
   });
 
   it("auto-provisions OIDC users and supports multi-provider linking without auto-merge", async () => {

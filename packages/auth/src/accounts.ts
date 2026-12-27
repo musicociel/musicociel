@@ -102,6 +102,19 @@ function decodeSessionRef(
   return { uid, ver, exp, jti };
 }
 
+function isSessionVersionAllowed(
+  owner: UserRecord,
+  ver: number,
+  sessionRef: string,
+): boolean {
+  if ((owner.sessionVersion ?? 1) === ver) return true;
+  return (
+    owner.keptSessionHash !== undefined &&
+    owner.keptSessionVersion === ver &&
+    sha256Hex(sessionRef) === owner.keptSessionHash
+  );
+}
+
 interface PatRecord extends PatInfo {
   hash: string;
   /** Provider-scoped OIDC groups captured if the PAT was minted from an OIDC session. */
@@ -982,10 +995,14 @@ export async function createAccountStore(
         }
         const currentVersion = target.sessionVersion ?? 1;
         const rotatingPassword = Boolean(target.passwordHash);
-        const keepHash =
+        const keptRef =
           rotatingPassword && opts?.keepSessionHash
-            ? sha256Hex(opts.keepSessionHash)
+            ? opts.keepSessionHash
             : undefined;
+        const keepHash = keptRef ? sha256Hex(keptRef) : undefined;
+        const keptVersion = keptRef
+          ? (decodeSessionRef(keptRef)?.ver ?? currentVersion)
+          : undefined;
         const updated: UserRecord = {
           ...target,
           localUsername: username,
@@ -994,9 +1011,9 @@ export async function createAccountStore(
           updated: new Date(now()).toISOString(),
         };
         if (rotatingPassword) {
-          if (keepHash) {
+          if (keepHash && keptVersion !== undefined) {
             updated.keptSessionHash = keepHash;
-            updated.keptSessionVersion = currentVersion;
+            updated.keptSessionVersion = keptVersion;
           } else {
             delete updated.keptSessionHash;
             delete updated.keptSessionVersion;
@@ -1082,14 +1099,18 @@ export async function createAccountStore(
         );
         const nextDisabled =
           patch.disabled !== undefined ? patch.disabled : current.disabled;
-        const nextVersion =
-          nextDisabled && !current.disabled
-            ? (current.sessionVersion ?? 1) + 1
-            : (current.sessionVersion ?? 1);
+        const newlyDisabled = Boolean(nextDisabled && !current.disabled);
+        const nextVersion = newlyDisabled
+          ? (current.sessionVersion ?? 1) + 1
+          : (current.sessionVersion ?? 1);
         next.sessionVersion = nextVersion;
-        if (nextDisabled && !current.disabled) {
-          delete next.keptSessionHash;
-          delete next.keptSessionVersion;
+        if (!newlyDisabled) {
+          if (current.keptSessionHash !== undefined) {
+            next.keptSessionHash = current.keptSessionHash;
+          }
+          if (current.keptSessionVersion !== undefined) {
+            next.keptSessionVersion = current.keptSessionVersion;
+          }
         }
         if (nextDisabled) next.disabled = true;
         users = users.map((u) => (u.id === id ? next : u));
@@ -1143,16 +1164,13 @@ export async function createAccountStore(
       if (revokedJtis.has(payload.jti)) return undefined;
       const owner = findById(payload.uid);
       if (!owner || owner.disabled) return undefined;
-      const ownerVersion = owner.sessionVersion ?? 1;
-      const versionMatches =
-        ownerVersion === payload.ver ||
-        (owner.keptSessionHash !== undefined &&
-          owner.keptSessionVersion === payload.ver &&
-          sha256Hex(encodeSessionRef(payload)) === owner.keptSessionHash);
-      if (!versionMatches) return undefined;
+      const sessionRef = encodeSessionRef(payload);
+      if (!isSessionVersionAllowed(owner, payload.ver, sessionRef)) {
+        return undefined;
+      }
       return {
         ...toUserInfo(owner, payload.prv, payload.grp),
-        sessionHash: encodeSessionRef(payload),
+        sessionHash: sessionRef,
       };
     },
 
@@ -1249,7 +1267,7 @@ export async function createAccountStore(
       if (revokedJtis.has(parsed.jti)) return false;
       const owner = findById(parsed.uid);
       if (!owner || owner.disabled) return false;
-      return (owner.sessionVersion ?? 1) === parsed.ver;
+      return isSessionVersionAllowed(owner, parsed.ver, sessionRef);
     },
 
     isPatActive(id) {

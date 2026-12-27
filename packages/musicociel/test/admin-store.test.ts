@@ -148,4 +148,66 @@ describe("Git-backed _admin store", () => {
       await server2.close();
     }
   });
+
+  it("serializes concurrent display-group mutations so display assignments cannot duplicate after restart", async () => {
+    const dataDir = await makeDir();
+    const baseStore = await createGitAdminStore(dataDir);
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let commitCount = 0;
+    let releaseFirstCommit: (() => void) | undefined;
+    const firstCommitStarted = new Promise<void>((resolve) => {
+      const origCommit = baseStore.commit.bind(baseStore);
+      baseStore.commit = async (changes, message) => {
+        commitCount += 1;
+        const callIndex = commitCount;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          if (callIndex === 2) {
+            resolve();
+            await new Promise<void>((r) => {
+              releaseFirstCommit = r;
+            });
+          }
+          await origCommit(changes, message);
+        } finally {
+          inFlight -= 1;
+        }
+      };
+    });
+
+    const displays = await createDisplayGroupStore(dataDir, {
+      store: baseStore,
+    });
+    const groupA = await displays.create("Sanctuary", ["display-1"]);
+    expect(commitCount).toBe(1);
+
+    // Fire concurrent mutations touching the same display assignment, plus a reload.
+    const createBP = displays.create("Lobby", ["display-1"]);
+    await firstCommitStarted;
+    const updateAP = displays.update(groupA.id, { name: "Main Hall" });
+    const reloadP = displays.reload();
+    releaseFirstCommit?.();
+
+    const [groupB, updatedA] = await Promise.all([createBP, updateAP, reloadP]);
+    expect(maxInFlight).toBe(1);
+    expect(groupB.displayClientIds).toEqual(["display-1"]);
+    expect(updatedA?.name).toBe("Main Hall");
+    expect(updatedA?.displayClientIds).toEqual([]);
+
+    // Reopen a fresh store from the persisted _admin repo (simulating restart).
+    const restarted = await createDisplayGroupStore(dataDir, {
+      store: await createGitAdminStore(dataDir),
+    });
+    const allGroups = restarted.list();
+    const ownersOfDisplay1 = allGroups.filter((g) =>
+      g.displayClientIds.includes("display-1"),
+    );
+    expect(ownersOfDisplay1).toHaveLength(1);
+    expect(ownersOfDisplay1[0]?.id).toBe(groupB.id);
+    expect(restarted.get(groupA.id)?.name).toBe("Main Hall");
+    expect(restarted.get(groupA.id)?.displayClientIds).toEqual([]);
+  });
 });
