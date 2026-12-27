@@ -126,6 +126,7 @@ export interface AuthPolicy {
     scope: string,
     role: string,
     baseCan: (principal: Principal, scope: string, role: string) => boolean,
+    can: (principal: Principal, scope: string, role: string) => boolean,
   ) => boolean;
 }
 

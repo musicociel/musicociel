@@ -554,6 +554,19 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return iso !== undefined && Date.parse(iso) <= nowMs();
   }
 
+  function activePassesFor(principal: Principal): PassLinkRecord[] {
+    return (principal.passes ?? []).flatMap((pass) => {
+      const live = passes.find((link) => link.id === pass.linkId);
+      return live && !live.disabled && !isExpired(live.expires) ? [live] : [];
+    });
+  }
+
+  function isActiveForDynamicCan(principal: Principal): boolean {
+    if (principal.user && !isUserPrincipalActive(principal)) return false;
+    if (principal.client && !activeClientFor(principal)) return false;
+    return !principal.passes?.length || activePassesFor(principal).length > 0;
+  }
+
   function publicClient(c: ClientRecord): ClientInfo {
     return {
       id: c.id,
@@ -713,15 +726,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
     // 3. Ephemeral Passes (O(1) lookup against live PassLinkRecords; never admin; constrained by passAllowed)
     if (
-      principal.passes &&
-      principal.passes.length > 0 &&
+      principal.passes?.length &&
       !isAdminGrant(policy, scope, role) &&
       policy.passAllowed(scope, role)
     ) {
       const passDirect = new Set<string>();
-      for (const p of principal.passes) {
-        const live = passes.find((link) => link.id === p.linkId);
-        if (!live || live.disabled || isExpired(live.expires)) continue;
+      for (const live of activePassesFor(principal)) {
         for (const g of live.grants) {
           if (g.scope !== scope) continue;
           for (const r of g.roles) {
@@ -749,8 +759,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       if (!patAllows(policy, principal.patScopes, scope, role)) return false;
     }
     if (baseCan(principal, scope, role)) return true;
-    if (policy.dynamicCan) {
-      return policy.dynamicCan(principal, scope, role, baseCan);
+    if (policy.dynamicCan && isActiveForDynamicCan(principal)) {
+      return policy.dynamicCan(principal, scope, role, baseCan, can);
     }
     return false;
   }

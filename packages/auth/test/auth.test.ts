@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -268,6 +268,87 @@ describe("@musicociel/auth generic engine", () => {
     if (!rotated.ok) return;
     expect(rotated.client.id).toBe(first.client.id);
     expect(rotated.token).not.toBe(first.token);
+  });
+
+  it("does not grant dynamic permissions after revocation or token rotation", async () => {
+    const members = new Set<string>();
+    const casting = new Set<string>();
+    const policy = makePolicy();
+    policy.dynamicCan = (principal, scope, role, _baseCan, can) => {
+      const clientId = principal.client?.id;
+      if (!clientId) return false;
+      if (
+        role === "output" &&
+        scope === `display:${clientId}` &&
+        members.has(clientId)
+      ) {
+        return true;
+      }
+      if (
+        role === "follower" &&
+        scope === "session:sun" &&
+        casting.has(clientId)
+      ) {
+        return can(principal, `display:${clientId}`, "output");
+      }
+      return false;
+    };
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy,
+    });
+    const admin = userPrincipal("admin");
+    await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+
+    const pairing = await auth.createPairing(admin, {
+      label: "Cast display",
+    });
+    const redeemed = await auth.redeemPairing(pairing.secret, {});
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+    const principal: Principal = { client: redeemed.client };
+    members.add(redeemed.client.id);
+    casting.add(redeemed.client.id);
+    expect(auth.can(principal, `display:${redeemed.client.id}`, "output")).toBe(
+      true,
+    );
+    expect(auth.can(principal, "session:sun", "follower")).toBe(true);
+
+    await auth.revokeClient(admin, redeemed.client.id);
+    expect(auth.can(principal, `display:${redeemed.client.id}`, "output")).toBe(
+      false,
+    );
+    expect(auth.can(principal, "session:sun", "follower")).toBe(false);
+
+    const rotationPairing = await auth.createPairing(admin, {
+      label: "Rotated display",
+    });
+    const rotatedClient = await auth.redeemPairing(rotationPairing.secret, {});
+    expect(rotatedClient.ok).toBe(true);
+    if (!rotatedClient.ok) return;
+    const signedToken = auth.cookieSigner.sign(
+      CLIENT_COOKIE_NAME,
+      rotatedClient.token,
+    );
+    const oldPrincipal = await auth.principalOf({
+      headers: { cookie: `${CLIENT_COOKIE_NAME}=${signedToken}` },
+    } as IncomingMessage);
+    members.add(rotatedClient.client.id);
+    casting.add(rotatedClient.client.id);
+    expect(
+      auth.can(oldPrincipal, `display:${rotatedClient.client.id}`, "output"),
+    ).toBe(true);
+    expect(auth.can(oldPrincipal, "session:sun", "follower")).toBe(true);
+
+    const reconnectPairing = await auth.createPairing(admin, {
+      reconnectClientId: rotatedClient.client.id,
+    });
+    const reconnected = await auth.redeemPairing(reconnectPairing.secret, {});
+    expect(reconnected.ok).toBe(true);
+    expect(
+      auth.can(oldPrincipal, `display:${rotatedClient.client.id}`, "output"),
+    ).toBe(false);
+    expect(auth.can(oldPrincipal, "session:sun", "follower")).toBe(false);
   });
 
   it("returns structured details for all client/group restriction errors", async () => {

@@ -121,6 +121,7 @@ export function createMusicocielAuthPolicy(
       scope: string,
       role: string,
       baseCan: (principal: P, scope: string, role: string) => boolean,
+      can: (principal: P, scope: string, role: string) => boolean,
     ): boolean {
       const clientId =
         typeof principal === "object" &&
@@ -143,15 +144,8 @@ export function createMusicocielAuthPolicy(
       const room = scope.slice("session:".length);
       if (role === "follower") {
         const displayClientIds = options.getDisplayClientsForRoom?.(room) ?? [];
-        if (
-          clientId &&
-          displayClientIds.includes(clientId) &&
-          options.isDisplayGroupMember?.(clientId)
-        ) {
-          return true;
-        }
         for (const clientId of displayClientIds) {
-          if (baseCan(principal, displayScope(clientId), "output")) {
+          if (can(principal, displayScope(clientId), "output")) {
             return true;
           }
         }
