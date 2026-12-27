@@ -1197,7 +1197,8 @@ export async function handleSmartHttp(
       }
     }
     const subcommand = service.slice(4);
-    const executeRpc = async (): Promise<void> => {
+    const executeRpc = async (): Promise<boolean> => {
+      if (req.destroyed || res.destroyed) return false;
       if (service === "git-receive-pack") {
         await run(realDir, [
           "config",
@@ -1205,7 +1206,8 @@ export async function handleSmartHttp(
           "updateInstead",
         ]);
       }
-      await new Promise<void>((resolveRpc, rejectRpc) => {
+      if (req.destroyed || res.destroyed) return false;
+      return new Promise<boolean>((resolveRpc, rejectRpc) => {
         const args =
           service === "git-receive-pack"
             ? [
@@ -1225,9 +1227,81 @@ export async function handleSmartHttp(
           env: gitEnv,
           windowsHide: true,
         });
-        const stderrChunks: Buffer[] = [];
-        child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-        child.on("error", rejectRpc);
+        child.stderr.resume();
+
+        let settled = false;
+        let aborted = false;
+        let killTimer: ReturnType<typeof setTimeout> | undefined;
+        let gunzip: ReturnType<typeof createGunzip> | undefined;
+
+        const cleanupListeners = (): void => {
+          if (killTimer) {
+            clearTimeout(killTimer);
+            killTimer = undefined;
+          }
+          req.off("aborted", onAbort);
+          req.off("error", onAbort);
+          res.off("close", onResClose);
+        };
+
+        const finish = (ok: boolean): void => {
+          if (settled) return;
+          settled = true;
+          cleanupListeners();
+          if (res.headersSent && !res.writableEnded && !res.destroyed) {
+            res.end();
+          }
+          resolveRpc(ok);
+        };
+
+        const terminateChild = (): void => {
+          if (aborted) return;
+          aborted = true;
+          if (gunzip) {
+            req.unpipe(gunzip);
+            gunzip.unpipe(child.stdin);
+            gunzip.destroy();
+          } else {
+            req.unpipe(child.stdin);
+          }
+          if (!child.stdin.destroyed) {
+            child.stdin.destroy();
+          }
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill("SIGTERM");
+            killTimer = setTimeout(() => {
+              if (child.exitCode === null && child.signalCode === null) {
+                child.kill("SIGKILL");
+              }
+            }, 2000);
+            killTimer.unref();
+          }
+        };
+
+        const onAbort = (): void => {
+          terminateChild();
+        };
+
+        const onResClose = (): void => {
+          if (!res.writableEnded) {
+            terminateChild();
+          }
+        };
+
+        req.on("aborted", onAbort);
+        req.on("error", onAbort);
+        res.on("close", onResClose);
+
+        child.on("error", (err) => {
+          if (settled) return;
+          if (!res.headersSent) {
+            settled = true;
+            cleanupListeners();
+            rejectRpc(err);
+            return;
+          }
+          finish(false);
+        });
 
         res.writeHead(200, {
           "Content-Type": `application/x-${service}-result`,
@@ -1238,29 +1312,29 @@ export async function handleSmartHttp(
         child.stdin.on("error", () => undefined);
         const encoding = (req.headers["content-encoding"] ?? "").toLowerCase();
         if (encoding === "gzip") {
-          const gunzip = createGunzip();
-          gunzip.on("error", (err) => {
-            child.kill();
-            rejectRpc(err);
+          gunzip = createGunzip();
+          gunzip.on("error", () => {
+            terminateChild();
           });
           req.pipe(gunzip).pipe(child.stdin);
         } else {
           req.pipe(child.stdin);
         }
 
-        child.on("close", (code) => {
-          if (code === 0) resolveRpc();
-          else {
-            const msg = Buffer.concat(stderrChunks).toString("utf8").trim();
-            rejectRpc(new GitError(msg || `git ${subcommand} failed`, msg));
-          }
+        if (req.destroyed || res.destroyed) {
+          terminateChild();
+        }
+
+        child.on("close", (code, signal) => {
+          const ok = code === 0 && signal === null && !aborted;
+          finish(ok);
         });
       });
     };
 
     if (service === "git-receive-pack") {
-      await withLock(realDir, executeRpc);
-      await options.onPushComplete?.();
+      const ok = await withLock(realDir, executeRpc);
+      if (ok) await options.onPushComplete?.();
     } else {
       await executeRpc();
     }

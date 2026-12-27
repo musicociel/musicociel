@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { createServer as createHttpServer, type AddressInfo } from "node:http";
+import {
+  createServer as createHttpServer,
+  request as httpRequest,
+  type AddressInfo,
+} from "node:http";
 import {
   chmod,
   link,
@@ -869,6 +873,101 @@ describe("git working copies", () => {
         exec("git", ["-C", clone, "push", "origin", "--delete", "temp"]),
       ).rejects.toThrow();
       expect(await repo.head()).toMatch(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("releases the repo lock and skips onPushComplete when git-receive-pack is aborted mid-stream", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "song.cho"), "{title: Initial}\n");
+    const repo = await openWorkingCopy(dir, { init: true });
+    let pushCompleted = 0;
+    let handlerErrors = 0;
+    let receivePackSettled!: () => void;
+    const receivePackDone = new Promise<void>((resolve) => {
+      receivePackSettled = resolve;
+    });
+
+    const server = createHttpServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.pathname.startsWith("/repo/")) {
+        const subPath = url.pathname.slice("/repo/".length);
+        void handleSmartHttp(dir, req, res, {
+          subPath,
+          allowPush: true,
+          onPushComplete: () => {
+            pushCompleted += 1;
+          },
+        })
+          .then((handled) => {
+            if (!handled && !res.headersSent) res.writeHead(404).end();
+          })
+          .catch(() => {
+            handlerErrors += 1;
+          })
+          .finally(() => {
+            if (subPath === "git-receive-pack") receivePackSettled();
+          });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as AddressInfo;
+    const remoteUrl = `http://127.0.0.1:${port}/repo`;
+
+    try {
+      // Send a partial git-receive-pack request and abruptly close the socket.
+      const abortedReq = httpRequest({
+        hostname: "127.0.0.1",
+        port,
+        path: "/repo/git-receive-pack",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-git-receive-pack-request",
+          "Transfer-Encoding": "chunked",
+        },
+      });
+      abortedReq.on("error", () => undefined);
+      // Partial pkt-line header that leaves git-receive-pack waiting for more input.
+      abortedReq.write("0064");
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      abortedReq.destroy();
+
+      await receivePackDone;
+      expect(pushCompleted).toBe(0);
+      expect(handlerErrors).toBe(0);
+
+      // Repo lock must be released: a subsequent working-copy commit and real git push succeed.
+      await repo.commitChanges(
+        [{ path: "song.cho", content: "{title: After Abort}\n" }],
+        {
+          message: "Commit after aborted push",
+          author: { name: "Tester", email: "tester@example.test" },
+        },
+      );
+
+      const clone = `${dir}-after-abort-clone`;
+      directories.push(clone);
+      await exec("git", ["clone", remoteUrl, clone]);
+      await exec("git", ["-C", clone, "config", "user.name", "Tester"]);
+      await exec("git", [
+        "-C",
+        clone,
+        "config",
+        "user.email",
+        "tester@example.test",
+      ]);
+      await writeFile(join(clone, "song.cho"), "{title: Pushed After Abort}\n");
+      await exec("git", ["-C", clone, "commit", "-am", "push after abort"]);
+      await exec("git", ["-C", clone, "push", "origin", "main"]);
+      expect(pushCompleted).toBe(1);
+      expect(await readFile(join(dir, "song.cho"), "utf8")).toBe(
+        "{title: Pushed After Abort}\n",
+      );
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
