@@ -39,6 +39,7 @@ import {
   ConflictError,
   createReadApi,
   DirtyError,
+  handleSmartHttp,
   IgnoredPathError,
   IsDirectoryError,
   isGitObjectId,
@@ -149,6 +150,7 @@ export interface ServerConfig {
   oidc?: OidcProviderConfig[];
   smtp?: SmtpConfig;
   allowPublicLibraries?: boolean;
+  allowGitAccess?: boolean;
   configPath?: string;
 }
 
@@ -735,15 +737,24 @@ export async function startServer(
   const settingsPath = join(dataDir, "auth", "settings.json");
   let serverSettings = {
     allowPublicLibraries: Boolean(config.allowPublicLibraries),
+    allowGitAccess: Boolean(config.allowGitAccess),
   };
   try {
     const rawSettings = await readFile(settingsPath, "utf8");
     const parsed = JSON.parse(rawSettings) as {
       allowPublicLibraries?: boolean;
+      allowGitAccess?: boolean;
     };
-    if (typeof parsed.allowPublicLibraries === "boolean") {
-      serverSettings = { allowPublicLibraries: parsed.allowPublicLibraries };
-    }
+    serverSettings = {
+      allowPublicLibraries:
+        typeof parsed.allowPublicLibraries === "boolean"
+          ? parsed.allowPublicLibraries
+          : serverSettings.allowPublicLibraries,
+      allowGitAccess:
+        typeof parsed.allowGitAccess === "boolean"
+          ? parsed.allowGitAccess
+          : serverSettings.allowGitAccess,
+    };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -768,6 +779,7 @@ export async function startServer(
     dataDir,
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
+      isGitAccessAllowed: () => serverSettings.allowGitAccess,
       getDisplayGroupsForRoom: (room) => displayGroups.getGroupsForRoom(room),
       getDisplayClientsForRoom: (room) =>
         displayGroups
@@ -967,6 +979,8 @@ export async function startServer(
     viewer: boolean;
     editor: boolean;
     owner: boolean;
+    git_pull: boolean;
+    git_push: boolean;
     view: boolean;
     edit: boolean;
     admin: boolean;
@@ -977,6 +991,8 @@ export async function startServer(
         viewer: false,
         editor: false,
         owner: false,
+        git_pull: false,
+        git_push: false,
         view: false,
         edit: false,
         admin: false,
@@ -986,7 +1002,18 @@ export async function startServer(
     const viewer = metadata.public || auth.can(principal, scope, "viewer");
     const editor = auth.can(principal, scope, "editor");
     const owner = auth.can(principal, scope, "owner");
-    return { viewer, editor, owner, view: viewer, edit: editor, admin: owner };
+    const git_pull = auth.can(principal, scope, "git_pull");
+    const git_push = auth.can(principal, scope, "git_push");
+    return {
+      viewer,
+      editor,
+      owner,
+      git_pull,
+      git_push,
+      view: viewer,
+      edit: editor,
+      admin: owner,
+    };
   }
   function apiCommitAuthor(principal: Principal): {
     name: string;
@@ -1412,6 +1439,85 @@ export async function startServer(
       return;
     }
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname.startsWith("/git/")) {
+      const rest = url.pathname.slice("/git/".length);
+      const slashIdx = rest.indexOf("/");
+      if (slashIdx <= 0) {
+        writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      let rawName: string;
+      try {
+        rawName = decodeURIComponent(rest.slice(0, slashIdx));
+      } catch {
+        writeJson(res, 400, { error: "invalid_request" });
+        return;
+      }
+      const libName = rawName.endsWith(".git")
+        ? rawName.slice(0, -".git".length)
+        : rawName;
+      const subPath = rest.slice(slashIdx + 1);
+      const library = libraries.get(libName);
+      if (!library) {
+        res.writeHead(404).end("Repository not found");
+        return;
+      }
+      const service =
+        req.method === "GET" && subPath === "info/refs"
+          ? url.searchParams.get("service")
+          : req.method === "POST" &&
+              (subPath === "git-upload-pack" || subPath === "git-receive-pack")
+            ? subPath
+            : undefined;
+      if (service !== "git-upload-pack" && service !== "git-receive-pack") {
+        const handled = await handleSmartHttp(library.dir, req, res, {
+          subPath,
+          allowPush: false,
+        });
+        if (!handled) res.writeHead(404).end("Not found");
+        return;
+      }
+      const requiredRole =
+        service === "git-receive-pack" ? "git_push" : "git_pull";
+      let principal: Principal = {};
+      if (req.headers.authorization !== undefined) {
+        const pat = patFromAuthHeader(req.headers.authorization);
+        const resolved = pat ? await accounts.resolvePat(pat) : undefined;
+        if (!resolved) {
+          res.writeHead(401, {
+            "WWW-Authenticate": 'Basic realm="Musicociel"',
+          });
+          res.end("Unauthorized");
+          return;
+        }
+        principal = {
+          user: resolved.user,
+          patId: resolved.pat.id,
+          ...(resolved.pat.scopes ? { patScopes: resolved.pat.scopes } : {}),
+        };
+      }
+      if (!auth.can(principal, libraryScope(libName), requiredRole)) {
+        if (!principal.user) {
+          res.writeHead(401, {
+            "WWW-Authenticate": 'Basic realm="Musicociel"',
+          });
+          res.end("Unauthorized");
+          return;
+        }
+        res.writeHead(403).end("Forbidden");
+        return;
+      }
+      const handled = await handleSmartHttp(library.dir, req, res, {
+        subPath,
+        allowPush: service === "git-receive-pack",
+        onPushComplete: async () => {
+          const head = await library.head();
+          await scheduleLibraryRefresh(libName, head);
+        },
+      });
+      if (!handled) res.writeHead(404).end("Not found");
+      return;
+    }
     if (url.pathname.startsWith("/api/auth/")) {
       const principal = await resolveRequestPrincipal(req);
       if (url.pathname === "/api/auth/settings" && req.method === "GET") {
@@ -1424,12 +1530,20 @@ export async function startServer(
           return;
         }
         const payload = await requestObject(req);
-        if (!payload || typeof payload.allowPublicLibraries !== "boolean") {
+        const hasPublic =
+          payload && typeof payload.allowPublicLibraries === "boolean";
+        const hasGit = payload && typeof payload.allowGitAccess === "boolean";
+        if (!hasPublic && !hasGit) {
           writeJson(res, 400, { error: "invalid_request" });
           return;
         }
         serverSettings = {
-          allowPublicLibraries: payload.allowPublicLibraries,
+          allowPublicLibraries: hasPublic
+            ? (payload.allowPublicLibraries as boolean)
+            : serverSettings.allowPublicLibraries,
+          allowGitAccess: hasGit
+            ? (payload.allowGitAccess as boolean)
+            : serverSettings.allowGitAccess,
         };
         await saveServerSettings();
         writeJson(res, 200, serverSettings);
@@ -1501,6 +1615,7 @@ export async function startServer(
         mail: mailEnabled,
         oidcProviders: oidc.listProviders(),
         allowPublicLibraries: serverSettings.allowPublicLibraries,
+        allowGitAccess: serverSettings.allowGitAccess,
         needsBootstrap: !auth.hasAnyAdminUser(),
         isAdmin,
         superuser: isAdmin,

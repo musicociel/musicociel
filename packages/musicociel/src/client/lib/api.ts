@@ -57,6 +57,7 @@ export interface ApiConfig {
   isAdmin: boolean;
   needsBootstrap: boolean;
   allowPublicLibraries: boolean;
+  allowGitAccess: boolean;
   mail: boolean;
   oidcProviders: OidcProviderSummary[];
   roles: {
@@ -169,6 +170,7 @@ export async function loadApiConfig(
     isAdmin,
     needsBootstrap: Boolean(raw.needsBootstrap),
     allowPublicLibraries: Boolean(raw.allowPublicLibraries),
+    allowGitAccess: Boolean(raw.allowGitAccess),
     mail: Boolean(raw.mail),
     oidcProviders: raw.oidcProviders ?? [],
     roles: {

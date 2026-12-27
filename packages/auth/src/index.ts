@@ -100,6 +100,8 @@ export interface RoleTierSpec {
   ordered?: readonly string[];
   /** Flat (non-hierarchical) roles/capabilities valid for this scope prefix. */
   flat?: readonly string[];
+  /** Optional explicit role implication map (e.g. `{ git_push: ["git_pull"] }`). */
+  implies?: Readonly<Record<string, readonly string[]>>;
   /** Role that manages access on this scope (defaults to highest ordered role). */
   manageRole?: string;
   /** Whether the global admin role implies all roles in this scope (default true). */
@@ -238,13 +240,21 @@ export function expandScopeRoles(
   if (!spec) return effective;
   const ordered = spec.ordered ?? [];
   const flat = spec.flat ?? [];
-  for (const role of direct) {
-    if (ordered.includes(role)) {
-      const idx = ordered.indexOf(role);
-      for (let i = 0; i <= idx; i += 1) effective.add(ordered[i]!);
-    } else if (flat.includes(role)) {
-      effective.add(role);
+  const valid = new Set([...ordered, ...flat]);
+  const addRole = (role: string): void => {
+    if (!valid.has(role) || effective.has(role)) return;
+    effective.add(role);
+    const idx = ordered.indexOf(role);
+    if (idx >= 0) {
+      for (let i = 0; i < idx; i += 1) addRole(ordered[i]!);
     }
+    const implied = spec.implies?.[role];
+    if (implied) {
+      for (const target of implied) addRole(target);
+    }
+  };
+  for (const role of direct) {
+    addRole(role);
   }
   if (isGlobalAdmin && spec.adminImplies !== false) {
     for (const r of ordered) effective.add(r);

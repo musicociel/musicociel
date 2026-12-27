@@ -20,6 +20,7 @@ import {
   createReadApi,
   DirtyError,
   GitError,
+  handleSmartHttp,
   IsDirectoryError,
   NotFoundError,
   openWorkingCopy,
@@ -786,4 +787,88 @@ describe("git working copies", () => {
       stop?.();
     }
   }, 8_000);
+
+  it("serves smart-HTTP clone, push, onPushComplete, and denies non-fast-forward & branch deletes", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "song.cho"), "{title: Initial}\n");
+    const repo = await openWorkingCopy(dir, { init: true });
+    let allowPush = true;
+    let pushCompleted = 0;
+
+    const server = createHttpServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.pathname.startsWith("/repo/")) {
+        void handleSmartHttp(dir, req, res, {
+          subPath: url.pathname.slice("/repo/".length),
+          allowPush,
+          onPushComplete: () => {
+            pushCompleted += 1;
+          },
+        }).then((handled) => {
+          if (!handled && !res.headersSent) res.writeHead(404).end();
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const remoteUrl = `http://127.0.0.1:${port}/repo`;
+
+    try {
+      const clone = `${dir}-smart-clone`;
+      directories.push(clone);
+      await exec("git", ["clone", remoteUrl, clone]);
+      expect(await readFile(join(clone, "song.cho"), "utf8")).toBe(
+        "{title: Initial}\n",
+      );
+
+      await exec("git", ["-C", clone, "config", "user.name", "Tester"]);
+      await exec("git", [
+        "-C",
+        clone,
+        "config",
+        "user.email",
+        "tester@example.test",
+      ]);
+
+      // Push blocked when allowPush=false
+      allowPush = false;
+      await writeFile(join(clone, "song.cho"), "{title: Updated}\n");
+      await exec("git", ["-C", clone, "commit", "-am", "update song"]);
+      await expect(
+        exec("git", ["-C", clone, "push", "origin", "main"]),
+      ).rejects.toThrow();
+      expect(pushCompleted).toBe(0);
+
+      // Push succeeds when allowPush=true
+      allowPush = true;
+      await exec("git", ["-C", clone, "push", "origin", "main"]);
+      expect(pushCompleted).toBe(1);
+      expect(await readFile(join(dir, "song.cho"), "utf8")).toBe(
+        "{title: Updated}\n",
+      );
+
+      // Non-fast-forward force push is rejected
+      await exec("git", ["-C", clone, "reset", "--hard", "HEAD~1"]);
+      await writeFile(join(clone, "song.cho"), "{title: Diverged}\n");
+      await exec("git", ["-C", clone, "commit", "-am", "diverged"]);
+      await expect(
+        exec("git", ["-C", clone, "push", "--force", "origin", "main"]),
+      ).rejects.toThrow();
+      expect(await readFile(join(dir, "song.cho"), "utf8")).toBe(
+        "{title: Updated}\n",
+      );
+
+      // Branch delete is rejected
+      await exec("git", ["-C", clone, "checkout", "-b", "temp"]);
+      await exec("git", ["-C", clone, "push", "origin", "temp"]);
+      await expect(
+        exec("git", ["-C", clone, "push", "origin", "--delete", "temp"]),
+      ).rejects.toThrow();
+      expect(await repo.head()).toMatch(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

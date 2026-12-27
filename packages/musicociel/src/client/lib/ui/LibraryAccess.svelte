@@ -2,7 +2,10 @@
   import { onMount } from "svelte";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import * as m from "../paraglide/messages.js";
-  import { LIBRARY_ROLES } from "../../../protocol/rights.js";
+  import {
+    LIBRARY_ORDERED_ROLES,
+    LIBRARY_ROLES,
+  } from "../../../protocol/rights.js";
   import AccessLinks from "./AccessLinks.svelte";
   import ScopeAccessList from "./ScopeAccessList.svelte";
 
@@ -28,6 +31,11 @@
   const libraryName = $derived(scope.slice("library:".length));
   const canTogglePublic = $derived(
     Boolean(config?.isAdmin || (canManage && config?.allowPublicLibraries)),
+  );
+  const assignableRoles = $derived(
+    config?.isAdmin || config?.allowGitAccess
+      ? LIBRARY_ROLES
+      : LIBRARY_ORDERED_ROLES,
   );
 
   async function refresh() {
@@ -118,7 +126,7 @@
       <h3 class="text-sm font-semibold">{m.peopleGroupsDevices()}</h3>
       <ScopeAccessList
         {scope}
-        roles={LIBRARY_ROLES}
+        roles={assignableRoles}
         kinds={["user", "group", "client"]}
         defaultRoles={["viewer"]}
         {refreshVersion}

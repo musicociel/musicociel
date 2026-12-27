@@ -21,9 +21,14 @@ import {
 } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
 
 const exec = promisify(execFile);
-const gitEnv = { ...process.env, GIT_LITERAL_PATHSPECS: "1" };
+const gitEnv = {
+  ...process.env,
+  GIT_LITERAL_PATHSPECS: "1",
+  GIT_TERMINAL_PROMPT: "0",
+};
 const locks = new Map<string, Promise<void>>();
 export const gitObjectIdPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
@@ -1102,4 +1107,130 @@ function contentType(path: string): string {
       } as Record<string, string>
     )[ext] ?? (ext ? "application/octet-stream" : "text/plain; charset=utf-8")
   );
+}
+
+export interface SmartHttpOptions {
+  subPath: string;
+  allowPush: boolean;
+  onPushComplete?: () => void | Promise<void>;
+}
+
+function pktLine(line: string): string {
+  return `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+}
+
+export async function handleSmartHttp(
+  repoDir: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: SmartHttpOptions,
+): Promise<boolean> {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const subPath = options.subPath.replace(/^\/+/u, "");
+  const realDir = await realPathOrResolved(resolve(repoDir));
+
+  if (req.method === "GET" && subPath === "info/refs") {
+    const service = url.searchParams.get("service");
+    if (service !== "git-upload-pack" && service !== "git-receive-pack") {
+      res.writeHead(400).end("Unsupported git service");
+      return true;
+    }
+    if (service === "git-receive-pack" && !options.allowPush) {
+      res.writeHead(403).end("Push is disabled for this repository");
+      return true;
+    }
+    const subcommand = service.slice(4);
+    const output = (await run(
+      realDir,
+      [subcommand, "--stateless-rpc", "--advertise-refs", realDir],
+      { encoding: null },
+    )) as Buffer;
+    res.writeHead(200, {
+      "Content-Type": `application/x-${service}-advertisement`,
+      "Cache-Control": "no-cache",
+    });
+    res.write(`${pktLine(`# service=${service}\n`)}0000`);
+    res.end(output);
+    return true;
+  }
+
+  if (
+    req.method === "POST" &&
+    (subPath === "git-upload-pack" || subPath === "git-receive-pack")
+  ) {
+    const service = subPath;
+    if (service === "git-receive-pack" && !options.allowPush) {
+      res.writeHead(403).end("Push is disabled for this repository");
+      return true;
+    }
+    const subcommand = service.slice(4);
+    const executeRpc = async (): Promise<void> => {
+      if (service === "git-receive-pack") {
+        await run(realDir, [
+          "config",
+          "receive.denyCurrentBranch",
+          "updateInstead",
+        ]);
+      }
+      await new Promise<void>((resolveRpc, rejectRpc) => {
+        const args =
+          service === "git-receive-pack"
+            ? [
+                "-c",
+                "receive.denyNonFastForwards=true",
+                "-c",
+                "receive.denyDeletes=true",
+                subcommand,
+                "--stateless-rpc",
+                realDir,
+              ]
+            : [subcommand, "--stateless-rpc", realDir];
+        const child = spawn("git", args, {
+          cwd: realDir,
+          env: gitEnv,
+          windowsHide: true,
+        });
+        const stderrChunks: Buffer[] = [];
+        child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+        child.on("error", rejectRpc);
+
+        res.writeHead(200, {
+          "Content-Type": `application/x-${service}-result`,
+          "Cache-Control": "no-cache",
+        });
+        child.stdout.pipe(res);
+
+        child.stdin.on("error", () => undefined);
+        const encoding = (req.headers["content-encoding"] ?? "").toLowerCase();
+        if (encoding === "gzip") {
+          const gunzip = createGunzip();
+          gunzip.on("error", (err) => {
+            child.kill();
+            rejectRpc(err);
+          });
+          req.pipe(gunzip).pipe(child.stdin);
+        } else {
+          req.pipe(child.stdin);
+        }
+
+        child.on("close", (code) => {
+          if (code === 0) resolveRpc();
+          else {
+            const msg = Buffer.concat(stderrChunks).toString("utf8").trim();
+            rejectRpc(new GitError(msg || `git ${subcommand} failed`, msg));
+          }
+        });
+      });
+    };
+
+    if (service === "git-receive-pack") {
+      await withLock(realDir, executeRpc);
+      await options.onPushComplete?.();
+    } else {
+      await executeRpc();
+    }
+    return true;
+  }
+
+  return false;
 }

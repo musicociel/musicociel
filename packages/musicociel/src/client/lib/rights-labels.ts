@@ -14,6 +14,10 @@ export function rightLabel(role: string, _scope = ""): string {
       return m.rightEditor();
     case "owner":
       return m.rightOwner();
+    case "git_pull":
+      return m.rightGitPull();
+    case "git_push":
+      return m.rightGitPush();
     case "follower":
       return m.rightFollower();
     case "operator":

@@ -421,6 +421,8 @@
   "rightViewer": "Viewer",
   "rightEditor": "Editor",
   "rightOwner": "Owner",
+  "rightGitPull": "Git pull",
+  "rightGitPush": "Git push",
   "rightFollower": "Follower",
   "rightOperator": "Operator",
   "rightHost": "Host",
