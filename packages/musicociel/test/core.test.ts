@@ -125,4 +125,64 @@ describe("library scanning", () => {
     expect(parsed.song.lines).toEqual([]);
     expect("error" in parsed).toBe(true);
   });
+
+  it("associates arrangement .musicociel files with their companion songs without duplicating entries", async () => {
+    const contents = new Map([
+      ["amazing-grace.cho", "{title: Amazing Grace}\n[G]Amazing grace\n"],
+      [
+        "amazing-grace.musicociel",
+        [
+          "format: musicociel/1",
+          "leadsheet: amazing-grace.cho",
+          "tracks:",
+          "  - id: p1",
+          "    name: Piano",
+          "    file: audio/amazing-grace-p1.opus",
+          "  - id: v1",
+          "    name: Vocals",
+          "    file: audio/amazing-grace-v1.opus",
+          "",
+        ].join("\n"),
+      ],
+      ["quiet/quiet.cho", "{title: Quiet Song}\nLyrics\n"],
+      [
+        "quiet/quiet.musicociel",
+        [
+          "format: musicociel/1",
+          "tracks:",
+          "  - id: g1",
+          "    name: Guitar",
+          "    file: audio/g1.opus",
+          "",
+        ].join("\n"),
+      ],
+      [
+        "sunday.musicociel",
+        "format: musicociel/1\ntype: setlist\ntitle: Sunday\nentries: []\n",
+      ],
+    ]);
+
+    const scan = await scanLibrary({
+      files: [...contents.keys()].map((path) => ({ path })),
+      async read(path) {
+        return contents.get(path)!;
+      },
+    });
+
+    expect(scan.setlists).toEqual(["sunday.musicociel"]);
+    expect(scan.songs).toEqual([
+      {
+        path: "amazing-grace.cho",
+        title: "Amazing Grace",
+        arrangementPath: "amazing-grace.musicociel",
+        trackCount: 2,
+      },
+      {
+        path: "quiet/quiet.cho",
+        title: "Quiet Song",
+        arrangementPath: "quiet/quiet.musicociel",
+        trackCount: 1,
+      },
+    ]);
+  });
 });

@@ -17,6 +17,39 @@ export interface Setlist {
   entries: SetlistEntry[];
 }
 
+export interface ArrangementClip {
+  id: string;
+  start: number;
+  trimStart: number;
+  duration: number;
+}
+
+export interface ArrangementTrack {
+  id: string;
+  name: string;
+  file: string;
+  type?: "audio";
+  offset?: number;
+  gain?: number;
+  pan?: number;
+  clips?: ArrangementClip[];
+}
+
+export interface ArrangementMarker {
+  time: number;
+  position: {
+    section: number;
+  };
+}
+
+export interface Arrangement {
+  format: "musicociel/1";
+  title?: string;
+  leadsheet?: string;
+  tracks?: ArrangementTrack[];
+  markers?: ArrangementMarker[];
+}
+
 export class InvalidSetlistCapoError extends Error {
   constructor() {
     super("Setlist capo must be an integer from -11 to 11");
@@ -26,6 +59,261 @@ export class InvalidSetlistCapoError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function assertRelativeRepoPath(value: string, label: string): void {
+  if (
+    !value ||
+    value.includes("\0") ||
+    value.startsWith("/") ||
+    /^[a-zA-Z]:(?:$|\/)/.test(value) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value) ||
+    value.split("/").some((segment) => segment.toLowerCase() === ".git") ||
+    value.includes("\\")
+  ) {
+    throw new Error(`${label} must be a relative path`);
+  }
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function assertArrangement(value: unknown): asserts value is Arrangement {
+  if (!isRecord(value) || value.format !== "musicociel/1") {
+    throw new Error("Invalid musicociel arrangement");
+  }
+  if (value.type !== undefined && value.type !== "arrangement") {
+    throw new Error("Not a musicociel arrangement");
+  }
+  if (value.title !== undefined && typeof value.title !== "string") {
+    throw new Error("Arrangement title must be a string");
+  }
+  if (value.leadsheet !== undefined) {
+    if (typeof value.leadsheet !== "string") {
+      throw new Error("Arrangement leadsheet must be a string");
+    }
+    assertRelativeRepoPath(value.leadsheet, "Arrangement leadsheet");
+  }
+  if (value.tracks !== undefined) {
+    if (!Array.isArray(value.tracks)) {
+      throw new Error("Arrangement tracks must be an array");
+    }
+    const trackIds = new Set<string>();
+    for (const track of value.tracks) {
+      if (
+        !isRecord(track) ||
+        typeof track.id !== "string" ||
+        !track.id.trim() ||
+        typeof track.name !== "string" ||
+        typeof track.file !== "string"
+      ) {
+        throw new Error("Invalid arrangement track");
+      }
+      if (trackIds.has(track.id)) {
+        throw new Error(`Duplicate arrangement track id: ${track.id}`);
+      }
+      trackIds.add(track.id);
+      assertRelativeRepoPath(track.file, "Arrangement track file");
+      if (track.type !== undefined && track.type !== "audio") {
+        throw new Error("Unsupported arrangement track type");
+      }
+      if (track.offset !== undefined && !isFiniteNumber(track.offset)) {
+        throw new Error("Arrangement track offset must be a finite number");
+      }
+      if (
+        track.gain !== undefined &&
+        (!isFiniteNumber(track.gain) || track.gain < 0 || track.gain > 2)
+      ) {
+        throw new Error("Arrangement track gain must be between 0 and 2");
+      }
+      if (
+        track.pan !== undefined &&
+        (!isFiniteNumber(track.pan) || track.pan < -1 || track.pan > 1)
+      ) {
+        throw new Error("Arrangement track pan must be between -1 and 1");
+      }
+      if (track.clips !== undefined) {
+        if (!Array.isArray(track.clips)) {
+          throw new Error("Arrangement track clips must be an array");
+        }
+        const clipIds = new Set<string>();
+        for (const clip of track.clips) {
+          if (
+            !isRecord(clip) ||
+            typeof clip.id !== "string" ||
+            !clip.id.trim() ||
+            !isFiniteNumber(clip.start) ||
+            clip.start < 0 ||
+            !isFiniteNumber(clip.trimStart) ||
+            clip.trimStart < 0 ||
+            !isFiniteNumber(clip.duration) ||
+            clip.duration <= 0
+          ) {
+            throw new Error("Invalid arrangement track clip");
+          }
+          if (clipIds.has(clip.id)) {
+            throw new Error(`Duplicate arrangement clip id: ${clip.id}`);
+          }
+          clipIds.add(clip.id);
+        }
+      }
+    }
+  }
+  if (value.markers !== undefined) {
+    if (!Array.isArray(value.markers)) {
+      throw new Error("Arrangement markers must be an array");
+    }
+    for (const marker of value.markers) {
+      if (
+        !isRecord(marker) ||
+        !isFiniteNumber(marker.time) ||
+        marker.time < 0 ||
+        !isRecord(marker.position) ||
+        typeof marker.position.section !== "number" ||
+        !Number.isInteger(marker.position.section) ||
+        marker.position.section < 0
+      ) {
+        throw new Error("Invalid arrangement marker");
+      }
+    }
+  }
+}
+
+export function parseArrangement(text: string): Arrangement {
+  const value = parse<unknown>(text);
+  assertArrangement(value);
+  return value;
+}
+
+export function isArrangement(text: string): boolean {
+  try {
+    parseArrangement(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function serializeTrack(track: ArrangementTrack): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: track.id,
+    name: track.name,
+    file: track.file,
+  };
+  if (track.type !== undefined && track.type !== "audio") {
+    out.type = track.type;
+  }
+  if (track.offset !== undefined && track.offset !== 0) {
+    out.offset = Number(track.offset.toFixed(6));
+  }
+  if (track.gain !== undefined && track.gain !== 1) {
+    out.gain = Number(track.gain.toFixed(4));
+  }
+  if (track.pan !== undefined && track.pan !== 0) {
+    out.pan = Number(track.pan.toFixed(4));
+  }
+  if (track.clips && track.clips.length > 0) {
+    out.clips = track.clips.map((clip) => ({
+      id: clip.id,
+      start: Number(clip.start.toFixed(6)),
+      trimStart: Number(clip.trimStart.toFixed(6)),
+      duration: Number(clip.duration.toFixed(6)),
+    }));
+  }
+  return out;
+}
+
+function serializeMarkers(
+  markers: ArrangementMarker[],
+): Array<{ time: number; position: { section: number } }> {
+  return [...markers]
+    .sort((a, b) => a.time - b.time)
+    .map((marker) => ({
+      time: Number(marker.time.toFixed(3)),
+      position: { section: marker.position.section },
+    }));
+}
+
+export function updateArrangement(
+  text: string,
+  updates: {
+    title?: string;
+    leadsheet?: string;
+    tracks?: ArrangementTrack[];
+    markers?: ArrangementMarker[];
+  },
+): string {
+  const result = edit(text, (doc) => {
+    if ("title" in updates) {
+      if (updates.title === undefined) doc.delete("title");
+      else doc.set("title", updates.title);
+    }
+    if ("leadsheet" in updates) {
+      if (updates.leadsheet === undefined) doc.delete("leadsheet");
+      else doc.set("leadsheet", updates.leadsheet);
+    }
+    if ("tracks" in updates) {
+      if (!updates.tracks || updates.tracks.length === 0) {
+        doc.delete("tracks");
+      } else {
+        doc.set(
+          "tracks",
+          doc.createNode(updates.tracks.map((t) => serializeTrack(t))),
+        );
+      }
+    }
+    if ("markers" in updates) {
+      if (!updates.markers || updates.markers.length === 0) {
+        doc.delete("markers");
+      } else {
+        doc.set("markers", doc.createNode(serializeMarkers(updates.markers)));
+      }
+    }
+  });
+  parseArrangement(result);
+  return result;
+}
+
+export function createArrangement(
+  arrangement: Omit<Arrangement, "format">,
+): string {
+  return updateArrangement("format: musicociel/1\n", arrangement);
+}
+
+export function defaultArrangementPathForSong(songPath: string): string {
+  const slash = songPath.lastIndexOf("/");
+  const dir = slash >= 0 ? songPath.slice(0, slash + 1) : "";
+  const name = slash >= 0 ? songPath.slice(slash + 1) : songPath;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return `${dir}${stem}.musicociel`;
+}
+
+export function defaultAudioPathForTrack(
+  songPath: string,
+  trackId: string,
+  extension: string,
+): string {
+  const cleanExt = extension.replace(/^\.+/, "").toLowerCase() || "opus";
+  const safeId = trackId.replace(/[^a-zA-Z0-9_-]+/g, "-") || "track";
+  const slash = songPath.lastIndexOf("/");
+  const dir = slash >= 0 ? songPath.slice(0, slash) : "";
+  const name = slash >= 0 ? songPath.slice(slash + 1) : songPath;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const folderName = dir.split("/").at(-1);
+  if (dir && folderName && folderName.toLowerCase() === stem.toLowerCase()) {
+    return `${dir}/audio/${safeId}.${cleanExt}`;
+  }
+  const slug =
+    stem
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "song";
+  return dir
+    ? `${dir}/audio/${slug}-${safeId}.${cleanExt}`
+    : `audio/${slug}-${safeId}.${cleanExt}`;
 }
 
 function assertSetlist(value: unknown): asserts value is Setlist {
@@ -198,4 +486,24 @@ export function resolveReference(fromPath: string, ref: string): string {
   if (!resolved.length)
     throw new Error("Reference resolves to the repository root");
   return resolved.join("/");
+}
+
+export function relativeReference(
+  fromFilePath: string,
+  toFilePath: string,
+): string {
+  assertRelativeRepoPath(fromFilePath, "Source path");
+  assertRelativeRepoPath(toFilePath, "Target path");
+  const fromDir = fromFilePath.split("/").slice(0, -1).filter(Boolean);
+  const toParts = toFilePath.split("/").filter(Boolean);
+  let common = 0;
+  while (
+    common < fromDir.length &&
+    common < toParts.length - 1 &&
+    fromDir[common] === toParts[common]
+  ) {
+    common += 1;
+  }
+  const ups = Array.from({ length: fromDir.length - common }, () => "..");
+  return [...ups, ...toParts.slice(common)].join("/");
 }

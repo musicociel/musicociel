@@ -2,7 +2,13 @@ import {
   parse as parseChordPro,
   metadata as chordProMetadata,
 } from "@musicociel/chordpro";
-import { parseSetlist } from "@musicociel/format";
+import {
+  isSetlist,
+  parseArrangement,
+  parseSetlist,
+  resolveReference,
+  type Arrangement,
+} from "@musicociel/format";
 import { parse as parseOpenSong, toChordPro } from "@musicociel/opensong";
 
 const chordProExtensions = new Set([
@@ -35,6 +41,8 @@ export interface SongSummary {
   title: string;
   artist?: string;
   key?: string;
+  arrangementPath?: string;
+  trackCount?: number;
 }
 
 export interface LibraryScan {
@@ -139,20 +147,50 @@ export function extractSongMetadata(path: string, text: string): SongSummary {
   }
 }
 
+function splitDirAndStem(path: string): { dir: string; stem: string } {
+  const slash = path.lastIndexOf("/");
+  const dir = slash >= 0 ? path.slice(0, slash) : "";
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return { dir, stem };
+}
+
 export async function scanLibrary(
   library: LibraryScanSource,
 ): Promise<LibraryScan> {
   const songs: SongSummary[] = [];
+  const songsByPath = new Map<string, SongSummary>();
   const setlists: string[] = [];
+  const arrangements: Array<{ path: string; arrangement: Arrangement }> = [];
+
   for (const file of library.files) {
     const lower = file.path.toLowerCase();
-    const extension = lower.slice(lower.lastIndexOf("."));
+    const dot = lower.lastIndexOf(".");
+    const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
     if (extension === setlistExtension) {
+      let text: string;
       try {
-        parseSetlist(await library.read(file.path));
-        setlists.push(file.path);
+        text = await library.read(file.path);
       } catch {
         continue;
+      }
+      if (isSetlist(text)) {
+        try {
+          parseSetlist(text);
+          setlists.push(file.path);
+        } catch {
+          continue;
+        }
+      } else {
+        try {
+          arrangements.push({
+            path: file.path,
+            arrangement: parseArrangement(text),
+          });
+        } catch {
+          continue;
+        }
       }
       continue;
     }
@@ -164,10 +202,45 @@ export async function scanLibrary(
     const text = await library.read(file.path);
     if (!songFormat(file.path, text)) continue;
     try {
-      songs.push(extractSongMetadata(file.path, text));
+      const summary = extractSongMetadata(file.path, text);
+      songs.push(summary);
+      songsByPath.set(file.path, summary);
     } catch {
       continue;
     }
   }
+
+  for (const { path: arrangementPath, arrangement } of arrangements) {
+    let target: SongSummary | undefined;
+    if (arrangement.leadsheet) {
+      try {
+        const resolved = resolveReference(
+          arrangementPath,
+          arrangement.leadsheet,
+        );
+        target = songsByPath.get(resolved);
+      } catch {
+        target = undefined;
+      }
+    } else {
+      const arrParts = splitDirAndStem(arrangementPath);
+      const sameDirSongs = songs.filter(
+        (song) => splitDirAndStem(song.path).dir === arrParts.dir,
+      );
+      target =
+        sameDirSongs.find(
+          (song) =>
+            splitDirAndStem(song.path).stem.toLowerCase() ===
+            arrParts.stem.toLowerCase(),
+        ) ?? (sameDirSongs.length === 1 ? sameDirSongs[0] : undefined);
+    }
+    if (target && !target.arrangementPath) {
+      target.arrangementPath = arrangementPath;
+      if (arrangement.tracks?.length) {
+        target.trackCount = arrangement.tracks.length;
+      }
+    }
+  }
+
   return { songs, setlists };
 }
