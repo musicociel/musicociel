@@ -12,7 +12,7 @@ import { startServer } from "../src/server/start.js";
 
 const exec = promisify(execFile);
 
-describe("Git-backed _admin store", () => {
+describe("Git-backed admin store", () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
@@ -29,7 +29,7 @@ describe("Git-backed _admin store", () => {
     return dir;
   }
 
-  it("commits per-entity auth and display-group files into _admin without secrets or sessions", async () => {
+  it("commits per-entity auth and display-group files into the admin repo without secrets or sessions", async () => {
     const dataDir = await makeDir();
     const adminStore = await createGitAdminStore(dataDir);
     const accounts = await createAccountStore(join(dataDir, "auth"), {
@@ -64,7 +64,7 @@ describe("Git-backed _admin store", () => {
     expect(files).not.toContain("cookie-secret");
     expect(files).not.toContain("sessions.json");
 
-    // Verify real git commits exist in <dataDir>/_admin.
+    // Verify real git commits exist in <dataDir>/admin.
     const { stdout } = await exec("git", ["log", "--oneline"], {
       cwd: adminStore.dir,
     });
@@ -76,7 +76,7 @@ describe("Git-backed _admin store", () => {
     expect(displaysB.get(group.id)?.name).toBe("Sanctuary");
   });
 
-  it("stores managed libraries as per-library libraries/<name>.json files in _admin", async () => {
+  it("stores managed libraries as per-library libraries/<name>.json files in the admin repo", async () => {
     const dataDir = await makeDir();
     const server = await startServer({
       dataDir,
@@ -103,7 +103,7 @@ describe("Git-backed _admin store", () => {
       await server.close();
     }
 
-    // Restart server so it loads the admin user from _admin, then create & delete a managed library.
+    // Restart server so it loads the admin user from the admin store, then create & delete a managed library.
     const server2 = await startServer({
       dataDir,
       port: 0,
@@ -197,7 +197,7 @@ describe("Git-backed _admin store", () => {
     expect(updatedA?.name).toBe("Main Hall");
     expect(updatedA?.displayClientIds).toEqual([]);
 
-    // Reopen a fresh store from the persisted _admin repo (simulating restart).
+    // Reopen a fresh store from the persisted admin repo (simulating restart).
     const restarted = await createDisplayGroupStore(dataDir, {
       store: await createGitAdminStore(dataDir),
     });

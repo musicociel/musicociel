@@ -31,7 +31,7 @@ function normalizePrefix(prefix: string): string {
 export async function createGitAdminStore(
   dataDir: string,
 ): Promise<GitAdminStore> {
-  const dir = join(dataDir, "_admin");
+  const dir = join(dataDir, "admin");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700).catch(() => undefined);
 
