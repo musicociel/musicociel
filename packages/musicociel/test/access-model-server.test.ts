@@ -332,6 +332,21 @@ describe("musicociel server access model & Display Groups", () => {
     const { displayGroup } = (await dgRes.json()) as {
       displayGroup: { id: string };
     };
+    const otherGroupRes = await fetch(`${base}/api/display-groups`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({
+        name: "Other Display Group",
+        displayClientIds: [],
+      }),
+    });
+    expect(otherGroupRes.status).toBe(201);
+    const { displayGroup: otherGroup } = (await otherGroupRes.json()) as {
+      displayGroup: { id: string };
+    };
 
     // Create booth operator user & grant displayGroup:<id>:cast
     const techRes = await fetch(`${base}/api/auth/users`, {
@@ -453,14 +468,14 @@ describe("musicociel server access model & Display Groups", () => {
       displaySocket.once("close", (code) => resolve(code));
     });
     const updateGroupRes = await fetch(
-      `${base}/api/display-groups/${displayGroup.id}`,
+      `${base}/api/display-groups/${otherGroup.id}`,
       {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Cookie: adminCookie,
         },
-        body: JSON.stringify({ displayClientIds: [] }),
+        body: JSON.stringify({ displayClientIds: [displayClient.id] }),
       },
     );
     expect(updateGroupRes.status).toBe(200);

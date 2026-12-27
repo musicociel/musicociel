@@ -1463,6 +1463,24 @@ export async function startServer(
       return;
     }
     // --- Display Groups & Casting ---
+    function prepareDisplayGroupAccessRefresh(
+      displayClientIds: string[],
+      groupId?: string,
+    ): () => void {
+      const rooms = new Set<string>();
+      if (groupId) {
+        const room = displayGroups.getCastRoom(groupId);
+        if (room) rooms.add(room);
+      }
+      for (const clientId of displayClientIds) {
+        const room = displayGroups.getCastRoomForDisplay(clientId);
+        if (room) rooms.add(room);
+      }
+      return () => {
+        for (const room of rooms) void live.refreshAccess(room);
+      };
+    }
+
     if (url.pathname === "/api/display-groups" && req.method === "GET") {
       const principal = await resolveRequestPrincipal(req);
       if (!auth.isAuthActor(principal)) {
@@ -1526,7 +1544,9 @@ export async function startServer(
             (id): id is string => typeof id === "string",
           )
         : [];
+      const refreshAccess = prepareDisplayGroupAccessRefresh(ids);
       const created = await displayGroups.create(payload.name, ids);
+      refreshAccess();
       writeJson(res, 201, { displayGroup: created });
       return;
     }
@@ -1597,22 +1617,24 @@ export async function startServer(
           writeJson(res, 400, { error: "invalid_request" });
           return;
         }
+        const displayClientIds = Array.isArray(payload.displayClientIds)
+          ? payload.displayClientIds.filter(
+              (id): id is string => typeof id === "string",
+            )
+          : undefined;
+        const refreshAccess = prepareDisplayGroupAccessRefresh(
+          displayClientIds ?? [],
+          groupId,
+        );
         const updated = await displayGroups.update(groupId, {
           ...(typeof payload.name === "string" ? { name: payload.name } : {}),
-          ...(Array.isArray(payload.displayClientIds)
-            ? {
-                displayClientIds: payload.displayClientIds.filter(
-                  (id): id is string => typeof id === "string",
-                ),
-              }
-            : {}),
+          ...(displayClientIds !== undefined ? { displayClientIds } : {}),
         });
         if (!updated) {
           writeJson(res, 404, { error: "not_found" });
           return;
         }
-        const castRoom = displayGroups.getCastRoom(groupId);
-        if (castRoom) void live.refreshAccess(castRoom);
+        refreshAccess();
         writeJson(res, 200, { displayGroup: updated });
         return;
       }
