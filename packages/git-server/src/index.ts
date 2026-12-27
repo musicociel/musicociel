@@ -1125,16 +1125,21 @@ async function hasHooksInsideWorkingTree(realDir: string): Promise<boolean> {
     run(realDir, ["rev-parse", "--git-dir"]),
     run(realDir, ["rev-parse", "--git-path", "hooks"]),
   ]);
-  const realGitDir = await realPathOrResolved(
-    resolve(realDir, stripTrailingNewline(gitDirOut.toString())),
+  const resolvedGitDir = resolve(
+    realDir,
+    stripTrailingNewline(gitDirOut.toString()),
   );
-  const realHooksDir = await realPathOrResolved(
-    resolve(realDir, stripTrailingNewline(hooksOut.toString())),
+  const resolvedHooksDir = resolve(
+    realDir,
+    stripTrailingNewline(hooksOut.toString()),
   );
-  return (
-    isWithinPath(realDir, realHooksDir) &&
-    !isWithinPath(realGitDir, realHooksDir)
-  );
+  const realGitDir = await realPathOrResolved(resolvedGitDir);
+  const realHooksDir = await realPathOrResolved(resolvedHooksDir);
+  const isInWorkTree = (candidate: string): boolean =>
+    isWithinPath(realDir, candidate) &&
+    !isWithinPath(resolvedGitDir, candidate) &&
+    !isWithinPath(realGitDir, candidate);
+  return isInWorkTree(resolvedHooksDir) || isInWorkTree(realHooksDir);
 }
 
 export async function handleSmartHttp(
