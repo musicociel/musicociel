@@ -15,6 +15,7 @@ import {
   CLIENT_COOKIE_NAME,
   PASS_COOKIE_NAME,
   createAuth,
+  scopeFileId,
 } from "../src/server.js";
 
 const dirs: string[] = [];
@@ -477,49 +478,61 @@ describe("@musicociel/auth generic engine", () => {
     const authDir = join(dataDir, "auth");
     await mkdir(authDir, { recursive: true });
     await Promise.all([
+      mkdir(join(authDir, "clients"), { recursive: true }),
+      mkdir(join(authDir, "groups"), { recursive: true }),
+      mkdir(join(authDir, "grants"), { recursive: true }),
+    ]);
+    await Promise.all([
       writeFile(
-        join(authDir, "clients.json"),
-        JSON.stringify([
-          {
-            id: "device-1",
-            hash: "not-a-token",
-            label: "Booth device",
-            kind: "tablet",
-            created: "2025-01-01T00:00:00.000Z",
-          },
-        ]),
+        join(authDir, "clients", "device-1.json"),
+        JSON.stringify({
+          id: "device-1",
+          hash: "not-a-token",
+          label: "Booth device",
+          kind: "tablet",
+          created: "2025-01-01T00:00:00.000Z",
+        }),
       ),
       writeFile(
-        join(authDir, "groups.json"),
-        JSON.stringify([
-          {
-            id: "group-1",
-            name: "Operations",
-            members: [clientSubject("device-1")],
-            created: "2025-01-01T00:00:00.000Z",
-          },
-        ]),
+        join(authDir, "groups", "group-1.json"),
+        JSON.stringify({
+          id: "group-1",
+          name: "Operations",
+          members: [clientSubject("device-1")],
+          created: "2025-01-01T00:00:00.000Z",
+        }),
       ),
       writeFile(
-        join(authDir, "grants.json"),
-        JSON.stringify([
-          {
-            id: "grant-1",
-            subject: groupSubject("group-1"),
-            scope: "server",
-            roles: ["admin"],
-            grantedBy: "alice",
-            created: "2025-01-01T00:00:00.000Z",
-          },
-          {
-            id: "grant-2",
-            subject: groupSubject("group-1"),
-            scope: "library:hymns",
-            roles: ["owner"],
-            grantedBy: "alice",
-            created: "2025-01-01T00:00:00.000Z",
-          },
-        ]),
+        join(authDir, "grants", `${scopeFileId("server")}.json`),
+        JSON.stringify({
+          scope: "server",
+          records: [
+            {
+              id: "grant-1",
+              subject: groupSubject("group-1"),
+              scope: "server",
+              roles: ["admin"],
+              grantedBy: "alice",
+              created: "2025-01-01T00:00:00.000Z",
+            },
+          ],
+        }),
+      ),
+      writeFile(
+        join(authDir, "grants", `${scopeFileId("library:hymns")}.json`),
+        JSON.stringify({
+          scope: "library:hymns",
+          records: [
+            {
+              id: "grant-2",
+              subject: groupSubject("group-1"),
+              scope: "library:hymns",
+              roles: ["owner"],
+              grantedBy: "alice",
+              created: "2025-01-01T00:00:00.000Z",
+            },
+          ],
+        }),
       ),
     ]);
 
