@@ -3,6 +3,7 @@
   import type { DirectoryEntry, DirectoryKind } from "@musicociel/auth";
   import * as m from "../paraglide/messages.js";
   import { PagedList } from "../paged-list.svelte.js";
+  import { formatDirectoryDetails } from "../directory-details.js";
   import Button from "./Button.svelte";
 
   interface Props {
@@ -107,9 +108,9 @@
               class="flex min-h-9 w-full items-center justify-between gap-2 rounded px-2 text-left text-sm hover:bg-neutral-100 aria-selected:bg-neutral-100 dark:hover:bg-neutral-800 dark:aria-selected:bg-neutral-800"
             >
               <span class="min-w-0 truncate">{entry.name}</span>
-              {#if entry.detail}
+              {#if formatDirectoryDetails(entry.details)}
                 <span class="min-w-0 truncate text-xs text-neutral-500">
-                  {entry.detail}
+                  {formatDirectoryDetails(entry.details)}
                 </span>
               {/if}
             </button>

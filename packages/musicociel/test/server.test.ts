@@ -221,7 +221,7 @@ describe("Musicociel server", () => {
           subject: string;
           kind: string;
           name: string;
-          detail?: string;
+          details?: unknown;
         }>;
       }
     ).items;

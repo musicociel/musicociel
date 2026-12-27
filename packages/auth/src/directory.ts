@@ -9,27 +9,37 @@ export interface DirectoryEntry {
   subject: string;
   kind: DirectoryKind;
   name: string;
-  detail?: string;
+  details?: {
+    memberCount?: number;
+    clientKind?: "display" | "tablet" | "client";
+    code?: string;
+    localUsername?: string;
+    providers?: string[];
+  };
 }
 
-function userDetails(user: AccountUserInfo): string | undefined {
-  const details = [
-    user.localUsername ? `local:${user.localUsername}` : undefined,
-    ...user.identities.map((identity) => identity.provider),
-  ].filter((value): value is string => Boolean(value));
-  return details.length > 0 ? details.join(" · ") : undefined;
+function userDetails(
+  user: AccountUserInfo,
+): DirectoryEntry["details"] | undefined {
+  const localUsername = user.localUsername;
+  const providers = user.identities.map((identity) => identity.provider);
+  if (!localUsername && providers.length === 0) return undefined;
+  return {
+    ...(localUsername ? { localUsername } : {}),
+    ...(providers.length > 0 ? { providers } : {}),
+  };
 }
 
 function userEntry(
   user: AccountUserInfo,
   includeDetails: boolean,
 ): DirectoryEntry {
-  const detail = includeDetails ? userDetails(user) : undefined;
+  const details = includeDetails ? userDetails(user) : undefined;
   return {
     subject: `user:${user.id}`,
     kind: "user",
     name: user.name || user.localUsername || "Unknown",
-    ...(detail ? { detail } : {}),
+    ...(details ? { details } : {}),
   };
 }
 
@@ -42,7 +52,7 @@ function groupEntry(
     kind: "group",
     name: group.name,
     ...(includeDetails
-      ? { detail: `${String(group.members.length)} members` }
+      ? { details: { memberCount: group.members.length } }
       : {}),
   };
 }
@@ -51,14 +61,40 @@ function clientEntry(
   client: ClientInfo,
   includeDetails: boolean,
 ): DirectoryEntry {
+  const clientKind =
+    client.kind === "display" || client.kind === "tablet"
+      ? client.kind
+      : "client";
   return {
     subject: `client:${client.id}`,
     kind: "client",
     name: client.label,
     ...(includeDetails
-      ? { detail: `${client.kind ?? "client"} · ${client.code}` }
+      ? {
+          details: {
+            clientKind,
+            code: client.code,
+          },
+        }
       : {}),
   };
+}
+
+function searchText(entry: DirectoryEntry): string {
+  const details = entry.details;
+  return [
+    entry.name,
+    entry.kind,
+    details?.memberCount !== undefined
+      ? `${details.memberCount} members`
+      : undefined,
+    details?.clientKind,
+    details?.code,
+    details?.localUsername ? `local:${details.localUsername}` : undefined,
+    ...(details?.providers ?? []),
+  ]
+    .filter((value): value is string => value !== undefined)
+    .join(" ");
 }
 
 function ensureCanManage(auth: AuthEngine, principal: Principal): void {
@@ -131,11 +167,7 @@ export function createDirectory({
       kinds: readonly DirectoryKind[],
       params: PageParams,
     ): Page<DirectoryEntry> {
-      return paginate(
-        entries(principal, kinds),
-        params,
-        (entry) => `${entry.name} ${entry.detail ?? ""} ${entry.kind}`,
-      );
+      return paginate(entries(principal, kinds), params, searchText);
     },
     resolve(
       principal: Principal,

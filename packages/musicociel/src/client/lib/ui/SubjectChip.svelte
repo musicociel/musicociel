@@ -9,6 +9,7 @@
   } from "@lucide/svelte";
   import type { DirectoryEntry } from "@musicociel/auth";
   import * as m from "../paraglide/messages.js";
+  import { formatDirectoryDetails } from "../directory-details.js";
 
   interface Props {
     entry: DirectoryEntry;
@@ -16,6 +17,7 @@
   }
 
   let { entry, onRemove }: Props = $props();
+  const details = $derived(formatDirectoryDetails(entry.details));
   const displayName = $derived(
     entry.kind === "anonymous" ? m.everyonePublic() : entry.name,
   );
@@ -51,8 +53,8 @@
   <Icon size={14} aria-hidden="true" />
   <span class="min-w-0 truncate font-medium">{displayName}</span>
   <span class="shrink-0 text-neutral-500">{kindLabel}</span>
-  {#if entry.detail}
-    <span class="min-w-0 truncate text-neutral-500">{entry.detail}</span>
+  {#if details}
+    <span class="min-w-0 truncate text-neutral-500">{details}</span>
   {/if}
   <button
     type="button"

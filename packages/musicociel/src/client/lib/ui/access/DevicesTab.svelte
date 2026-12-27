@@ -103,10 +103,6 @@
       subject: `client:${display.id}`,
       kind: "client",
       name: display.label,
-      detail: m.displayModeCode({
-        mode: display.mode === "obs" ? m.obs() : m.projector(),
-        code: display.code,
-      }),
     };
   }
 
@@ -182,16 +178,24 @@
             {:else}
               <div class="flex min-w-0 flex-wrap gap-2">
                 {#each group.displays as display (display.id)}
-                  <SubjectChip
-                    entry={clientEntry(display)}
-                    onRemove={() =>
-                      void setDisplays(
-                        group,
-                        group.displayClientIds.filter(
-                          (id) => id !== display.id,
-                        ),
-                      )}
-                  />
+                  <div class="flex items-center gap-1">
+                    <SubjectChip
+                      entry={clientEntry(display)}
+                      onRemove={() =>
+                        void setDisplays(
+                          group,
+                          group.displayClientIds.filter(
+                            (id) => id !== display.id,
+                          ),
+                        )}
+                    />
+                    <span class="text-xs text-neutral-500">
+                      {m.displayModeCode({
+                        mode: display.mode === "obs" ? m.obs() : m.projector(),
+                        code: display.code,
+                      })}
+                    </span>
+                  </div>
                 {/each}
               </div>
             {/if}

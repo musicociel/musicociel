@@ -345,14 +345,14 @@ test("named access management, pagination, and Band Tablet pairing", async ({
         `${server.localUrl}/api/auth/directory?kind=user&q=Access%20Page%20User%2058`,
       )
     ).json()) as {
-      items: Array<{ name: string; detail?: string }>;
+      items: Array<{ name: string; details?: unknown }>;
     };
     expect(directory.items).toContainEqual({
       name: "Access Page User 58",
       kind: "user",
       subject: expect.any(String),
     });
-    expect(directory.items[0]).not.toHaveProperty("detail");
+    expect(directory.items[0]).not.toHaveProperty("details");
     const librariesButton = ownerPage.getByRole("button", {
       name: "Libraries",
       exact: true,

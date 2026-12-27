@@ -129,7 +129,7 @@ describe("auth permission directory", () => {
     expect(
       ownerPage.items.find((entry) => entry.subject === `client:${client.id}`),
     ).toMatchObject({ name: "Front Screen", kind: "client" });
-    expect(ownerPage.items.every((entry) => entry.detail === undefined)).toBe(
+    expect(ownerPage.items.every((entry) => entry.details === undefined)).toBe(
       true,
     );
 
@@ -139,16 +139,31 @@ describe("auth permission directory", () => {
       params,
     );
     expect(
-      adminPage.items.find((entry) => entry.subject === "user:owner")?.detail,
-    ).toBe("local:owner · oidc-example");
+      adminPage.items.find((entry) => entry.subject === "user:owner")?.details,
+    ).toEqual({ localUsername: "owner", providers: ["oidc-example"] });
     expect(
       adminPage.items.find((entry) => entry.subject === `group:${group.id}`)
-        ?.detail,
-    ).toBe("1 members");
+        ?.details,
+    ).toEqual({ memberCount: 1 });
     expect(
       adminPage.items.find((entry) => entry.subject === `client:${client.id}`)
-        ?.detail,
-    ).toContain(client.code);
+        ?.details,
+    ).toEqual({ clientKind: "display", code: client.code });
+
+    expect(
+      directory.list(admin, ["user"], { ...params, q: "local:owner" }).items,
+    ).toContainEqual(expect.objectContaining({ subject: "user:owner" }));
+    expect(
+      directory.list(admin, ["user"], { ...params, q: "oidc-example" }).items,
+    ).toContainEqual(expect.objectContaining({ subject: "user:owner" }));
+    expect(
+      directory.list(admin, ["group"], { ...params, q: "members" }).items,
+    ).toContainEqual(expect.objectContaining({ subject: `group:${group.id}` }));
+    expect(
+      directory.list(admin, ["client"], { ...params, q: client.code }).items,
+    ).toContainEqual(
+      expect.objectContaining({ subject: `client:${client.id}` }),
+    );
   });
 
   it("excludes disabled users from listing but resolves known, anonymous, and unknown subjects", async () => {
