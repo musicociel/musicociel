@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   paginate,
   parsePageParams,
+  safeSameOriginUrl,
   userSubject,
   type PatScope,
   type Principal,
@@ -384,7 +385,8 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       const returnTo =
-        url.searchParams.get("returnTo") ?? (isLink ? "/login" : "/");
+        safeSameOriginUrl(url.searchParams.get("returnTo")) ??
+        (isLink ? "/login" : "/");
       const redirectUri = `${ctx.baseUrlOf(req)}/auth/callback`;
       try {
         const { authorizationUrl, stateCookie } = await oidc.startLogin({
@@ -425,6 +427,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           cookieHeader: req.headers.cookie,
           secureCookie: secure,
         });
+        const returnTo = safeSameOriginUrl(result.returnTo) ?? "/";
         if (result.linkUserId) {
           if (
             !principal.user ||
@@ -456,7 +459,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             return true;
           }
           res.writeHead(302, {
-            Location: result.returnTo,
+            Location: returnTo,
             "Set-Cookie": result.clearStateCookie,
             "Cache-Control": "no-store",
           });
@@ -485,7 +488,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         };
         const session = await accounts.createSession(user, result.providerId);
         res.writeHead(302, {
-          Location: result.returnTo,
+          Location: returnTo,
           "Set-Cookie": [
             sessionCookieHeader(session.token, auth.cookieSigner, { secure }),
             result.clearStateCookie,

@@ -12,11 +12,11 @@ import {
   createOidcManager,
   hashPassword,
   patFromAuthHeader,
-  sanitizeReturnTo,
   sessionCookieHeader,
   sessionTokenFromCookie,
   verifyPasswordHash,
 } from "../src/server.js";
+import { safeSameOriginUrl } from "../src/return-to.js";
 
 const tempDirs: string[] = [];
 
@@ -395,9 +395,11 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
     expect(oidc.listProviders()).toEqual([
       { id: "authelia", name: "Authelia" },
     ]);
-    expect(sanitizeReturnTo("/access")).toBe("/access");
-    expect(sanitizeReturnTo("//evil.com")).toBe("/");
-    expect(sanitizeReturnTo("https://evil.com")).toBe("/");
+    expect(safeSameOriginUrl("/.//evil.example")).toBeUndefined();
+    expect(safeSameOriginUrl("//evil")).toBeUndefined();
+    expect(safeSameOriginUrl("/\\evil")).toBeUndefined();
+    expect(safeSameOriginUrl("https://evil")).toBeUndefined();
+    expect(safeSameOriginUrl("/lib/x?y#z")).toBe("/lib/x?y#z");
 
     const started = await oidc.startLogin({
       providerId: "authelia",

@@ -80,6 +80,7 @@ export interface PatInfo {
 
 export * from "./pagination.js";
 export type { DirectoryEntry, DirectoryKind } from "./directory.js";
+export { safeSameOriginUrl } from "./return-to.js";
 
 export * from "./pagination.js";
 

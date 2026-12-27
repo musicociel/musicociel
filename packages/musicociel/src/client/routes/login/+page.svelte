@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { safeSameOriginUrl } from "@musicociel/auth";
   import { page } from "$app/state";
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
@@ -43,6 +44,7 @@
   let createdPatToken = $state("");
 
   const returnTo = $derived(page.url.searchParams.get("returnTo"));
+  const safeReturnTo = $derived(safeSameOriginUrl(returnTo));
 
   async function refresh() {
     loading = true;
@@ -84,20 +86,11 @@
         error = apiErrorMessage(data.error, () => m.invalidCredentials());
         return;
       }
-      if (
-        returnTo &&
-        returnTo.startsWith("/") &&
-        !returnTo.startsWith("//") &&
-        !returnTo.includes("\\")
-      ) {
-        try {
-          const target = new URL(returnTo, window.location.origin);
-          if (target.origin === window.location.origin) {
-            window.location.href = `${target.pathname}${target.search}${target.hash}`;
-            return;
-          }
-        } catch {
-          // Fall through to refresh on malformed returnTo.
+      if (safeReturnTo) {
+        const target = new URL(safeReturnTo, window.location.origin);
+        if (target.origin === window.location.origin) {
+          window.location.href = target.href;
+          return;
         }
       }
       await refresh();
@@ -259,7 +252,7 @@
           {#each config.oidcProviders as provider (provider.id)}
             <a
               class="oidc-link"
-              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(returnTo ?? "/")}`}
+              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(safeReturnTo ?? "/")}`}
             >
               {m.continueWithProvider({ name: provider.name })}
             </a>

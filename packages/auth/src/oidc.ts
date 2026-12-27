@@ -7,6 +7,7 @@ import {
 } from "node:crypto";
 import type { CookieSigner } from "./cookies.js";
 import { oidcGroupId, type OidcProviderSummary } from "./index.js";
+import { safeSameOriginUrl } from "./return-to.js";
 
 export const OIDC_STATE_COOKIE_NAME = "musicociel_oidc_state";
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -92,23 +93,6 @@ function parseCookieValue(
     }
   }
   return undefined;
-}
-
-export function sanitizeReturnTo(raw: string | undefined): string {
-  if (!raw || raw.length > 2048) return "/";
-  if (!/^\/(?:[^/\\]|$)/u.test(raw)) return "/";
-  if (/[\p{Cc}\\]/u.test(raw)) return "/";
-  try {
-    const parsed = new URL(raw, "https://musicociel.local");
-    if (
-      parsed.origin !== "https://musicociel.local" ||
-      parsed.pathname.startsWith("//")
-    )
-      return "/";
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return "/";
-  }
 }
 
 function mapVerifyAlg(jwtAlg: string): {
@@ -415,7 +399,7 @@ export function createOidcManager(
       const state = randomBytes(24).toString("base64url");
       const nonce = randomBytes(24).toString("base64url");
       const codeVerifier = randomBytes(32).toString("base64url");
-      const safeReturnTo = sanitizeReturnTo(returnTo);
+      const safeReturnTo = safeSameOriginUrl(returnTo) ?? "/";
       const pendingState: SignedPendingState = {
         providerId,
         state,
@@ -562,7 +546,7 @@ export function createOidcManager(
       return {
         identity,
         providerId: config.id,
-        returnTo: entry.returnTo,
+        returnTo: safeSameOriginUrl(entry.returnTo) ?? "/",
         ...(entry.linkUserId ? { linkUserId: entry.linkUserId } : {}),
         clearStateCookie: clearStateCookie(secureCookie),
       };

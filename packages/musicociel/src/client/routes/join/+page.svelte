@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { safeSameOriginUrl } from "@musicociel/auth";
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { apiErrorMessage } from "#lib/api-errors";
@@ -10,6 +11,9 @@
 
   let flow = $state<Flow>("invalid");
   let secret = $state("");
+  const joinReturnTo = $derived(
+    safeSameOriginUrl(`/join#i=${secret}`) ?? "/join",
+  );
   let config = $state<ApiConfig | undefined>(undefined);
   let status = $state<"loading" | "ready" | "done" | "error">("loading");
   let message = $state("");
@@ -346,7 +350,7 @@
           {#each config.oidcProviders as provider (provider.id)}
             <a
               class="oidc-link"
-              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(`/join#i=${secret}`)}`}
+              href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(joinReturnTo)}`}
             >
               {m.continueWithProvider({ name: provider.name })}
             </a>
