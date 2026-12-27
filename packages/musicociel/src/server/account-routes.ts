@@ -12,6 +12,7 @@ import {
   createDirectory,
   normalizeUsername,
   sessionCookieHeader,
+  sessionRemainingTtlMs,
   sessionTokenFromCookie,
   type AccountStore,
   type AuthEngine,
@@ -812,15 +813,43 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         );
         const headers: Record<string, string> = { "Cache-Control": "no-store" };
         if (rotatingPassword && principal.user.sessionHash) {
-          const session = await accounts.createSession(
-            principal.user,
-            principal.user.provider ?? "local",
-          );
-          headers["Set-Cookie"] = sessionCookieHeader(
-            session.token,
-            auth.cookieSigner,
-            { secure },
-          );
+          const isOidcSession =
+            principal.user.provider !== undefined &&
+            principal.user.provider !== "local";
+          const oidcStillLinked =
+            isOidcSession &&
+            updated.identities.some(
+              (i) => i.provider === principal.user!.provider,
+            );
+          const sessionProvider = oidcStillLinked
+            ? principal.user.provider!
+            : "local";
+          const sessionUser = oidcStillLinked
+            ? { ...principal.user, ...updated }
+            : { ...updated, groups: [], provider: "local" };
+          const remainingTtlMs = oidcStillLinked
+            ? sessionRemainingTtlMs(
+                principal.user.sessionHash,
+                ctx.now?.() ?? Date.now(),
+              )
+            : undefined;
+          if (remainingTtlMs === undefined || remainingTtlMs > 0) {
+            const session = await accounts.createSession(
+              sessionUser,
+              sessionProvider,
+              remainingTtlMs,
+            );
+            headers["Set-Cookie"] = sessionCookieHeader(
+              session.token,
+              auth.cookieSigner,
+              {
+                secure,
+                ...(remainingTtlMs !== undefined
+                  ? { maxAgeSeconds: Math.floor(remainingTtlMs / 1000) }
+                  : {}),
+              },
+            );
+          }
         }
         ctx.onSessionChange?.();
         ctx.writeJson(res, 200, { user: updated }, headers);

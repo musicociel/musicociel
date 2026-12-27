@@ -100,6 +100,15 @@ function decodeSessionRef(
   return { uid, ver, exp, jti };
 }
 
+export function sessionRemainingTtlMs(
+  sessionRef: string,
+  nowMs: number = Date.now(),
+): number | undefined {
+  const parsed = decodeSessionRef(sessionRef);
+  if (!parsed) return undefined;
+  return Math.max(0, parsed.exp - nowMs);
+}
+
 interface PatRecord extends PatInfo {
   hash: string;
   /** Provider-scoped OIDC groups captured if the PAT was minted from an OIDC session. */
