@@ -144,15 +144,26 @@ export async function loadApiConfig(
   });
   if (!response.ok)
     throw new Error(`Could not load access rights: HTTP ${response.status}`);
-  const raw = (await response.json()) as Partial<ApiConfig>;
+  const raw = (await response.json()) as Partial<ApiConfig> & {
+    passes?: Array<{ linkId: string; label?: string; expires: string }>;
+  };
   const serverRoles = raw.roles?.server ?? raw.rights?.server ?? [];
   const libRoles = raw.roles?.libraries ?? raw.rights?.libraries ?? {};
   const dgRoles = raw.roles?.displayGroups ?? raw.rights?.displayGroups ?? {};
   const isAdmin = Boolean(raw.isAdmin || serverRoles.includes("admin"));
+  const pass =
+    raw.pass ??
+    (raw.passes?.[0]
+      ? {
+          passId: raw.passes[0].linkId,
+          label: raw.passes[0].label,
+          expiresAt: raw.passes[0].expires,
+        }
+      : undefined);
   return {
     ...(raw.user ? { user: raw.user } : {}),
     ...(raw.client ? { client: raw.client } : {}),
-    ...(raw.pass ? { pass: raw.pass } : {}),
+    ...(pass ? { pass } : {}),
     isAdmin,
     needsBootstrap: Boolean(raw.needsBootstrap),
     allowPublicLibraries: Boolean(raw.allowPublicLibraries),
@@ -178,7 +189,7 @@ export async function logoutAccount(): Promise<void> {
 }
 
 export async function leaveGuestPass(): Promise<void> {
-  await fetch("/api/auth/passes/leave", { method: "POST" });
+  await fetch("/api/auth/pass", { method: "DELETE" });
 }
 
 export interface LibraryHead {
