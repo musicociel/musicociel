@@ -227,11 +227,9 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         await tempDir("musicociel-bearer-clone-"),
         "hymns",
       );
-      await exec(
-        "git",
-        ["clone", `${baseUrl}/git/hymns`, bearerCloneDir],
-        { env: gitEnvWithAuth(`Bearer ${alicePullOnlyPat}`) },
-      );
+      await exec("git", ["clone", `${baseUrl}/git/hymns`, bearerCloneDir], {
+        env: gitEnvWithAuth(`Bearer ${alicePullOnlyPat}`),
+      });
       const scopedPushRes = await fetch(
         `${baseUrl}/git/hymns/info/refs?service=git-receive-pack`,
         { headers: { Authorization: `Bearer ${alicePullOnlyPat}` } },

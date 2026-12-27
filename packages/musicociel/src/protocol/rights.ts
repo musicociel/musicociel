@@ -131,7 +131,7 @@ export function createMusicocielAuthPolicy(
         if (role === "git_pull") {
           return Boolean(
             options.isPublicLibrariesAllowed?.() &&
-              options.isGitAccessAllowed?.(),
+            options.isGitAccessAllowed?.(),
           );
         }
         return false;
