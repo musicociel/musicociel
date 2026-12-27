@@ -20,6 +20,7 @@
     displays: Array<{ id: string; code: string; label: string; mode: string }>;
     room?: string;
     sessionTitle?: string;
+    sessionCreated?: string;
   }
 
   const clients = new PagedList<ListedClient>("/api/auth/clients");
@@ -241,7 +242,13 @@
             {#if group.room}
               <Badge>
                 {m.currentCastSession({
-                  name: group.sessionTitle ?? group.room,
+                  name:
+                    group.sessionTitle ||
+                    (group.sessionCreated
+                      ? m.sessionAt({
+                          date: formatDateTime(group.sessionCreated),
+                        })
+                      : group.room),
                 })}
               </Badge>
             {/if}

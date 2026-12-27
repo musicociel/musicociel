@@ -1,5 +1,15 @@
+import * as m from "./paraglide/messages.js";
+
 export const deviceNameKey = "musicociel.deviceName";
 export const AUTH_CHANGED_EVENT = "musicociel:auth-changed";
+
+export function defaultGuestName(): string {
+  return m.defaultGuestName();
+}
+
+export function isDefaultGuestName(name: string): boolean {
+  return name === defaultGuestName() || name === "Guest";
+}
 
 export function notifyAuthChanged(): void {
   if (typeof window === "undefined") return;
@@ -77,7 +87,7 @@ export function deviceIdentity(): DeviceIdentity | undefined {
 }
 
 export async function renameDevice(name: string): Promise<DeviceIdentity> {
-  const trimmed = name.trim() || "Guest";
+  const trimmed = name.trim() || defaultGuestName();
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(deviceNameKey, trimmed);
   }

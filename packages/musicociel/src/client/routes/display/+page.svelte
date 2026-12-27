@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { metadata } from "@musicociel/chordpro";
   import * as m from "#lib/paraglide/messages.js";
-  import { ensureDevice, renameDevice } from "#lib/api";
+  import { defaultGuestName, ensureDevice, renameDevice } from "#lib/api";
   import SongText from "#lib/SongText.svelte";
   import ObsSlide from "#lib/ui/ObsSlide.svelte";
   import { createProjectorSession } from "#lib/projector-session.svelte";
@@ -93,7 +93,7 @@
     savingName = true;
     error = "";
     try {
-      const device = await renameDevice(nameDraft.trim() || "Guest");
+      const device = await renameDevice(nameDraft.trim() || defaultGuestName());
       nameDraft = device.name;
       status = { ...status, name: device.name };
     } catch {

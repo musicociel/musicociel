@@ -1514,9 +1514,8 @@ export async function startServer(
             ...(roomId && room
               ? {
                   room: roomId,
-                  sessionTitle:
-                    room.title ??
-                    `Session ${new Date(room.created).toLocaleString()}`,
+                  ...(room.title ? { sessionTitle: room.title } : {}),
+                  sessionCreated: room.created,
                 }
               : {}),
           };
@@ -1736,9 +1735,7 @@ export async function startServer(
           );
           return {
             id: room.id,
-            title:
-              room.title ??
-              `Session ${new Date(room.created).toLocaleString()}`,
+            ...(room.title ? { title: room.title } : {}),
             created: room.created,
             lastActivity: room.lastActivity,
             participants: room.participants,

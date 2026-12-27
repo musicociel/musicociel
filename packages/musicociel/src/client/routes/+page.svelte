@@ -43,6 +43,7 @@
   import { IndexedDbPublicationStore } from "#lib/storage";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
+  import { formatDateTime } from "#lib/format-date";
   import { connectivityState } from "#lib/connectivity.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
@@ -71,7 +72,8 @@
   let activeSessions = $state<
     Array<{
       id: string;
-      title: string;
+      title?: string;
+      created: string;
       currentSong?: string;
       participants: number;
       rights: string[];
@@ -648,7 +650,8 @@
             >
               <span class="min-w-0">
                 <span class="block truncate text-sm font-semibold">
-                  {session.title}
+                  {session.title ||
+                    m.sessionAt({ date: formatDateTime(session.created) })}
                 </span>
                 {#if session.currentSong}
                   <span

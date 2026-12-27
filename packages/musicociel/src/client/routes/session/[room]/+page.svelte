@@ -38,9 +38,11 @@
     authHeaders,
     browserFetch,
     deviceIdentity,
+    defaultGuestName,
     ensureDevice,
     getLibraries,
     hasLibraryRight,
+    isDefaultGuestName,
     loadApiConfig,
     renameDevice,
     type ApiConfig,
@@ -52,6 +54,7 @@
   } from "#lib/session-loading";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
+  import { formatDateTime } from "#lib/format-date";
   import {
     isLoopbackHostname,
     onlyLoopbackServerUrls,
@@ -153,7 +156,7 @@
   let apiConfig = $state<ApiConfig>();
   let sessionRights = $state<string[]>([]);
   let currentDeviceId = $state("");
-  let deviceName = $state("Guest");
+  let deviceName = $state(defaultGuestName());
   let pseudoDraft = $state("");
   let joinNamePromptOpen = $state(false);
   let accessRevoked = $state(false);
@@ -530,6 +533,7 @@
       const sessions = (await response.json()) as Array<{
         id: string;
         title?: string;
+        created: string;
         roles?: string[];
         rights?: string[];
       }>;
@@ -541,7 +545,9 @@
       }
       const record = {
         room,
-        name: session.title ?? m.session(),
+        name:
+          session.title ||
+          m.sessionAt({ date: formatDateTime(session.created) }),
         rights: sessionRights,
       };
       if (!sessionEnded && !accessRevoked) {
@@ -1017,7 +1023,7 @@
         apiConfig?.user?.name ??
         apiConfig?.client?.label ??
         device?.name ??
-        "Guest";
+        defaultGuestName();
       currentDeviceId =
         apiConfig?.user?.id ?? apiConfig?.client?.id ?? device?.id ?? "";
     } catch (cause) {
@@ -1026,7 +1032,7 @@
       return;
     }
     if (
-      deviceName === "Guest" &&
+      isDefaultGuestName(deviceName) &&
       localStorage.getItem("musicociel.namePromptDone") !== "true"
     ) {
       pseudoDraft = deviceName;
@@ -1039,7 +1045,9 @@
   async function finishJoinNamePrompt(saveName: boolean) {
     if (saveName) {
       try {
-        const device = await renameDevice(pseudoDraft.trim() || "Guest");
+        const device = await renameDevice(
+          pseudoDraft.trim() || defaultGuestName(),
+        );
         deviceName = device.name;
         currentDeviceId = device.id;
       } catch {
@@ -1658,7 +1666,7 @@
         device?.name ??
         deviceIdentity()?.name ??
         localStorage.getItem("musicociel.deviceName") ??
-        "Guest";
+        defaultGuestName();
       const socketUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
       client = new LiveClient({
         url: socketUrl,
