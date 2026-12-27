@@ -24,6 +24,7 @@ let ready = $state(false);
 let loading = $state(false);
 let cacheUnavailable = $state(false);
 let refreshing: Promise<void> | undefined;
+let refreshAgain = false;
 
 export const globalSearchIndex = {
   get songs() {
@@ -47,11 +48,16 @@ function songKey(path: string, commit: string) {
 async function indexLibrary(
   library: LibraryHead,
   sync: boolean,
+  headIsCurrent: boolean,
 ): Promise<IndexedLibrary> {
   const previous = Object.hasOwn(libraries, library.name)
     ? libraries[library.name]
     : undefined;
-  if (sync && previous?.complete && previous.syncedHead === library.head)
+  if (
+    headIsCurrent &&
+    previous?.complete &&
+    previous.syncedHead === library.head
+  )
     return previous;
   const parsed = new Map(
     previous?.songs.map((song) => [songKey(song.path, song.commit), song]),
@@ -107,11 +113,18 @@ async function indexLibrary(
   }
 }
 
-async function indexLibraries(heads: LibraryHead[], sync: boolean) {
+async function indexLibraries(
+  heads: LibraryHead[],
+  sync: boolean,
+  headsAreCurrent = false,
+) {
   const indexed = await Promise.all(
     heads.map(
       async (library) =>
-        [library.name, await indexLibrary(library, sync)] as const,
+        [
+          library.name,
+          await indexLibrary(library, sync, headsAreCurrent),
+        ] as const,
     ),
   );
   const changed =
@@ -140,15 +153,26 @@ async function refresh() {
       cacheUnavailable = true;
       return;
     }
-    await indexLibraries(result.libraries, true);
+    await indexLibraries(result.libraries, true, result.reachable);
   } finally {
     loading = false;
   }
 }
 
 export function refreshGlobalSearchIndex(): Promise<void> {
-  refreshing ??= refresh().finally(() => {
-    refreshing = undefined;
-  });
+  if (refreshing) {
+    refreshAgain = true;
+    return refreshing;
+  }
+  refreshing = (async () => {
+    try {
+      do {
+        refreshAgain = false;
+        await refresh();
+      } while (refreshAgain);
+    } finally {
+      refreshing = undefined;
+    }
+  })();
   return refreshing;
 }
