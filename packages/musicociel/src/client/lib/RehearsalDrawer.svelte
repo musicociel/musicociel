@@ -902,7 +902,7 @@
             min="-500"
             max="500"
             step="5"
-            placeholder="Auto"
+            placeholder={m.autoPlaceholder()}
             value={latencyMs ?? ""}
             onchange={handleLatencyInput}
             class="w-28 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs tabular-nums text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
@@ -1136,7 +1136,7 @@
                           : "border border-neutral-300 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                       }`}
                     >
-                      M
+                      {m.muteShort()}
                     </button>
                     <button
                       type="button"
@@ -1150,7 +1150,7 @@
                           : "border border-neutral-300 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                       }`}
                     >
-                      S
+                      {m.soloShort()}
                     </button>
                     <IconButton
                       icon={expandedTracks[track.id] ? ChevronUp : ChevronDown}

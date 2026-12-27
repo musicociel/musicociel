@@ -1,6 +1,8 @@
 <script lang="ts">
   import QRCode from "qrcode";
   import { onMount } from "svelte";
+  import { apiErrorMessage } from "../api-errors.js";
+  import * as m from "../paraglide/messages.js";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
   import { rightLabel } from "../rights-labels.js";
@@ -71,14 +73,19 @@
         `/api/auth/passes?scope=${encodeURIComponent(scope)}`,
         { cache: "no-store" },
       );
-      if (res.ok) {
-        const data = (await res.json()) as { passes: PassLinkItem[] };
-        passes = (data.passes ?? []).filter((p) =>
-          p.grants.some((g) => g.scope === scope),
-        );
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: unknown;
+        };
+        error = apiErrorMessage(data.error, () => m.guestPassesLoadFailed());
+        return;
       }
+      const data = (await res.json()) as { passes: PassLinkItem[] };
+      passes = (data.passes ?? []).filter((p) =>
+        p.grants.some((g) => g.scope === scope),
+      );
     } catch {
-      error = "Could not load guest passes.";
+      error = m.guestPassesLoadFailed();
     } finally {
       loading = false;
     }
@@ -92,13 +99,17 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        label: label.trim() || (isSession ? "Session Guest" : "Library Guest"),
+        label:
+          label.trim() || (isSession ? m.sessionGuest() : m.libraryGuest()),
         grants: [{ scope, roles: [role] }],
         expiresInMinutes: Number(durationMinutes) || 1440,
       }),
     });
     if (!res.ok) {
-      error = "Could not create guest pass.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      error = apiErrorMessage(data.error, () => m.guestPassCreateFailed());
       return;
     }
     const data = (await res.json()) as {
@@ -147,10 +158,9 @@
   class="grid min-w-0 gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
 >
   <div>
-    <h3 class="text-sm font-semibold">Temporary Guest QR</h3>
+    <h3 class="text-sm font-semibold">{m.temporaryGuestQr()}</h3>
     <p class="text-xs text-neutral-500">
-      Anyone who scans gets a temporary pass. Pausing or deleting revokes all
-      active passes immediately.
+      {m.guestQrDescription()}
     </p>
   </div>
 
@@ -165,13 +175,13 @@
     >
       <input
         type="text"
-        placeholder="Label (optional)"
+        placeholder={m.optionalLabel()}
         bind:value={label}
         class="min-h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 px-2.5 text-sm dark:border-neutral-700 dark:bg-neutral-900"
       />
       {#if isSession}
         <select
-          aria-label="Guest role"
+          aria-label={m.guestRole()}
           bind:value={selectedRole}
           class="min-h-9 rounded-lg border border-neutral-200 px-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
         >
@@ -180,15 +190,17 @@
         </select>
       {/if}
       <select
-        aria-label="Pass duration"
+        aria-label={m.passDuration()}
         bind:value={durationMinutes}
         class="min-h-9 rounded-lg border border-neutral-200 px-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
       >
-        <option value="1440">24 hours</option>
-        <option value="10080">7 days</option>
-        <option value="43200">30 days</option>
+        <option value="1440">{m.twentyFourHours()}</option>
+        <option value="10080">{m.sevenDays()}</option>
+        <option value="43200">{m.thirtyDays()}</option>
       </select>
-      <Button type="submit" size="sm" variant="primary">Create Guest QR</Button>
+      <Button type="submit" size="sm" variant="primary">
+        {m.createGuestQr()}
+      </Button>
     </form>
   {/if}
 
@@ -199,7 +211,7 @@
       {#if qrDataUrl}
         <img
           src={qrDataUrl}
-          alt="Guest pass QR code"
+          alt={m.guestPassQrAlt()}
           class="h-44 w-44 max-w-full rounded"
         />
       {/if}
@@ -211,14 +223,14 @@
           class="min-h-8 min-w-0 flex-1 rounded border border-neutral-200 bg-white px-2 text-xs dark:border-neutral-700 dark:bg-neutral-900"
         />
         <Button size="sm" onclick={copyUrl}>
-          {copied ? "Copied" : "Copy"}
+          {copied ? m.copied() : m.copy()}
         </Button>
       </div>
     </div>
   {/if}
 
   {#if loading}
-    <p class="text-xs text-neutral-500">Loading passes…</p>
+    <p class="text-xs text-neutral-500">{m.loadingGuestPasses()}</p>
   {:else if passes.length > 0}
     <ul class="grid gap-2">
       {#each passes as pass (pass.id)}
@@ -227,24 +239,26 @@
         >
           <div class="grid gap-0.5">
             <div class="flex items-center gap-2">
-              <span class="font-medium">{pass.label || "Guest pass"}</span>
+              <span class="font-medium">{pass.label || m.guestPass()}</span>
               {#if pass.disabled}
-                <Badge>Paused</Badge>
+                <Badge>{m.paused()}</Badge>
               {/if}
             </div>
             <span class="text-xs text-neutral-500">
-              {pass.grants
-                .flatMap((g) => g.roles.map((r) => rightLabel(r, g.scope)))
-                .join(", ")} · expires
-              {new Date(pass.expiresAt).toLocaleString()}
+              {m.guestPassRolesExpires({
+                roles: pass.grants
+                  .flatMap((g) => g.roles.map((r) => rightLabel(r, g.scope)))
+                  .join(", "),
+                date: new Date(pass.expiresAt).toLocaleString(),
+              })}
             </span>
           </div>
           <div class="flex items-center gap-1.5">
             <Button size="sm" onclick={() => togglePause(pass)}>
-              {pass.disabled ? "Resume" : "Pause"}
+              {pass.disabled ? m.resume() : m.pause()}
             </Button>
             <Button size="sm" variant="danger" onclick={() => removePass(pass)}>
-              Delete
+              {m.delete()}
             </Button>
           </div>
         </li>

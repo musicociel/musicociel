@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { apiErrorMessage } from "../api-errors.js";
+  import * as m from "../paraglide/messages.js";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
 
@@ -29,17 +31,22 @@
     error = "";
     try {
       const res = await fetch("/api/display-groups", { cache: "no-store" });
-      if (res.ok) {
-        const data = (await res.json()) as
-          DisplayGroupRow[] | { displayGroups?: DisplayGroupRow[] };
-        const rows = Array.isArray(data) ? data : (data.displayGroups ?? []);
-        groups = rows.map((group) => ({
-          ...group,
-          castRoom: group.castRoom ?? group.room,
-        }));
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: unknown;
+        };
+        error = apiErrorMessage(data.error, () => m.displayGroupsLoadFailed());
+        return;
       }
+      const data = (await res.json()) as
+        DisplayGroupRow[] | { displayGroups?: DisplayGroupRow[] };
+      const rows = Array.isArray(data) ? data : (data.displayGroups ?? []);
+      groups = rows.map((group) => ({
+        ...group,
+        castRoom: group.castRoom ?? group.room,
+      }));
     } catch {
-      error = "Could not load display groups.";
+      error = m.displayGroupsLoadFailed();
     } finally {
       loading = false;
     }
@@ -56,7 +63,10 @@
       },
     );
     if (!res.ok) {
-      error = "You need session host and display group cast rights.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      error = apiErrorMessage(data.error, () => m.displayGroupCastForbidden());
       return;
     }
     await refresh();
@@ -75,10 +85,9 @@
   class="grid gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
 >
   <div>
-    <h3 class="text-sm font-semibold">Display Groups</h3>
+    <h3 class="text-sm font-semibold">{m.displayGroupsTitle()}</h3>
     <p class="text-xs text-neutral-500">
-      Cast this live session to a Display Group. Booth operators with cast
-      access automatically get temporary slide control while cast.
+      {m.displayGroupCastingDescription()}
     </p>
   </div>
 
@@ -87,10 +96,10 @@
   {/if}
 
   {#if loading}
-    <p class="text-xs text-neutral-500">Loading display groups…</p>
+    <p class="text-xs text-neutral-500">{m.loadingDisplayGroups()}</p>
   {:else if groups.length === 0}
     <p class="text-xs text-neutral-500">
-      No display groups configured yet. Pair displays under Access → Devices.
+      {m.noDisplayGroupsConfigured()}
     </p>
   {:else}
     <ul class="grid gap-2">
@@ -101,16 +110,22 @@
           <div>
             <div class="flex items-center gap-2">
               <span class="font-medium">{group.name}</span>
-              <Badge>{group.displayClientIds.length} screens</Badge>
+              <Badge>
+                {#if group.displayClientIds.length === 1}
+                  {m.oneDisplayScreen()}
+                {:else}
+                  {m.displayScreens({ count: group.displayClientIds.length })}
+                {/if}
+              </Badge>
               {#if group.castRoom === room}
-                <Badge>Casting</Badge>
+                <Badge>{m.casting()}</Badge>
               {/if}
             </div>
           </div>
           <div>
             {#if group.castRoom === room}
               <Button size="sm" onclick={() => cast(group.id, null)}>
-                Uncast / Blank
+                {m.uncastBlank()}
               </Button>
             {:else}
               <Button
@@ -118,7 +133,7 @@
                 variant="primary"
                 onclick={() => cast(group.id, room)}
               >
-                Cast here
+                {m.castHere()}
               </Button>
             {/if}
           </div>

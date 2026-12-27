@@ -1,6 +1,7 @@
 import { LiveClient } from "@musicociel/live/client";
 import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
 import type { SessionPlanEntry } from "../../protocol/index.js";
+import { apiErrorMessage } from "./api-errors.js";
 import * as m from "./paraglide/messages.js";
 import { authHeaders } from "./api.js";
 import {
@@ -330,12 +331,14 @@ function withJoinedSession<T>(
         return;
       }
       if (message.type === "error") {
-        const text =
-          typeof message.message === "string"
-            ? message.message
-            : typeof message.error === "string"
-              ? message.error
-              : m.error();
+        const text = apiErrorMessage(
+          typeof message.error === "string"
+            ? message.error
+            : typeof message.code === "string"
+              ? message.code
+              : message.message,
+          () => m.error(),
+        );
         finish(new Error(text));
         return;
       }

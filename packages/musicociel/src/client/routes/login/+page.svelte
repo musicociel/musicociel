@@ -2,12 +2,14 @@
   import { page } from "$app/state";
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
+  import { apiErrorMessage } from "#lib/api-errors";
   import {
     loadApiConfig,
     logoutAccount,
     notifyAuthChanged,
     type ApiConfig,
   } from "#lib/api";
+  import * as m from "#lib/paraglide/messages.js";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
 
@@ -54,7 +56,7 @@
         }
       }
     } catch {
-      error = "Could not load account status.";
+      error = m.accountStatusLoadFailed();
     } finally {
       loading = false;
     }
@@ -75,7 +77,10 @@
         body: JSON.stringify({ username: username.trim(), password }),
       });
       if (!res.ok) {
-        error = "Invalid username or password.";
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: unknown;
+        };
+        error = apiErrorMessage(data.error, () => m.invalidCredentials());
         return;
       }
       if (
@@ -122,13 +127,15 @@
       }),
     });
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      error = data.error || "Could not set local login.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      error = apiErrorMessage(data.error, () => m.localLoginFailed());
       return;
     }
     localUsername = "";
     localPassword = "";
-    notice = "Local login updated.";
+    notice = m.localLoginUpdated();
     await refresh();
     notifyAuthChanged();
   }
@@ -141,11 +148,15 @@
       { method: "DELETE" },
     );
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      error = data.error || "Cannot unlink your only sign-in method.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      error = apiErrorMessage(data.error, () =>
+        m.lastSignInMethodCannotUnlink(),
+      );
       return;
     }
-    notice = "Identity unlinked.";
+    notice = m.identityUnlinked();
     await refresh();
     notifyAuthChanged();
   }
@@ -156,7 +167,7 @@
     createdPatToken = "";
     const days = Number(patExpiresDays);
     const body: Record<string, unknown> = {
-      label: patLabel.trim() || "Git token",
+      label: patLabel.trim() || m.gitToken(),
     };
     if (Number.isFinite(days) && days > 0) {
       body.expiresInDays = days;
@@ -167,7 +178,12 @@
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      error = "Could not create personal access token.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      error = apiErrorMessage(data.error, () =>
+        m.personalAccessTokenCreateFailed(),
+      );
       return;
     }
     const data = (await res.json()) as { token: string };
@@ -185,13 +201,17 @@
   const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
 
   $effect(() => {
-    appHeader.setTitle(config?.user ? "Personal Account" : "Sign in");
+    appHeader.setTitle(config?.user ? m.personalAccount() : m.signIn());
     return () => appHeader.setTitle();
   });
 </script>
 
 <svelte:head>
-  <title>{config?.user ? "Account" : "Sign in"} — Musicociel</title>
+  <title>
+    {m.accountPageTitle({
+      title: config?.user ? m.account() : m.signIn(),
+    })}
+  </title>
 </svelte:head>
 
 <div class="account-page">
@@ -203,13 +223,13 @@
   {/if}
 
   {#if loading}
-    <p class="muted">Loading…</p>
+    <p class="muted">{m.loading()}…</p>
   {:else if !config?.user}
     <section class="card">
-      <h2>Sign in with local account</h2>
+      <h2>{m.signInWithLocalAccount()}</h2>
       <form class="stack" onsubmit={signIn}>
         <label class="field">
-          <span>Username</span>
+          <span>{m.username()}</span>
           <input
             type="text"
             bind:value={username}
@@ -218,7 +238,7 @@
           />
         </label>
         <label class="field">
-          <span>Password</span>
+          <span>{m.password()}</span>
           <input
             type="password"
             bind:value={password}
@@ -227,20 +247,20 @@
           />
         </label>
         <Button type="submit" variant="primary" disabled={submitting}>
-          {submitting ? "Signing in…" : "Sign in"}
+          {submitting ? m.signingIn() : m.signIn()}
         </Button>
       </form>
 
       {#if config && config.oidcProviders.length > 0}
         <hr />
-        <h3>Or sign in with</h3>
+        <h3>{m.orSignInWith()}</h3>
         <div class="row">
           {#each config.oidcProviders as provider (provider.id)}
             <a
               class="oidc-link"
               href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(returnTo ?? "/")}`}
             >
-              Continue with {provider.name}
+              {m.continueWithProvider({ name: provider.name })}
             </a>
           {/each}
         </div>
@@ -253,21 +273,21 @@
           <h2>{config.user.name}</h2>
           <p class="muted">
             {#if config.user.localUsername}
-              Local username: <code>{config.user.localUsername}</code>
+              {m.localUsernameLabel()} <code>{config.user.localUsername}</code>
             {:else}
-              OIDC account
+              {m.oidcAccount()}
             {/if}
             {#if config.isAdmin}
-              <Badge>Admin</Badge>
+              <Badge>{m.adminBadge()}</Badge>
             {/if}
           </p>
         </div>
-        <Button onclick={signOut}>Sign out</Button>
+        <Button onclick={signOut}>{m.signOut()}</Button>
       </div>
     </section>
 
     <section class="card">
-      <h2>Linked Sign-in Methods</h2>
+      <h2>{m.linkedSignInMethods()}</h2>
       <div class="stack">
         {#if config.user.identities.length > 0}
           <ul class="item-list">
@@ -281,7 +301,7 @@
                   size="sm"
                   onclick={() => unlinkOidc(id.provider, id.subject)}
                 >
-                  Unlink
+                  {m.unlink()}
                 </Button>
               </li>
             {/each}
@@ -295,7 +315,7 @@
                 class="oidc-link"
                 href={`/auth/link?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent("/login?manage=1")}`}
               >
-                Link {provider.name}
+                {m.linkProvider({ name: provider.name })}
               </a>
             {/each}
           </div>
@@ -304,40 +324,40 @@
         <form class="stack" onsubmit={linkLocal}>
           <h3>
             {config.user.localUsername
-              ? "Change local password"
-              : "Add local username & password"}
+              ? m.changeLocalPassword()
+              : m.addLocalUsernameAndPassword()}
           </h3>
           <div class="row">
             <input
               type="text"
-              placeholder="Username"
+              placeholder={m.username()}
               bind:value={localUsername}
               required
             />
             <input
               type="password"
-              placeholder="New password (min 8 chars)"
+              placeholder={m.newPasswordPlaceholder()}
               minlength="8"
               bind:value={localPassword}
               required
             />
-            <Button type="submit">Save</Button>
+            <Button type="submit">{m.save()}</Button>
           </div>
         </form>
       </div>
     </section>
 
     <section class="card">
-      <h2>Personal Access Tokens (Git HTTP & Data)</h2>
+      <h2>{m.personalAccessTokensTitle()}</h2>
       <p class="muted">
-        Tokens authenticate git push/pull and library APIs. They cannot change
-        access rights, accounts, or displays.
+        {m.personalAccessTokensDescription()}
       </p>
 
       {#if createdPatToken}
         <div class="token-reveal">
           <p>
-            <strong>Copy this token now</strong> — it will not be shown again:
+            <strong>{m.copyTokenNow()}</strong>
+            {m.tokenNotShownAgain()}
           </p>
           <code>{createdPatToken}</code>
         </div>
@@ -346,17 +366,17 @@
       <form class="row" onsubmit={createPat}>
         <input
           type="text"
-          placeholder="Token label (e.g. Laptop Git)"
+          placeholder={m.tokenLabelPlaceholder()}
           bind:value={patLabel}
           required
         />
         <select bind:value={patExpiresDays}>
-          <option value="30">30 days</option>
-          <option value="90">90 days</option>
-          <option value="365">1 year</option>
-          <option value="0">No expiry</option>
+          <option value="30">{m.thirtyDays()}</option>
+          <option value="90">{m.ninetyDays()}</option>
+          <option value="365">{m.oneYear()}</option>
+          <option value="0">{m.noExpiry()}</option>
         </select>
-        <Button type="submit" variant="primary">Create token</Button>
+        <Button type="submit" variant="primary">{m.createToken()}</Button>
       </form>
 
       {#if pats.length > 0}
@@ -368,7 +388,9 @@
                 <code>{pat.prefix}…</code>
                 {#if pat.expiresAt}
                   <span class="muted">
-                    · expires {new Date(pat.expiresAt).toLocaleDateString()}
+                    {m.expiresOn({
+                      date: new Date(pat.expiresAt).toLocaleDateString(),
+                    })}
                   </span>
                 {/if}
               </div>
@@ -377,13 +399,13 @@
                 variant="danger"
                 onclick={() => revokePat(pat.id)}
               >
-                Revoke
+                {m.revoke()}
               </Button>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="muted">No active tokens.</p>
+        <p class="muted">{m.noActiveTokens()}</p>
       {/if}
     </section>
   {/if}

@@ -27,6 +27,23 @@ function isValidRight(scope: string, right: string): boolean {
   return rolesForScope(scope).includes(right);
 }
 
+function accountErrorCode(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : "";
+  if (message.startsWith("Username must")) return "invalid_username";
+  if (message.startsWith("Password must")) return "invalid_password";
+  return /^[a-z_]+$/u.test(message) ? message : fallback;
+}
+
+function userCreationError(error: unknown): {
+  status: number;
+  code: "username_taken" | "invalid_request";
+} {
+  const message = error instanceof Error ? error.message : "";
+  return message.includes("already exists")
+    ? { status: 409, code: "username_taken" }
+    : { status: 400, code: "invalid_request" };
+}
+
 const BODY_LIMIT = 32 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const MAX_AUTH_ATTEMPTS = 15;
@@ -320,10 +337,8 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           },
         );
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "invalid_request";
-        const status = message.includes("already exists") ? 409 : 400;
-        ctx.writeJson(res, status, { error: message });
+        const result = userCreationError(error);
+        ctx.writeJson(res, result.status, { error: result.code });
       }
       return true;
     }
@@ -591,7 +606,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             ? Number((error as { status: unknown }).status)
             : 400;
         ctx.writeJson(res, status, {
-          error: error instanceof Error ? error.message : "error",
+          error: accountErrorCode(error, "invalid_request"),
         });
       }
       return true;
@@ -644,7 +659,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             ? Number((error as { status: unknown }).status)
             : 400;
         ctx.writeJson(res, status, {
-          error: error instanceof Error ? error.message : "error",
+          error: accountErrorCode(error, "invalid_request"),
         });
       }
       return true;
@@ -844,10 +859,8 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           { "Cache-Control": "no-store" },
         );
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "invalid_request";
-        const status = message.includes("already exists") ? 409 : 400;
-        ctx.writeJson(res, status, { error: message });
+        const result = userCreationError(error);
+        ctx.writeJson(res, result.status, { error: result.code });
       }
       return true;
     }
@@ -907,7 +920,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               ? Number((error as { status: unknown }).status)
               : 400;
           ctx.writeJson(res, status, {
-            error: error instanceof Error ? error.message : "error",
+            error: accountErrorCode(error, "invalid_request"),
           });
         }
         return true;
@@ -933,8 +946,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             }
           } catch (error) {
             ctx.writeJson(res, 400, {
-              error:
-                error instanceof Error ? error.message : "invalid_password",
+              error: accountErrorCode(error, "invalid_password"),
             });
             return true;
           }
@@ -987,7 +999,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               ? Number((error as { status: unknown }).status)
               : 400;
           ctx.writeJson(res, status, {
-            error: error instanceof Error ? error.message : "error",
+            error: accountErrorCode(error, "invalid_request"),
           });
           return true;
         }

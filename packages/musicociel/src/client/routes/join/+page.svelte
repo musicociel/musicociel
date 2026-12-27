@@ -1,7 +1,9 @@
 <script lang="ts">
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
+  import { apiErrorMessage } from "#lib/api-errors";
   import { loadApiConfig, notifyAuthChanged, type ApiConfig } from "#lib/api";
+  import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
 
   type Flow = "invite" | "pass" | "client" | "invalid";
@@ -45,7 +47,10 @@
     });
     if (!res.ok) {
       status = "error";
-      message = "This guest pass is invalid, paused, or expired.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      message = apiErrorMessage(data.error, () => m.invalidGuestPass());
       return;
     }
     notifyAuthChanged();
@@ -75,7 +80,7 @@
       destination = "/";
     }
     status = "done";
-    message = "Guest pass activated.";
+    message = m.guestPassActivated();
   }
 
   async function redeemClient(pairSecret: string) {
@@ -86,7 +91,10 @@
     });
     if (!res.ok) {
       status = "error";
-      message = "This pairing link is invalid, expired, or already used.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      message = apiErrorMessage(data.error, () => m.invalidPairing());
       return;
     }
     notifyAuthChanged();
@@ -96,7 +104,10 @@
     pairedClient = data.client;
     destination = data.client.kind === "display" ? "/display" : "/";
     status = "done";
-    message = `Paired as ${data.client.label} (${data.client.code}).`;
+    message = m.pairedAs({
+      label: data.client.label,
+      code: data.client.code,
+    });
   }
 
   async function redeemInviteForSignedInUser(invSecret: string) {
@@ -107,13 +118,16 @@
     });
     if (!res.ok) {
       status = "error";
-      message = "This invite link is invalid, expired, or already used.";
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: unknown;
+      };
+      message = apiErrorMessage(data.error, () => m.invalidInvite());
       return;
     }
     notifyAuthChanged();
     destination = "/";
     status = "done";
-    message = "Access granted to your account.";
+    message = m.accessGranted();
   }
 
   async function submitInviteForm(event: Event) {
@@ -134,14 +148,16 @@
         });
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as {
-            error?: string;
+            error?: unknown;
           };
-          message = data.error || "Could not create account with this invite.";
+          message = apiErrorMessage(data.error, () =>
+            m.accountInviteCreateFailed(),
+          );
           return;
         }
         notifyAuthChanged();
         status = "done";
-        message = "Account created and access granted.";
+        message = m.accountCreatedAndAccessGranted();
         destination = "/";
       } else {
         const loginRes = await fetch("/api/auth/login", {
@@ -150,7 +166,10 @@
           body: JSON.stringify({ username: username.trim(), password }),
         });
         if (!loginRes.ok) {
-          message = "Invalid username or password.";
+          const data = (await loginRes.json().catch(() => ({}))) as {
+            error?: unknown;
+          };
+          message = apiErrorMessage(data.error, () => m.invalidCredentials());
           return;
         }
         notifyAuthChanged();
@@ -167,7 +186,7 @@
     secret = parsed.secret;
     if (flow === "invalid") {
       status = "error";
-      message = "Missing or invalid access link.";
+      message = m.invalidAccessLink();
       return;
     }
     try {
@@ -190,43 +209,43 @@
   const appHeader = getContext<AppHeaderContext>(APP_HEADER_CONTEXT);
 
   $effect(() => {
-    appHeader.setTitle("Join Musicociel");
+    appHeader.setTitle(m.joinAppTitle());
     return () => appHeader.setTitle();
   });
 </script>
 
 <svelte:head>
-  <title>Join — Musicociel</title>
+  <title>{m.joinPageTitle()}</title>
 </svelte:head>
 
 <div class="join-page">
   {#if status === "loading"}
     <section class="card">
-      <p>Checking access link…</p>
+      <p>{m.checkingAccessLink()}</p>
     </section>
   {:else if status === "error"}
     <section class="card error">
-      <h2>Link unavailable</h2>
+      <h2>{m.linkUnavailable()}</h2>
       <p>{message}</p>
-      <a class="action-link" href="/">Back to home</a>
+      <a class="action-link" href="/">{m.backToHome()}</a>
     </section>
   {:else if status === "done"}
     <section class="card success">
-      <h2>Ready</h2>
+      <h2>{m.ready()}</h2>
       <p>{message}</p>
       {#if pairedClient}
         <p class="muted">
-          Verification code: <strong>{pairedClient.code}</strong>
+          {m.verificationCode()} <strong>{pairedClient.code}</strong>
         </p>
       {/if}
-      <a class="action-link" href={destination}>Continue</a>
+      <a class="action-link" href={destination}>{m.continue()}</a>
     </section>
   {:else if flow === "invite"}
     <section class="card">
       <h2>
         {config?.needsBootstrap
-          ? "Create admin account"
-          : "Accept account invite"}
+          ? m.createAdminAccount()
+          : m.acceptAccountInvite()}
       </h2>
       {#if message}
         <p class="error-text" role="alert">{message}</p>
@@ -238,20 +257,20 @@
           variant={mode === "signup" ? "primary" : "ghost"}
           onclick={() => (mode = "signup")}
         >
-          Create account
+          {m.createAccount()}
         </Button>
         <Button
           size="sm"
           variant={mode === "login" ? "primary" : "ghost"}
           onclick={() => (mode = "login")}
         >
-          Sign in to existing
+          {m.signInExisting()}
         </Button>
       </div>
 
       <form class="stack" onsubmit={submitInviteForm}>
         <label class="field">
-          <span>Username</span>
+          <span>{m.username()}</span>
           <input
             type="text"
             bind:value={username}
@@ -261,16 +280,16 @@
         </label>
         {#if mode === "signup"}
           <label class="field">
-            <span>Display name</span>
+            <span>{m.displayName()}</span>
             <input
               type="text"
               bind:value={displayName}
-              placeholder="Optional"
+              placeholder={m.optional()}
             />
           </label>
         {/if}
         <label class="field">
-          <span>Password</span>
+          <span>{m.password()}</span>
           <input
             type="password"
             bind:value={password}
@@ -283,12 +302,12 @@
         </label>
         <Button type="submit" variant="primary" disabled={submitting}>
           {submitting
-            ? "Working…"
+            ? m.working()
             : mode === "signup"
               ? config?.needsBootstrap
-                ? "Create admin account"
-                : "Create account & join"
-              : "Sign in & join"}
+                ? m.createAdminAccount()
+                : m.createAccountAndJoin()
+              : m.signInAndJoin()}
         </Button>
       </form>
 
@@ -300,7 +319,7 @@
               class="oidc-link"
               href={`/auth/login?provider=${encodeURIComponent(provider.id)}&returnTo=${encodeURIComponent(`/join#i=${secret}`)}`}
             >
-              Continue with {provider.name}
+              {m.continueWithProvider({ name: provider.name })}
             </a>
           {/each}
         </div>

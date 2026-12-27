@@ -2362,9 +2362,14 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         typeof error === "object" && error && "status" in error
           ? Number((error as { status: unknown }).status)
           : 500;
-      const message = error instanceof Error ? error.message : "internal_error";
+      const message = error instanceof Error ? error.message : "";
+      const code = /^[a-z_]+$/u.test(message)
+        ? message
+        : status >= 500
+          ? "internal_error"
+          : "invalid_request";
       writeJson(res, Number.isInteger(status) ? status : 500, {
-        error: message,
+        error: code,
       });
       return true;
     }

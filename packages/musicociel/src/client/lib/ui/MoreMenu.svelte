@@ -42,7 +42,7 @@
   let open = $state(false);
   let apiConfig = $state<ApiConfig | undefined>(undefined);
   let canManageAccess = $state(false);
-  let deviceName = $state("Guest");
+  let deviceName = $state<string>(m.guestName());
   let nameDraft = $state("");
   let nameDialogOpen = $state(false);
   let nameSaving = $state(false);
@@ -73,7 +73,7 @@
     nameSaving = true;
     nameError = "";
     try {
-      const device = await renameDevice(nameDraft.trim() || "Guest");
+      const device = await renameDevice(nameDraft.trim() || m.guestName());
       deviceName = device.name;
       nameDialogOpen = false;
     } catch {
@@ -84,7 +84,8 @@
   }
 
   async function reloadConfig() {
-    const localDeviceName = localStorage.getItem(deviceNameKey) || "Guest";
+    const localDeviceName =
+      localStorage.getItem(deviceNameKey) || m.guestName();
     try {
       const config = await loadApiConfig();
       apiConfig = config;
@@ -225,7 +226,7 @@
           onclick={() => (open = false)}
           class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
         >
-          <span>Account</span>
+          <span>{m.account()}</span>
           <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
             {apiConfig.user.name}
           </span>
@@ -235,7 +236,7 @@
           onclick={handleSignOut}
           class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
         >
-          Sign out
+          {m.signOut()}
         </button>
       {:else}
         <a
@@ -243,22 +244,22 @@
           onclick={() => (open = false)}
           class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
         >
-          Sign in
+          {m.signIn()}
         </a>
       {/if}
       {#if apiConfig?.client}
         <div
           class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
         >
-          Paired: <strong>{apiConfig.client.label}</strong> ({apiConfig.client
-            .code})
+          {m.pairedDeviceLabel()} <strong>{apiConfig.client.label}</strong> (
+          {apiConfig.client.code})
         </div>
         <button
           type="button"
           onclick={handleRemoveDevice}
           class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
         >
-          Remove this device
+          {m.removeThisDevice()}
         </button>
       {/if}
       {#if apiConfig?.pass}
@@ -267,7 +268,7 @@
           onclick={handleLeavePass}
           class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
         >
-          Leave guest pass
+          {m.leaveGuestPass()}
         </button>
       {/if}
       {#if canManageAccess}
