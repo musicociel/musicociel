@@ -99,7 +99,7 @@
     onAddToPlan !== undefined || currentSessionPlanLoaded,
   );
   const searchActionsDisabled = $derived(
-    !globalSearchActionsEnabled(globalSearchIndex.ready, actionPlanLoaded),
+    !globalSearchActionsEnabled(!loading, actionPlanLoaded),
   );
   const externalOffline = $derived(
     !onAddToPlan &&
