@@ -270,6 +270,43 @@ describe("@musicociel/auth generic engine", () => {
     expect(rotated.token).not.toBe(first.token);
   });
 
+  it("skips device-incompatible groups chosen before pairing redemption", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const group = await auth.createGroup(admin, "Library owners");
+    const pairing = await auth.createPairing(admin, {
+      label: "Device pending pairing",
+      groups: [group.id],
+    });
+    await auth.setSubjectGrant(admin, groupSubject(group.id), "library:hymns", [
+      "owner",
+    ]);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      const redeemed = await auth.redeemPairing(pairing.secret, {});
+      expect(redeemed.ok).toBe(true);
+      if (!redeemed.ok) return;
+      expect(
+        auth.listGroupsAsSystem().find((listed) => listed.id === group.id)
+          ?.members,
+      ).not.toContain(clientSubject(redeemed.client.id));
+      expect(
+        auth.can({ client: redeemed.client }, "library:hymns", "editor"),
+      ).toBe(false);
+      expect(warning).toHaveBeenCalledOnce();
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining(`${group.name} (${group.id}`),
+      );
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it("does not grant dynamic permissions after revocation or token rotation", async () => {
     const members = new Set<string>();
     const casting = new Set<string>();

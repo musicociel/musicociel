@@ -1843,10 +1843,33 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         },
       ];
     }
-    if (pairing.groups.length > 0) {
-      const set = new Set(pairing.groups);
+    const eligibleGroupIds = new Set<string>();
+    const skippedGroups: string[] = [];
+    for (const groupId of pairing.groups) {
+      const group = groups.find((candidate) => candidate.id === groupId);
+      if (!group) {
+        skippedGroups.push(`${groupId} (deleted)`);
+        continue;
+      }
+      const blockedRoles = deviceBlockedRoles(groupGrants(groupId));
+      if (blockedRoles.length > 0) {
+        skippedGroups.push(
+          `${group.name} (${group.id}: ${blockedRoles
+            .map(({ scope, role }) => `${scope}/${role}`)
+            .join(", ")})`,
+        );
+        continue;
+      }
+      eligibleGroupIds.add(groupId);
+    }
+    if (skippedGroups.length > 0) {
+      console.warn(
+        `[musicociel/auth] Skipped unavailable or device-incompatible groups while redeeming pairing: ${skippedGroups.join("; ")}.`,
+      );
+    }
+    if (eligibleGroupIds.size > 0) {
       groups = groups.map((g) =>
-        set.has(g.id) && !g.members.includes(sub)
+        eligibleGroupIds.has(g.id) && !g.members.includes(sub)
           ? { ...g, members: [...g.members, sub] }
           : g,
       );
