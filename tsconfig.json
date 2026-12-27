@@ -6,6 +6,7 @@
     { "path": "./packages/chordpro" },
     { "path": "./packages/format" },
     { "path": "./packages/git-server" },
+    { "path": "./packages/git-lfs" },
     { "path": "./packages/publication" },
     { "path": "./packages/auth" },
     { "path": "./packages/live" },

@@ -52,6 +52,11 @@ import {
   ProtectedPathError,
 } from "@musicociel/git-server";
 import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
+import {
+  handleLfsHttp,
+  openLfsStore,
+  parseLfsPointer,
+} from "@musicociel/git-lfs/server";
 import { createLiveServer } from "@musicociel/live/server";
 import type { LiveRoomSnapshot, LiveServer } from "@musicociel/live/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -85,6 +90,7 @@ import { createGitAdminStore } from "./admin-store.js";
 import {
   loadServerConfig,
   normalizePublicUrl,
+  type LfsConfig,
   type OidcProviderConfig,
   type PeerConfig,
   type SmtpConfig,
@@ -179,6 +185,7 @@ export interface ServerConfig {
   oidc?: OidcProviderConfig[];
   cookieSecretFile?: string;
   smtp?: SmtpConfig;
+  lfs?: LfsConfig;
   allowPublicLibraries?: boolean;
   allowGitAccess?: boolean;
   configPath?: string;
@@ -189,6 +196,7 @@ export interface ServerLibraryFile {
   path: string;
   size: number;
   sha256: string;
+  lfs?: boolean;
 }
 
 export interface ServerLibrary {
@@ -1038,12 +1046,17 @@ export async function startServer(
     }
     return { name: "Musicociel", email: "musicociel@musicociel.invalid" };
   }
+  const lfsStore = await openLfsStore(join(dataDir, "lfs"), {
+    ...(config.lfs?.maxObjectBytes !== undefined
+      ? { maxObjectBytes: config.lfs.maxObjectBytes }
+      : {}),
+  });
   const libraries = new Map<string, GitWorkingCopy>();
   for (const library of libraryConfigs) {
     const options =
       libraryMetadata.get(library.name)?.source === "managed"
-        ? { init: true, standalone: true }
-        : { init: true };
+        ? { init: true, standalone: true, parseLfsPointer }
+        : { init: true, parseLfsPointer };
     libraries.set(library.name, await openWorkingCopy(library.path, options));
   }
   const readApi = createReadApi(
@@ -1068,6 +1081,11 @@ export async function startServer(
               ),
           ),
       );
+    },
+    {
+      parseLfsPointer,
+      serveLfsObject: (oid, req, res, opts) =>
+        lfsStore.serveObject(oid, req, res, opts),
     },
   );
   const sessionSectionCounts = new Map<string, number>();
@@ -1573,6 +1591,56 @@ export async function startServer(
         ? rawName.slice(0, -".git".length)
         : rawName;
       const subPath = rest.slice(slashIdx + 1);
+      if (subPath.startsWith("info/lfs/")) {
+        let principal: Principal = {};
+        if (req.headers.authorization !== undefined) {
+          const pat = patFromAuthHeader(req.headers.authorization);
+          const resolved = pat ? await accounts.resolvePat(pat) : undefined;
+          if (!resolved) {
+            res.writeHead(401, {
+              "WWW-Authenticate": 'Basic realm="Musicociel"',
+            });
+            res.end("Unauthorized");
+            return;
+          }
+          principal = {
+            user: resolved.user,
+            patId: resolved.pat.id,
+            ...(resolved.pat.scopes ? { patScopes: resolved.pat.scopes } : {}),
+          };
+        }
+        const library = libraries.get(libName);
+        if (!library) {
+          if (!principal.user) {
+            res.writeHead(401, {
+              "WWW-Authenticate": 'Basic realm="Musicociel"',
+            });
+            res.end("Unauthorized");
+            return;
+          }
+          res.writeHead(404).end("Repository not found");
+          return;
+        }
+        const canDownload = auth.can(
+          principal,
+          libraryScope(libName),
+          "git_pull",
+        );
+        const canUpload = auth.can(
+          principal,
+          libraryScope(libName),
+          "git_push",
+        );
+        const handled = await handleLfsHttp(lfsStore, req, res, {
+          subPath: subPath.slice("info/lfs/".length),
+          baseUrl: `${baseUrlOf(req)}/git/${encodeURIComponent(rawName)}/info/lfs`,
+          canDownload,
+          canUpload,
+          unauthorizedOnDenied: !principal.user,
+        });
+        if (!handled) res.writeHead(404).end("Not found");
+        return;
+      }
       const service =
         req.method === "GET" && subPath === "info/refs"
           ? url.searchParams.get("service")
@@ -2226,6 +2294,7 @@ export async function startServer(
             init: true,
             standalone: true,
             initialAuthor: apiCommitAuthor(principal),
+            parseLfsPointer,
           });
           const createdHead = await library.head();
           stop = await library.watch((commit) => {
@@ -2880,6 +2949,7 @@ export async function runCli(
     process.env.MUSICOCIEL_TRUST_PROXY === "1" ||
     fileConfig.trustProxy === true;
   const smtp = parsed.config.smtp ?? fileConfig.smtp;
+  const lfs = parsed.config.lfs ?? fileConfig.lfs;
   const mergedConfig: ServerConfig = {
     ...parsed.config,
     ...(publicUrl ? { publicUrl } : {}),
@@ -2888,6 +2958,7 @@ export async function runCli(
       ? { cookieSecretFile: fileConfig.cookieSecretFile }
       : {}),
     ...(smtp ? { smtp } : {}),
+    ...(lfs ? { lfs } : {}),
     ...(uiOverride ? { uiOverride } : {}),
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
     ...(fileConfig.peer ? { peer: fileConfig.peer } : {}),

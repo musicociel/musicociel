@@ -5,6 +5,7 @@ import tseslint from "typescript-eslint";
 const genericPackages = [
   "packages/plain-yaml/**/*.{ts,js}",
   "packages/git-server/**/*.{ts,js}",
+  "packages/git-lfs/**/*.{ts,js}",
   "packages/publication/**/*.{ts,js}",
   "packages/auth/**/*.{ts,js}",
   "packages/live/**/*.{ts,js}",
@@ -164,6 +165,7 @@ export default tseslint.config(
             "node:*",
             "node:**",
             "@musicociel/git-server",
+            "@musicociel/git-lfs/server",
             "@musicociel/auth/server",
             "@musicociel/live/server",
             "svelte",

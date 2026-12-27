@@ -2,6 +2,7 @@ export interface PublicationFile {
   path: string;
   sha256: string;
   size: number;
+  lfs?: boolean;
 }
 
 export interface Publication {

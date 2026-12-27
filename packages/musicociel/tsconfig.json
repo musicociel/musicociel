@@ -26,6 +26,7 @@
     { "path": "../chordpro" },
     { "path": "../format" },
     { "path": "../git-server" },
+    { "path": "../git-lfs" },
     { "path": "../live" },
     { "path": "../opensong" },
     { "path": "../plain-yaml" },

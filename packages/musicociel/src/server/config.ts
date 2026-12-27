@@ -53,6 +53,11 @@ export interface PeerConfig {
   /** Local: accept an `http://` primary, for a link that is already encrypted. */
   allowHttp?: boolean;
 }
+
+export interface LfsConfig {
+  maxObjectBytes?: number;
+}
+
 export interface ServerConfig {
   publicUrl?: string;
   ui?: string;
@@ -60,6 +65,7 @@ export interface ServerConfig {
   /** Absolute path; the key is generated in the data directory without it. */
   cookieSecretFile?: string;
   smtp?: SmtpConfig;
+  lfs?: LfsConfig;
   auth: {
     oidc: OidcProviderConfig[];
   };
@@ -133,6 +139,27 @@ function parsePort(value: unknown): number | undefined {
   return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535
     ? parsed
     : undefined;
+}
+
+function parsePositiveInteger(value: unknown): number | undefined {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value.trim())
+        : Number.NaN;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseLfs(raw: unknown): LfsConfig | undefined {
+  const obj =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const maxObjectBytes =
+    parsePositiveInteger(process.env.MUSICOCIEL_LFS_MAX_OBJECT_BYTES) ??
+    parsePositiveInteger(obj.maxObjectBytes ?? obj.max_object_bytes);
+  return maxObjectBytes !== undefined ? { maxObjectBytes } : undefined;
 }
 
 async function parseSmtp(
@@ -335,6 +362,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
     root.cookieSecretFile ?? root.cookie_secret_file,
   );
   const smtp = await parseSmtp(root.smtp, dataDir);
+  const lfs = parseLfs(root.lfs);
   const authObj =
     root.auth && typeof root.auth === "object"
       ? (root.auth as Record<string, unknown>)
@@ -352,6 +380,7 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
       ? { cookieSecretFile: resolve(dataDir, cookieSecretFile) }
       : {}),
     ...(smtp ? { smtp } : {}),
+    ...(lfs ? { lfs } : {}),
     auth: { oidc },
     ...(peer ? { peer } : {}),
   };

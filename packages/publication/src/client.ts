@@ -92,6 +92,7 @@ export async function syncPublication(options: {
   fetch: typeof fetch;
   baseUrl: string;
   store: PublicationStore;
+  includeLfs?: boolean;
 }): Promise<{ downloaded: string[]; deleted: string[]; version: string }> {
   const fetcher = options.fetch;
   const manifestBase = options.baseUrl.endsWith("/")
@@ -124,7 +125,8 @@ export async function syncPublication(options: {
         !validFilePath(file.path) ||
         !/^[0-9a-f]{64}$/.test(file.sha256) ||
         !Number.isInteger(file.size) ||
-        file.size < 0,
+        file.size < 0 ||
+        (file.lfs !== undefined && typeof file.lfs !== "boolean"),
     )
   ) {
     throw new Error("Invalid publication file entry");
@@ -138,13 +140,16 @@ export async function syncPublication(options: {
     finalManifestUrl.origin
   )
     throw new Error("Invalid publication manifest");
-  const available = new Set(publication.files.map((file) => file.path));
+  const filesToSync = options.includeLfs
+    ? publication.files
+    : publication.files.filter((file) => !file.lfs);
+  const available = new Set(filesToSync.map((file) => file.path));
   const downloaded: string[] = [];
   const deleted: string[] = [];
   const staged: Array<{ path: string; bytes: Uint8Array; sha256: string }> = [];
   const unchanged: Array<{ path: string; bytes: Uint8Array; sha256: string }> =
     [];
-  for (const file of publication.files) {
+  for (const file of filesToSync) {
     const existing = await options.store.get(file.path);
     if (existing?.sha256 === file.sha256) {
       if (existing.version !== publication.version)

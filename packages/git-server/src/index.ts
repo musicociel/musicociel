@@ -30,10 +30,21 @@ import { createGunzip } from "node:zlib";
 const exec = promisify(execFile);
 const gitEnv = {
   ...process.env,
+  GIT_LFS_SKIP_SMUDGE: "1",
   GIT_LITERAL_PATHSPECS: "1",
   GIT_NO_REPLACE_OBJECTS: "1",
   GIT_TERMINAL_PROMPT: "0",
 };
+const gitNoLfsFilterArgs = [
+  "-c",
+  "filter.lfs.clean=",
+  "-c",
+  "filter.lfs.smudge=",
+  "-c",
+  "filter.lfs.process=",
+  "-c",
+  "filter.lfs.required=false",
+];
 const locks = new Map<string, Promise<void>>();
 export const gitObjectIdPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
@@ -45,6 +56,12 @@ export interface GitFile {
   path: string;
   size: number;
   sha256: string;
+  lfs?: boolean;
+}
+
+export interface LfsPointerInfo {
+  oid: string;
+  size: number;
 }
 
 export interface FileChange {
@@ -115,7 +132,7 @@ async function run(
   } = {},
 ): Promise<string | Buffer> {
   try {
-    const result = await exec("git", args, {
+    const result = await exec("git", [...gitNoLfsFilterArgs, ...args], {
       cwd: dir,
       env: gitEnv,
       encoding: options.encoding === undefined ? "utf8" : options.encoding,
@@ -383,6 +400,7 @@ export async function openWorkingCopy(
     init?: boolean;
     initialAuthor?: { name: string; email: string };
     standalone?: boolean;
+    parseLfsPointer?: (bytes: Uint8Array) => LfsPointerInfo | undefined;
   } = {},
 ): Promise<WorkingCopy> {
   const absolute = resolve(dir);
@@ -486,7 +504,10 @@ export async function openWorkingCopy(
     }
   }
   await run(absolute, ["config", "receive.denyCurrentBranch", "updateInstead"]);
-  const shaCache = new Map<string, string>();
+  const blobMetaCache = new Map<
+    string,
+    { sha256: string; lfs?: LfsPointerInfo }
+  >();
   const listingsInFlight = new Map<string, Promise<GitFile[]>>();
 
   async function readTree(path: string, commit?: string): Promise<Buffer> {
@@ -628,22 +649,37 @@ export async function openWorkingCopy(
         }
         const uncached = [
           ...new Set(
-            entries.map(({ oid }) => oid).filter((oid) => !shaCache.has(oid)),
+            entries
+              .map(({ oid }) => oid)
+              .filter((oid) => !blobMetaCache.has(oid)),
           ),
         ];
         if (uncached.length) {
           const batch = await catFileBatch(repoDir, uncached);
-          for (const [oid, content] of parseCatFileBatch(batch, uncached))
-            shaCache.set(
-              oid,
-              createHash("sha256").update(content).digest("hex"),
-            );
+          for (const [oid, content] of parseCatFileBatch(batch, uncached)) {
+            const lfs = options.parseLfsPointer?.(content);
+            blobMetaCache.set(oid, {
+              sha256: createHash("sha256").update(content).digest("hex"),
+              ...(lfs ? { lfs } : {}),
+            });
+          }
         }
-        return entries.map(({ path, oid, size }) => ({
-          path: path.slice(prefix.length),
-          size,
-          sha256: shaCache.get(oid)!,
-        }));
+        return entries.map(({ path, oid, size }) => {
+          const meta = blobMetaCache.get(oid)!;
+          if (meta.lfs) {
+            return {
+              path: path.slice(prefix.length),
+              size: meta.lfs.size,
+              sha256: meta.lfs.oid,
+              lfs: true,
+            };
+          }
+          return {
+            path: path.slice(prefix.length),
+            size,
+            sha256: meta.sha256,
+          };
+        });
       })().finally(() => {
         if (listingsInFlight.get(commit) === listing)
           listingsInFlight.delete(commit);
@@ -913,9 +949,20 @@ export type ReadApiAuthorizer = (
   commit?: string,
 ) => boolean | Promise<boolean>;
 
+export interface ReadApiOptions {
+  parseLfsPointer?: (bytes: Uint8Array) => LfsPointerInfo | undefined;
+  serveLfsObject?: (
+    oid: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+    options: { contentType: string; cacheControl: string },
+  ) => Promise<boolean>;
+}
+
 export function createReadApi(
   libraries: Map<string, WorkingCopy>,
   authorize?: ReadApiAuthorizer,
+  options: ReadApiOptions = {},
 ) {
   return async function handleReadApi(
     req: IncomingMessage,
@@ -1014,8 +1061,9 @@ export function createReadApi(
       );
       return true;
     }
-    const isCurrentPath = parts[3] === "files" && req.method === "GET";
-    const isPinnedPath = parts[3] === "at" && req.method === "GET";
+    const isReadMethod = req.method === "GET" || req.method === "HEAD";
+    const isCurrentPath = parts[3] === "files" && isReadMethod;
+    const isPinnedPath = parts[3] === "at" && isReadMethod;
     if (isCurrentPath || isPinnedPath) {
       const rawSegments = url.pathname.split("/");
       const encodedPath = rawSegments.slice(isPinnedPath ? 6 : 5).join("/");
@@ -1074,6 +1122,21 @@ export function createReadApi(
       const cacheControl = isPinnedPath
         ? `${authorize ? "private" : "public"}, max-age=31536000, immutable`
         : "no-cache";
+      if (
+        url.searchParams.get("raw") !== "1" &&
+        options.parseLfsPointer &&
+        options.serveLfsObject
+      ) {
+        const pointer = options.parseLfsPointer(bytes);
+        if (pointer) {
+          const served = await options.serveLfsObject(pointer.oid, req, res, {
+            contentType: contentType(path),
+            cacheControl: `${authorize ? "private" : "public"}, max-age=31536000, immutable`,
+          });
+          if (!served) res.writeHead(404).end();
+          return true;
+        }
+      }
       if (req.headers["if-none-match"] === etag) {
         res
           .writeHead(304, {
@@ -1086,11 +1149,12 @@ export function createReadApi(
       }
       res.writeHead(200, {
         "Content-Type": contentType(path),
+        "Content-Length": bytes.byteLength,
         ETag: etag,
         "Cache-Control": cacheControl,
         "X-Content-Type-Options": "nosniff",
       });
-      res.end(bytes);
+      res.end(req.method === "HEAD" ? undefined : bytes);
       return true;
     }
     return false;
@@ -1112,6 +1176,16 @@ function contentType(path: string): string {
         ".crd": "text/plain; charset=utf-8",
         ".opensong": "text/plain; charset=utf-8",
         ".xml": "text/plain; charset=utf-8",
+        ".opus": "audio/ogg; codecs=opus",
+        ".ogg": "audio/ogg",
+        ".oga": "audio/ogg",
+        ".webm": "audio/webm",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".flac": "audio/flac",
+        ".m4a": "audio/mp4",
+        ".mp4": "audio/mp4",
+        ".aac": "audio/aac",
       } as Record<string, string>
     )[ext] ?? (ext ? "application/octet-stream" : "text/plain; charset=utf-8")
   );
@@ -1224,6 +1298,7 @@ export async function handleSmartHttp(
         const args =
           service === "git-receive-pack"
             ? [
+                ...gitNoLfsFilterArgs,
                 "-c",
                 "receive.denyNonFastForwards=true",
                 "-c",
@@ -1234,7 +1309,7 @@ export async function handleSmartHttp(
                 "--stateless-rpc",
                 realDir,
               ]
-            : [subcommand, "--stateless-rpc", realDir];
+            : [...gitNoLfsFilterArgs, subcommand, "--stateless-rpc", realDir];
         const child = spawn("git", args, {
           cwd: realDir,
           env: gitEnv,
