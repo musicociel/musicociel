@@ -1457,11 +1457,6 @@ export async function startServer(
         ? rawName.slice(0, -".git".length)
         : rawName;
       const subPath = rest.slice(slashIdx + 1);
-      const library = libraries.get(libName);
-      if (!library) {
-        res.writeHead(404).end("Repository not found");
-        return;
-      }
       const service =
         req.method === "GET" && subPath === "info/refs"
           ? url.searchParams.get("service")
@@ -1470,11 +1465,11 @@ export async function startServer(
             ? subPath
             : undefined;
       if (service !== "git-upload-pack" && service !== "git-receive-pack") {
-        const handled = await handleSmartHttp(library.dir, req, res, {
-          subPath,
-          allowPush: false,
-        });
-        if (!handled) res.writeHead(404).end("Not found");
+        if (req.method === "GET" && subPath === "info/refs") {
+          res.writeHead(400).end("Unsupported git service");
+          return;
+        }
+        res.writeHead(404).end("Not found");
         return;
       }
       const requiredRole =
@@ -1496,12 +1491,20 @@ export async function startServer(
           ...(resolved.pat.scopes ? { patScopes: resolved.pat.scopes } : {}),
         };
       }
-      if (!auth.can(principal, libraryScope(libName), requiredRole)) {
+      const library = libraries.get(libName);
+      if (
+        !library ||
+        !auth.can(principal, libraryScope(libName), requiredRole)
+      ) {
         if (!principal.user) {
           res.writeHead(401, {
             "WWW-Authenticate": 'Basic realm="Musicociel"',
           });
           res.end("Unauthorized");
+          return;
+        }
+        if (!library) {
+          res.writeHead(404).end("Repository not found");
           return;
         }
         res.writeHead(403).end("Forbidden");
