@@ -41,6 +41,7 @@
   let selectedRole = $state("");
   let createdUrl = $state("");
   let qrDataUrl = $state("");
+  let displayedPassId = $state<string | undefined>(undefined);
   let copied = $state(false);
 
   const isSession = $derived(scope.startsWith("session:"));
@@ -58,11 +59,19 @@
 
   async function renderQr(url: string) {
     createdUrl = url;
+    qrDataUrl = "";
     try {
       qrDataUrl = await QRCode.toDataURL(url, { width: 220, margin: 1 });
     } catch {
       qrDataUrl = "";
     }
+  }
+
+  function clearDisplayedQr() {
+    displayedPassId = undefined;
+    createdUrl = "";
+    qrDataUrl = "";
+    copied = false;
   }
 
   async function loadPasses() {
@@ -118,23 +127,33 @@
     };
     label = "";
     const url = `${baseOrigin()}/join#p=${encodeURIComponent(data.pass.secret)}`;
+    displayedPassId = data.pass.id;
     await renderQr(url);
     await loadPasses();
   }
 
   async function togglePause(pass: PassLinkItem) {
-    await fetch(`/api/auth/passes/${encodeURIComponent(pass.id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ disabled: !pass.disabled }),
-    });
+    const response = await fetch(
+      `/api/auth/passes/${encodeURIComponent(pass.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ disabled: !pass.disabled }),
+      },
+    );
+    if (response.ok && !pass.disabled && displayedPassId === pass.id)
+      clearDisplayedQr();
     await loadPasses();
   }
 
   async function removePass(pass: PassLinkItem) {
-    await fetch(`/api/auth/passes/${encodeURIComponent(pass.id)}`, {
-      method: "DELETE",
-    });
+    const response = await fetch(
+      `/api/auth/passes/${encodeURIComponent(pass.id)}`,
+      {
+        method: "DELETE",
+      },
+    );
+    if (response.ok && displayedPassId === pass.id) clearDisplayedQr();
     await loadPasses();
   }
 
