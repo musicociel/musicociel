@@ -142,8 +142,12 @@ test("global search shows previous results without waiting for the server", asyn
     await page.keyboard.press("Escape");
 
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.keyboard.press("Control+k");
     const reloaded = page.getByRole("dialog", { name: "Search" });
+    // The shortcut handler is attached on hydration, after domcontentloaded.
+    await expect(async () => {
+      await page.keyboard.press("Control+k");
+      await expect(reloaded).toBeVisible({ timeout: 250 });
+    }).toPass();
     await expect(
       reloaded.locator("li").filter({ hasText: "Amazing Grace" }),
     ).toBeVisible();
