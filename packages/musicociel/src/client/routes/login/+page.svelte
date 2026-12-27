@@ -3,6 +3,7 @@
   import { getContext, onMount } from "svelte";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { apiErrorMessage } from "#lib/api-errors";
+  import { formatDate } from "#lib/format-date";
   import {
     loadApiConfig,
     logoutAccount,
@@ -389,7 +390,7 @@
                 {#if pat.expiresAt}
                   <span class="muted">
                     {m.expiresOn({
-                      date: new Date(pat.expiresAt).toLocaleDateString(),
+                      date: formatDate(pat.expiresAt),
                     })}
                   </span>
                 {/if}

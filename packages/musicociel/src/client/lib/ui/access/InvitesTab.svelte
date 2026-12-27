@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { SvelteURL } from "svelte/reactivity";
   import type { DirectoryEntry } from "@musicociel/auth";
+  import { formatDateTime } from "../../format-date.js";
   import * as m from "../../paraglide/messages.js";
   import { PagedList } from "../../paged-list.svelte.js";
   import { resolveSubjects } from "../../subjects.svelte.js";
@@ -147,7 +148,7 @@
             {m.inviteUses({ uses: invite.uses })}
             {#if invite.expires}
               · {m.expiresOn({
-                date: new Date(invite.expires).toLocaleString(),
+                date: formatDateTime(invite.expires),
               })}
             {/if}
           </span>

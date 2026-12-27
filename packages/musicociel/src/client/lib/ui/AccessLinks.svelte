@@ -2,6 +2,7 @@
   import QRCode from "qrcode";
   import { onMount } from "svelte";
   import { apiErrorMessage } from "../api-errors.js";
+  import { formatDateTime } from "../format-date.js";
   import * as m from "../paraglide/messages.js";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
@@ -12,7 +13,7 @@
     label?: string;
     secret?: string;
     grants: Array<{ scope: string; roles: string[] }>;
-    expiresAt: string;
+    expires: string;
     disabled?: boolean;
   }
 
@@ -249,7 +250,7 @@
                 roles: pass.grants
                   .flatMap((g) => g.roles.map((r) => rightLabel(r, g.scope)))
                   .join(", "),
-                date: new Date(pass.expiresAt).toLocaleString(),
+                date: formatDateTime(pass.expires),
               })}
             </span>
           </div>

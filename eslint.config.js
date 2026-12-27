@@ -135,6 +135,18 @@ export default tseslint.config(
           message:
             "Unavailable outside secure contexts (http on a LAN IP); use a fallback.",
         },
+        {
+          property: "toLocaleString",
+          message: "Use formatDateTime from the client date helpers.",
+        },
+        {
+          property: "toLocaleDateString",
+          message: "Use formatDate from the client date helpers.",
+        },
+        {
+          property: "toLocaleTimeString",
+          message: "Use formatDateTime from the client date helpers.",
+        },
       ],
     },
   },

@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { DirectoryEntry } from "@musicociel/auth";
   import type { ListedClient } from "@musicociel/auth/server";
+  import { formatDateTime } from "../../format-date.js";
   import * as m from "../../paraglide/messages.js";
   import { PagedList } from "../../paged-list.svelte.js";
   import Badge from "../Badge.svelte";
@@ -293,7 +294,7 @@
               </div>
               <span class="text-xs text-neutral-500">
                 {m.lastSeen({
-                  date: new Date(row.client.lastSeen).toLocaleString(),
+                  date: formatDateTime(row.client.lastSeen),
                 })}
               </span>
               <SubjectAccess subject={`client:${row.client.id}`} summary />

@@ -47,6 +47,7 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
       share
         .locator("li")
         .filter({ has: page.getByText(label, { exact: true }) });
+    await expect(passCard()).not.toContainText("Invalid Date");
     const pauseResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/auth/passes/${pass.id}` &&
