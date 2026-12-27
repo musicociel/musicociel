@@ -11,9 +11,16 @@
     exclude?: readonly string[];
     placeholder: string;
     onPick: (entry: DirectoryEntry) => void;
+    disabledReason?: (entry: DirectoryEntry) => string | undefined;
   }
 
-  let { kinds, exclude = [], placeholder, onPick }: Props = $props();
+  let {
+    kinds,
+    exclude = [],
+    placeholder,
+    onPick,
+    disabledReason,
+  }: Props = $props();
   const list = new PagedList<DirectoryEntry>(
     () => `/api/auth/directory?kind=${encodeURIComponent(kinds.join(","))}`,
     { limit: 10 },
@@ -31,10 +38,15 @@
   });
 
   function pick(entry: DirectoryEntry) {
+    if (disabledReason?.(entry)) return;
     onPick(entry);
     list.setQuery("");
     open = false;
     activeIndex = -1;
+  }
+
+  function restrictionReasonFor(entry: DirectoryEntry): string | undefined {
+    return disabledReason?.(entry);
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -103,14 +115,25 @@
               type="button"
               role="option"
               aria-selected={activeIndex === index}
+              aria-disabled={Boolean(restrictionReasonFor(entry))}
+              disabled={Boolean(restrictionReasonFor(entry))}
               onmousedown={(event) => event.preventDefault()}
               onclick={() => pick(entry)}
-              class="flex min-h-9 w-full items-center justify-between gap-2 rounded px-2 text-left text-sm hover:bg-neutral-100 aria-selected:bg-neutral-100 dark:hover:bg-neutral-800 dark:aria-selected:bg-neutral-800"
+              class="flex min-h-9 w-full flex-col items-start justify-center gap-1 rounded px-2 py-1 text-left text-sm hover:bg-neutral-100 aria-selected:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-neutral-800 dark:aria-selected:bg-neutral-800"
             >
-              <span class="min-w-0 truncate">{entry.name}</span>
-              {#if formatDirectoryDetails(entry.details)}
-                <span class="min-w-0 truncate text-xs text-neutral-500">
-                  {formatDirectoryDetails(entry.details)}
+              <span
+                class="flex w-full min-w-0 items-center justify-between gap-2"
+              >
+                <span class="min-w-0 truncate">{entry.name}</span>
+                {#if formatDirectoryDetails(entry.details)}
+                  <span class="min-w-0 truncate text-xs text-neutral-500">
+                    {formatDirectoryDetails(entry.details)}
+                  </span>
+                {/if}
+              </span>
+              {#if restrictionReasonFor(entry)}
+                <span class="text-xs text-amber-800 dark:text-amber-200">
+                  {restrictionReasonFor(entry)}
                 </span>
               {/if}
             </button>

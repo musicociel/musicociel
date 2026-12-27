@@ -312,8 +312,21 @@ function randomSecret(): string {
 function httpError(
   status: number,
   message: string,
-): Error & { status: number } {
-  return Object.assign(new Error(message), { status });
+  details?: {
+    blockedRoles?: Array<{ scope: string; role: string }>;
+    devices?: Array<{ id: string; label: string }>;
+  },
+): Error & {
+  status: number;
+  details?: {
+    blockedRoles?: Array<{ scope: string; role: string }>;
+    devices?: Array<{ id: string; label: string }>;
+  };
+} {
+  return Object.assign(new Error(message), {
+    status,
+    ...(details ? { details } : {}),
+  });
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -468,6 +481,32 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     loadJsonArray<PassLinkRecord>(paths.passes),
     loadJsonArray<PairingRecord>(paths.pairings),
   ]);
+
+  for (const group of groups) {
+    const devices = group.members.filter(isClientSubject).map((subject) => {
+      const id = subject.slice("client:".length);
+      return {
+        id,
+        label: clients.find((client) => client.id === id)?.label ?? id,
+      };
+    });
+    if (devices.length === 0) continue;
+    const blockedRoles = grants
+      .filter((grant) => grant.subject === groupSubject(group.id))
+      .flatMap((grant) =>
+        grant.roles
+          .filter(
+            (role) =>
+              isAdminGrant(policy, grant.scope, role) ||
+              !policy.clientAllowed(grant.scope, role),
+          )
+          .map((role) => ({ scope: grant.scope, role })),
+      );
+    if (blockedRoles.length === 0) continue;
+    console.warn(
+      `[musicociel/auth] Group "${group.name}" (${group.id}) contains devices ${devices.map((device) => device.label).join(", ")} with device-incompatible rights ${blockedRoles.map(({ scope, role }) => `${scope}/${role}`).join(", ")}; those rights are ignored for devices.`,
+    );
+  }
 
   let saveQueue: Promise<void> = Promise.resolve();
   const lastSeenSaved = new Map<string, number>();
@@ -787,29 +826,34 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   }
 
   function validateClientGrants(targetGrants: readonly PassGrant[]): void {
-    for (const g of targetGrants) {
-      for (const r of g.roles) {
-        if (
-          isAdminGrant(policy, g.scope, r) ||
-          !policy.clientAllowed(g.scope, r)
-        ) {
-          throw httpError(400, "role_not_allowed_for_client");
-        }
-      }
+    const blockedRoles = targetGrants.flatMap((grant) =>
+      grant.roles
+        .filter(
+          (role) =>
+            isAdminGrant(policy, grant.scope, role) ||
+            !policy.clientAllowed(grant.scope, role),
+        )
+        .map((role) => ({ scope: grant.scope, role })),
+    );
+    if (blockedRoles.length > 0) {
+      throw httpError(400, "role_not_allowed_for_client", { blockedRoles });
     }
   }
 
   function validateGroupForClient(groupId: string): void {
-    for (const g of grants) {
-      if (g.subject !== groupSubject(groupId)) continue;
-      for (const r of g.roles) {
-        if (
-          isAdminGrant(policy, g.scope, r) ||
-          !policy.clientAllowed(g.scope, r)
-        ) {
-          throw httpError(400, "group_not_allowed_for_client");
-        }
-      }
+    const blockedRoles = grants
+      .filter((grant) => grant.subject === groupSubject(groupId))
+      .flatMap((grant) =>
+        grant.roles
+          .filter(
+            (role) =>
+              isAdminGrant(policy, grant.scope, role) ||
+              !policy.clientAllowed(grant.scope, role),
+          )
+          .map((role) => ({ scope: grant.scope, role })),
+      );
+    if (blockedRoles.length > 0) {
+      throw httpError(400, "group_not_allowed_for_client", { blockedRoles });
     }
   }
 
@@ -1024,8 +1068,24 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (isGroupSubject(subject)) {
       const gid = subject.slice("group:".length);
       const group = groups.find((g) => g.id === gid);
-      if (group && group.members.some((m) => isClientSubject(m))) {
-        validateClientGrants([{ scope, roles }]);
+      const devices = (group?.members ?? [])
+        .filter(isClientSubject)
+        .map((member) => {
+          const id = member.slice("client:".length);
+          return {
+            id,
+            label: clients.find((client) => client.id === id)?.label ?? id,
+          };
+        });
+      const blockedRoles = roles
+        .filter(
+          (role) =>
+            isAdminGrant(policy, scope, role) ||
+            !policy.clientAllowed(scope, role),
+        )
+        .map((role) => ({ scope, role }));
+      if (devices.length > 0 && blockedRoles.length > 0) {
+        throw httpError(400, "group_has_devices", { blockedRoles, devices });
       }
     }
 
@@ -2091,8 +2151,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           paginate(
             clients,
             parsePageParams(url.searchParams),
-            ({ client }) =>
-              `${client.label} ${client.code} ${client.kind ?? ""}`,
+            ({ client }) => `${client.label} ${client.code}`,
           ),
           { "Cache-Control": "no-store" },
         );
@@ -2368,9 +2427,43 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         : status >= 500
           ? "internal_error"
           : "invalid_request";
-      writeJson(res, Number.isInteger(status) ? status : 500, {
-        error: code,
-      });
+      const body: {
+        error: string;
+        blockedRoles?: Array<{ scope: string; role: string }>;
+        devices?: Array<{ id: string; label: string }>;
+      } = { error: code };
+      const details =
+        typeof error === "object" && error && "details" in error
+          ? (error as { details?: Record<string, unknown> }).details
+          : undefined;
+      if (
+        Array.isArray(details?.blockedRoles) &&
+        details.blockedRoles.every(
+          (entry) =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>).scope === "string" &&
+            typeof (entry as Record<string, unknown>).role === "string",
+        )
+      ) {
+        body.blockedRoles = details.blockedRoles as Array<{
+          scope: string;
+          role: string;
+        }>;
+      }
+      if (
+        Array.isArray(details?.devices) &&
+        details.devices.every(
+          (entry) =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>).id === "string" &&
+            typeof (entry as Record<string, unknown>).label === "string",
+        )
+      ) {
+        body.devices = details.devices as Array<{ id: string; label: string }>;
+      }
+      writeJson(res, Number.isInteger(status) ? status : 500, body);
       return true;
     }
   }

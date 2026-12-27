@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -205,20 +205,20 @@ describe("@musicociel/auth generic engine", () => {
     // Pairing with server:admin or library:owner is rejected
     await expect(
       auth.createPairing(admin, {
-        label: "Bad Tablet",
+        label: "Bad device",
         grants: [{ scope: "server", roles: ["admin"] }],
       }),
     ).rejects.toThrow("role_not_allowed_for_client");
     await expect(
       auth.createPairing(admin, {
-        label: "Bad Tablet",
+        label: "Bad device",
         grants: [{ scope: "library:hymns", roles: ["owner"] }],
       }),
     ).rejects.toThrow("role_not_allowed_for_client");
 
-    // Valid Band Tablet pairing + 1-use enforcement + Reconnect rotation
+    // Valid device pairing + 1-use enforcement + Reconnect rotation
     const pairing = await auth.createPairing(admin, {
-      label: "Stage iPad",
+      label: "Stage device",
       kind: "tablet",
       grants: [
         { scope: "library:hymns", roles: ["editor"] },
@@ -231,12 +231,12 @@ describe("@musicociel/auth generic engine", () => {
     // 1-use pairing cannot be redeemed twice
     expect((await auth.redeemPairing(pairing.secret, {})).ok).toBe(false);
 
-    const tabletPrincipal: Principal = { client: first.client };
-    expect(auth.can(tabletPrincipal, "library:hymns", "editor")).toBe(true);
-    expect(auth.can(tabletPrincipal, "library:hymns", "viewer")).toBe(true);
-    expect(auth.can(tabletPrincipal, "library:hymns", "owner")).toBe(false);
-    expect(auth.can(tabletPrincipal, "displayGroup:main", "cast")).toBe(true);
-    expect(auth.can(tabletPrincipal, "server", "admin")).toBe(false);
+    const devicePrincipal: Principal = { client: first.client };
+    expect(auth.can(devicePrincipal, "library:hymns", "editor")).toBe(true);
+    expect(auth.can(devicePrincipal, "library:hymns", "viewer")).toBe(true);
+    expect(auth.can(devicePrincipal, "library:hymns", "owner")).toBe(false);
+    expect(auth.can(devicePrincipal, "displayGroup:main", "cast")).toBe(true);
+    expect(auth.can(devicePrincipal, "server", "admin")).toBe(false);
 
     // Group with server:admin cannot accept a client; group with a client cannot be granted server:admin
     const adminGroup = await auth.createGroup(admin, "Admins");
@@ -257,7 +257,7 @@ describe("@musicociel/auth generic engine", () => {
       auth.setSubjectGrant(admin, groupSubject(bandGroup.id), "server", [
         "admin",
       ]),
-    ).rejects.toThrow("role_not_allowed_for_client");
+    ).rejects.toThrow("group_has_devices");
 
     // Reconnect rotates token and keeps identity & grants
     const reconnect = await auth.createPairing(admin, {
@@ -268,6 +268,159 @@ describe("@musicociel/auth generic engine", () => {
     if (!rotated.ok) return;
     expect(rotated.client.id).toBe(first.client.id);
     expect(rotated.token).not.toBe(first.token);
+  });
+
+  it("returns structured details for all client/group restriction errors", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const pairing = await auth.createPairing(admin, { label: "Booth device" });
+    const redeemed = await auth.redeemPairing(pairing.secret, {});
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+
+    const restrictedGroup = await auth.createGroup(admin, "Restricted");
+    await auth.setSubjectGrant(
+      admin,
+      groupSubject(restrictedGroup.id),
+      "server",
+      ["admin"],
+    );
+    const deviceGroup = await auth.createGroup(admin, "Devices");
+    await auth.updateGroup(admin, deviceGroup.id, {
+      addMembers: [clientSubject(redeemed.client.id)],
+    });
+
+    const server = createServer(async (req, res) => {
+      await auth.handle(req, res, admin);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}/api/auth`;
+    const putGrant = async (subject: string) => {
+      const response = await fetch(`${base}/grants`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subject, scope: "server", roles: ["admin"] }),
+      });
+      return {
+        status: response.status,
+        body: (await response.json()) as Record<string, unknown>,
+      };
+    };
+
+    try {
+      expect(await putGrant(clientSubject(redeemed.client.id))).toEqual({
+        status: 400,
+        body: {
+          error: "role_not_allowed_for_client",
+          blockedRoles: [{ scope: "server", role: "admin" }],
+        },
+      });
+
+      const membership = await fetch(
+        `${base}/groups/${encodeURIComponent(restrictedGroup.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            addMembers: [clientSubject(redeemed.client.id)],
+          }),
+        },
+      );
+      expect(membership.status).toBe(400);
+      expect(await membership.json()).toEqual({
+        error: "group_not_allowed_for_client",
+        blockedRoles: [{ scope: "server", role: "admin" }],
+      });
+
+      expect(await putGrant(groupSubject(deviceGroup.id))).toEqual({
+        status: 400,
+        body: {
+          error: "group_has_devices",
+          blockedRoles: [{ scope: "server", role: "admin" }],
+          devices: [{ id: redeemed.client.id, label: "Booth device" }],
+        },
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+
+  it("ignores hand-edited device-incompatible group rights and warns on store load", async () => {
+    const dataDir = await tempDir();
+    const authDir = join(dataDir, "auth");
+    await mkdir(authDir, { recursive: true });
+    await Promise.all([
+      writeFile(
+        join(authDir, "clients.json"),
+        JSON.stringify([
+          {
+            id: "device-1",
+            hash: "not-a-token",
+            label: "Booth device",
+            kind: "tablet",
+            created: "2025-01-01T00:00:00.000Z",
+          },
+        ]),
+      ),
+      writeFile(
+        join(authDir, "groups.json"),
+        JSON.stringify([
+          {
+            id: "group-1",
+            name: "Operations",
+            members: [clientSubject("device-1")],
+            created: "2025-01-01T00:00:00.000Z",
+          },
+        ]),
+      ),
+      writeFile(
+        join(authDir, "grants.json"),
+        JSON.stringify([
+          {
+            id: "grant-1",
+            subject: groupSubject("group-1"),
+            scope: "server",
+            roles: ["admin"],
+            grantedBy: "alice",
+            created: "2025-01-01T00:00:00.000Z",
+          },
+          {
+            id: "grant-2",
+            subject: groupSubject("group-1"),
+            scope: "library:hymns",
+            roles: ["owner"],
+            grantedBy: "alice",
+            created: "2025-01-01T00:00:00.000Z",
+          },
+        ]),
+      ),
+    ]);
+
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const auth = await createAuth({ dataDir, policy: makePolicy() });
+      const devicePrincipal: Principal = {
+        client: auth.getClient("device-1")!,
+      };
+      expect(auth.can(devicePrincipal, "server", "admin")).toBe(false);
+      expect(auth.can(devicePrincipal, "library:hymns", "owner")).toBe(false);
+      expect(warning).toHaveBeenCalledTimes(1);
+      expect(warning.mock.calls[0]?.[0]).toContain("Operations");
+      expect(warning.mock.calls[0]?.[0]).toContain("Booth device");
+      expect(warning.mock.calls[0]?.[0]).toContain("server/admin");
+      expect(warning.mock.calls[0]?.[0]).toContain("library:hymns/owner");
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("removes deleted scopes from pending pairing grants", async () => {
@@ -442,7 +595,7 @@ describe("@musicociel/auth generic engine", () => {
       const created = await fetch(`${base}/api/auth/clients/pair`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: "Band Tablet", kind: "tablet" }),
+        body: JSON.stringify({ label: "Paired device", kind: "tablet" }),
       });
       expect(created.status).toBe(201);
       const { pairing } = (await created.json()) as {
@@ -468,13 +621,13 @@ describe("@musicociel/auth generic engine", () => {
       ).then((response) => response.json());
       expect(redeemedStatus).toMatchObject({
         status: "redeemed",
-        client: { label: "Band Tablet" },
+        client: { label: "Paired device" },
       });
 
       const expiring = (await fetch(`${base}/api/auth/clients/pair`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: "Expiring Tablet", kind: "tablet" }),
+        body: JSON.stringify({ label: "Expiring device", kind: "tablet" }),
       }).then((response) => response.json())) as {
         pairing: { id: string };
       };
@@ -488,7 +641,7 @@ describe("@musicociel/auth generic engine", () => {
       const next = await fetch(`${base}/api/auth/clients/pair`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: "Recent Tablet", kind: "tablet" }),
+        body: JSON.stringify({ label: "Recent device", kind: "tablet" }),
       });
       const { pairing: recentPairing } = (await next.json()) as {
         pairing: { id: string; secret: string };
@@ -533,7 +686,7 @@ describe("@musicociel/auth generic engine", () => {
       label: "Choir invite",
       allowLocalSignup: true,
     });
-    await auth.createClientAsSystem("Band Tablet", "tablet");
+    await auth.createClientAsSystem("Legacy device", "tablet");
 
     const server = createServer(async (req, res) => {
       await auth.handle(req, res, admin);
@@ -548,7 +701,7 @@ describe("@musicociel/auth generic engine", () => {
       for (const [path, expectedName] of [
         ["/groups?q=choir", "Choir"],
         ["/invites?q=choir", "Choir invite"],
-        ["/clients?q=tablet", "Band Tablet"],
+        ["/clients?q=Legacy", "Legacy device"],
       ]) {
         const response = await fetch(`${base}${path}`);
         expect(response.status).toBe(200);

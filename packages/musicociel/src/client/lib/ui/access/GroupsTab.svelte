@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { DirectoryEntry } from "@musicociel/auth";
+  import { apiErrorMessage } from "../../api-errors.js";
+  import {
+    blockedClientRoles,
+    rolesNotAppliedToDevices,
+    groupMembershipRestriction,
+  } from "../../group-client-access.js";
   import * as m from "../../paraglide/messages.js";
   import { PagedList } from "../../paged-list.svelte.js";
   import {
@@ -17,6 +23,7 @@
     id: string;
     name: string;
     members: string[];
+    grants: Array<{ scope: string; roles: string[] }>;
   }
 
   const groups = new PagedList<GroupRow>("/api/auth/groups");
@@ -25,10 +32,12 @@
   let expandedAccess = $state<string | undefined>(undefined);
   let members = $state<Record<string, Map<string, DirectoryEntry>>>({});
   let error = $state("");
+  let errorMessage = $state("");
 
   async function createGroup(event: Event) {
     event.preventDefault();
     error = "";
+    errorMessage = "";
     const response = await fetch("/api/auth/groups", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -58,6 +67,8 @@
     group: GroupRow,
     update: { addMembers?: string[]; removeMembers?: string[] },
   ) {
+    error = "";
+    errorMessage = "";
     const response = await fetch(
       `/api/auth/groups/${encodeURIComponent(group.id)}`,
       {
@@ -68,6 +79,16 @@
     );
     if (!response.ok) {
       error = "update_failed";
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: unknown;
+        blockedRoles?: unknown;
+        devices?: unknown;
+      };
+      errorMessage = apiErrorMessage(
+        data.error,
+        () => m.groupUpdateFailed(),
+        data,
+      );
       return;
     }
     invalidateSubjects();
@@ -82,6 +103,8 @@
   }
 
   async function deleteGroup(group: GroupRow) {
+    error = "";
+    errorMessage = "";
     if (!window.confirm(m.confirmDeleteGroup({ name: group.name }))) return;
     const response = await fetch(
       `/api/auth/groups/${encodeURIComponent(group.id)}`,
@@ -108,6 +131,10 @@
     );
   }
 
+  function blockedRolesForGroup(group: GroupRow) {
+    return blockedClientRoles(group.grants);
+  }
+
   onMount(() => void groups.reload());
 </script>
 
@@ -128,11 +155,12 @@
   </div>
   {#if error}
     <p class="text-sm text-red-700 dark:text-red-300" role="alert">
-      {error === "create_failed"
-        ? m.groupCreateFailed()
-        : error === "delete_failed"
-          ? m.groupDeleteFailed()
-          : m.groupUpdateFailed()}
+      {errorMessage ||
+        (error === "create_failed"
+          ? m.groupCreateFailed()
+          : error === "delete_failed"
+            ? m.groupDeleteFailed()
+            : m.groupUpdateFailed())}
     </p>
   {/if}
 
@@ -178,15 +206,29 @@
           <div class="grid min-w-0 gap-3">
             <div class="flex min-w-0 flex-wrap gap-2">
               {#each group.members as subject (subject)}
-                <SubjectChip
-                  entry={groupMemberEntry(group.id, subject)}
-                  onRemove={() =>
-                    void updateMembers(group, { removeMembers: [subject] })}
-                />
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <SubjectChip
+                    entry={groupMemberEntry(group.id, subject)}
+                    onRemove={() =>
+                      void updateMembers(group, { removeMembers: [subject] })}
+                  />
+                  {#if subject.startsWith("client:") && blockedRolesForGroup(group).length > 0}
+                    <span class="text-xs text-amber-800 dark:text-amber-200">
+                      {rolesNotAppliedToDevices(blockedRolesForGroup(group))}
+                    </span>
+                  {/if}
+                </div>
               {/each}
             </div>
+            {#if blockedRolesForGroup(group).length > 0}
+              <p class="text-sm text-amber-800 dark:text-amber-200" role="note">
+                {groupMembershipRestriction(blockedRolesForGroup(group))}
+              </p>
+            {/if}
             <SubjectPicker
-              kinds={["user", "client"]}
+              kinds={blockedRolesForGroup(group).length > 0
+                ? ["user"]
+                : ["user", "client"]}
               exclude={group.members}
               placeholder={m.addGroupMember()}
               onPick={(entry) =>
@@ -195,7 +237,10 @@
           </div>
         {/if}
         {#if expandedAccess === group.id}
-          <SubjectAccess subject={`group:${group.id}`} />
+          <SubjectAccess
+            subject={`group:${group.id}`}
+            groupMembers={group.members}
+          />
         {/if}
       </article>
     {/snippet}

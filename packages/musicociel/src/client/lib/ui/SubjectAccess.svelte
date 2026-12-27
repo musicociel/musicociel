@@ -6,6 +6,11 @@
   import * as m from "../paraglide/messages.js";
   import { invalidateSubjects, resolveSubjects } from "../subjects.svelte.js";
   import { rightLabel, scopeLabel } from "../rights-labels.js";
+  import { apiErrorMessage } from "../api-errors.js";
+  import {
+    clientDisallowedRoles,
+    groupDeviceRoleRestriction,
+  } from "../group-client-access.js";
   import Button from "./Button.svelte";
   import RightsPicker from "./RightsPicker.svelte";
   import SubjectChip from "./SubjectChip.svelte";
@@ -18,21 +23,34 @@
   interface Props {
     subject: string;
     summary?: boolean;
+    groupMembers?: readonly string[];
   }
 
-  let { subject, summary = false }: Props = $props();
+  let { subject, summary = false, groupMembers = [] }: Props = $props();
   let grants = $state<GrantRow[]>([]);
   let scopeOptions = $state<ScopeOption[]>([]);
   let scopeNames = $state<Record<string, string>>({});
   let subjectEntry = $state<DirectoryEntry | undefined>(undefined);
+  let groupMemberEntries = $state<Map<string, DirectoryEntry>>(new Map());
   let selectedScope = $state("");
   let newRoles = $state<string[]>([]);
   let drafts = $state<Record<string, string[]>>({});
   let loading = $state(true);
   let saving = $state(false);
   let error = $state("");
+  let errorMessage = $state("");
 
   const isClient = $derived(subject.startsWith("client:"));
+  const isGroup = $derived(subject.startsWith("group:"));
+  const groupDeviceLabels = $derived(
+    groupMembers
+      .filter((member) => member.startsWith("client:"))
+      .map(
+        (member) =>
+          groupMemberEntries.get(member)?.name ??
+          member.slice("client:".length),
+      ),
+  );
   const availableScopes = $derived(
     scopeOptions.filter(
       (option) => !grants.some((grant) => grant.scope === option.scope),
@@ -50,6 +68,18 @@
     ).filter((role) => !isClient || clientAllowed(scope, role));
   }
 
+  function disabledRoles(scope: string): string[] {
+    return isGroup && groupDeviceLabels.length > 0
+      ? clientDisallowedRoles(scope, availableRoles(scope))
+      : [];
+  }
+
+  function restrictionNote(scope: string): string {
+    return disabledRoles(scope).length > 0
+      ? groupDeviceRoleRestriction(groupDeviceLabels)
+      : "";
+  }
+
   function readableScope(scope: string): string {
     return (
       scopeOptions.find((option) => option.scope === scope)?.label ??
@@ -60,15 +90,17 @@
   async function refresh() {
     loading = true;
     error = "";
+    errorMessage = "";
     try {
       const [configResult, grantResult, namesResult] = await Promise.all([
         loadApiConfig(),
         fetch(`/api/auth/grants?subject=${encodeURIComponent(subject)}`, {
           cache: "no-store",
         }),
-        resolveSubjects([subject]),
+        resolveSubjects([subject, ...groupMembers]),
       ]);
       subjectEntry = namesResult.get(subject);
+      groupMemberEntries = namesResult;
       if (!grantResult.ok) throw new Error("grant_list_failed");
       const data = (await grantResult.json()) as { grants: GrantRow[] };
       grants = data.grants ?? [];
@@ -102,6 +134,7 @@
   async function saveGrant(scope: string, roles: string[]) {
     saving = true;
     error = "";
+    errorMessage = "";
     try {
       const response = await fetch("/api/auth/grants", {
         method: "PUT",
@@ -109,10 +142,28 @@
         body: JSON.stringify({
           subject,
           scope,
-          roles: roles.filter((role) => availableRoles(scope).includes(role)),
+          roles: roles.filter(
+            (role) =>
+              availableRoles(scope).includes(role) &&
+              (!isGroup ||
+                groupDeviceLabels.length === 0 ||
+                !clientDisallowedRoles(scope, [role]).includes(role)),
+          ),
         }),
       });
-      if (!response.ok) throw new Error("grant_update_failed");
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: unknown;
+          blockedRoles?: unknown;
+          devices?: unknown;
+        };
+        errorMessage = apiErrorMessage(
+          data.error,
+          () => m.accessUpdateFailed(),
+          data,
+        );
+        throw new Error("grant_update_failed");
+      }
       invalidateSubjects();
       await refresh();
     } catch {
@@ -152,6 +203,7 @@
 
   $effect(() => {
     void subject;
+    void groupMembers;
     void refresh();
   });
 </script>
@@ -172,9 +224,10 @@
   >
     {#if error}
       <p class="text-sm text-red-700 dark:text-red-300" role="alert">
-        {error === "update_failed"
-          ? m.accessUpdateFailed()
-          : m.listLoadFailed()}
+        {errorMessage ||
+          (error === "update_failed"
+            ? m.accessUpdateFailed()
+            : m.listLoadFailed())}
       </p>
     {/if}
     {#if subjectEntry}
@@ -221,9 +274,15 @@
             <RightsPicker
               scope={grant.scope}
               availableRights={availableRoles(grant.scope)}
+              disabledRights={disabledRoles(grant.scope)}
               selected={drafts[grant.scope] ?? grant.roles}
               onchange={(next) => (drafts = { ...drafts, [grant.scope]: next })}
             />
+            {#if restrictionNote(grant.scope)}
+              <p class="text-xs text-amber-800 dark:text-amber-200" role="note">
+                {restrictionNote(grant.scope)}
+              </p>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -249,8 +308,14 @@
           <RightsPicker
             scope={newScope.scope}
             availableRights={availableRoles(newScope.scope)}
+            disabledRights={disabledRoles(newScope.scope)}
             bind:selected={newRoles}
           />
+          {#if restrictionNote(newScope.scope)}
+            <p class="text-xs text-amber-800 dark:text-amber-200" role="note">
+              {restrictionNote(newScope.scope)}
+            </p>
+          {/if}
           <Button
             size="sm"
             variant="primary"
