@@ -11,7 +11,7 @@ async function capture(page: import("@playwright/test").Page, name: string) {
   await page.screenshot({ path: join(screenshots, name) });
 }
 
-test("named access management, pagination, and Band Tablet pairing", async ({
+test("named access management, pagination, and device pairing", async ({
   browser,
   page,
   server,
@@ -224,14 +224,14 @@ test("named access management, pagination, and Band Tablet pairing", async ({
   await expect(page.getByText("Main Stage", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Pair device", exact: true }).click();
   const pairingDrawer = page.getByRole("dialog", { name: "Pair device" });
-  await pairingDrawer.getByRole("button", { name: "Band Tablet" }).click();
+  await pairingDrawer.getByLabel(/Device (name|label)/iu).fill("Access device");
   await pairingDrawer
     .getByRole("combobox", { name: "e2e", exact: true })
     .selectOption("viewer");
   await page.setViewportSize({ width: 1280, height: 800 });
-  await capture(page, "band-tablet-pairing-1280x800.png");
+  await capture(page, "device-pairing-1280x800.png");
   await page.setViewportSize({ width: 390, height: 844 });
-  await capture(page, "band-tablet-pairing-390x844.png");
+  await capture(page, "device-pairing-390x844.png");
   await page.setViewportSize({ width: 1280, height: 800 });
   await pairingDrawer.getByRole("button", { name: "Next" }).click();
   const pairingUrl = await pairingDrawer
@@ -268,16 +268,16 @@ test("named access management, pagination, and Band Tablet pairing", async ({
   ).json()) as {
     items: Array<{ client: { id: string; label: string } }>;
   };
-  const tablet = clientPage.items.find(
-    (item) => item.client.label === "Band Tablet",
+  const device = clientPage.items.find(
+    (item) => item.client.label === "Access device",
   );
-  expect(tablet).toBeDefined();
-  const tabletGrants = (await (
+  expect(device).toBeDefined();
+  const deviceGrants = (await (
     await page.request.get(
-      `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`client:${tablet!.client.id}`)}`,
+      `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`client:${device!.client.id}`)}`,
     )
   ).json()) as { grants: Array<{ scope: string; roles: string[] }> };
-  expect(tabletGrants.grants).toContainEqual({
+  expect(deviceGrants.grants).toContainEqual({
     scope: "library:e2e",
     roles: ["viewer"],
   });
@@ -311,13 +311,13 @@ test("named access management, pagination, and Band Tablet pairing", async ({
         await expect(
           page.getByText("Main Stage", { exact: true }),
         ).toBeVisible();
-        const tabletCard = page
+        const deviceCard = page
           .locator("article")
-          .filter({ hasText: "Band Tablet" })
+          .filter({ hasText: "Access device" })
           .first();
-        await expect(tabletCard).toBeVisible();
+        await expect(deviceCard).toBeVisible();
         await expect(
-          tabletCard.getByText("Viewer: songs", { exact: true }),
+          deviceCard.getByText("Viewer: songs", { exact: true }),
         ).toBeVisible();
       }
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -399,5 +399,127 @@ test("named access management, pagination, and Band Tablet pairing", async ({
     await capture(ownerPage, "library-access-owner-390x844.png");
   } finally {
     await ownerContext.close();
+  }
+});
+
+test("explains device-incompatible group membership and rights", async ({
+  browser,
+  page,
+  server,
+}) => {
+  await openAccessPage(page, server);
+  const pairingResponse = await page.request.post(
+    `${server.localUrl}/api/auth/clients/pair`,
+    { data: { label: "Restriction device" } },
+  );
+  expect(pairingResponse.status()).toBe(201);
+  const { pairing } = (await pairingResponse.json()) as {
+    pairing: { secret: string };
+  };
+  const deviceContext = await browser.newContext({ serviceWorkers: "allow" });
+  let deviceId = "";
+  try {
+    const devicePage = await deviceContext.newPage();
+    const redeemedResponse = devicePage.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/auth/clients/pair/redeem",
+    );
+    await devicePage.goto(
+      `${server.localUrl}/join#c=${encodeURIComponent(pairing.secret)}`,
+    );
+    await devicePage
+      .getByRole("link", { name: "Continue", exact: true })
+      .click();
+    const redeemed = await redeemedResponse;
+    expect(redeemed.status()).toBe(200);
+    deviceId = ((await redeemed.json()) as { client: { id: string } }).client
+      .id;
+
+    const createGroup = async (name: string) => {
+      const response = await page.request.post(
+        `${server.localUrl}/api/auth/groups`,
+        { data: { name } },
+      );
+      expect(response.status()).toBe(201);
+      return ((await response.json()) as { group: { id: string } }).group.id;
+    };
+    const adminGroupId = await createGroup("Admin-only group");
+    const deviceGroupId = await createGroup("Device group");
+    const grant = async (subject: string, roles: string[]) =>
+      page.request.put(`${server.localUrl}/api/auth/grants`, {
+        data: { subject, scope: "server", roles },
+      });
+    expect((await grant(`group:${adminGroupId}`, ["admin"])).status()).toBe(
+      200,
+    );
+    const addDevice = await page.request.patch(
+      `${server.localUrl}/api/auth/groups/${encodeURIComponent(deviceGroupId)}`,
+      { data: { addMembers: [`client:${deviceId}`] } },
+    );
+    expect(addDevice.status()).toBe(200);
+    expect(
+      (await grant(`group:${deviceGroupId}`, ["createSessions"])).status(),
+    ).toBe(200);
+
+    await openAccessPage(page, server);
+    await page.getByRole("button", { name: "Groups", exact: true }).click();
+    const adminGroup = page
+      .locator("article")
+      .filter({ hasText: "Admin-only group" });
+    await adminGroup.getByRole("button", { name: "Members" }).click();
+    await expect(adminGroup).toContainText("Devices cannot join this group");
+    const memberPicker = adminGroup.getByRole("combobox", {
+      name: "Add a person or device",
+    });
+    const directoryRequest = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname === "/api/auth/directory" &&
+        new URL(request.url()).searchParams.get("kind") === "user",
+    );
+    await memberPicker.fill("Restriction device");
+    await directoryRequest;
+    const memberOptions = adminGroup.getByRole("listbox", {
+      name: "Add a person or device",
+    });
+    await expect(
+      memberOptions
+        .getByRole("option")
+        .filter({ hasText: "Restriction device" }),
+    ).toHaveCount(0);
+
+    const membershipError = await page.request.patch(
+      `${server.localUrl}/api/auth/groups/${encodeURIComponent(adminGroupId)}`,
+      { data: { addMembers: [`client:${deviceId}`] } },
+    );
+    expect(membershipError.status()).toBe(400);
+    expect(await membershipError.json()).toEqual({
+      error: "group_not_allowed_for_client",
+      blockedRoles: [{ scope: "server", role: "admin" }],
+    });
+
+    const deviceGroup = page
+      .locator("article")
+      .filter({ hasText: "Device group" });
+    await deviceGroup.getByRole("button", { name: "Access" }).click();
+    const accessEditor = deviceGroup.locator("section").last();
+    await expect(
+      accessEditor.getByRole("checkbox", { name: "Administer server" }),
+    ).toBeDisabled();
+    await expect(
+      accessEditor
+        .getByRole("note")
+        .filter({ hasText: "Restriction device" })
+        .first(),
+    ).toBeVisible();
+
+    const groupGrantError = await grant(`group:${deviceGroupId}`, ["admin"]);
+    expect(groupGrantError.status()).toBe(400);
+    expect(await groupGrantError.json()).toEqual({
+      error: "group_has_devices",
+      blockedRoles: [{ scope: "server", role: "admin" }],
+      devices: [{ id: deviceId, label: "Restriction device" }],
+    });
+  } finally {
+    await deviceContext.close();
   }
 });

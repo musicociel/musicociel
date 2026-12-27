@@ -61,7 +61,6 @@ describe("musicociel server access model & Display Groups", () => {
       },
       body: JSON.stringify({
         label: "Secure Cookie Display",
-        kind: "display",
       }),
     });
     expect(pairRes.status).toBe(201);
@@ -284,7 +283,6 @@ describe("musicociel server access model & Display Groups", () => {
       },
       body: JSON.stringify({
         label: "Front Projector",
-        kind: "display",
       }),
     });
     expect(pairRes.status).toBe(201);

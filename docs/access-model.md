@@ -2,7 +2,7 @@
 
 Musicociel uses a unified, provider-agnostic access model built on **`@musicociel/auth`** (which has zero Musicociel-specific knowledge) configured with an application-level **`AuthPolicy`** (`packages/musicociel/src/protocol/rights.ts`).
 
-Local accounts, OIDC providers (e.g. Authelia), temporary Guest Passes, paired Displays, and paired Band Tablets are all active simultaneously — there are no mutually exclusive auth modes.
+Local accounts, OIDC providers (e.g. Authelia), temporary Guest Passes, and paired devices are all active simultaneously — there are no mutually exclusive auth modes.
 
 Set `trustProxy: true` in `config.yml`, pass `--trust-proxy`, or set
 `MUSICOCIEL_TRUST_PROXY=1` when the server is behind a trusted reverse proxy.
@@ -15,11 +15,11 @@ header. Direct requests without that header use the socket address.
 
 ## 1. Three Generic Actors
 
-| Actor      | Subject format              | Lifetime                         | Admin?    | Groups?         | Use case                                                                                                                                                                                            |
-| ---------- | --------------------------- | -------------------------------- | --------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **User**   | `user:<id>`                 | Permanent                        | Yes       | Yes             | People signing in with local password (`scrypt`) and/or linked OIDC identities (`oidc:<provider>:<sub>`). Can mint data-only PATs.                                                                  |
-| **Client** | `client:<id>`               | Long-lived (admin-paired)        | **Never** | Yes (non-admin) | Trusted hardware with an admin label and verification code (`A3F9-2C`): Displays (Projector, Confidence Monitor, OBS) and shared Band Tablets. Supports 1-use pairing and Reconnect token rotation. |
-| **Pass**   | Ephemeral cookie (`passId`) | Temporary (`24h` / `7d` / `30d`) | **Never** | **Never**       | Guests scanning a temporary QR code for a Library or Live Session. Pausing, expiring, or deleting the Pass Link revokes every Pass issued by it in **O(1)**.                                        |
+| Actor      | Subject format              | Lifetime                         | Admin?    | Groups?         | Use case                                                                                                                                                                 |
+| ---------- | --------------------------- | -------------------------------- | --------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **User**   | `user:<id>`                 | Permanent                        | Yes       | Yes             | People signing in with local password (`scrypt`) and/or linked OIDC identities (`oidc:<provider>:<sub>`). Can mint data-only PATs.                                       |
+| **Client** | `client:<id>`               | Long-lived (admin-paired)        | **Never** | Yes (non-admin) | Shared devices with an admin label and verification code (`A3F9-2C`), including screens when granted output access. Supports 1-use pairing and Reconnect token rotation. |
+| **Pass**   | Ephemeral cookie (`passId`) | Temporary (`24h` / `7d` / `30d`) | **Never** | **Never**       | Guests scanning a temporary QR code for a Library or Live Session. Pausing, expiring, or deleting the Pass Link revokes every Pass issued by it in **O(1)**.             |
 
 All authentication cookies (`musicociel_session`, `musicociel_client`, `musicociel_pass`, `musicociel_oidc_state`) are **`HttpOnly`**, **`SameSite=Lax`**, and **HMAC-SHA256 signed**; forged values are rejected immediately before any lookup. Ordinary first browser visits never create a Client or cookie.
 
@@ -42,7 +42,7 @@ All authentication cookies (`musicociel_session`, `musicociel_client`, `musicoci
   - `operator` — advance slides & switch songs (implies `follower`; cannot edit setlist, cast, manage access, or end the session).
   - `host` — full session control: manage access & Guest QRs, edit the setlist, cast to Display Groups, end the session (implies `operator`).
 - **`display:<id>`**:
-  - `output` — marks a paired `client:<id>` as a named Display screen (not implied by `server:admin`).
+  - `output` — allows a paired `client:<id>` to show sessions on a screen (not implied by `server:admin`).
 - **`displayGroup:<id>`**:
   - `cast` — cast sessions to all displays in the group and blank/uncast them (implied by `server:admin`).
 
@@ -55,7 +55,7 @@ All authentication cookies (`musicociel_session`, `musicociel_client`, `musicoci
 
 ## 3. Display Groups & Booth Operator Rule
 
-Every paired Display (`client:<id>` with `display:<id>:output`) belongs to a **Display Group** (e.g. _Sanctuary_: Front Projector + Confidence Monitor + OBS).
+Any paired device with `display:<id>:output` may belong to a **Display Group** (e.g. _Sanctuary_: Front Projector + Confidence Monitor + OBS).
 
 - Casting a session to a Display Group requires `session:<room>:host` and `displayGroup:<id>:cast`, and switches every screen in the group to that session while each display keeps its own independent layout/view options.
 - **Booth operator rule:** Any actor holding `displayGroup:<id>:cast` automatically receives temporary **`operator`** (never `host`) on whichever session is currently cast to that Display Group, plus the ability to blank/uncast the group. The moment the session is uncast, that operator control ends immediately.
@@ -67,7 +67,7 @@ Every paired Display (`client:<id>` with `display:<id>:output`) belongs to a **D
 1. **Bootstrap invite (`/join#i=<secret>`):** auto-generated when zero admin Users exist (1-use, 15 minutes). Creates the first admin account (1-step local signup or OIDC sign-in).
 2. **User invite (`/join#i=<secret>`):** admin-only, optional local signup, attaches the signed-in `User` to selected Groups/Roles.
 3. **Pass Link (`/join#p=<secret>`):** temporary Guest QR created inline on a Library or Live Session (`24h` / `7d` / `30d`), constrained by `passAllowed`, revocable in O(1).
-4. **Client pairing / Reconnect (`/join#c=<secret>`):** admin-only, 1-use, 10 minutes. Pairs a new Display or Band Tablet (`client:<id>`) or rotates an existing Client's token via Reconnect.
+4. **Client pairing / Reconnect (`/join#c=<secret>`):** admin-only, 1-use, 10 minutes. Pairs a new device (`client:<id>`) or rotates an existing Client's token via Reconnect.
 
 ---
 
@@ -92,6 +92,6 @@ The server-admin Access page has four sections: Users, Groups, Invites, and Devi
 
 The directory resolves users, groups, clients, and `anonymous`. Non-admin permission managers see names and subject kinds only; server admins may also see account and device details. Disabled users are omitted from search results but remain resolvable in existing grants.
 
-Device pairing distinguishes a Display, which can show output but cannot control a session, from a Band Tablet, whose library, session-creation, Display Group casting, and group-membership access is selected explicitly before pairing. Pairing status is checked until redemption or expiry; the selected Display Group is applied after a Display redeems its code.
+Pairing offers one shared-device flow. Library viewer/editor access, session creation, Display Group casting, group membership, and the optional Display Group used to show sessions on the device are selected explicitly before pairing. A device never becomes an administrator. Pairing status is checked until redemption or expiry; the selected Display Group is applied after the device redeems its code.
 
 Library and session sharing reuse the same named-subject access list. Session roles are presented as follower, operator, and host; library roles as viewer, editor, and owner.

@@ -4,6 +4,12 @@
   import { SvelteURL } from "svelte/reactivity";
   import type { ListedClient } from "@musicociel/auth/server";
   import * as m from "../../paraglide/messages.js";
+  import { apiErrorMessage } from "../../api-errors.js";
+  import {
+    blockedClientRoles,
+    groupMembershipRestriction,
+    loadGroupAccessInfo,
+  } from "../../group-client-access.js";
   import {
     clientAllowed,
     displayGroupScope,
@@ -31,7 +37,6 @@
 
   let { displayGroups, reconnectClientId, onClose, onComplete }: Props =
     $props();
-  let kind = $state<"display" | "tablet">("display");
   let step = $state(1);
   let label = $state("");
   let selectedDisplayGroup = $state("");
@@ -48,6 +53,8 @@
   let pairingStatus = $state<"pending" | "redeemed" | "expired">("pending");
   let pairedClient = $state<ListedClient["client"] | undefined>(undefined);
   let error = $state("");
+  let pairingCreateError = $state("");
+  let memberGroupRestrictions = $state(new Map<string, string>());
   let polling: ReturnType<typeof setInterval> | undefined;
 
   $effect(() => {
@@ -65,8 +72,28 @@
     libraries = Array.isArray(data) ? data : (data.libraries ?? []);
   }
 
+  async function loadGroupRestrictions() {
+    try {
+      const groups = await loadGroupAccessInfo();
+      memberGroupRestrictions = new Map(
+        groups.flatMap((group) => {
+          const blockedRoles = blockedClientRoles(group.grants);
+          return blockedRoles.length
+            ? [
+                [
+                  `group:${group.id}`,
+                  groupMembershipRestriction(blockedRoles, true),
+                ],
+              ]
+            : [];
+        }),
+      );
+    } catch {
+      memberGroupRestrictions = new Map();
+    }
+  }
+
   function selectedGrants(): Array<{ scope: string; roles: string[] }> {
-    if (kind === "display") return [];
     const grants: Array<{ scope: string; roles: string[] }> = [];
     for (const library of libraries) {
       const role = libraryAccess[library.name] ?? "none";
@@ -88,15 +115,11 @@
 
   async function beginPairing() {
     error = "";
+    pairingCreateError = "";
     const body = reconnectClientId
       ? { reconnectClientId }
       : {
-          label:
-            label.trim() ||
-            (kind === "display"
-              ? m.defaultDisplayName()
-              : m.defaultTabletName()),
-          kind,
+          label: label.trim() || m.defaultDeviceName(),
           grants: selectedGrants(),
           groups: memberGroups.map((entry) =>
             entry.subject.slice("group:".length),
@@ -109,6 +132,16 @@
     });
     if (!response.ok) {
       error = "pairing_create_failed";
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: unknown;
+        blockedRoles?: unknown;
+        devices?: unknown;
+      };
+      pairingCreateError = apiErrorMessage(
+        data.error,
+        () => m.pairingCreateFailed(),
+        data,
+      );
       return;
     }
     const data = (await response.json()) as {
@@ -117,6 +150,9 @@
     pairingId = data.pairing.id;
     pairingExpires = data.pairing.expires;
     const url = new SvelteURL("/join", window.location.origin);
+    if (selectedDisplayGroup) {
+      url.searchParams.set("display", "projector");
+    }
     url.hash = `c=${encodeURIComponent(data.pairing.secret)}`;
     pairingUrl = url.href;
     try {
@@ -166,7 +202,7 @@
   }
 
   async function completePairing(client: ListedClient["client"]) {
-    if (client.kind !== "display") return;
+    if (!selectedDisplayGroup || reconnectClientId) return;
     try {
       const grantResponse = await fetch("/api/auth/grants", {
         method: "PUT",
@@ -208,10 +244,9 @@
 
   onMount(() => {
     if (reconnectClientId) {
-      kind = "tablet";
       void beginPairing();
     } else {
-      void loadLibraries();
+      void Promise.all([loadLibraries(), loadGroupRestrictions()]);
     }
   });
 
@@ -225,26 +260,8 @@
 >
   {#if step === 1}
     <div class="grid gap-4 p-4">
-      <div class="grid grid-cols-2 gap-2">
-        <Button
-          variant={kind === "display" ? "primary" : "secondary"}
-          ariaPressed={kind === "display"}
-          onclick={() => (kind = "display")}
-        >
-          {m.displayKind()}
-        </Button>
-        <Button
-          variant={kind === "tablet" ? "primary" : "secondary"}
-          ariaPressed={kind === "tablet"}
-          onclick={() => (kind = "tablet")}
-        >
-          {m.bandTabletKind()}
-        </Button>
-      </div>
       <p class="text-sm text-neutral-600 dark:text-neutral-300">
-        {kind === "display"
-          ? m.displayPairingExplanation()
-          : m.tabletPairingExplanation()}
+        {m.devicePairingExplanation()}
       </p>
       <label class="grid gap-1 text-sm">
         <span>{m.deviceLabel()}</span>
@@ -254,90 +271,88 @@
         />
       </label>
 
-      {#if kind === "display"}
-        <label class="grid gap-1 text-sm">
-          <span>{m.displayGroupOptional()}</span>
-          <select
-            bind:value={selectedDisplayGroup}
-            class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-          >
-            <option value="">{m.noDisplayGroup()}</option>
-            {#each displayGroups as group (group.id)}
-              <option value={group.id}>{group.name}</option>
-            {/each}
-          </select>
-        </label>
-      {:else}
-        <section
-          class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+      <label class="grid gap-1 text-sm">
+        <span>{m.showSessionsOnDevice()}</span>
+        <select
+          bind:value={selectedDisplayGroup}
+          class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
         >
-          <h3 class="text-sm font-semibold">{m.bandTabletAccess()}</h3>
-          {#each libraries as library (library.name)}
-            <label class="grid gap-1 text-sm">
-              <span>{library.name}</span>
-              <select
-                value={libraryAccess[library.name] ?? "none"}
-                onchange={(event) =>
-                  (libraryAccess = {
-                    ...libraryAccess,
-                    [library.name]: event.currentTarget.value as
-                      "none" | "viewer" | "editor",
-                  })}
-                class="min-h-9 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
-              >
-                <option value="none">{m.noAccess()}</option>
-                <option value="viewer">{m.rightViewer()}</option>
-                <option value="editor">{m.rightEditor()}</option>
-              </select>
-            </label>
+          <option value="">{m.noDisplayGroup()}</option>
+          {#each displayGroups as group (group.id)}
+            <option value={group.id}>{group.name}</option>
           {/each}
-          <label class="flex items-center gap-2 text-sm">
-            <input type="checkbox" bind:checked={canStartSessions} />
-            <span>{m.canStartLiveSessions()}</span>
-          </label>
-          {#if displayGroups.length > 0}
-            <fieldset class="grid gap-2">
-              <legend class="text-sm font-medium">{m.canCastToGroups()}</legend>
-              {#each displayGroups as group (group.id)}
-                <label class="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={castGroups.includes(group.id)}
-                    onchange={(event) =>
-                      (castGroups = event.currentTarget.checked
-                        ? [...castGroups, group.id]
-                        : castGroups.filter((id) => id !== group.id))}
-                  />
-                  <span>{m.castToGroup({ name: group.name })}</span>
-                </label>
-              {/each}
-            </fieldset>
-          {/if}
+        </select>
+      </label>
+      <section
+        class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+      >
+        {#each libraries as library (library.name)}
           <label class="grid gap-1 text-sm">
-            <span>{m.memberOfGroups()}</span>
-            <SubjectPicker
-              kinds={["group"]}
-              exclude={memberGroups.map((entry) => entry.subject)}
-              placeholder={m.findGroups()}
-              onPick={(entry) => (memberGroups = [...memberGroups, entry])}
-            />
+            <span>{library.name}</span>
+            <select
+              value={libraryAccess[library.name] ?? "none"}
+              onchange={(event) =>
+                (libraryAccess = {
+                  ...libraryAccess,
+                  [library.name]: event.currentTarget.value as
+                    "none" | "viewer" | "editor",
+                })}
+              class="min-h-9 rounded-lg border border-neutral-200 bg-white px-3 dark:border-neutral-700 dark:bg-neutral-950"
+            >
+              <option value="none">{m.noAccess()}</option>
+              <option value="viewer">{m.rightViewer()}</option>
+              <option value="editor">{m.rightEditor()}</option>
+            </select>
           </label>
-          <div class="flex flex-wrap gap-2">
-            {#each memberGroups as entry (entry.subject)}
-              <SubjectChip
-                entry={memberGroupNames.get(entry.subject) ?? entry}
-                onRemove={() =>
-                  (memberGroups = memberGroups.filter(
-                    (group) => group.subject !== entry.subject,
-                  ))}
-              />
+        {/each}
+        <label class="flex items-center gap-2 text-sm">
+          <input type="checkbox" bind:checked={canStartSessions} />
+          <span>{m.canStartLiveSessions()}</span>
+        </label>
+        {#if displayGroups.length > 0}
+          <fieldset class="grid gap-2">
+            <legend class="text-sm font-medium">{m.canCastToGroups()}</legend>
+            {#each displayGroups as group (group.id)}
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={castGroups.includes(group.id)}
+                  onchange={(event) =>
+                    (castGroups = event.currentTarget.checked
+                      ? [...castGroups, group.id]
+                      : castGroups.filter((id) => id !== group.id))}
+                />
+                <span>{m.castToGroup({ name: group.name })}</span>
+              </label>
             {/each}
-          </div>
-        </section>
-      {/if}
+          </fieldset>
+        {/if}
+        <label class="grid gap-1 text-sm">
+          <span>{m.memberOfGroups()}</span>
+          <SubjectPicker
+            kinds={["group"]}
+            exclude={memberGroups.map((entry) => entry.subject)}
+            placeholder={m.findGroups()}
+            disabledReason={(entry) =>
+              memberGroupRestrictions.get(entry.subject)}
+            onPick={(entry) => (memberGroups = [...memberGroups, entry])}
+          />
+        </label>
+        <div class="flex flex-wrap gap-2">
+          {#each memberGroups as entry (entry.subject)}
+            <SubjectChip
+              entry={memberGroupNames.get(entry.subject) ?? entry}
+              onRemove={() =>
+                (memberGroups = memberGroups.filter(
+                  (group) => group.subject !== entry.subject,
+                ))}
+            />
+          {/each}
+        </div>
+      </section>
       {#if error}
         <p class="text-sm text-red-700 dark:text-red-300" role="alert">
-          {m.pairingCreateFailed()}
+          {pairingCreateError || m.pairingCreateFailed()}
         </p>
       {/if}
       <div class="flex justify-end">

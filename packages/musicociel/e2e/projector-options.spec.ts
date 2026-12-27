@@ -86,7 +86,6 @@ test("projector options and paired displays follow live sessions", async ({
       {
         data: {
           label: "Phase three display",
-          kind: "display",
           grants: [
             { scope: "library:e2e", roles: ["viewer"] },
             { scope: `session:${room}`, roles: ["follower"] },
@@ -111,7 +110,7 @@ test("projector options and paired displays follow live sessions", async ({
     );
     await display.setViewportSize({ width: 1280, height: 720 });
     await display.goto(
-      `${server.localUrl}/join#c=${encodeURIComponent(pairing.secret)}`,
+      `${server.localUrl}/join?display=projector#c=${encodeURIComponent(pairing.secret)}`,
     );
     const continueLink = display.getByRole("link", {
       name: "Continue",

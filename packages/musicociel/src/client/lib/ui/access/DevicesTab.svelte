@@ -55,6 +55,22 @@
   }
 
   async function setDisplays(group: DisplayGroupRow, ids: string[]) {
+    const added = ids.filter((id) => !group.displayClientIds.includes(id));
+    for (const id of added) {
+      const grantResponse = await fetch("/api/auth/grants", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: `client:${id}`,
+          scope: `display:${id}`,
+          roles: ["output"],
+        }),
+      });
+      if (!grantResponse.ok) {
+        error = "group_update_failed";
+        return;
+      }
+    }
     const response = await fetch(
       `/api/display-groups/${encodeURIComponent(group.id)}`,
       {
@@ -108,14 +124,10 @@
     };
   }
 
-  function availableDisplaysFor(group: DisplayGroupRow) {
+  function availableDevicesFor(group: DisplayGroupRow) {
     return clients.items
       .map((row) => row.client)
-      .filter(
-        (client) =>
-          client.kind === "display" &&
-          !group.displayClientIds.includes(client.id),
-      );
+      .filter((client) => !group.displayClientIds.includes(client.id));
   }
 
   function openPairing(reconnectId?: string) {
@@ -201,7 +213,7 @@
                 {/each}
               </div>
             {/if}
-            {#if availableDisplaysFor(group).length > 0}
+            {#if availableDevicesFor(group).length > 0}
               <div class="flex min-w-0 flex-wrap gap-2">
                 <label class="sr-only" for={`display-choice-${group.id}`}>
                   {m.addDisplay()}
@@ -217,9 +229,9 @@
                   class="min-h-9 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
                 >
                   <option value="">{m.addDisplay()}</option>
-                  {#each availableDisplaysFor(group) as display (display.id)}
-                    <option value={display.id}>
-                      {display.label} · {display.code}
+                  {#each availableDevicesFor(group) as device (device.id)}
+                    <option value={device.id}>
+                      {device.label} · {device.code}
                     </option>
                   {/each}
                 </select>
@@ -292,11 +304,9 @@
             <div class="grid min-w-0 gap-1">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 <span class="truncate font-medium">{row.client.label}</span>
-                <Badge>
-                  {row.client.kind === "display"
-                    ? m.displayKind()
-                    : m.bandTabletKind()}
-                </Badge>
+                {#if displayGroups.some( (group) => group.displayClientIds.includes(row.client.id) )}
+                  <Badge>{m.screen()}</Badge>
+                {/if}
                 <Badge>{row.client.code}</Badge>
               </div>
               <span class="text-xs text-neutral-500">

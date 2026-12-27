@@ -6,19 +6,18 @@ import {
   startSession,
 } from "./helpers.js";
 
-test("paired tablet receives scoped roles and admins manage library access", async ({
+test("paired device receives scoped roles and admins manage library access", async ({
   browser,
   page,
   server,
 }) => {
   await authenticateAsAdmin(page, server);
-  const roomId = await startSession(page, server, "Paired tablet scope");
+  const roomId = await startSession(page, server, "Paired device scope");
   const pairingResponse = await page.request.post(
     `${server.localUrl}/api/auth/clients/pair`,
     {
       data: {
-        label: "E2E scoped tablet",
-        kind: "tablet",
+        label: "E2E scoped device",
         grants: [
           { scope: "library:e2e", roles: ["viewer"] },
           { scope: `session:${roomId}`, roles: ["follower"] },
@@ -92,7 +91,7 @@ test("paired tablet receives scoped roles and admins manage library access", asy
     await devicesButton.click();
     const deviceCard = page
       .getByRole("listitem")
-      .filter({ hasText: "E2E scoped tablet" });
+      .filter({ hasText: "E2E scoped device" });
     await deviceCard
       .getByRole("button", { name: "Access", exact: true })
       .click();

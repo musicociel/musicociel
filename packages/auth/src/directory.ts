@@ -11,7 +11,6 @@ export interface DirectoryEntry {
   name: string;
   details?: {
     memberCount?: number;
-    clientKind?: "display" | "tablet" | "client";
     code?: string;
     localUsername?: string;
     providers?: string[];
@@ -61,10 +60,6 @@ function clientEntry(
   client: ClientInfo,
   includeDetails: boolean,
 ): DirectoryEntry {
-  const clientKind =
-    client.kind === "display" || client.kind === "tablet"
-      ? client.kind
-      : "client";
   return {
     subject: `client:${client.id}`,
     kind: "client",
@@ -72,7 +67,6 @@ function clientEntry(
     ...(includeDetails
       ? {
           details: {
-            clientKind,
             code: client.code,
           },
         }
@@ -88,7 +82,6 @@ function searchText(entry: DirectoryEntry): string {
     details?.memberCount !== undefined
       ? `${details.memberCount} members`
       : undefined,
-    details?.clientKind,
     details?.code,
     details?.localUsername ? `local:${details.localUsername}` : undefined,
     ...(details?.providers ?? []),

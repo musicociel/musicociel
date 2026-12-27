@@ -23,21 +23,11 @@ describe("directory detail formatter", () => {
     expect(formatDirectoryDetails({ memberCount: 2 })).toBe("2 membres");
   });
 
-  it("localizes device kinds and preserves their pairing code", () => {
+  it("localizes a device pairing code", () => {
     overwriteGetLocale(() => "en");
-    expect(
-      formatDirectoryDetails({ clientKind: "display", code: "ABCD" }),
-    ).toBe("Display · ABCD");
-    expect(formatDirectoryDetails({ clientKind: "tablet", code: "ABCD" })).toBe(
-      "Band Tablet · ABCD",
-    );
+    expect(formatDirectoryDetails({ code: "ABCD" })).toBe("Code ABCD");
     overwriteGetLocale(() => "fr");
-    expect(
-      formatDirectoryDetails({ clientKind: "display", code: "ABCD" }),
-    ).toBe("Écran · ABCD");
-    expect(formatDirectoryDetails({ clientKind: "tablet", code: "ABCD" })).toBe(
-      "Tablette de musiciens · ABCD",
-    );
+    expect(formatDirectoryDetails({ code: "ABCD" })).toBe("Code ABCD");
   });
 });
 

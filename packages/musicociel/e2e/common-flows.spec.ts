@@ -207,9 +207,8 @@ async function pairDeviceThroughDrawer(
   browser: Browser,
   server: E2EServer,
   options: {
-    kind: "display" | "tablet";
     label: string;
-    displayGroup?: string;
+    showSessionsOnDevice?: string;
     library?: string;
     castGroup?: string;
   },
@@ -220,44 +219,44 @@ async function pairDeviceThroughDrawer(
     .getByRole("button", { name: "Pair device", exact: true })
     .click();
   const drawer = adminPage.getByRole("dialog", { name: "Pair device" });
-  await drawer
-    .getByRole("button", {
-      name: options.kind === "display" ? "Display" : "Band Tablet",
-      exact: true,
-    })
-    .click();
   await drawer.getByLabel(/Device (name|label)/iu).fill(options.label);
 
-  if (options.kind === "display" && options.displayGroup) {
+  if (options.showSessionsOnDevice) {
     await drawer
-      .getByRole("combobox")
-      .selectOption({ label: options.displayGroup });
+      .locator("label")
+      .filter({ hasText: "Show sessions on this device" })
+      .locator("select")
+      .selectOption({ label: options.showSessionsOnDevice });
   }
-  if (options.kind === "tablet") {
-    if (options.library) {
-      await drawer
-        .getByRole("combobox", { name: options.library, exact: true })
-        .selectOption("viewer");
-    }
-    if (options.castGroup) {
-      await drawer
-        .locator("label")
-        .filter({ hasText: options.castGroup })
-        .getByRole("checkbox")
-        .check();
-    }
+  if (options.library) {
+    await drawer
+      .getByRole("combobox", { name: options.library, exact: true })
+      .selectOption("viewer");
+  }
+  if (options.castGroup) {
+    await drawer
+      .locator("label")
+      .filter({ hasText: options.castGroup })
+      .getByRole("checkbox")
+      .check();
   }
 
   await drawer.getByRole("button", { name: "Next", exact: true }).click();
   const pairingUrl = (
-    await drawer.locator("code").filter({ hasText: "/join#c=" }).textContent()
+    await drawer
+      .locator("code")
+      .filter({ hasText: /\/join(?:\?display=projector)?#c=/u })
+      .textContent()
   )?.trim();
   if (!pairingUrl) throw new Error("Pairing link was not displayed");
 
   const context = await browser.newContext({ serviceWorkers: "allow" });
   try {
     const devicePage = await context.newPage();
-    await devicePage.goto(`${server.localUrl}/join#c=bad`);
+    const pairingUrlValue = new URL(pairingUrl);
+    await devicePage.goto(
+      `${server.localUrl}/join${pairingUrlValue.search}#c=bad`,
+    );
     await expect(
       devicePage.getByRole("heading", { name: "Link unavailable" }),
     ).toBeVisible();
@@ -269,7 +268,7 @@ async function pairDeviceThroughDrawer(
     );
     await devicePage.evaluate((hash) => {
       window.location.hash = hash;
-    }, new URL(pairingUrl).hash);
+    }, pairingUrlValue.hash);
     await expect(
       devicePage.getByRole("link", { name: "Continue", exact: true }),
     ).toBeVisible();
@@ -294,7 +293,7 @@ async function pairDeviceThroughDrawer(
     await devicePage
       .getByRole("link", { name: "Continue", exact: true })
       .click();
-    if (options.kind === "display") {
+    if (options.showSessionsOnDevice) {
       await devicePage.waitForURL((url) => url.pathname === "/display");
       await expect(
         devicePage.getByRole("heading", { name: "Waiting for a session" }),
@@ -733,9 +732,8 @@ test("a paired display follows a cast session and returns to idle when uncast", 
     await authenticateAsAdmin(page, server);
     await createDisplayGroup(page, server, "Main Stage");
     display = await pairDeviceThroughDrawer(page, browser, server, {
-      kind: "display",
       label: "Main Stage display",
-      displayGroup: "Main Stage",
+      showSessionsOnDevice: "Main Stage",
     });
     await startSession(page, server, "Main Stage live session");
 
@@ -752,22 +750,21 @@ test("a paired display follows a cast session and returns to idle when uncast", 
   }
 });
 
-test("a Band Tablet with cast access can operate a live session but not manage it", async ({
+test("a paired device with cast access can operate a live session but not manage it", async ({
   browser,
   page,
   server,
 }) => {
-  let tablet: PairedDevice | undefined;
+  let device: PairedDevice | undefined;
   try {
     await authenticateAsAdmin(page, server);
     await createDisplayGroup(page, server, "Booth Stage");
-    tablet = await pairDeviceThroughDrawer(page, browser, server, {
-      kind: "tablet",
-      label: "Booth tablet",
+    device = await pairDeviceThroughDrawer(page, browser, server, {
+      label: "Booth device",
       library: "e2e",
       castGroup: "Booth Stage",
     });
-    const librarySong = tablet.page.getByRole("link", {
+    const librarySong = device.page.getByRole("link", {
       name: "Amazing Grace",
       exact: true,
     });
@@ -776,23 +773,23 @@ test("a Band Tablet with cast access can operate a live session but not manage i
 
     const roomId = await startSession(page, server, "Booth operator session");
     await castDisplayGroup(page, "Booth Stage", true);
-    await tablet.page.reload();
-    const sessionLink = tablet.page.getByRole("link", {
+    await device.page.reload();
+    const sessionLink = device.page.getByRole("link", {
       name: /Amazing Grace.*Join session/u,
     });
     await expect(sessionLink).toBeVisible();
     await sessionLink.click();
-    await waitForConnection(tablet.page, true);
-    await waitForCurrentSong(tablet.page, "Amazing Grace");
+    await waitForConnection(device.page, true);
+    await waitForCurrentSong(device.page, "Amazing Grace");
 
     const hostSong = page.locator(".session-topbar h1");
-    await openSessionPanel(tablet.page);
-    await tablet.page.getByRole("tab", { name: "Songs", exact: true }).click();
-    const planRows = tablet.page.locator(".plan-row");
+    await openSessionPanel(device.page);
+    await device.page.getByRole("tab", { name: "Songs", exact: true }).click();
+    const planRows = device.page.locator(".plan-row");
     const nextSong = planRows.nth(1);
     await nextSong.getByRole("button", { name: "Make current" }).click();
     await expect(hostSong).toHaveText("Be Thou My Vision");
-    await expect(tablet.page.locator(".session-topbar h1")).toHaveText(
+    await expect(device.page.locator(".session-topbar h1")).toHaveText(
       "Be Thou My Vision",
     );
 
@@ -800,16 +797,16 @@ test("a Band Tablet with cast access can operate a live session but not manage i
       ".session-song .song-section[aria-current='true']",
     );
     await expect(
-      tablet.page.getByRole("button", { name: "End session", exact: true }),
+      device.page.getByRole("button", { name: "End session", exact: true }),
     ).toHaveCount(0);
     await expect(
-      tablet.page.getByRole("tab", { name: "People", exact: true }),
+      device.page.getByRole("tab", { name: "People", exact: true }),
     ).toHaveCount(0);
     await expect(
-      tablet.page.getByRole("tab", { name: "Share", exact: true }),
+      device.page.getByRole("tab", { name: "Share", exact: true }),
     ).toHaveCount(0);
-    await closeSessionPanel(tablet.page);
-    const nextSection = tablet.page.getByRole("button", {
+    await closeSessionPanel(device.page);
+    const nextSection = device.page.getByRole("button", {
       name: "Select section Verse 2",
       exact: true,
     });
@@ -817,7 +814,7 @@ test("a Band Tablet with cast access can operate a live session but not manage i
     await nextSection.click();
     await expect(hostLiveSection).toHaveAttribute("id", nextSectionId ?? "");
 
-    const menu = await openMoreMenu(tablet.page);
+    const menu = await openMoreMenu(device.page);
     await expect(
       menu.getByRole("link", { name: "Access", exact: true }),
     ).toHaveCount(0);
@@ -825,35 +822,34 @@ test("a Band Tablet with cast access can operate a live session but not manage i
     await castDisplayGroup(page, "Booth Stage", false);
     await expect
       .poll(() =>
-        tablet!.page.evaluate(async (id) => {
+        device!.page.evaluate(async (id) => {
           const response = await fetch("/api/sessions", { cache: "no-store" });
           const sessions = (await response.json()) as Array<{ id: string }>;
           return sessions.some((session) => session.id === id);
         }, roomId),
       )
       .toBe(false);
-    await expect(tablet.page.locator(".session-topbar")).toHaveCount(0);
-    await expect(tablet.page.getByRole("heading")).toBeVisible();
+    await expect(device.page.locator(".session-topbar")).toHaveCount(0);
+    await expect(device.page.getByRole("heading")).toBeVisible();
   } finally {
-    await tablet?.context.close();
+    await device?.context.close();
   }
 });
 
-test("a paired tablet can remove itself from the More menu", async ({
+test("a paired device can remove itself from the More menu", async ({
   browser,
   page,
   server,
 }) => {
-  let tablet: PairedDevice | undefined;
+  let device: PairedDevice | undefined;
   try {
     await authenticateAsAdmin(page, server);
-    tablet = await pairDeviceThroughDrawer(page, browser, server, {
-      kind: "tablet",
-      label: "Self-removing tablet",
+    device = await pairDeviceThroughDrawer(page, browser, server, {
+      label: "Self-removing device",
     });
-    let menu = await openMoreMenu(tablet.page);
-    await expect(menu).toContainText("Paired: Self-removing tablet");
-    const revoked = tablet.page.waitForResponse(
+    let menu = await openMoreMenu(device.page);
+    await expect(menu).toContainText("Paired: Self-removing device");
+    const revoked = device.page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/auth/client" &&
         response.request().method() === "DELETE",
@@ -862,7 +858,7 @@ test("a paired tablet can remove itself from the More menu", async ({
       .getByRole("button", { name: "Remove this device", exact: true })
       .click();
     expect((await revoked).status()).toBe(204);
-    menu = await openMoreMenu(tablet.page);
+    menu = await openMoreMenu(device.page);
     await expect(
       menu.getByRole("link", { name: "Sign in", exact: true }),
     ).toBeVisible();
@@ -871,6 +867,6 @@ test("a paired tablet can remove itself from the More menu", async ({
       menu.getByRole("button", { name: "Remove this device", exact: true }),
     ).toHaveCount(0);
   } finally {
-    await tablet?.context.close();
+    await device?.context.close();
   }
 });

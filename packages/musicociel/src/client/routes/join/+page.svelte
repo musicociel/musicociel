@@ -24,7 +24,7 @@
 
   // Paired client summary
   let pairedClient = $state<
-    { id: string; code: string; label: string; kind?: string } | undefined
+    { id: string; code: string; label: string } | undefined
   >(undefined);
 
   function parseHash(): { flow: Flow; secret: string } {
@@ -99,10 +99,27 @@
     }
     notifyAuthChanged();
     const data = (await res.json()) as {
-      client: { id: string; code: string; label: string; kind?: string };
+      client: { id: string; code: string; label: string };
     };
     pairedClient = data.client;
-    destination = data.client.kind === "display" ? "/display" : "/";
+    const requestedDisplay =
+      new URLSearchParams(window.location.search).get("display") ===
+      "projector";
+    let canShowSessions = false;
+    try {
+      const displayResponse = await fetch("/api/displays/me", {
+        cache: "no-store",
+      });
+      if (displayResponse.ok) {
+        const display = (await displayResponse.json()) as {
+          display?: unknown;
+        };
+        canShowSessions = display.display === true;
+      }
+    } catch {
+      canShowSessions = false;
+    }
+    destination = requestedDisplay || canShowSessions ? "/display" : "/";
     status = "done";
     message = m.pairedAs({
       label: data.client.label,

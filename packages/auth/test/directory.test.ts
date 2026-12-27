@@ -148,7 +148,7 @@ describe("auth permission directory", () => {
     expect(
       adminPage.items.find((entry) => entry.subject === `client:${client.id}`)
         ?.details,
-    ).toEqual({ clientKind: "display", code: client.code });
+    ).toEqual({ code: client.code });
 
     expect(
       directory.list(admin, ["user"], { ...params, q: "local:owner" }).items,

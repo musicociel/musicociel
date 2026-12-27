@@ -27,7 +27,6 @@ export interface AuthClientSummary {
   id: string;
   code: string;
   label: string;
-  kind?: "display" | "tablet";
 }
 
 export interface AuthPassSummary {

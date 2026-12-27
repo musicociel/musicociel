@@ -65,10 +65,6 @@ test("access pickers work without secure-context-only browser APIs", async ({
   await openAccessPage(page, server);
   await page.getByRole("button", { name: "Devices", exact: true }).click();
   await page.getByRole("button", { name: "Pair device", exact: true }).click();
-  const pairingDrawer = page.getByRole("dialog", { name: "Pair device" });
-  await pairingDrawer
-    .getByRole("button", { name: "Band Tablet", exact: true })
-    .click();
   await selectSubjectByName(page, "Find a group", groupName);
   await expectNoPageErrors();
 

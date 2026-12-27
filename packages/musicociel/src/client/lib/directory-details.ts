@@ -10,17 +10,7 @@ export function formatDirectoryDetails(
       ? m.directoryOneMember()
       : m.directoryMemberCount({ count: details.memberCount });
   }
-  if (details.clientKind) {
-    const kind =
-      details.clientKind === "display"
-        ? m.defaultDisplayName()
-        : details.clientKind === "tablet"
-          ? m.defaultTabletName()
-          : m.subjectKindDevice();
-    return details.code
-      ? m.displayModeCode({ mode: kind, code: details.code })
-      : kind;
-  }
+  if (details.code) return m.directoryDeviceCode({ code: details.code });
   const parts = [];
   if (details.localUsername) {
     parts.push(m.directoryLocalUsername({ username: details.localUsername }));
