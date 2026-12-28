@@ -127,7 +127,7 @@
     PendingSessionPlanEdit,
     SessionEntryViewSettings,
   } from "#lib/session-state";
-  import { IndexedDbPublicationStore } from "#lib/storage";
+  import { BrowserPublicationStore } from "#lib/storage";
   import { dismissDialogOnEscape } from "#lib/ui/dialog-escape.js";
   import AccessLinks from "#lib/ui/AccessLinks.svelte";
   import SessionDisplays from "#lib/ui/SessionDisplays.svelte";
@@ -216,7 +216,7 @@
   let pendingPlanEditSent = false;
   let sentPendingPlanEntries: SessionPlanEntry[] | undefined;
   let makeCurrentAfterPlanEditEntryId: string | undefined;
-  const stores = new SvelteMap<string, IndexedDbPublicationStore>();
+  const stores = new SvelteMap<string, BrowserPublicationStore>();
   const songContents = new SvelteMap<
     string,
     {
@@ -369,10 +369,10 @@
     }
   }
 
-  function storeFor(library: string): IndexedDbPublicationStore {
+  function storeFor(library: string): BrowserPublicationStore {
     let store = stores.get(library);
     if (!store) {
-      store = new IndexedDbPublicationStore(library);
+      store = new BrowserPublicationStore(library);
       stores.set(library, store);
     }
     return store;

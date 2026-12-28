@@ -25,6 +25,7 @@ async function openNewFileMenu(page: Page): Promise<void> {
   await page
     .locator("summary")
     .filter({ hasText: "New song, New setlist" })
+    .last()
     .click();
 }
 

@@ -1,11 +1,11 @@
 import { librarySnapshotUrl } from "./api.js";
-import type { IndexedDbPublicationStore } from "./storage.js";
+import type { ClientPublicationStore } from "./storage.js";
 
 export async function cachePinnedSongSource(
   path: string,
   commit: string,
   bytes: Uint8Array,
-  store: Pick<IndexedDbPublicationStore, "putSnapshot">,
+  store: Pick<ClientPublicationStore, "putSnapshot">,
 ): Promise<void> {
   await store.putSnapshot(commit, path, bytes);
 }
@@ -14,7 +14,7 @@ export async function loadPinnedSongSource(
   library: string,
   path: string,
   commit: string,
-  store: IndexedDbPublicationStore,
+  store: ClientPublicationStore,
   fetcher: typeof fetch = fetch,
 ): Promise<string> {
   let bytes = await store.getSnapshot(commit, path);

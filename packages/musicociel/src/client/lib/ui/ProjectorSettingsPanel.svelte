@@ -4,7 +4,7 @@
   import {
     deleteProjectorImage,
     getProjectorImage,
-    IndexedDbPublicationStore,
+    BrowserPublicationStore,
     putProjectorImage,
   } from "#lib/storage";
   import {
@@ -68,7 +68,7 @@
       setBackgroundUrl(blob ? URL.createObjectURL(blob) : "");
       return;
     }
-    const store = new IndexedDbPublicationStore(background.library);
+    const store = new BrowserPublicationStore(background.library);
     try {
       const library = (await getLibraries()).find(
         (item) => item.name === background.library,
@@ -115,7 +115,7 @@
       const libraries = await getLibraries();
       const found = await Promise.all(
         libraries.map(async (library) => {
-          const store = new IndexedDbPublicationStore(library.name);
+          const store = new BrowserPublicationStore(library.name);
           try {
             await syncLibraryPublication(
               library,

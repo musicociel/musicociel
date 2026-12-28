@@ -23,6 +23,8 @@ import {
   libraryFileUrl,
   loadUiConfig,
 } from "./api.js";
+import { isLocalLibraryId } from "./local-repositories.js";
+import { repositories } from "./repositories.js";
 
 export interface SharedTrackMeta {
   config: TrackConfig;
@@ -84,19 +86,48 @@ export async function loadSharedArrangement(
   songPath: string,
   fetcher: typeof fetch = fetch,
 ): Promise<LoadedSharedArrangement | null> {
-  await loadUiConfig().catch(() => undefined);
-  const pubUrl = `${libraryBaseUrl(library)}/publication.json`;
-  const pubRes = await fetcher(pubUrl, {
-    cache: "no-store",
-    headers: authHeaders(),
-  });
-  if (!pubRes.ok) return null;
-  const manifest = (await pubRes.json()) as PublicationManifest;
-  if (!manifest || !Array.isArray(manifest.files)) return null;
+  const filesByPath = new Map<string, { sha256?: string; size: number }>();
+  let manifestVersion = "";
+  let allPaths: string[] = [];
+  let readText: (path: string) => Promise<string | undefined>;
 
-  const filesByPath = new Map<string, PublicationFileEntry>();
-  for (const file of manifest.files) {
-    filesByPath.set(file.path, file);
+  if (isLocalLibraryId(library)) {
+    const backend = await repositories.get(library);
+    if (!backend) return null;
+    const entries = await backend.list();
+    for (const entry of entries) {
+      filesByPath.set(entry.path, { size: entry.size ?? 0 });
+    }
+    allPaths = entries.map((entry) => entry.path);
+    readText = async (path) => {
+      try {
+        return await backend.readText(path);
+      } catch {
+        return undefined;
+      }
+    };
+  } else {
+    await loadUiConfig().catch(() => undefined);
+    const pubUrl = `${libraryBaseUrl(library)}/publication.json`;
+    const pubRes = await fetcher(pubUrl, {
+      cache: "no-store",
+      headers: authHeaders(),
+    });
+    if (!pubRes.ok) return null;
+    const manifest = (await pubRes.json()) as PublicationManifest;
+    if (!manifest || !Array.isArray(manifest.files)) return null;
+    manifestVersion = manifest.version;
+    for (const file of manifest.files) {
+      filesByPath.set(file.path, { sha256: file.sha256, size: file.size });
+    }
+    allPaths = manifest.files.map((file) => file.path);
+    readText = async (path) => {
+      const res = await fetcher(libraryFileUrl(library, path), {
+        cache: "no-store",
+        headers: authHeaders(),
+      });
+      return res.ok ? await res.text() : undefined;
+    };
   }
 
   const defaultPath = defaultArrangementPathForSong(songPath);
@@ -105,23 +136,19 @@ export async function loadSharedArrangement(
     candidates.push(defaultPath);
   }
   const songDir = directoryOf(songPath);
-  for (const file of manifest.files) {
+  for (const path of allPaths) {
     if (
-      file.path !== defaultPath &&
-      file.path.toLowerCase().endsWith(".musicociel") &&
-      directoryOf(file.path) === songDir
+      path !== defaultPath &&
+      path.toLowerCase().endsWith(".musicociel") &&
+      directoryOf(path) === songDir
     ) {
-      candidates.push(file.path);
+      candidates.push(path);
     }
   }
 
   for (const candidatePath of candidates) {
-    const res = await fetcher(libraryFileUrl(library, candidatePath), {
-      cache: "no-store",
-      headers: authHeaders(),
-    });
-    if (!res.ok) continue;
-    const rawText = await res.text();
+    const rawText = await readText(candidatePath);
+    if (rawText === undefined) continue;
     let arrangement;
     try {
       arrangement = parseArrangement(rawText);
@@ -169,7 +196,12 @@ export async function loadSharedArrangement(
           ...(clips && clips.length > 0 ? { clips } : {}),
         },
         repoPath,
-        ...(fileEntry ? { oid: fileEntry.sha256, size: fileEntry.size } : {}),
+        ...(fileEntry
+          ? {
+              ...(fileEntry.sha256 ? { oid: fileEntry.sha256 } : {}),
+              size: fileEntry.size,
+            }
+          : {}),
       });
     }
 
@@ -183,7 +215,7 @@ export async function loadSharedArrangement(
     return {
       arrangementPath: candidatePath,
       rawText,
-      baseCommit: manifest.version,
+      baseCommit: manifestVersion,
       tracks,
       markers,
     };
@@ -199,6 +231,14 @@ export async function fetchSharedTrackBlob(
   cache?: LfsBlobCache,
   fetcher: typeof fetch = fetch,
 ): Promise<Blob> {
+  if (isLocalLibraryId(library)) {
+    const backend = await repositories.get(library);
+    if (!backend) {
+      throw new Error(`Could not load audio track: library not found`);
+    }
+    const bytes = await backend.read(repoPath);
+    return new Blob([new Uint8Array(bytes)]);
+  }
   if (oid && cache) {
     try {
       const cached = await cache.get(oid);
@@ -333,6 +373,94 @@ export async function saveArrangementToLibrary(
   const arrangementPath =
     options.existing?.arrangementPath ??
     defaultArrangementPathForSong(options.songPath);
+
+  if (isLocalLibraryId(options.library)) {
+    const backend = await repositories.get(options.library);
+    if (!backend || !backend.capabilities.write) {
+      throw new Error("Library is not writable");
+    }
+    const writes: Array<{ path: string; content: Uint8Array | string }> = [];
+    const arrangementTracks: ArrangementTrack[] = [];
+    const nextSharedTracks: SharedTrackMeta[] = [];
+    const keptRepoPaths = new Set<string>();
+    const totalBytes = options.tracks.reduce(
+      (sum, item) => sum + (item.existingRepoPath ? 0 : item.blob.size),
+      0,
+    );
+    let completedBytes = 0;
+
+    for (let index = 0; index < options.tracks.length; index += 1) {
+      const item = options.tracks[index]!;
+      let repoPath = item.existingRepoPath;
+      const size = item.existingSize ?? item.blob.size;
+      if (!repoPath) {
+        const ext = extensionForTrackBlob(item.blob, item.fileName);
+        repoPath = defaultAudioPathForTrack(
+          options.songPath,
+          item.config.id,
+          ext,
+        );
+        const bytes = new Uint8Array(await item.blob.arrayBuffer());
+        writes.push({ path: repoPath, content: bytes });
+        completedBytes += item.blob.size;
+        options.onProgress?.({
+          trackIndex: index,
+          trackCount: options.tracks.length,
+          loadedBytes: completedBytes,
+          totalBytes,
+        });
+      }
+      keptRepoPaths.add(repoPath);
+      const relFile = relativeReference(arrangementPath, repoPath);
+      const hasCustomClips = Boolean(
+        item.config.clips && item.config.clips.length > 0,
+      );
+      arrangementTracks.push({
+        id: item.config.id,
+        name: item.config.name,
+        file: relFile,
+        offset: item.config.offset,
+        gain: item.config.gain,
+        pan: item.config.pan,
+        ...(hasCustomClips ? { clips: item.config.clips } : {}),
+      });
+      nextSharedTracks.push({
+        config: item.config,
+        repoPath,
+        size,
+      });
+    }
+
+    const nextYaml = options.existing
+      ? updateArrangement(options.existing.rawText, {
+          tracks: arrangementTracks,
+          markers: options.markers,
+        })
+      : createArrangement({
+          leadsheet: relativeReference(arrangementPath, options.songPath),
+          tracks: arrangementTracks,
+          markers: options.markers,
+        });
+    writes.push({ path: arrangementPath, content: nextYaml });
+    await backend.write(writes);
+    if (backend.capabilities.delete) {
+      for (const prev of options.existing?.tracks ?? []) {
+        if (!keptRepoPaths.has(prev.repoPath)) {
+          await backend.delete(prev.repoPath).catch(() => undefined);
+        }
+      }
+    }
+    return {
+      commit: "",
+      arrangement: {
+        arrangementPath,
+        rawText: nextYaml,
+        baseCommit: "",
+        tracks: nextSharedTracks,
+        markers: options.markers,
+      },
+    };
+  }
 
   const commitFiles: Array<
     | { path: string; content: string | null }

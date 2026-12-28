@@ -723,5 +723,17 @@
   "emailSavedWithoutMail": "E-mail enregistré. Configurez la messagerie pour le vérifier.",
   "emailUpdateFailed": "Impossible de modifier l’adresse e-mail.",
   "mailNotConfigured": "La messagerie n’est pas configurée sur ce serveur.",
-  "abcRenderError": "Impossible d’afficher la notation ABC."
+  "abcRenderError": "Impossible d’afficher la notation ABC.",
+  "localLibraryName": "Local",
+  "openedFilesLibraryName": "Fichiers ouverts",
+  "openLocalFile": "Ouvrir un fichier",
+  "openLocalFolder": "Ouvrir un dossier",
+  "browserLibraryBadge": "Navigateur",
+  "localFolderBadge": "Dossier",
+  "readOnlyFolderBadge": "Dossier en lecture seule",
+  "openedFilesBadge": "Fichiers",
+  "reconnectFolder": "Reconnecter",
+  "unmountFolder": "Fermer le dossier",
+  "clearOpenedFiles": "Fermer les fichiers ouverts",
+  "savedAsDownload": "Fichier mis à jour téléchargé."
 }

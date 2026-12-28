@@ -1399,6 +1399,8 @@ describe("Musicociel server", () => {
       features: {
         account: true,
         sessions: { urls: [`http://127.0.0.1:${plainServer.port}`] },
+        localFiles: true,
+        browserLibraries: true,
       },
     });
     expect(
@@ -1432,7 +1434,12 @@ describe("Musicociel server", () => {
     }>(await overrideResponse.text());
     expect(overrideConfig).toEqual({
       libraries: { index: "/api/libraries", base: "/api/libraries/" },
-      features: { account: true, sessions: false },
+      features: {
+        account: true,
+        sessions: false,
+        localFiles: true,
+        browserLibraries: true,
+      },
     });
   });
 

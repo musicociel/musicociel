@@ -18,6 +18,7 @@ COPY packages/opensong/package.json packages/opensong/
 COPY packages/paginate/package.json packages/paginate/
 COPY packages/plain-yaml/package.json packages/plain-yaml/
 COPY packages/publication/package.json packages/publication/
+COPY packages/repository/package.json packages/repository/
 
 RUN npm ci
 

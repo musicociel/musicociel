@@ -736,21 +736,45 @@ test("projector retries a pinned song after a transient download failure", async
   if (!entry) throw new Error("Session has no current plan entry");
 
   await page.evaluate(async ({ library, commit, path }) => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("musicociel-publications", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const transaction = database.transaction("snapshots", "readwrite");
-    transaction
-      .objectStore("snapshots")
-      .delete(`${library}\0${commit}\0${path}`);
-    await new Promise<void>((resolve, reject) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-    database.close();
+    try {
+      const opfsRoot = await navigator.storage?.getDirectory?.();
+      if (opfsRoot) {
+        let dir = await opfsRoot.getDirectoryHandle("musicociel");
+        dir = await dir.getDirectoryHandle("publications");
+        dir = await dir.getDirectoryHandle(encodeURIComponent(library));
+        dir = await dir.getDirectoryHandle("snapshots");
+        dir = await dir.getDirectoryHandle(commit);
+        const parts = path.split("/").filter(Boolean);
+        for (const segment of parts.slice(0, -1)) {
+          dir = await dir.getDirectoryHandle(segment);
+        }
+        const fileName = parts.at(-1);
+        if (fileName) await dir.removeEntry(fileName);
+      }
+    } catch {
+      // Snapshot not present in OPFS.
+    }
+    try {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("musicociel-publications", 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      if (database.objectStoreNames.contains("snapshots")) {
+        const transaction = database.transaction("snapshots", "readwrite");
+        transaction
+          .objectStore("snapshots")
+          .delete(`${library}\0${commit}\0${path}`);
+        await new Promise<void>((resolve, reject) => {
+          transaction.oncomplete = () => resolve();
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
+        });
+      }
+      database.close();
+    } catch {
+      // Snapshot not present in IndexedDB.
+    }
   }, entry);
 
   let snapshotRequests = 0;

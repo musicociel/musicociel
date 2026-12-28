@@ -76,7 +76,8 @@
     loadSharedArrangement,
   } from "#lib/shared-tracks";
   import { sectionLabel } from "#lib/section-label";
-  import { IndexedDbPublicationStore } from "#lib/storage";
+  import { BrowserPublicationStore } from "#lib/storage";
+  import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { connectivityState } from "#lib/connectivity.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
@@ -483,7 +484,40 @@
     canEdit = false;
     baseCommit = "";
     deleteConfirmOpen = false;
-    const store = new IndexedDbPublicationStore(requestedLibrary);
+    if (isLocalLibraryId(requestedLibrary)) {
+      try {
+        await localRepositories.init();
+        const backend = localRepositories.get(requestedLibrary);
+        if (!backend) throw new SongNotFoundError();
+        const text = await backend.readText(requestedPath);
+        if (generation !== loadGeneration) return;
+        canEdit = backend.access === "write" || backend.kind === "local-files";
+        source = parseSong(requestedPath, text);
+        songMetadata = metadata(source);
+        capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
+        const savedMode = localStorage.getItem("musicociel.songMode");
+        showChords = savedMode !== "lyrics";
+        semitones = 0;
+        const savedFontSize = localStorage.getItem("musicociel.fontSize");
+        fontSize = songFontSizeFromStorage(
+          savedFontSize,
+          defaultSongFontSize(window.innerWidth),
+        );
+      } catch (cause) {
+        if (generation === loadGeneration)
+          error =
+            cause instanceof SongNotFoundError
+              ? m.songNoLongerExists()
+              : m.error();
+      } finally {
+        if (generation === loadGeneration) {
+          loadController = undefined;
+          loading = false;
+        }
+      }
+      return;
+    }
+    const store = new BrowserPublicationStore(requestedLibrary);
     try {
       await loadUiConfig();
       const [response, config] = await Promise.all([
@@ -569,7 +603,7 @@
 
   function requestDeleteSong() {
     if (!canEdit) return;
-    if (!baseCommit) {
+    if (!isLocalLibraryId(library) && !baseCommit) {
       error = m.error();
       return;
     }
@@ -578,11 +612,23 @@
   }
 
   async function deleteSong() {
-    if (!canEdit || !baseCommit || deletingSong) return;
+    if (!canEdit || (!isLocalLibraryId(library) && !baseCommit) || deletingSong)
+      return;
     deleteConfirmOpen = false;
     deletingSong = true;
     error = "";
     try {
+      if (isLocalLibraryId(library)) {
+        await localRepositories.init();
+        const backend = localRepositories.get(library);
+        if (!backend || !backend.capabilities.delete) {
+          error = m.forbidden();
+          return;
+        }
+        await backend.delete(path);
+        await goto(resolve("/"));
+        return;
+      }
       const response = await fetch(libraryFileUrl(library, path), {
         method: "DELETE",
         headers: authHeaders({ "X-Base-Commit": baseCommit }),
@@ -603,7 +649,7 @@
         error = m.error();
         return;
       }
-      const store = new IndexedDbPublicationStore(library);
+      const store = new BrowserPublicationStore(library);
       try {
         await store.delete(path);
       } catch (cause) {

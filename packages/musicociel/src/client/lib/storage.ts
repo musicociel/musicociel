@@ -1,4 +1,9 @@
 import type { PublicationStore } from "@musicociel/publication/client";
+import {
+  OpfsRepository,
+  supportsOpfs,
+  type OpfsDirectoryProvider,
+} from "@musicociel/repository";
 
 interface StoredFile {
   key: string;
@@ -210,6 +215,275 @@ export class IndexedDbPublicationStore implements PublicationStore {
 
   private snapshotKey(commit: string, path: string): string {
     return `${this.library}\0${commit}\0${path}`;
+  }
+}
+
+interface OpfsPublicationIndex {
+  files: Record<string, { sha256: string; version?: string }>;
+  meta: Record<string, string>;
+}
+
+export interface ClientPublicationStore extends PublicationStore {
+  get(path: string): Promise<
+    | {
+        bytes: Uint8Array<ArrayBuffer>;
+        sha256: string;
+        version?: string;
+      }
+    | undefined
+  >;
+  getSnapshot(commit: string, path: string): Promise<Uint8Array | undefined>;
+  putSnapshot(commit: string, path: string, bytes: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+}
+
+const opfsStoreQueues = new Map<string, Promise<unknown>>();
+
+export class OpfsPublicationStore implements ClientPublicationStore {
+  private readonly repo: OpfsRepository;
+  private readonly indexPath = "_index.json";
+
+  constructor(
+    readonly library: string,
+    options?: { getDirectory?: OpfsDirectoryProvider },
+  ) {
+    this.repo = new OpfsRepository(library, library, {
+      prefix: ["musicociel", "publications"],
+      ...(options?.getDirectory ? { getDirectory: options.getDirectory } : {}),
+    });
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const previous = opfsStoreQueues.get(this.library) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    opfsStoreQueues.set(
+      this.library,
+      run.catch(() => {}),
+    );
+    return run;
+  }
+
+  private async readIndex(): Promise<OpfsPublicationIndex> {
+    try {
+      const text = await this.repo.readText(this.indexPath);
+      const parsed = JSON.parse(text) as Partial<OpfsPublicationIndex>;
+      return {
+        files:
+          parsed.files && typeof parsed.files === "object" ? parsed.files : {},
+        meta: parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {},
+      };
+    } catch {
+      return { files: {}, meta: {} };
+    }
+  }
+
+  private async writeIndex(index: OpfsPublicationIndex): Promise<void> {
+    await this.repo.write([
+      { path: this.indexPath, content: JSON.stringify(index) },
+    ]);
+  }
+
+  private filePath(path: string): string {
+    return `files/${path}`;
+  }
+
+  private snapshotPath(commit: string, path: string): string {
+    return `snapshots/${commit}/${path}`;
+  }
+
+  async get(path: string) {
+    return this.enqueue(async () => {
+      const index = await this.readIndex();
+      const info = index.files[path];
+      if (!info) return undefined;
+      try {
+        const raw = await this.repo.read(this.filePath(path));
+        const bytes = new Uint8Array(raw.byteLength);
+        bytes.set(raw);
+        return {
+          bytes,
+          sha256: info.sha256,
+          ...(info.version ? { version: info.version } : {}),
+        };
+      } catch {
+        return undefined;
+      }
+    });
+  }
+
+  async put(
+    path: string,
+    bytes: Uint8Array,
+    sha256: string,
+    version?: string,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      await this.repo.write([{ path: this.filePath(path), content: bytes }]);
+      const index = await this.readIndex();
+      index.files[path] = {
+        sha256,
+        ...(version ? { version } : {}),
+      };
+      await this.writeIndex(index);
+    });
+  }
+
+  async delete(path: string): Promise<void> {
+    return this.enqueue(async () => {
+      await this.repo.delete(this.filePath(path));
+      const index = await this.readIndex();
+      if (path in index.files) {
+        delete index.files[path];
+        await this.writeIndex(index);
+      }
+    });
+  }
+
+  async list(): Promise<string[]> {
+    return this.enqueue(async () => {
+      const index = await this.readIndex();
+      return Object.keys(index.files).sort((a, b) => a.localeCompare(b));
+    });
+  }
+
+  async getMeta(key: string): Promise<string | undefined> {
+    return this.enqueue(async () => {
+      const index = await this.readIndex();
+      return index.meta[key];
+    });
+  }
+
+  async putMeta(key: string, value: string): Promise<void> {
+    return this.enqueue(async () => {
+      const index = await this.readIndex();
+      index.meta[key] = value;
+      await this.writeIndex(index);
+    });
+  }
+
+  async getSnapshot(
+    commit: string,
+    path: string,
+  ): Promise<Uint8Array<ArrayBuffer> | undefined> {
+    return this.enqueue(async () => {
+      try {
+        const raw = await this.repo.read(this.snapshotPath(commit, path));
+        const bytes = new Uint8Array(raw.byteLength);
+        bytes.set(raw);
+        return bytes;
+      } catch {
+        return undefined;
+      }
+    });
+  }
+
+  async putSnapshot(
+    commit: string,
+    path: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      await this.repo.write([
+        { path: this.snapshotPath(commit, path), content: bytes },
+      ]);
+    });
+  }
+
+  async close(): Promise<void> {
+    await (opfsStoreQueues.get(this.library) ?? Promise.resolve()).catch(
+      () => {},
+    );
+  }
+}
+
+export async function createPublicationStore(
+  library: string,
+  options?: {
+    preferOpfs?: boolean;
+    getDirectory?: OpfsDirectoryProvider;
+    databaseName?: string;
+  },
+): Promise<OpfsPublicationStore | IndexedDbPublicationStore> {
+  if (
+    options?.preferOpfs !== false &&
+    (await supportsOpfs(
+      options?.getDirectory
+        ? { getDirectory: options.getDirectory }
+        : undefined,
+    ))
+  ) {
+    return new OpfsPublicationStore(
+      library,
+      options?.getDirectory
+        ? { getDirectory: options.getDirectory }
+        : undefined,
+    );
+  }
+  return new IndexedDbPublicationStore(library, options?.databaseName);
+}
+
+export class BrowserPublicationStore implements ClientPublicationStore {
+  private readonly delegatePromise: Promise<
+    OpfsPublicationStore | IndexedDbPublicationStore
+  >;
+
+  constructor(
+    readonly library: string,
+    options?: {
+      preferOpfs?: boolean;
+      getDirectory?: OpfsDirectoryProvider;
+      databaseName?: string;
+    },
+  ) {
+    this.delegatePromise = createPublicationStore(library, options);
+  }
+
+  async get(path: string) {
+    return (await this.delegatePromise).get(path);
+  }
+
+  async put(
+    path: string,
+    bytes: Uint8Array,
+    sha256: string,
+    version?: string,
+  ): Promise<void> {
+    return (await this.delegatePromise).put(path, bytes, sha256, version);
+  }
+
+  async delete(path: string): Promise<void> {
+    return (await this.delegatePromise).delete(path);
+  }
+
+  async list(): Promise<string[]> {
+    return (await this.delegatePromise).list();
+  }
+
+  async getMeta(key: string): Promise<string | undefined> {
+    return (await this.delegatePromise).getMeta(key);
+  }
+
+  async putMeta(key: string, value: string): Promise<void> {
+    return (await this.delegatePromise).putMeta(key, value);
+  }
+
+  async getSnapshot(
+    commit: string,
+    path: string,
+  ): Promise<Uint8Array | undefined> {
+    return (await this.delegatePromise).getSnapshot(commit, path);
+  }
+
+  async putSnapshot(
+    commit: string,
+    path: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    return (await this.delegatePromise).putSnapshot(commit, path, bytes);
+  }
+
+  async close(): Promise<void> {
+    return (await this.delegatePromise).close();
   }
 }
 

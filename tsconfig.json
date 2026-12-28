@@ -8,6 +8,7 @@
     { "path": "./packages/git-server" },
     { "path": "./packages/git-lfs" },
     { "path": "./packages/publication" },
+    { "path": "./packages/repository" },
     { "path": "./packages/auth" },
     { "path": "./packages/live" },
     { "path": "./packages/paginate" },

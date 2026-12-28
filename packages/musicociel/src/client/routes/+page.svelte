@@ -8,6 +8,8 @@
     ChevronRight,
     Columns3,
     EllipsisVertical,
+    FileUp,
+    FolderOpen,
     Library,
     Lock,
     Play,
@@ -30,9 +32,18 @@
   import {
     cachedLibraryFor,
     readLibraryCache,
+    scanRepository,
     syncLibraryPublication,
     type CachedLibrary,
   } from "#lib/library";
+  import {
+    LOCAL_FILE_ACCEPT,
+    localRepositories,
+    supportsDirectoryPicker,
+    supportsOpenFilePicker,
+    type LocalLibraryDescriptor,
+    type OpenedLocalFile,
+  } from "#lib/local-repositories";
   import {
     DEFAULT_SONG_TABLE_SETTINGS,
     parseSongTableSettings,
@@ -44,7 +55,7 @@
     type SongTableKind,
     type SongTableSettings,
   } from "#lib/song-table";
-  import { IndexedDbPublicationStore } from "#lib/storage";
+  import { BrowserPublicationStore } from "#lib/storage";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import { formatDateTime } from "#lib/format-date";
@@ -58,6 +69,9 @@
   import GlobalSearch from "#lib/GlobalSearch.svelte";
 
   let libraries = $state<LibraryHead[]>([]);
+  let localLibraries = $state<LocalLibraryDescriptor[]>([]);
+  let fileInput = $state<HTMLInputElement>();
+  let folderInput = $state<HTMLInputElement>();
   const contents = new SvelteMap<string, CachedLibrary>();
   let query = $state("");
   let loading = $state(true);
@@ -93,7 +107,7 @@
   let tablePageNumber = $state(0);
   let librariesOpen = $state(false);
   let columnsOpen = $state(false);
-  const stores = new SvelteMap<string, IndexedDbPublicationStore>();
+  const stores = new SvelteMap<string, BrowserPublicationStore>();
   const canCreateSession = $derived(
     Boolean(
       apiConfig?.features.sessions &&
@@ -134,10 +148,10 @@
     return rights;
   }
 
-  function storeFor(name: string): IndexedDbPublicationStore {
+  function storeFor(name: string): BrowserPublicationStore {
     let store = stores.get(name);
     if (!store) {
-      store = new IndexedDbPublicationStore(name);
+      store = new BrowserPublicationStore(name);
       stores.set(name, store);
     }
     return store;
@@ -147,13 +161,159 @@
     return cachedLibraryFor(contents, name);
   }
 
+  const canUseLocalFiles = $derived(apiConfig?.features.localFiles ?? true);
+  const canUseBrowserLibraries = $derived(
+    apiConfig?.features.browserLibraries ?? true,
+  );
+
+  function libraryDisplayName(id: string): string {
+    const local = localLibraries.find((item) => item.id === id);
+    return local ? local.name : id;
+  }
+
+  function localLibraryBadge(descriptor: LocalLibraryDescriptor): string {
+    if (descriptor.kind === "indexeddb" || descriptor.kind === "opfs")
+      return m.browserLibraryBadge();
+    if (descriptor.kind === "fs-folder") return m.localFolderBadge();
+    if (descriptor.kind === "snapshot-folder") return m.readOnlyFolderBadge();
+    return m.openedFilesBadge();
+  }
+
+  async function refreshLocalLibraries() {
+    await localRepositories.init();
+    const descriptors = localRepositories.listDescriptors({
+      browserLibraries: canUseBrowserLibraries,
+      localFiles: canUseLocalFiles,
+      browserLibraryLabel: m.localLibraryName(),
+      openedFilesLabel: m.openedFilesLibraryName(),
+    });
+    localLibraries = descriptors;
+    for (const descriptor of descriptors) {
+      if (descriptor.permissionNeeded) {
+        contents.set(descriptor.id, { songs: [], setlists: [] });
+        continue;
+      }
+      try {
+        contents.set(descriptor.id, await scanRepository(descriptor.backend));
+      } catch (cause) {
+        console.error(
+          `Could not scan local library "${descriptor.name}"`,
+          cause,
+        );
+        contents.set(descriptor.id, { songs: [], setlists: [] });
+      }
+    }
+  }
+
+  async function openOpenedFilesResult(opened: OpenedLocalFile[]) {
+    if (opened.length === 0) return;
+    await refreshLocalLibraries();
+    librariesOpen = false;
+    if (opened.length === 1) {
+      const target = opened[0]!;
+      if (target.path.toLowerCase().endsWith(".musicociel")) {
+        await goto(
+          resolve("/lib/[library]/setlist/[...path]", {
+            library: target.library,
+            path: target.path,
+          }),
+        );
+      } else {
+        await goto(
+          resolve("/lib/[library]/song/[...path]", {
+            library: target.library,
+            path: target.path,
+          }),
+        );
+      }
+    }
+  }
+
+  async function triggerOpenFiles() {
+    if (!canUseLocalFiles) return;
+    if (supportsOpenFilePicker()) {
+      try {
+        const opened = await localRepositories.pickAndOpenFiles();
+        await openOpenedFilesResult(opened);
+        return;
+      } catch (cause) {
+        console.error("Could not open local files", cause);
+      }
+    }
+    fileInput?.click();
+  }
+
+  async function handleFileInputChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = input.files;
+    if (!files?.length) return;
+    try {
+      const opened = await localRepositories.openFilesFromInput(files);
+      await openOpenedFilesResult(opened);
+    } finally {
+      input.value = "";
+    }
+  }
+
+  async function triggerOpenFolder() {
+    if (!canUseLocalFiles) return;
+    if (supportsDirectoryPicker()) {
+      try {
+        const descriptor = await localRepositories.pickAndOpenFolder();
+        if (descriptor) {
+          await refreshLocalLibraries();
+        }
+        return;
+      } catch (cause) {
+        console.error("Could not open local folder", cause);
+      }
+    }
+    folderInput?.click();
+  }
+
+  async function handleFolderInputChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = input.files;
+    if (!files?.length) return;
+    try {
+      const descriptor = await localRepositories.openFolderSnapshot(
+        files,
+        m.localFolderBadge(),
+      );
+      if (descriptor) await refreshLocalLibraries();
+    } finally {
+      input.value = "";
+    }
+  }
+
+  async function reconnectLocalFolder(id: string) {
+    const granted = await localRepositories.requestFolderPermission(id);
+    if (granted) await refreshLocalLibraries();
+  }
+
+  async function unmountLocalFolder(id: string) {
+    await localRepositories.unmountFolder(id);
+    contents.delete(id);
+    await refreshLocalLibraries();
+  }
+
+  async function closeOpenedFiles() {
+    localRepositories.clearOpenedFiles();
+    contents.delete("local:files");
+    await refreshLocalLibraries();
+  }
+
   const tableRows = $derived(
-    songTableRows(
-      libraries.map((library) => ({
+    songTableRows([
+      ...libraries.map((library) => ({
         name: library.name,
         content: contentFor(library.name),
       })),
-    ),
+      ...localLibraries.map((library) => ({
+        name: library.id,
+        content: contentFor(library.id),
+      })),
+    ]),
   );
   const tablePage = $derived(
     songTablePage(tableRows, {
@@ -164,9 +324,27 @@
       pageSize: SONG_TABLE_PAGE_SIZE,
     }),
   );
-  const editableLibraries = $derived(
-    libraries.filter((library) => canEditLibrary(library.name)),
+  const editableServerLibraries = $derived(
+    libraries
+      .filter((library) => canEditLibrary(library.name))
+      .map((library) => ({ id: library.name, label: library.name })),
   );
+  const editableLibraries = $derived([
+    ...editableServerLibraries,
+    ...localLibraries
+      .filter((library) => {
+        if (!library.canEdit || library.kind === "local-files") return false;
+        if (
+          (library.kind === "indexeddb" || library.kind === "opfs") &&
+          editableServerLibraries.length > 0
+        ) {
+          const cached = contentFor(library.id);
+          return cached.songs.length > 0 || cached.setlists.length > 0;
+        }
+        return true;
+      })
+      .map((library) => ({ id: library.id, label: library.name })),
+  ]);
   const tableColumns = $derived(
     tableSettings.columns.filter(
       (column) =>
@@ -267,6 +445,7 @@
     const libraryResult = await loadLibraries();
     libraries = libraryResult.libraries;
     connectivityState.server = libraryResult.reachable ? "online" : "offline";
+    await refreshLocalLibraries();
     if (libraryResult.error) {
       console.error("Could not load libraries", libraryResult.error);
       if (libraryResult.reachable) {
@@ -278,7 +457,7 @@
       }
     }
     if (!libraries.length && !libraryResult.reachable) {
-      if (libraryResult.error)
+      if (libraryResult.error && !localLibraries.length)
         error = m.errorDetails({
           message:
             libraryResult.error instanceof Error
@@ -573,7 +752,7 @@
     {#if editableLibraries.length === 1}
       <a
         href={resolve("/lib/[library]/edit/[...path]", {
-          library: editableLibraries[0]!.name,
+          library: editableLibraries[0]!.id,
           path: "new",
         })}
         aria-label={m.newSong()}
@@ -594,15 +773,15 @@
         <div
           class="absolute right-0 top-full z-20 grid min-w-40 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
         >
-          {#each editableLibraries as library (library.name)}
+          {#each editableLibraries as library (library.id)}
             <a
               class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
               href={resolve("/lib/[library]/edit/[...path]", {
-                library: library.name,
+                library: library.id,
                 path: "new",
               })}
             >
-              {library.name}
+              {library.label}
             </a>
           {/each}
         </div>
@@ -776,7 +955,9 @@
                     <span
                       class="block truncate whitespace-nowrap text-neutral-600 dark:text-neutral-300"
                     >
-                      {songTableValue(row, column)}
+                      {column === "library"
+                        ? libraryDisplayName(row.library)
+                        : songTableValue(row, column)}
                     </span>
                   {/if}
                 </td>
@@ -830,14 +1011,50 @@
     fullScreen
     onClose={() => (librariesOpen = false)}
   >
-    <div class="mb-4 flex items-center justify-between gap-2">
-      <IconButton
-        icon={RefreshCw}
-        label={m.sync()}
-        disabled={loading}
-        class={loading ? "[&_svg]:animate-spin" : ""}
-        onclick={refresh}
-      />
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <IconButton
+          icon={RefreshCw}
+          label={m.sync()}
+          disabled={loading}
+          class={loading ? "[&_svg]:animate-spin" : ""}
+          onclick={refresh}
+        />
+        {#if canUseLocalFiles}
+          <Button
+            icon={FileUp}
+            variant="secondary"
+            onclick={() => void triggerOpenFiles()}
+          >
+            {m.openLocalFile()}
+          </Button>
+          <Button
+            icon={FolderOpen}
+            variant="secondary"
+            onclick={() => void triggerOpenFolder()}
+          >
+            {m.openLocalFolder()}
+          </Button>
+          <input
+            bind:this={fileInput}
+            type="file"
+            multiple
+            accept={LOCAL_FILE_ACCEPT}
+            class="sr-only"
+            aria-label={m.openLocalFile()}
+            onchange={(event) => void handleFileInputChange(event)}
+          />
+          <input
+            bind:this={folderInput}
+            type="file"
+            multiple
+            webkitdirectory
+            class="sr-only"
+            aria-label={m.openLocalFolder()}
+            onchange={(event) => void handleFolderInputChange(event)}
+          />
+        {/if}
+      </div>
       {#if canManageLibraries}
         <Button
           icon={Plus}
@@ -855,7 +1072,80 @@
       {/if}
     </div>
     <div class="grid gap-3">
-      {#if visibleLibraries.length}
+      {#if visibleLibraries.length || localLibraries.length}
+        {#each localLibraries as local (local.id)}
+          <section
+            class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
+          >
+            <header class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-2">
+                <h2 class="truncate text-base font-semibold tracking-tight">
+                  {local.name}
+                </h2>
+                <Badge>{localLibraryBadge(local)}</Badge>
+              </div>
+              <div class="flex shrink-0 items-center gap-1">
+                {#if local.permissionNeeded}
+                  <Button
+                    variant="secondary"
+                    onclick={() => void reconnectLocalFolder(local.id)}
+                  >
+                    {m.reconnectFolder()}
+                  </Button>
+                {/if}
+                {#if local.canEdit && local.kind !== "local-files"}
+                  <details class="relative shrink-0">
+                    <summary
+                      class="flex min-h-10 min-w-10 list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    >
+                      <Plus size={20} aria-hidden="true" />
+                      <span class="sr-only">
+                        {m.newSong()}, {m.newSetlist()}
+                      </span>
+                    </summary>
+                    <div
+                      class="absolute right-0 top-full z-20 mt-1 grid min-w-40 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+                    >
+                      <a
+                        class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        href={resolve("/lib/[library]/edit/[...path]", {
+                          library: local.id,
+                          path: "new",
+                        })}
+                      >
+                        {m.newSong()}
+                      </a>
+                      <a
+                        class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        href={resolve("/lib/[library]/setlist/[...path]", {
+                          library: local.id,
+                          path: "new",
+                        })}
+                      >
+                        {m.newSetlist()}
+                      </a>
+                    </div>
+                  </details>
+                {/if}
+                {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
+                  <Button
+                    variant="secondary"
+                    onclick={() => void unmountLocalFolder(local.id)}
+                  >
+                    {m.unmountFolder()}
+                  </Button>
+                {:else if local.kind === "local-files"}
+                  <Button
+                    variant="secondary"
+                    onclick={() => void closeOpenedFiles()}
+                  >
+                    {m.clearOpenedFiles()}
+                  </Button>
+                {/if}
+              </div>
+            </header>
+          </section>
+        {/each}
         {#each visibleLibraries as library (library.name)}
           <section
             class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"

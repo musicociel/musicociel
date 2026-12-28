@@ -8,6 +8,8 @@ export interface UiConfig {
   features: {
     account: boolean;
     sessions: false | { urls: string[] };
+    localFiles: boolean;
+    browserLibraries: boolean;
   };
 }
 
@@ -16,12 +18,19 @@ export interface UiConfigOverride {
   features?: {
     account?: boolean;
     sessions?: false | { urls: string[] };
+    localFiles?: boolean;
+    browserLibraries?: boolean;
   };
 }
 
 export const STATIC_UI_CONFIG: UiConfig = {
   libraries: { index: "./publications.json", base: "./publications/" },
-  features: { account: false, sessions: false },
+  features: {
+    account: false,
+    sessions: false,
+    localFiles: true,
+    browserLibraries: true,
+  },
 };
 
 export const UI_CONFIG_SCHEMA = {
@@ -41,7 +50,7 @@ export const UI_CONFIG_SCHEMA = {
     features: {
       type: "object",
       additionalProperties: false,
-      required: ["account", "sessions"],
+      required: ["account", "sessions", "localFiles", "browserLibraries"],
       properties: {
         account: { type: "boolean" },
         sessions: {
@@ -60,6 +69,8 @@ export const UI_CONFIG_SCHEMA = {
             },
           ],
         },
+        localFiles: { type: "boolean" },
+        browserLibraries: { type: "boolean" },
       },
     },
   },
@@ -75,6 +86,8 @@ const SERVER_OVERRIDE_SCHEMA = {
       properties: {
         account: { const: false },
         sessions: { const: false },
+        localFiles: { const: false },
+        browserLibraries: { const: false },
       },
     },
   },
@@ -99,18 +112,30 @@ const PUBLISH_OVERRIDE_SCHEMA = {
       properties: {
         account: { const: false },
         sessions: { const: false },
+        localFiles: { const: false },
+        browserLibraries: { const: false },
       },
     },
   },
 } as const;
 
 export interface ServerUiOverride {
-  features?: { account?: false; sessions?: false };
+  features?: {
+    account?: false;
+    sessions?: false;
+    localFiles?: false;
+    browserLibraries?: false;
+  };
 }
 
 export interface PublishUiOverride {
   libraries?: UiConfig["libraries"];
-  features?: { account?: false; sessions?: false };
+  features?: {
+    account?: false;
+    sessions?: false;
+    localFiles?: false;
+    browserLibraries?: false;
+  };
 }
 
 export function parseUiConfigStrict(text: string): UiConfig {
@@ -162,7 +187,7 @@ export function parseUiConfigLenient(
   );
   const rawFeatures = withoutUnknown(
     root.features,
-    ["account", "sessions"],
+    ["account", "sessions", "localFiles", "browserLibraries"],
     "features.",
     warnings,
   );
@@ -203,6 +228,14 @@ export function mergeUiConfig(
         override.features?.sessions === false
           ? false
           : available.features.sessions,
+      localFiles:
+        override.features?.localFiles === false
+          ? false
+          : available.features.localFiles,
+      browserLibraries:
+        override.features?.browserLibraries === false
+          ? false
+          : available.features.browserLibraries,
     },
   };
 }
@@ -220,6 +253,17 @@ export function mergeStaticUiConfig(override: PublishUiOverride): UiConfig {
       ...STATIC_UI_CONFIG.libraries,
       ...override.libraries,
     },
-    features: { account: false, sessions: false },
+    features: {
+      account: false,
+      sessions: false,
+      localFiles:
+        override.features?.localFiles === false
+          ? false
+          : STATIC_UI_CONFIG.features.localFiles,
+      browserLibraries:
+        override.features?.browserLibraries === false
+          ? false
+          : STATIC_UI_CONFIG.features.browserLibraries,
+    },
   };
 }

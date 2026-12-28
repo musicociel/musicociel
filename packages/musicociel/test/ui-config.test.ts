@@ -12,23 +12,33 @@ import {
 
 const serverConfig: UiConfig = {
   libraries: { index: "/api/libraries", base: "/api/libraries/" },
-  features: { account: true, sessions: { urls: ["http://localhost:8080"] } },
+  features: {
+    account: true,
+    sessions: { urls: ["http://localhost:8080"] },
+    localFiles: true,
+    browserLibraries: true,
+  },
 };
 
 describe("ui.yml configuration", () => {
   it("validates a full config and both session feature forms", () => {
     expect(
       parseUiConfigStrict(
-        `libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n`,
+        `libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n  localFiles: true\n  browserLibraries: true\n`,
       ),
     ).toEqual(STATIC_UI_CONFIG);
     expect(
       parseUiConfigStrict(
-        `libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions:\n    urls: []\n`,
+        `libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions:\n    urls: []\n  localFiles: true\n  browserLibraries: true\n`,
       ),
     ).toEqual({
       ...serverConfig,
-      features: { account: true, sessions: { urls: [] } },
+      features: {
+        account: true,
+        sessions: { urls: [] },
+        localFiles: true,
+        browserLibraries: true,
+      },
     });
   });
 
@@ -38,7 +48,12 @@ describe("ui.yml configuration", () => {
     const warn = vi.fn();
     expect(parseUiConfigLenient(invalid, warn)).toEqual({
       libraries: { index: "/api/libraries", base: "/api/libraries/" },
-      features: { account: false, sessions: false },
+      features: {
+        account: false,
+        sessions: false,
+        localFiles: true,
+        browserLibraries: true,
+      },
     });
     expect(warn).toHaveBeenCalledTimes(2);
   });
@@ -55,6 +70,8 @@ describe("ui.yml configuration", () => {
       features: {
         account: false,
         sessions: { urls: ["https://musicociel.test"] },
+        localFiles: true,
+        browserLibraries: true,
       },
     });
     expect(warn).not.toHaveBeenCalled();
@@ -64,11 +81,21 @@ describe("ui.yml configuration", () => {
     expect(
       mergeUiConfig(serverConfig, {
         libraries: { index: "attacker", base: "attacker" },
-        features: { account: false, sessions: false },
+        features: {
+          account: false,
+          sessions: false,
+          localFiles: false,
+          browserLibraries: false,
+        },
       }),
     ).toEqual({
       ...serverConfig,
-      features: { account: false, sessions: false },
+      features: {
+        account: false,
+        sessions: false,
+        localFiles: false,
+        browserLibraries: false,
+      },
     });
     expect(
       mergeUiConfig(serverConfig, {
@@ -84,18 +111,31 @@ describe("ui.yml configuration", () => {
     expect(() => parseServerUiOverride("features:\n  account: true\n")).toThrow(
       /schema validation/u,
     );
-    expect(parseServerUiOverride("features:\n  account: false\n")).toEqual({
-      features: { account: false },
+    expect(
+      parseServerUiOverride(
+        "features:\n  account: false\n  localFiles: false\n  browserLibraries: false\n",
+      ),
+    ).toEqual({
+      features: {
+        account: false,
+        localFiles: false,
+        browserLibraries: false,
+      },
     });
   });
 
-  it("lets static publication override library URLs but never enable features", () => {
+  it("lets static publication override library URLs and disable local features, but never enable server features", () => {
     const override = parsePublishUiOverride(
-      "libraries:\n  index: ./catalog.json\n  base: ./songs/\n",
+      "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  browserLibraries: false\n",
     );
     expect(mergeStaticUiConfig(override)).toEqual({
       libraries: { index: "./catalog.json", base: "./songs/" },
-      features: { account: false, sessions: false },
+      features: {
+        account: false,
+        sessions: false,
+        localFiles: true,
+        browserLibraries: false,
+      },
     });
     expect(() =>
       parsePublishUiOverride("features:\n  sessions:\n    urls: []\n"),

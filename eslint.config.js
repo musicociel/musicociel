@@ -7,6 +7,7 @@ const genericPackages = [
   "packages/git-server/**/*.{ts,js}",
   "packages/git-lfs/**/*.{ts,js}",
   "packages/publication/**/*.{ts,js}",
+  "packages/repository/**/*.{ts,js}",
   "packages/auth/**/*.{ts,js}",
   "packages/live/**/*.{ts,js}",
 ];

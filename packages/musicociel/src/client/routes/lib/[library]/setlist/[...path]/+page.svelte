@@ -23,7 +23,12 @@
     type AppHeaderAction,
     type AppHeaderContext,
   } from "#lib/app-header";
-  import { readLibraryCache, syncLibraryPublication } from "#lib/library";
+  import {
+    readLibraryCache,
+    scanRepository,
+    syncLibraryPublication,
+  } from "#lib/library";
+  import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import {
     ArrowDown,
     ArrowUp,
@@ -54,7 +59,7 @@
     relocateSetlistReferences,
     reorderSong,
   } from "#lib/setlist";
-  import { IndexedDbPublicationStore } from "#lib/storage";
+  import { BrowserPublicationStore } from "#lib/storage";
   import { cacheOnlineSetlistContent } from "#lib/setlist-loading";
   import { installUnsavedGuard } from "../../../../unsaved-guard.js";
 
@@ -103,7 +108,7 @@
       existingLoadFailed ||
       (!creating && !existingLoaded) ||
       Boolean(parseError || pathError) ||
-      !baseCommit ||
+      (!isLocalLibraryId(library) && !baseCommit) ||
       !path.trim(),
   );
   const songPickerOptions = $derived(
@@ -187,8 +192,45 @@
     const generation = ++loadGeneration;
     const isCurrent = () => generation === loadGeneration;
     const loadCreating = currentRoutePath === "new";
-    const store = new IndexedDbPublicationStore(currentLibrary);
     loading = true;
+    if (isLocalLibraryId(currentLibrary)) {
+      try {
+        path = loadCreating ? "" : normalizeSetlistPath(currentRoutePath);
+        referencePath = path;
+        existingLoaded = loadCreating;
+        existingLoadFailed = false;
+        await localRepositories.init();
+        if (!isCurrent()) return;
+        const backend = localRepositories.get(currentLibrary);
+        if (!backend) {
+          existingLoadFailed = true;
+          message = m.setlistLoadFailed();
+          return;
+        }
+        canEdit = backend.access === "write" || backend.kind === "local-files";
+        canCreateSession = false;
+        if (!loadCreating) {
+          try {
+            const loadedSource = await backend.readText(path);
+            if (!isCurrent()) return;
+            applySource(loadedSource, false);
+            existingLoaded = true;
+            existingLoadFailed = false;
+          } catch {
+            if (!isCurrent()) return;
+            existingLoadFailed = true;
+            message = m.setlistLoadFailed();
+          }
+        }
+        const scanned = await scanRepository(backend);
+        if (!isCurrent()) return;
+        songs = scanned.songs;
+      } finally {
+        if (isCurrent()) loading = false;
+      }
+      return;
+    }
+    const store = new BrowserPublicationStore(currentLibrary);
     try {
       path = loadCreating ? "" : normalizeSetlistPath(currentRoutePath);
       referencePath = path;
@@ -430,6 +472,55 @@
     }
     const sentSource = source;
     path = sentPath;
+    if (isLocalLibraryId(library)) {
+      try {
+        await localRepositories.init();
+        const backend = localRepositories.get(library);
+        if (!backend) {
+          message = m.saveError();
+          return;
+        }
+        if (creating && (await backend.exists(sentPath))) {
+          message = m.fileAlreadyExists();
+          return;
+        }
+        await backend.write([{ path: sentPath, content: sentSource }]);
+        const wasCreating = creating;
+        if (
+          backend.kind === "local-files" &&
+          !localRepositories.getOpenedFilesRepository().hasFileHandle(sentPath)
+        ) {
+          message = m.savedAsDownload();
+        }
+        if (wasCreating) {
+          path = sentPath;
+          referencePath = sentPath;
+          existingLoaded = true;
+          existingLoadFailed = false;
+          preserveRouteKey = routeKeyFor(library, sentPath);
+          saveNavigation = true;
+          try {
+            await goto(
+              resolve("/lib/[library]/setlist/[...path]", {
+                library,
+                path: sentPath,
+              }),
+              { replaceState: true },
+            );
+          } finally {
+            saveNavigation = false;
+          }
+        }
+        if (source !== sentSource || path !== sentPath) {
+          dirty = true;
+          return;
+        }
+        dirty = false;
+      } catch {
+        message = m.saveError();
+      }
+      return;
+    }
     let response: Response;
     try {
       const init = {
@@ -476,18 +567,22 @@
       return;
     }
     const wasCreating = creating;
+    const saveGeneration = loadGeneration;
     try {
       baseCommit = await commitFromWriteResponse(response);
     } catch {
       message = m.saveError();
       return;
     }
+    if (saveGeneration !== loadGeneration) return;
+    dirty = source !== sentSource || path !== sentPath;
     await cacheOnlineSetlistContent(
-      new IndexedDbPublicationStore(library),
+      new BrowserPublicationStore(library),
       sentPath,
       new TextEncoder().encode(sentSource),
       baseCommit,
     ).catch(() => undefined);
+    if (saveGeneration !== loadGeneration) return;
     if (wasCreating) {
       path = sentPath;
       referencePath = sentPath;
@@ -507,11 +602,8 @@
         saveNavigation = false;
       }
     }
-    if (source !== sentSource || path !== sentPath) {
-      dirty = true;
-      return;
-    }
-    dirty = false;
+    if (saveGeneration !== loadGeneration) return;
+    dirty = source !== sentSource || path !== sentPath;
   }
 
   function openSession() {

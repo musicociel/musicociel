@@ -34,7 +34,9 @@
     resolveSongContent,
   } from "#lib/song-loading";
   import { sectionLabel } from "#lib/section-label";
-  import { IndexedDbPublicationStore } from "#lib/storage";
+  import { BrowserPublicationStore } from "#lib/storage";
+  import { isLocalLibraryId } from "#lib/local-repositories";
+  import { repositories } from "#lib/repositories";
   import { LocalTrackStore } from "#lib/local-tracks";
   import * as m from "#lib/paraglide/messages.js";
   import RehearsalDrawer, {
@@ -151,8 +153,18 @@
     source = undefined;
     songMetadata = {};
     try {
+      if (isLocalLibraryId(requestedLibrary)) {
+        const backend = await repositories.get(requestedLibrary);
+        if (!backend || generation !== loadGeneration) return;
+        const text = await backend.readText(requestedPath);
+        if (generation !== loadGeneration) return;
+        const parsed = parseSong(requestedPath, text);
+        source = parsed;
+        songMetadata = metadata(parsed);
+        return;
+      }
       await loadUiConfig();
-      const store = new IndexedDbPublicationStore(requestedLibrary);
+      const store = new BrowserPublicationStore(requestedLibrary);
       const response = await fetch(
         libraryFileUrl(requestedLibrary, requestedPath),
         { cache: "no-store" },
@@ -195,15 +207,25 @@
     latencyMs = undefined;
 
     try {
-      const apiConfig = await loadApiConfig().catch(() => undefined);
-      if (generation !== loadGeneration) return;
-      canEdit = apiConfig
-        ? hasLibraryRight(
-            apiConfig.rights.libraries,
-            requestedLibrary,
-            "editor",
-          )
-        : false;
+      if (isLocalLibraryId(requestedLibrary)) {
+        const backend = await repositories.get(requestedLibrary);
+        if (generation !== loadGeneration) return;
+        canEdit = Boolean(
+          backend &&
+          backend.capabilities.write &&
+          backend.kind !== "local-files",
+        );
+      } else {
+        const apiConfig = await loadApiConfig().catch(() => undefined);
+        if (generation !== loadGeneration) return;
+        canEdit = apiConfig
+          ? hasLibraryRight(
+              apiConfig.rights.libraries,
+              requestedLibrary,
+              "editor",
+            )
+          : false;
+      }
     } catch {
       canEdit = false;
     }

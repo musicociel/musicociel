@@ -18,7 +18,7 @@ import {
 } from "#lib/session-state";
 import { clearCurrentSession } from "#lib/current-session";
 import { loadPinnedSongSource } from "#lib/session-loading";
-import { IndexedDbPublicationStore } from "#lib/storage";
+import { BrowserPublicationStore } from "#lib/storage";
 
 export function createProjectorSession(initialRoom = "") {
   const state = $state({
@@ -31,7 +31,7 @@ export function createProjectorSession(initialRoom = "") {
       state: null as SessionState | null,
     },
   });
-  const stores = $state<Array<[string, IndexedDbPublicationStore]>>([]);
+  const stores = $state<Array<[string, BrowserPublicationStore]>>([]);
   let songContents = $state<
     Record<string, { sourceKey: string; song: ReturnType<typeof parseSong> }>
   >({});
@@ -68,7 +68,7 @@ export function createProjectorSession(initialRoom = "") {
   function storeFor(library: string) {
     let store = stores.find(([key]) => key === library)?.[1];
     if (!store) {
-      store = new IndexedDbPublicationStore(library);
+      store = new BrowserPublicationStore(library);
       stores.push([library, store]);
     }
     return store;

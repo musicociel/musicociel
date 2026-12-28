@@ -469,7 +469,12 @@ describe("client helpers", () => {
         ),
       ).resolves.toEqual({
         libraries: { index: "./catalog.json", base: "./songs/" },
-        features: { account: false, sessions: false },
+        features: {
+          account: false,
+          sessions: false,
+          localFiles: true,
+          browserLibraries: true,
+        },
       });
       await expect(
         loadUiConfig(

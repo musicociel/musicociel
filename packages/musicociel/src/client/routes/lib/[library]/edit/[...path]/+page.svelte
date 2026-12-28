@@ -22,6 +22,7 @@
     readLibraryFileAtHead,
     type LibraryHead,
   } from "#lib/api";
+  import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import * as m from "#lib/paraglide/messages.js";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
@@ -90,6 +91,28 @@
     loading = true;
     sourceFormat = creating ? "chordpro" : undefined;
     try {
+      if (isLocalLibraryId(library)) {
+        await localRepositories.init();
+        const backend = localRepositories.get(library);
+        canEdit = Boolean(
+          backend &&
+          (backend.access === "write" || backend.kind === "local-files"),
+        );
+        if (!backend || !canEdit) {
+          message = m.forbidden();
+          return;
+        }
+        if (!creating) {
+          path = routePath;
+          source = await backend.readText(routePath);
+          sourceFormat = songFormat(path, source);
+          baselineSource = source;
+          baselinePath = path;
+          song = parsePreview(path, source, sourceFormat);
+        }
+        loaded = true;
+        return;
+      }
       const config = await loadApiConfig();
       canEdit = Boolean(
         config.superuser ||
@@ -130,6 +153,18 @@
 
   async function reload() {
     try {
+      if (isLocalLibraryId(library)) {
+        await localRepositories.init();
+        const backend = localRepositories.get(library);
+        if (!backend) throw new Error(m.error());
+        source = await backend.readText(path);
+        sourceFormat = songFormat(path, source);
+        baselineSource = source;
+        baselinePath = path;
+        song = parsePreview(path, source, sourceFormat);
+        message = "";
+        return;
+      }
       const reloaded = await readLibraryFileAtHead(library, path);
       source = reloaded.text;
       sourceFormat = songFormat(path, source);
@@ -154,6 +189,53 @@
     path = savePath;
     const sentSource = source;
     const sentPath = savePath;
+    if (isLocalLibraryId(library)) {
+      try {
+        await localRepositories.init();
+        const backend = localRepositories.get(library);
+        if (!backend) {
+          message = m.saveError();
+          return;
+        }
+        if (creating && (await backend.exists(sentPath))) {
+          message = m.fileAlreadyExists();
+          return;
+        }
+        await backend.write([{ path: sentPath, content: sentSource }]);
+        const wasCreating = creating;
+        if (wasCreating) path = sentPath;
+        baselineSource = sentSource;
+        baselinePath = sentPath;
+        if (
+          backend.kind === "local-files" &&
+          !localRepositories.getOpenedFilesRepository().hasFileHandle(sentPath)
+        ) {
+          message = m.savedAsDownload();
+        }
+        if (wasCreating && source !== sentSource) {
+          saveNavigation = true;
+          try {
+            await goto(
+              resolve("/lib/[library]/edit/[...path]", {
+                library,
+                path: sentPath,
+              }),
+              { replaceState: true },
+            );
+          } finally {
+            saveNavigation = false;
+          }
+          return;
+        }
+        if (source !== sentSource || path !== sentPath) return;
+        await goto(
+          resolve("/lib/[library]/song/[...path]", { library, path: sentPath }),
+        );
+      } catch {
+        message = m.saveError();
+      }
+      return;
+    }
     let response: Response;
     try {
       const init = {
@@ -301,7 +383,7 @@
         icon={Save}
         disabled={!isEditorSaveReady(loading, loaded) ||
           !canEdit ||
-          !baseCommit}
+          (!isLocalLibraryId(library) && !baseCommit)}
         onclick={save}
       >
         <span class="hidden sm:inline">{m.save()}</span>

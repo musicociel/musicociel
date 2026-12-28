@@ -2,6 +2,7 @@ import {
   browserFetch,
   cachedLibraries,
   loadLibraries,
+  loadUiConfig,
   type LibraryHead,
 } from "#lib/api";
 import { connectivityState } from "#lib/connectivity.svelte";
@@ -9,8 +10,16 @@ import {
   extractGlobalSearchSong,
   type GlobalSearchSong,
 } from "#lib/global-search";
-import { readLibraryCache, syncLibraryPublication } from "#lib/library";
-import { IndexedDbPublicationStore } from "#lib/storage";
+import {
+  readLibraryCache,
+  scanRepository,
+  syncLibraryPublication,
+} from "#lib/library";
+import {
+  localRepositories,
+  type LocalLibraryDescriptor,
+} from "#lib/local-repositories";
+import { BrowserPublicationStore } from "#lib/storage";
 
 interface IndexedLibrary {
   syncedHead?: string;
@@ -62,7 +71,7 @@ async function indexLibrary(
   const parsed = new Map(
     previous?.songs.map((song) => [songKey(song.path, song.commit), song]),
   );
-  const store = new IndexedDbPublicationStore(library.name);
+  const store = new BrowserPublicationStore(library.name);
   try {
     const synced =
       sync &&
@@ -113,20 +122,67 @@ async function indexLibrary(
   }
 }
 
+async function indexLocalLibrary(
+  descriptor: LocalLibraryDescriptor,
+): Promise<IndexedLibrary> {
+  if (descriptor.permissionNeeded) return { songs: [], complete: true };
+  try {
+    const scanned = await scanRepository(descriptor.backend);
+    const extracted = await Promise.all(
+      scanned.songs.map(async (item) => {
+        try {
+          const rawBytes = await descriptor.backend.read(item.path);
+          const bytes = new Uint8Array(rawBytes.byteLength);
+          bytes.set(rawBytes);
+          return [
+            extractGlobalSearchSong(
+              descriptor.id,
+              item.path,
+              "local",
+              new TextDecoder().decode(bytes),
+              bytes,
+            ),
+          ];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return { songs: extracted.flat(), complete: true };
+  } catch {
+    return { songs: [], complete: false };
+  }
+}
+
 async function indexLibraries(
   heads: LibraryHead[],
   sync: boolean,
   headsAreCurrent = false,
 ) {
-  const indexed = await Promise.all(
-    heads.map(
-      async (library) =>
-        [
-          library.name,
-          await indexLibrary(library, sync, headsAreCurrent),
-        ] as const,
+  await localRepositories.init();
+  const uiConfig = await loadUiConfig(browserFetch).catch(() => undefined);
+  const localDescriptors = localRepositories.listDescriptors({
+    browserLibraries: uiConfig?.features.browserLibraries ?? true,
+    localFiles: uiConfig?.features.localFiles ?? true,
+  });
+  const [serverIndexed, localIndexed] = await Promise.all([
+    Promise.all(
+      heads.map(
+        async (library) =>
+          [
+            library.name,
+            await indexLibrary(library, sync, headsAreCurrent),
+          ] as const,
+      ),
     ),
-  );
+    Promise.all(
+      localDescriptors.map(
+        async (descriptor) =>
+          [descriptor.id, await indexLocalLibrary(descriptor)] as const,
+      ),
+    ),
+  ]);
+  const indexed = [...serverIndexed, ...localIndexed];
   const changed =
     indexed.length !== Object.keys(libraries).length ||
     indexed.some(
@@ -135,7 +191,8 @@ async function indexLibraries(
     );
   libraries = Object.fromEntries(indexed);
   if (changed) songs = indexed.flatMap(([, library]) => library.songs);
-  if (sync) cacheUnavailable = indexed.some(([, library]) => !library.complete);
+  if (sync)
+    cacheUnavailable = serverIndexed.some(([, library]) => !library.complete);
   ready = true;
 }
 
@@ -148,12 +205,10 @@ async function refresh() {
     }
     const result = await loadLibraries(browserFetch);
     if (result.reachable) connectivityState.server = "online";
-    if (result.error && !result.libraries.length) {
-      ready = true;
-      cacheUnavailable = true;
-      return;
-    }
     await indexLibraries(result.libraries, true, result.reachable);
+    if (result.error && !result.libraries.length) {
+      cacheUnavailable = true;
+    }
   } finally {
     loading = false;
   }

@@ -4,7 +4,7 @@ import {
   type SessionPlanEntry,
   type SessionState,
 } from "../../protocol/index.js";
-import type { IndexedDbPublicationStore } from "./storage.js";
+import type { ClientPublicationStore } from "./storage.js";
 import { parseSong, songTitleFromPath } from "../../core/index.js";
 
 export interface SessionSnapshot {
@@ -585,7 +585,7 @@ export function loadSessionSnapshot(room: string): SessionSnapshot {
 
 export async function preloadSessionPlan(
   plan: SessionPlanEntry[],
-  storeFor: (library: string) => IndexedDbPublicationStore,
+  storeFor: (library: string) => ClientPublicationStore,
   fetcher: typeof fetch = fetch,
   onProgress: (completed: number, total: number) => void = () => undefined,
 ): Promise<PreloadResult> {

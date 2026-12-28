@@ -723,5 +723,17 @@
   "emailSavedWithoutMail": "E-mail saved. Configure mail to verify it.",
   "emailUpdateFailed": "Could not update the e-mail address.",
   "mailNotConfigured": "Mail is not configured on this server.",
-  "abcRenderError": "Could not render ABC notation."
+  "abcRenderError": "Could not render ABC notation.",
+  "localLibraryName": "Local",
+  "openedFilesLibraryName": "Opened files",
+  "openLocalFile": "Open file",
+  "openLocalFolder": "Open folder",
+  "browserLibraryBadge": "Browser",
+  "localFolderBadge": "Folder",
+  "readOnlyFolderBadge": "Read-only folder",
+  "openedFilesBadge": "Files",
+  "reconnectFolder": "Reconnect",
+  "unmountFolder": "Close folder",
+  "clearOpenedFiles": "Close opened files",
+  "savedAsDownload": "Downloaded updated file."
 }

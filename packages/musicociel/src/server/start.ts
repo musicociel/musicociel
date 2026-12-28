@@ -1871,6 +1871,8 @@ export async function startServer(
           features: {
             account: true,
             sessions: { urls: advertisedUrls(host, serverPort) },
+            localFiles: true,
+            browserLibraries: true,
           },
         },
         config.uiOverride ?? {},

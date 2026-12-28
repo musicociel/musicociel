@@ -2,9 +2,12 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { EllipsisVertical, Trash2 } from "@lucide/svelte";
+  import {
+    RepositoryAccessError,
+    RepositoryConflictError,
+  } from "@musicociel/repository";
   import * as m from "#lib/paraglide/messages.js";
-  import { authHeaders, libraryFileUrl } from "../api.js";
-  import { IndexedDbPublicationStore } from "../storage.js";
+  import { repositories } from "../repositories.js";
   import Button from "./Button.svelte";
   import Drawer from "./Drawer.svelte";
 
@@ -24,7 +27,7 @@
   function requestDelete() {
     open = false;
     if (busy) return;
-    if (!baseCommit) {
+    if (!repositories.isLocal(library) && !baseCommit) {
       onMessage(m.error());
       return;
     }
@@ -36,37 +39,30 @@
     confirmOpen = false;
     busy = true;
     try {
-      const response = await fetch(libraryFileUrl(library, path), {
-        method: "DELETE",
-        headers: authHeaders({ "X-Base-Commit": baseCommit }),
-      });
-      if (response.status === 409) {
-        onMessage(m.conflict());
-        return;
-      }
-      if (response.status === 403) {
+      const backend = await repositories.get(library, { access: "write" });
+      if (!backend || !backend.capabilities.delete) {
         onMessage(m.forbidden());
         return;
       }
-      if (response.status === 404) {
-        onMessage(kind === "song" ? m.songNoLongerExists() : m.error());
-        return;
-      }
-      if (!response.ok) {
-        onMessage(m.error());
-        return;
-      }
-      const store = new IndexedDbPublicationStore(library);
-      try {
-        await store.delete(path);
-      } catch (cause) {
-        console.warn("Could not evict deleted file from offline cache", cause);
-      } finally {
-        await store.close().catch(() => undefined);
-      }
+      await backend.delete(
+        path,
+        baseCommit ? { expectedHead: baseCommit } : undefined,
+      );
       await goto(resolve("/"));
-    } catch {
-      onMessage(m.error());
+    } catch (cause) {
+      if (cause instanceof RepositoryConflictError) {
+        onMessage(m.conflict());
+      } else if (cause instanceof RepositoryAccessError) {
+        onMessage(m.forbidden());
+      } else if (
+        cause instanceof Error &&
+        cause.message.includes("(404)") &&
+        kind === "song"
+      ) {
+        onMessage(m.songNoLongerExists());
+      } else {
+        onMessage(m.error());
+      }
     } finally {
       busy = false;
     }

@@ -30,7 +30,8 @@
     { "path": "../live" },
     { "path": "../opensong" },
     { "path": "../plain-yaml" },
-    { "path": "../publication" }
+    { "path": "../publication" },
+    { "path": "../repository" }
   ],
   "include": ["src/**/*.ts"],
   "exclude": ["src/client/**/*.ts"]

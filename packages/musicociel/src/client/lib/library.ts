@@ -4,6 +4,7 @@ import {
   syncPublication,
   type PublicationStore,
 } from "@musicociel/publication/client";
+import type { RepositoryBackend } from "@musicociel/repository";
 import { parseSong, scanLibrary } from "../../core/index.js";
 import type { SongSummary } from "../../core/index.js";
 import { libraryBaseUrl, loadUiConfig } from "./api.js";
@@ -45,15 +46,13 @@ export async function syncLibraryPublication(
   if (library.head) await store.putMeta("head", library.head);
 }
 
-export async function readLibraryCache(
-  store: PublicationStore,
+async function scanFiles(
+  paths: readonly string[],
+  readFileText: (path: string) => Promise<string>,
 ): Promise<CachedLibrary> {
-  const paths = await store.list();
   const contents = new Map<string, string>();
   const read = async (path: string) => {
-    const file = await store.get(path);
-    if (!file) throw new Error(`Cached file not found: ${path}`);
-    const text = new TextDecoder().decode(file.bytes);
+    const text = await readFileText(path);
     contents.set(path, text);
     return text;
   };
@@ -81,4 +80,25 @@ export async function readLibraryCache(
     }
   });
   return { songs, setlists };
+}
+
+export async function readLibraryCache(
+  store: PublicationStore,
+): Promise<CachedLibrary> {
+  const paths = await store.list();
+  return await scanFiles(paths, async (path) => {
+    const file = await store.get(path);
+    if (!file) throw new Error(`Cached file not found: ${path}`);
+    return new TextDecoder().decode(file.bytes);
+  });
+}
+
+export async function scanRepository(
+  backend: RepositoryBackend,
+): Promise<CachedLibrary> {
+  const entries = await backend.list();
+  return await scanFiles(
+    entries.map((entry) => entry.path),
+    (path) => backend.readText(path),
+  );
 }

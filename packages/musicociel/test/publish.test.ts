@@ -167,7 +167,12 @@ describe("static site publication", () => {
       parseYaml<UiConfig>(await readFile(join(outDir, "ui.yml"), "utf8")),
     ).toEqual({
       libraries: { index: "./catalog.json", base: "./songs/" },
-      features: { account: false, sessions: false },
+      features: {
+        account: false,
+        sessions: false,
+        localFiles: true,
+        browserLibraries: true,
+      },
     });
 
     await writeFile(uiFile, "features:\n  account: true\n");
