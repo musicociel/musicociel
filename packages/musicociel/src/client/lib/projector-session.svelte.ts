@@ -3,7 +3,11 @@ import { parseSong, parseSongOrEmpty } from "../../core/index.js";
 import { LiveClient } from "@musicociel/live/client";
 import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
 import type { SessionPlanEntry, SessionState } from "../../protocol/index.js";
-import { sessionMaxSlideLines } from "../../protocol/index.js";
+import {
+  isInlinePlanEntry,
+  isLibraryPlanEntry,
+  sessionMaxSlideLines,
+} from "../../protocol/index.js";
 import { deviceToken, ensureDevice } from "#lib/api";
 import {
   applySessionMessage,
@@ -93,6 +97,13 @@ export function createProjectorSession(initialRoom = "") {
     return store;
   }
 
+  function entrySourceKey(entry: SessionPlanEntry): string {
+    if (isInlinePlanEntry(entry)) {
+      return `${entry.id}\0inline\0${entry.leadsheet.type}\0${entry.leadsheet.content}`;
+    }
+    return `${entry.id}\0${entry.library ?? ""}\0${entry.path ?? ""}\0${entry.commit ?? ""}`;
+  }
+
   function loadCurrentSong() {
     const entry = liveEntry;
     if (!entry) {
@@ -100,8 +111,21 @@ export function createProjectorSession(initialRoom = "") {
       loadingSourceKey = "";
       return;
     }
-    const sourceKey = `${entry.id}\0${entry.library}\0${entry.path}\0${entry.commit}`;
+    const sourceKey = entrySourceKey(entry);
     if (sourceKey === loadedSourceKey || sourceKey === loadingSourceKey) return;
+    if (isInlinePlanEntry(entry)) {
+      const parsed = parseSongOrEmpty(
+        "",
+        entry.leadsheet.content,
+        entry.leadsheet.type,
+      );
+      if ("error" in parsed)
+        console.warn("Could not parse inline projector song", parsed.error);
+      songContents[entry.id] = { sourceKey, song: parsed.song };
+      loadedSourceKey = sourceKey;
+      return;
+    }
+    if (!isLibraryPlanEntry(entry)) return;
     const cachedLocalText =
       localSongTexts[songTextKey(entry.library, entry.path)];
     if (cachedLocalText !== undefined) {
@@ -131,7 +155,7 @@ export function createProjectorSession(initialRoom = "") {
         if (loadingSourceKey === sourceKey) loadingSourceKey = "";
         const currentEntry = liveEntry;
         const currentSourceKey = currentEntry
-          ? `${currentEntry.id}\0${currentEntry.library}\0${currentEntry.path}\0${currentEntry.commit}`
+          ? entrySourceKey(currentEntry)
           : "";
         if (currentSourceKey !== sourceKey) return;
         const parsed = parseSongOrEmpty(entry.path, text);

@@ -80,6 +80,8 @@ import {
   type ServerUiOverride,
 } from "../protocol/ui-config.js";
 import {
+  isInlinePlanEntry,
+  isLibraryPlanEntry,
   isSessionPlan,
   isSessionState,
   sessionMaxSlideLines,
@@ -1125,11 +1127,22 @@ export async function startServer(
   const sessionSectionCounts = new Map<string, number>();
   const sessionSectionsCache = new Map<string, ReturnType<typeof sections>>();
   const sessionSectionsKey = (entry: SessionPlanEntry, maxLines: number) =>
-    `${entry.library}\0${entry.commit}\0${entry.path}\0${maxLines}`;
+    `${entry.library ?? ""}\0${entry.commit ?? ""}\0${entry.path ?? ""}\0${maxLines}`;
   async function loadSessionSections(
     entry: SessionPlanEntry,
     maxLines: number,
   ): Promise<ReturnType<typeof sections> | undefined> {
+    if (isInlinePlanEntry(entry)) {
+      try {
+        return sections(
+          parseSong("", entry.leadsheet.content, entry.leadsheet.type),
+          { maxLines },
+        );
+      } catch {
+        return [];
+      }
+    }
+    if (!isLibraryPlanEntry(entry)) return undefined;
     const key = sessionSectionsKey(entry, maxLines);
     const count = sessionSectionCounts.get(key);
     const cached = sessionSectionsCache.get(key);
@@ -1247,9 +1260,10 @@ export async function startServer(
             );
           })
         : entries;
+      const changedLibraryEntries = changedEntries.filter(isLibraryPlanEntry);
       if (context?.principal !== undefined) {
         if (
-          changedEntries.some(
+          changedLibraryEntries.some(
             (entry) =>
               !libraryRightsFor(context.principal as Principal, entry.library)
                 .view,
@@ -1257,7 +1271,7 @@ export async function startServer(
         )
           return false;
       }
-      for (const entry of changedEntries) {
+      for (const entry of changedLibraryEntries) {
         const library = libraries.get(entry.library);
         if (!library) return false;
         try {
@@ -1376,7 +1390,8 @@ export async function startServer(
       if (!isSessionPlan(room.plan)) continue;
       const changes = await Promise.all(
         room.plan.map(async (entry) => {
-          if (entry.library !== name) return undefined;
+          if (!isLibraryPlanEntry(entry) || entry.library !== name)
+            return undefined;
           try {
             const [oldContent, newContent] = await Promise.all([
               library.readFile(entry.path, entry.commit),

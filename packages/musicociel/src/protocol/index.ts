@@ -1,13 +1,59 @@
+export type InlineLeadsheetType = "chordpro" | "opensong";
+
+export interface InlineLeadsheet {
+  type: InlineLeadsheetType;
+  content: string;
+}
+
+function isInlineLeadsheet(value: unknown): value is InlineLeadsheet {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    (candidate.type === "chordpro" || candidate.type === "opensong") &&
+    typeof candidate.content === "string"
+  );
+}
+
+export const MAX_INLINE_LEADSHEET_LENGTH = 512 * 1024;
+
 export interface SessionPlanEntry {
   id: string;
-  library: string;
-  path: string;
-  commit: string;
+  library?: string;
+  path?: string;
+  commit?: string;
+  leadsheet?: InlineLeadsheet;
   title?: string;
   artist?: string;
   key?: string;
   capo?: number;
   comment?: string;
+}
+
+export function isInlinePlanEntry(
+  entry: Pick<SessionPlanEntry, "leadsheet"> | undefined,
+): entry is SessionPlanEntry & { leadsheet: InlineLeadsheet } {
+  return Boolean(entry && isInlineLeadsheet(entry.leadsheet));
+}
+
+export function isLibraryPlanEntry(
+  entry:
+    | Pick<SessionPlanEntry, "library" | "path" | "commit" | "leadsheet">
+    | undefined,
+): entry is SessionPlanEntry & {
+  library: string;
+  path: string;
+  commit: string;
+} {
+  return Boolean(
+    entry &&
+    !entry.leadsheet &&
+    typeof entry.library === "string" &&
+    entry.library.length > 0 &&
+    typeof entry.path === "string" &&
+    entry.path.length > 0 &&
+    typeof entry.commit === "string" &&
+    entry.commit.length > 0,
+  );
 }
 
 export interface SessionState {
@@ -32,17 +78,40 @@ export function isSessionPlan(value: unknown): value is SessionPlanEntry[] {
   if (!Array.isArray(value)) return false;
   const ids = new Set<string>();
   return value.every((entry) => {
+    if (typeof entry !== "object" || entry === null) return false;
+    const candidate = entry as SessionPlanEntry;
+    if (typeof candidate.id !== "string" || !candidate.id) return false;
+    if (candidate.leadsheet !== undefined) {
+      if (
+        !isInlineLeadsheet(candidate.leadsheet) ||
+        candidate.leadsheet.content.length > MAX_INLINE_LEADSHEET_LENGTH ||
+        candidate.library !== undefined ||
+        candidate.path !== undefined ||
+        candidate.commit !== undefined
+      )
+        return false;
+    } else if (
+      typeof candidate.library !== "string" ||
+      !candidate.library ||
+      typeof candidate.path !== "string" ||
+      !candidate.path ||
+      typeof candidate.commit !== "string" ||
+      !isGitObjectId(candidate.commit)
+    ) {
+      return false;
+    }
+    if (candidate.title !== undefined && typeof candidate.title !== "string")
+      return false;
+    if (candidate.artist !== undefined && typeof candidate.artist !== "string")
+      return false;
+    if (candidate.key !== undefined && typeof candidate.key !== "string")
+      return false;
     if (
-      typeof entry !== "object" ||
-      entry === null ||
-      typeof (entry as SessionPlanEntry).id !== "string" ||
-      typeof (entry as SessionPlanEntry).library !== "string" ||
-      typeof (entry as SessionPlanEntry).path !== "string" ||
-      typeof (entry as SessionPlanEntry).commit !== "string" ||
-      !isGitObjectId((entry as SessionPlanEntry).commit)
+      candidate.comment !== undefined &&
+      typeof candidate.comment !== "string"
     )
       return false;
-    const capo = (entry as SessionPlanEntry).capo;
+    const capo = candidate.capo;
     if (
       capo !== undefined &&
       (typeof capo !== "number" ||
@@ -51,9 +120,8 @@ export function isSessionPlan(value: unknown): value is SessionPlanEntry[] {
         capo > 11)
     )
       return false;
-    const id = (entry as SessionPlanEntry).id;
-    if (ids.has(id)) return false;
-    ids.add(id);
+    if (ids.has(candidate.id)) return false;
+    ids.add(candidate.id);
     return true;
   });
 }

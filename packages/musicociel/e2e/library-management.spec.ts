@@ -153,8 +153,13 @@ test("private library links, song and setlist deletion, author, and removal", as
     .getByLabel("File path", { exact: true })
     .fill("setlists/private.musicociel");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.locator('summary[aria-label="Actions"]').click();
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await waitForAppUrl(
+    page,
+    (url) =>
+      url.pathname === "/lib/private/setlist/setlists/private.musicociel",
+  );
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   const deleteSetlistDialog = page.getByRole("dialog", {
     name: "Delete setlist",
   });

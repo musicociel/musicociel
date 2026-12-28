@@ -34,6 +34,7 @@ export function isImmersiveRoute(routeId: string | null): boolean {
     routeId === "/projector" ||
     routeId === "/session/[room]" ||
     routeId === "/lib/[library]/song/[...path]" ||
+    routeId === "/lib/[library]/setlist/[...path]" ||
     routeId === "/lib/[library]/edit/[...path]" ||
     routeId === "/lib/[library]/daw/[...path]"
   );

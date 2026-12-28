@@ -584,7 +584,7 @@ describe("client helpers", () => {
     expect(isImmersiveRoute("/session/[room]")).toBe(true);
     expect(isImmersiveRoute("/lib/[library]/song/[...path]")).toBe(true);
     expect(isImmersiveRoute("/lib/[library]/edit/[...path]")).toBe(true);
-    expect(isImmersiveRoute("/lib/[library]/setlist/[...path]")).toBe(false);
+    expect(isImmersiveRoute("/lib/[library]/setlist/[...path]")).toBe(true);
     expect(isImmersiveRoute(null)).toBe(false);
   });
 

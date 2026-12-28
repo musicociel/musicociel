@@ -1,5 +1,7 @@
 import { metadata } from "@musicociel/chordpro";
 import {
+  isInlinePlanEntry,
+  isLibraryPlanEntry,
   isSessionState,
   type SessionPlanEntry,
   type SessionState,
@@ -156,7 +158,7 @@ export function viewedEntryAfterLiveChange(
 export function sessionSongActions(
   plan: Pick<SessionPlanEntry, "id" | "library" | "path">[],
   liveEntryId: string | undefined,
-  song: Pick<SessionPlanEntry, "library" | "path">,
+  song: { library: string; path: string },
   rights: readonly string[],
 ): SessionSongActions {
   const matching = plan
@@ -205,14 +207,16 @@ export function sessionPlanRowActions(
 }
 
 export function sessionPlanContentKey(
-  plan: Pick<SessionPlanEntry, "library" | "path" | "commit">[],
+  plan: Pick<SessionPlanEntry, "library" | "path" | "commit" | "leadsheet">[],
 ): string {
   return JSON.stringify(
     [
       ...new Set(
-        plan.map(({ library, path, commit }) =>
-          JSON.stringify([library, path, commit]),
-        ),
+        plan
+          .filter((entry) => !entry.leadsheet)
+          .map(({ library, path, commit }) =>
+            JSON.stringify([library ?? "", path ?? "", commit ?? ""]),
+          ),
       ),
     ].sort(),
   );
@@ -341,7 +345,7 @@ function stateForPlan(
 }
 
 export function sessionPlanEntryFromSource(
-  base: Pick<SessionPlanEntry, "id" | "library" | "path" | "commit">,
+  base: { id: string; library: string; path: string; commit: string },
   source: string,
   overrides: Partial<
     Pick<SessionPlanEntry, "title" | "artist" | "key" | "capo" | "comment">
@@ -373,7 +377,7 @@ export function sessionPlanEntryFromSource(
 }
 
 export async function sessionPlanEntryFromCurrentHead(
-  base: Pick<SessionPlanEntry, "id" | "library" | "path">,
+  base: { id: string; library: string; path: string },
   getCurrentHead: (library: string) => Promise<string>,
   loadSource: (
     library: string,
@@ -438,7 +442,7 @@ export function isRevokedJoinError(
 export function sessionEntryTitle(
   entry: Pick<SessionPlanEntry, "path" | "title">,
 ): string {
-  return entry.title ?? entry.path.split("/").at(-1) ?? entry.path;
+  return entry.title ?? entry.path?.split("/").at(-1) ?? entry.path ?? "";
 }
 
 export function applySessionMessage(
@@ -592,6 +596,11 @@ export async function preloadSessionPlan(
   let completed = 0;
   const missing: string[] = [];
   for (const entry of plan) {
+    if (isInlinePlanEntry(entry) || !isLibraryPlanEntry(entry)) {
+      completed++;
+      onProgress(completed + missing.length, plan.length);
+      continue;
+    }
     try {
       const store = storeFor(entry.library);
       if (!(await store.getSnapshot(entry.commit, entry.path))) {

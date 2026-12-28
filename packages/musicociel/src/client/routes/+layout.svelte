@@ -64,7 +64,8 @@
   const ownsGlobalSearch = $derived(
     isHome ||
       routeId === "/session/[room]" ||
-      routeId === "/lib/[library]/song/[...path]",
+      routeId === "/lib/[library]/song/[...path]" ||
+      routeId === "/lib/[library]/setlist/[...path]",
   );
   const showLayoutGlobalSearch = $derived(
     !ownsGlobalSearch &&

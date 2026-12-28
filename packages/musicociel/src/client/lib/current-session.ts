@@ -475,7 +475,19 @@ export async function loadCurrentSessionEntry(
 }
 
 export async function addToCurrentSession(
-  song: { library: string; path: string; commit: string },
+  song:
+    | {
+        library: string;
+        path: string;
+        commit: string;
+        title?: string;
+        artist?: string;
+      }
+    | {
+        leadsheet: { type: "chordpro" | "opensong"; content: string };
+        title?: string;
+        artist?: string;
+      },
   makeCurrent: boolean,
 ): Promise<string> {
   const current = getCurrentSession();
@@ -495,10 +507,12 @@ export async function addToCurrentSession(
     const updatedPlan = appendPlanEntryOnce(local.plan, newEntry) ?? local.plan;
     const targetEntryId =
       updatedPlan === local.plan
-        ? (local.plan.find(
-            (entry) =>
-              entry.library === song.library && entry.path === song.path,
-          )?.id ?? newEntry.id)
+        ? (("library" in song
+            ? local.plan.find(
+                (entry) =>
+                  entry.library === song.library && entry.path === song.path,
+              )?.id
+            : undefined) ?? newEntry.id)
         : newEntry.id;
     const updated: PersistedLocalSession = {
       ...local,
@@ -541,7 +555,7 @@ export async function addToCurrentSession(
         const actions = sessionSongActions(
           plan,
           typeof liveEntry === "string" ? liveEntry : undefined,
-          song,
+          "library" in song ? song : { library: "", path: "" },
           current.rights,
         );
         if (!actions.addToPlan) {

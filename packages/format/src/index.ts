@@ -1,8 +1,16 @@
 import { edit, parse } from "@musicociel/plain-yaml";
 
+export type InlineLeadsheetType = "chordpro" | "opensong";
+
+export interface InlineLeadsheet {
+  type: InlineLeadsheetType;
+  content: string;
+}
+
 export interface SetlistEntry {
   id: string;
-  extends: string;
+  extends?: string;
+  leadsheet?: InlineLeadsheet;
   title?: string;
   key?: string;
   capo?: number;
@@ -315,6 +323,62 @@ export function defaultAudioPathForTrack(
     : `audio/${slug}-${safeId}.${cleanExt}`;
 }
 
+export function isInlineLeadsheet(value: unknown): value is InlineLeadsheet {
+  return (
+    isRecord(value) &&
+    (value.type === "chordpro" || value.type === "opensong") &&
+    typeof value.content === "string"
+  );
+}
+
+function assertValidLibraryId(library: string): void {
+  if (
+    !library ||
+    library === "." ||
+    library === ".." ||
+    library.includes("/") ||
+    library.includes("\\") ||
+    library.includes("\0")
+  ) {
+    throw new Error("Invalid library reference");
+  }
+}
+
+export function parseLibraryReference(
+  ref: string,
+): { library: string; path: string } | undefined {
+  if (!ref.startsWith("lib://")) return undefined;
+  const rest = ref.slice("lib://".length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0 || slash === rest.length - 1) {
+    throw new Error("Invalid lib:// reference");
+  }
+  const library = rest.slice(0, slash);
+  const rawPath = rest.slice(slash + 1);
+  assertValidLibraryId(library);
+  const path = resolveReference("", rawPath);
+  return { library, path };
+}
+
+export function formatLibraryReference(library: string, path: string): string {
+  assertValidLibraryId(library);
+  const normalized = resolveReference("", path);
+  return `lib://${library}/${normalized}`;
+}
+
+export function resolveSetlistReference(
+  fromLibrary: string,
+  fromPath: string,
+  ref: string,
+): { library: string; path: string } {
+  const parsed = parseLibraryReference(ref);
+  if (parsed) return parsed;
+  return {
+    library: fromLibrary,
+    path: resolveReference(fromPath, ref),
+  };
+}
+
 function assertSetlist(value: unknown): asserts value is Setlist {
   if (
     !isRecord(value) ||
@@ -327,27 +391,33 @@ function assertSetlist(value: unknown): asserts value is Setlist {
   }
   const ids = new Set<string>();
   for (const entry of value.entries) {
-    if (
-      !isRecord(entry) ||
-      typeof entry.id !== "string" ||
-      typeof entry.extends !== "string"
-    )
+    if (!isRecord(entry) || typeof entry.id !== "string")
       throw new Error("Invalid setlist entry");
+    if (entry.extends === undefined && entry.leadsheet === undefined)
+      throw new Error("Setlist entry must have extends or leadsheet");
     if (ids.has(entry.id))
       throw new Error(`Duplicate setlist entry id: ${entry.id}`);
     ids.add(entry.id);
-    if (
-      entry.extends.includes("\0") ||
-      entry.extends.startsWith("/") ||
-      /^[a-zA-Z]:(?:$|\/)/.test(entry.extends) ||
-      /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(entry.extends) ||
-      entry.extends
-        .split("/")
-        .some((segment) => segment.toLowerCase() === ".git") ||
-      entry.extends.includes("\\")
-    ) {
-      throw new Error("Setlist references must be relative paths");
+    if (entry.extends !== undefined) {
+      if (typeof entry.extends !== "string")
+        throw new Error("Invalid setlist entry");
+      if (entry.extends.startsWith("lib://")) {
+        parseLibraryReference(entry.extends);
+      } else if (
+        entry.extends.includes("\0") ||
+        entry.extends.startsWith("/") ||
+        /^[a-zA-Z]:(?:$|\/)/.test(entry.extends) ||
+        /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(entry.extends) ||
+        entry.extends
+          .split("/")
+          .some((segment) => segment.toLowerCase() === ".git") ||
+        entry.extends.includes("\\")
+      ) {
+        throw new Error("Setlist references must be relative paths or lib://");
+      }
     }
+    if (entry.leadsheet !== undefined && !isInlineLeadsheet(entry.leadsheet))
+      throw new Error("Invalid inline setlist leadsheet");
     if (entry.title !== undefined && typeof entry.title !== "string")
       throw new Error("Setlist entry title must be a string");
     if (entry.key !== undefined && typeof entry.key !== "string")
@@ -446,14 +516,39 @@ export function updateEntry(
     if (!item) throw new Error(`Unknown setlist entry: ${id}`);
     for (const [key, value] of Object.entries(updates)) {
       if (value === undefined) item.delete(key);
-      else item.set(key, value);
+      else item.set(key, isRecord(value) ? doc.createNode(value) : value);
     }
   });
 }
 
+export function updateSetlistTitle(text: string, title: string): string {
+  const result = edit(text, (doc) => {
+    doc.set("title", title);
+  });
+  parseSetlist(result);
+  return result;
+}
+
+export function createSetlist(setlist: {
+  title: string;
+  date?: string;
+  entries?: Array<Omit<SetlistEntry, "id"> & { id?: string }>;
+}): string {
+  let result = edit("format: musicociel/1\ntype: setlist\n", (doc) => {
+    doc.set("title", setlist.title);
+    if (setlist.date) doc.set("date", setlist.date);
+    doc.set("entries", doc.createNode([]));
+  });
+  for (const entry of setlist.entries ?? []) {
+    result = addEntry(result, entry);
+  }
+  parseSetlist(result);
+  return result;
+}
+
 export function resolveReference(fromPath: string, ref: string): string {
   if (ref.startsWith("lib://"))
-    throw new Error("lib:// references are not supported in v0.1");
+    throw new Error("Use resolveSetlistReference for lib:// references");
   if (
     fromPath.startsWith("/") ||
     fromPath.includes("\\") ||

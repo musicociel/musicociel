@@ -119,9 +119,10 @@ export function parseSong(
 export function parseSongOrEmpty(
   path: string,
   text: string,
+  format?: SongFormat,
 ): { song: CoreSong; error?: never } | { song: CoreSong; error: unknown } {
   try {
-    return { song: parseSong(path, text) };
+    return { song: parseSong(path, text, format) };
   } catch (error) {
     return { song: parseChordPro(""), error };
   }

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_SLIDE_LINES,
+  isInlinePlanEntry,
+  isLibraryPlanEntry,
   isSessionPlan,
   isSessionState,
+  MAX_INLINE_LEADSHEET_LENGTH,
   sessionMaxSlideLines,
 } from "../src/protocol/index.js";
 
@@ -78,5 +81,54 @@ describe("session protocol", () => {
     for (const maxSlideLines of [-1, 51, 2.5, null]) {
       expect(isSessionState({ entry: "song", maxSlideLines })).toBe(false);
     }
+  });
+
+  it("validates inline leadsheet plan entries", () => {
+    const inlineEntry = {
+      id: "inline-1",
+      title: "Closing Prayer",
+      leadsheet: {
+        type: "chordpro" as const,
+        content: "{title: Closing Prayer}\n[G]Amen",
+      },
+      key: "G",
+      comment: "Softly",
+    };
+    const libraryEntry = {
+      id: "lib-1",
+      library: "choir",
+      path: "song.cho",
+      commit: "a".repeat(40),
+    };
+
+    expect(isSessionPlan([inlineEntry, libraryEntry])).toBe(true);
+    expect(isInlinePlanEntry(inlineEntry)).toBe(true);
+    expect(isLibraryPlanEntry(inlineEntry)).toBe(false);
+    expect(isInlinePlanEntry(libraryEntry)).toBe(false);
+    expect(isLibraryPlanEntry(libraryEntry)).toBe(true);
+
+    // Rejects mixed inline + library fields
+    expect(isSessionPlan([{ ...inlineEntry, library: "choir" }])).toBe(false);
+    // Rejects unknown format
+    expect(
+      isSessionPlan([
+        {
+          id: "bad-format",
+          leadsheet: { type: "pdf", content: "data" },
+        },
+      ]),
+    ).toBe(false);
+    // Rejects oversized inline leadsheets
+    expect(
+      isSessionPlan([
+        {
+          id: "too-big",
+          leadsheet: {
+            type: "chordpro",
+            content: "a".repeat(MAX_INLINE_LEADSHEET_LENGTH + 1),
+          },
+        },
+      ]),
+    ).toBe(false);
   });
 });

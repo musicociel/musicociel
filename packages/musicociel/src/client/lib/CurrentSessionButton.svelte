@@ -3,12 +3,14 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { Link, Radio, Unlink } from "@lucide/svelte";
+  import { Link, ListMusic, Radio, Unlink } from "@lucide/svelte";
   import {
-    currentSessionStore,
-    validateCurrentSession,
-    type CurrentSessionRecord,
-  } from "./current-session.js";
+    currentListStore,
+    hasSetlistDraft,
+    setlistDraftUpdatedEvent,
+    type CurrentListRecord,
+  } from "./current-list.js";
+  import { validateCurrentSession } from "./current-session.js";
   import * as m from "./paraglide/messages.js";
   import IconButton from "./ui/IconButton.svelte";
 
@@ -25,64 +27,117 @@
     ended = false,
     onSync,
   }: Props = $props();
-  let current = $state<CurrentSessionRecord | null>(null);
-  const onSessionPage = $derived(
+  let current = $state<CurrentListRecord | null>(null);
+  let draftRevision = $state(0);
+
+  const onCurrentPage = $derived(
     current !== null &&
-      page.route.id === "/session/[room]" &&
-      page.params.room === current.room,
+      (current.kind === "session"
+        ? page.route.id === "/session/[room]" &&
+          page.params.room === current.room
+        : page.route.id === "/lib/[library]/setlist/[...path]" &&
+          page.params.library === current.library &&
+          page.params.path === current.path),
   );
+
+  const hasUnsavedDraft = $derived.by(() => {
+    void draftRevision;
+    return current?.kind === "setlist"
+      ? hasSetlistDraft(current.library, current.path)
+      : false;
+  });
+
   const label = $derived(
     sessionPage
       ? following
         ? m.following()
         : m.notFollowingTapToFollow()
-      : current
+      : current?.kind === "session"
         ? m.backToSession({ name: current.name })
-        : m.appName(),
+        : current?.kind === "setlist"
+          ? m.backToSetlist({ name: current.name })
+          : m.appName(),
   );
-  const icon = $derived(sessionPage ? (following ? Link : Unlink) : Radio);
+
+  const icon = $derived(
+    sessionPage
+      ? following
+        ? Link
+        : Unlink
+      : current?.kind === "setlist"
+        ? ListMusic
+        : Radio,
+  );
+
   const buttonClass = $derived(
-    sessionPage && following
+    (sessionPage && following) || hasUnsavedDraft
       ? "h-9 min-h-9 w-9 min-w-9 text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-950 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
       : "h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10",
   );
 
   onMount(() => {
     let validatedRoom = "";
-    const unsubscribe = currentSessionStore.subscribe((value) => {
+    const unsubscribe = currentListStore.subscribe((value) => {
       current = value;
-      if (!value) validatedRoom = "";
-      else if (value.room !== validatedRoom) {
+      if (!value || value.kind !== "session") {
+        validatedRoom = "";
+      } else if (value.room !== validatedRoom) {
         validatedRoom = value.room;
         void validateCurrentSession();
       }
     });
-    const validateWhenOnline = () => void validateCurrentSession();
+    const validateWhenOnline = () => {
+      if (current?.kind === "session") void validateCurrentSession();
+    };
+    const handleDraftUpdate = () => {
+      draftRevision += 1;
+    };
     window.addEventListener("online", validateWhenOnline);
+    window.addEventListener(setlistDraftUpdatedEvent, handleDraftUpdate);
+    window.addEventListener("storage", handleDraftUpdate);
     return () => {
       unsubscribe();
       window.removeEventListener("online", validateWhenOnline);
+      window.removeEventListener(setlistDraftUpdatedEvent, handleDraftUpdate);
+      window.removeEventListener("storage", handleDraftUpdate);
     };
   });
 
-  function returnToSession() {
+  function returnToList() {
     if (sessionPage) {
       onSync?.();
       return;
     }
-    if (current)
+    if (!current) return;
+    if (current.kind === "session") {
       void goto(resolve("/session/[room]#follow=1", { room: current.room }));
+    } else {
+      void goto(
+        resolve("/lib/[library]/setlist/[...path]", {
+          library: current.library,
+          path: current.path,
+        }),
+      );
+    }
   }
 </script>
 
-{#if current && (sessionPage || !onSessionPage)}
-  <IconButton
-    {icon}
-    {label}
-    title={label}
-    class={buttonClass}
-    pressed={sessionPage ? following : undefined}
-    disabled={sessionPage && ended}
-    onclick={returnToSession}
-  />
+{#if current && (sessionPage || !onCurrentPage)}
+  <span class="relative inline-flex">
+    <IconButton
+      {icon}
+      {label}
+      title={label}
+      class={buttonClass}
+      pressed={sessionPage ? following : undefined}
+      disabled={sessionPage && ended}
+      onclick={returnToList}
+    />
+    {#if hasUnsavedDraft && !sessionPage}
+      <span
+        class="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-brand-600 ring-2 ring-white dark:ring-neutral-900"
+        aria-hidden="true"
+      ></span>
+    {/if}
+  </span>
 {/if}

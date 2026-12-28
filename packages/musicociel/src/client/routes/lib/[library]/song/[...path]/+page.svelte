@@ -49,8 +49,13 @@
   import HeaderStart from "#lib/HeaderStart.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
+    addToCurrentSetlist,
+    buildInlineSessionEntry,
+    currentListStore,
+    type CurrentListRecord,
+  } from "#lib/current-list";
+  import {
     addToCurrentSession,
-    currentSessionStore,
     loadCurrentSessionPlan,
     makeCurrentInSession,
     type CurrentSessionRecord,
@@ -161,7 +166,14 @@
   const canSelectSectionForRehearsal = $derived(
     rehearsalOpen && (markMode || mtState.markers.length > 0),
   );
-  let currentSession = $state<CurrentSessionRecord | null>(null);
+  let currentList = $state<CurrentListRecord | null>(null);
+  const currentSession = $derived(
+    currentList?.kind === "session" ? currentList : null,
+  );
+  const currentSetlist = $derived(
+    currentList?.kind === "setlist" ? currentList : null,
+  );
+  let addingToSetlist = $state(false);
   let currentSessionPlan = $state<
     Awaited<ReturnType<typeof loadCurrentSessionPlan>> | undefined
   >(undefined);
@@ -191,7 +203,8 @@
   const canAddSongToCurrentSession = $derived(
     !currentSessionOffline &&
       (currentSessionIsLocal ||
-        (!isLocalLibraryId(library) && Boolean(baseCommit))),
+        isLocalLibraryId(library) ||
+        Boolean(baseCommit)),
   );
   const currentSessionActions = $derived(
     !loading && !error && currentSession && currentSessionPlan
@@ -486,14 +499,52 @@
     }
   }
 
-  function updateCurrentSession(makeCurrent: boolean) {
+  async function updateCurrentSession(makeCurrent: boolean) {
     if (!currentSession || !canAddSongToCurrentSession) return;
-    void addToCurrentSession(
-      { library, path, commit: baseCommit || "local" },
-      makeCurrent,
-    )
-      .then((href) => goto(resolve(href.slice(1) as `session/${string}`)))
-      .catch(() => {});
+    try {
+      let href: string;
+      if (!currentSessionIsLocal && isLocalLibraryId(library)) {
+        const inlineEntry = await buildInlineSessionEntry("temp", {
+          library,
+          path,
+          title: songMetadata.title,
+          artist: songMetadata.artist,
+        });
+        href = await addToCurrentSession(
+          {
+            leadsheet: inlineEntry.leadsheet!,
+            title: inlineEntry.title,
+            artist: inlineEntry.artist,
+          },
+          makeCurrent,
+        );
+      } else {
+        href = await addToCurrentSession(
+          { library, path, commit: baseCommit || "local" },
+          makeCurrent,
+        );
+      }
+      await goto(resolve(href.slice(1) as `session/${string}`));
+    } catch {
+      // Handled by toast in addToCurrentSession
+    }
+  }
+
+  async function addSongToCurrentSetlist() {
+    if (!currentSetlist?.canEdit || addingToSetlist) return;
+    addingToSetlist = true;
+    try {
+      await addToCurrentSetlist({
+        library,
+        path,
+        title: songMetadata.title,
+        artist: songMetadata.artist,
+      });
+    } catch {
+      error = m.error();
+    } finally {
+      addingToSetlist = false;
+    }
   }
 
   function makeCurrentInCurrentSession(entryId: string) {
@@ -692,8 +743,8 @@
     const unsubscribeMt = engine.subscribe((value) => {
       mtState = value;
     });
-    const unsubscribe = currentSessionStore.subscribe((value) => {
-      currentSession = value;
+    const unsubscribe = currentListStore.subscribe((value) => {
+      currentList = value;
       currentSessionPlan = undefined;
     });
     const refreshCurrentPlan = () => {
@@ -800,7 +851,16 @@
     >
       <Badge variant="danger">{m.offline()}</Badge>
     </span>
-    {#if currentSession && currentSessionPlan && currentSessionActions}
+    {#if currentSetlist?.canEdit && !loading && !error}
+      <IconButton
+        icon={ListPlus}
+        label={m.addToSetlist()}
+        title={m.addToSetlist()}
+        class="h-8 min-h-8 w-8 min-w-8"
+        disabled={addingToSetlist}
+        onclick={() => void addSongToCurrentSetlist()}
+      />
+    {:else if currentSession && currentSessionPlan && currentSessionActions}
       {#if currentSessionActions.inPlan}
         {#if currentSessionActions.makeCurrent && currentSessionActions.makeCurrentEntryId}
           <IconButton

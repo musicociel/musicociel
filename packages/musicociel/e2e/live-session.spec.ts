@@ -1219,9 +1219,9 @@ test("session plan rows save key and capo", async ({ page, server }) => {
     await row.getByRole("button", { name: "Actions" }).click();
     await page
       .locator("#plan-actions-0")
-      .getByRole("button", { name: "Key & capo…" })
+      .getByRole("button", { name: "Key, capo & comment…" })
       .click();
-    return page.getByRole("dialog", { name: "Key & capo" });
+    return page.getByRole("dialog", { name: /Key, capo & comment/ });
   };
 
   const editor = await openEditor();
@@ -1230,9 +1230,9 @@ test("session plan rows save key and capo", async ({ page, server }) => {
   const capoPlus = editor.getByRole("button", { name: "Capo +1" });
   for (let step = 0; step < 3; step += 1) await capoPlus.click();
   await editor.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("dialog", { name: "Key & capo…" })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole("dialog", { name: /Key, capo & comment/ }),
+  ).toHaveCount(0);
 
   const reopenedEditor = await openEditor();
   await expect(
@@ -1242,7 +1242,9 @@ test("session plan rows save key and capo", async ({ page, server }) => {
     reopenedEditor.locator('[data-control-value="capo"]'),
   ).toHaveText("3");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Key & capo" })).toHaveCount(0);
+  await expect(
+    page.getByRole("dialog", { name: /Key, capo & comment/ }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("dialog", { name: "Session", exact: true }),
   ).toBeVisible();
@@ -1260,8 +1262,8 @@ test("reset session display key and capo survive song browsing", async ({
     .getByRole("dialog", { name: "Session", exact: true })
     .locator(".plan-row")
     .first();
-  await row.getByRole("button", { name: "Key & capo…" }).click();
-  const planDialog = page.getByRole("dialog", { name: "Key & capo" });
+  await row.getByRole("button", { name: "Key, capo & comment" }).click();
+  const planDialog = page.getByRole("dialog", { name: /Key, capo & comment/ });
   await planDialog
     .getByRole("combobox", { name: "Key", exact: true })
     .selectOption({ label: "A (+2)" });
@@ -1458,8 +1460,8 @@ test("minor key options preserve an unset capo override", async ({
 
   const row = page.locator(".plan-row").filter({ hasText: "Minor Key Capo" });
   await expect(row).toBeVisible();
-  await row.getByRole("button", { name: "Key & capo…" }).click();
-  const editor = page.getByRole("dialog", { name: "Key & capo" });
+  await row.getByRole("button", { name: "Key, capo & comment" }).click();
+  const editor = page.getByRole("dialog", { name: /Key, capo & comment/ });
   const key = editor.getByRole("combobox", { name: "Key", exact: true });
   const capo = editor.locator('[data-control-value="capo"]');
   await expect(capo).toHaveText("2");

@@ -420,10 +420,12 @@ test("small-phone routes fit at 320px and 360px", async ({
   await planActions.click();
   await page
     .locator("#plan-actions-0")
-    .getByRole("button", { name: "Key & capo…" })
+    .getByRole("button", { name: "Key, capo & comment…" })
     .click();
   await expect(planMenu).toBeHidden();
-  await expect(page.getByRole("dialog", { name: "Key & capo" })).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: /Key, capo & comment/u }),
+  ).toBeVisible();
   await capture("session-plan-key-capo");
   await page.keyboard.press("Escape");
   await openSessionPanel(page);

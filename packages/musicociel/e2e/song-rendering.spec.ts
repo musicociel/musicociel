@@ -316,12 +316,24 @@ test("negative setlist capos round-trip and song font size reaches 10px", async 
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
-  const capo = page.getByRole("spinbutton", {
-    name: "Capo Amazing Grace",
+  const firstRow = page
+    .locator("[data-setlist-entry]")
+    .filter({ hasText: "Amazing Grace" })
+    .first();
+  await firstRow.getByRole("button", { name: "Key, capo & comment" }).click();
+  const optionsDialog = page.getByRole("dialog", {
+    name: /Key, capo & comment/u,
   });
-  await expect(capo).toHaveAttribute("min", "-11");
-  await expect(capo).toHaveAttribute("max", "11");
-  await capo.fill("-3");
+  await expect(optionsDialog).toBeVisible();
+  const decreaseCapo = optionsDialog.getByRole("button", { name: "Capo −1" });
+  for (let step = 0; step < 3; step += 1) await decreaseCapo.click();
+  await expect(optionsDialog.locator('[data-control-value="capo"]')).toHaveText(
+    "-3",
+  );
+  await optionsDialog
+    .getByRole("button", { name: "Save", exact: true })
+    .click();
+  await expect(optionsDialog).toHaveCount(0);
   const savedSetlist = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname ===
@@ -331,7 +343,12 @@ test("negative setlist capos round-trip and song font size reaches 10px", async 
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await savedSetlist;
   await page.reload();
-  await expect(capo).toHaveValue("-3");
+  await expect(
+    page
+      .locator("[data-setlist-entry]")
+      .filter({ hasText: "Amazing Grace" })
+      .first(),
+  ).toContainText("Capo -3");
 
   await gotoApp(
     page,

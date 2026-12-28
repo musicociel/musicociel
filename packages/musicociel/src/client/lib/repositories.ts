@@ -13,6 +13,7 @@ import {
   type RepositoryWriteOptions,
   type RepositoryWriteResult,
 } from "@musicociel/repository";
+import { sha256 } from "@musicociel/publication/client";
 import { authHeaders, libraryFileUrl, librarySnapshotUrl } from "./api.js";
 import { syncLibraryPublication } from "./library.js";
 import {
@@ -114,23 +115,33 @@ export class RemoteRepository implements RepositoryBackend {
 
   async read(rawPath: string): Promise<Uint8Array> {
     const path = normalizeRepositoryPath(rawPath);
-    let deniedStatus: 401 | 403 | undefined;
+    let response: Response | undefined;
     try {
-      const response = await this.fetcher(libraryFileUrl(this.id, path), {
+      response = await this.fetcher(libraryFileUrl(this.id, path), {
         cache: "no-store",
       });
-      if (response.ok) return new Uint8Array(await response.arrayBuffer());
-      if (response.status === 401 || response.status === 403) {
-        deniedStatus = response.status;
-      }
     } catch {
       // Fall back to offline cache when server is unreachable.
     }
-    if (deniedStatus !== undefined) {
-      throw new RepositoryAccessError(
-        deniedStatus,
-        `Access denied (${deniedStatus}): ${this.id}/${path}`,
-      );
+    if (response) {
+      if (response.ok) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const head = response.headers.get("X-Library-Head");
+        await this.withStore(async (store) => {
+          await store.put(path, bytes, sha256(bytes));
+          if (head && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(head)) {
+            await store.putSnapshot(head, path, bytes);
+          }
+        }).catch(() => {});
+        return bytes;
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new RepositoryAccessError(
+          response.status,
+          `Access denied (${response.status}): ${this.id}/${path}`,
+        );
+      }
+      throw new Error(`Read failed (${response.status}): ${this.id}/${path}`);
     }
     return this.withStore(async (store) => {
       const cached = await store.get(path);
@@ -248,6 +259,12 @@ export class RemoteRepository implements RepositoryBackend {
         }
         const nextHead = response.headers.get("X-Library-Head");
         if (nextHead) currentHead = nextHead;
+        await this.withStore(async (store) => {
+          await store.put(path, bytes, sha256(bytes));
+          if (nextHead && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(nextHead)) {
+            await store.putSnapshot(nextHead, path, bytes);
+          }
+        }).catch(() => {});
       }
     }
     return currentHead ? { head: currentHead } : {};

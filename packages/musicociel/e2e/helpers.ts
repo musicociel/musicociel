@@ -302,14 +302,15 @@ export async function selectSong(
   page: Page,
   searchText: string,
 ): Promise<void> {
-  const picker = page.getByRole("combobox", { name: "Choose a song" });
-  await picker.fill(searchText);
-  const option = page
-    .getByRole("option")
-    .filter({ hasText: searchText })
-    .first();
-  await expect(option).toBeVisible();
-  await option.click();
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  await expect(dialog).toBeVisible();
+  const input = dialog.getByRole("searchbox");
+  await input.fill(searchText);
+  const result = dialog.locator("li").filter({ hasText: searchText }).first();
+  await expect(result).toBeVisible();
+  await result.getByRole("button", { name: /Add to/ }).click();
+  await page.keyboard.press("Escape");
 }
 
 export async function openSessionPanel(page: Page): Promise<void> {

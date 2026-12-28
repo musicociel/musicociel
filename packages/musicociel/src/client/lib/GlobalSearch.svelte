@@ -5,12 +5,17 @@
   import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
+    addToCurrentSetlist,
+    buildInlineSessionEntry,
+    currentListStore,
+    type CurrentListRecord,
+  } from "#lib/current-list";
+  import {
     addToCurrentSession,
-    currentSessionStore,
     loadCurrentSessionPlan,
     makeCurrentInSession,
-    type CurrentSessionRecord,
   } from "#lib/current-session";
+  import { isLocalLibraryId } from "#lib/local-repositories";
   import { isLocalSessionId } from "#lib/local-sessions";
   import {
     globalSearchActionsEnabled,
@@ -75,7 +80,13 @@
   );
   let searchInput = $state<HTMLInputElement>();
   let addingKey = $state("");
-  let currentSession = $state<CurrentSessionRecord | null>(null);
+  let currentList = $state<CurrentListRecord | null>(null);
+  const currentSession = $derived(
+    currentList?.kind === "session" ? currentList : null,
+  );
+  const currentSetlist = $derived(
+    currentList?.kind === "setlist" ? currentList : null,
+  );
   let currentSessionPlan = $state<SessionPlanEntry[]>([]);
   let currentSessionLiveEntryId = $state<string | undefined>();
   let currentSessionPlanLoaded = $state(false);
@@ -95,19 +106,29 @@
           ...(canAddToPlan ? ["editPlan"] : []),
           ...(canSetSong ? ["setSong"] : []),
         ])
-      : (currentSession?.rights ?? []),
+      : currentSession
+        ? currentSession.rights
+        : currentSetlist?.canEdit
+          ? ["editPlan"]
+          : [],
   );
   const actionPlanLoaded = $derived(
-    onAddToPlan !== undefined || currentSessionPlanLoaded,
+    onAddToPlan !== undefined ||
+      currentSetlist !== null ||
+      currentSessionPlanLoaded,
   );
   const searchActionsDisabled = $derived(
     !globalSearchActionsEnabled(!loading, actionPlanLoaded),
   );
   const externalOffline = $derived(
     !onAddToPlan &&
-      !isLocalSessionId(currentSession?.room) &&
+      currentSession !== null &&
+      !isLocalSessionId(currentSession.room) &&
       (connectivityState.server === "offline" ||
         (typeof navigator !== "undefined" && !navigator.onLine)),
+  );
+  const isSetlistQuickAdd = $derived(
+    !onAddToPlan && Boolean(currentSetlist?.canEdit),
   );
 
   function songActionsFor(song: GlobalSearchSong) {
@@ -177,7 +198,7 @@
         : action === "addAndMakeCurrent"
           ? onAddAndMakeCurrent
           : onMakeCurrent;
-    if (!handler && !currentSession) return;
+    if (!handler && !currentSession && !isSetlistQuickAdd) return;
     addingKey = `${song.library}\0${song.path}`;
     try {
       let sessionHref: string | undefined;
@@ -185,14 +206,62 @@
         if (onMakeCurrent) await onMakeCurrent(song, entryId ?? "");
         else if (entryId) sessionHref = await makeCurrentInSession(entryId);
       } else if (action === "add") {
-        if (onAddToPlan) await onAddToPlan(song);
-        else
+        if (onAddToPlan) {
+          await onAddToPlan(song);
+        } else if (isSetlistQuickAdd) {
+          await addToCurrentSetlist({
+            library: song.library,
+            path: song.path,
+            title: song.title,
+            artist: song.artist,
+          });
+          return;
+        } else if (
+          currentSession &&
+          !isLocalSessionId(currentSession.room) &&
+          isLocalLibraryId(song.library)
+        ) {
+          const inlineEntry = await buildInlineSessionEntry("temp", {
+            library: song.library,
+            path: song.path,
+            title: song.title,
+            artist: song.artist,
+          });
+          sessionHref = await addToCurrentSession(
+            {
+              leadsheet: inlineEntry.leadsheet!,
+              title: inlineEntry.title,
+              artist: inlineEntry.artist,
+            },
+            false,
+          );
+        } else {
           sessionHref = await addToCurrentSession(
             { library: song.library, path: song.path, commit: song.commit },
             false,
           );
+        }
       } else if (onAddAndMakeCurrent) {
         await onAddAndMakeCurrent(song);
+      } else if (
+        currentSession &&
+        !isLocalSessionId(currentSession.room) &&
+        isLocalLibraryId(song.library)
+      ) {
+        const inlineEntry = await buildInlineSessionEntry("temp", {
+          library: song.library,
+          path: song.path,
+          title: song.title,
+          artist: song.artist,
+        });
+        sessionHref = await addToCurrentSession(
+          {
+            leadsheet: inlineEntry.leadsheet!,
+            title: inlineEntry.title,
+            artist: inlineEntry.artist,
+          },
+          true,
+        );
       } else {
         sessionHref = await addToCurrentSession(
           { library: song.library, path: song.path, commit: song.commit },
@@ -246,8 +315,8 @@
   }
 
   onMount(() => {
-    const unsubscribeCurrentSession = currentSessionStore.subscribe((value) => {
-      currentSession = value;
+    const unsubscribeCurrentList = currentListStore.subscribe((value) => {
+      currentList = value;
     });
     const openFromHeader = () => (open = true);
     window.addEventListener(GLOBAL_SEARCH_OPEN_EVENT, openFromHeader);
@@ -273,7 +342,7 @@
     }
     window.addEventListener("keydown", handleShortcut, { capture: true });
     return () => {
-      unsubscribeCurrentSession();
+      unsubscribeCurrentList();
       window.removeEventListener(GLOBAL_SEARCH_OPEN_EVENT, openFromHeader);
       window.removeEventListener("keydown", handleShortcut, { capture: true });
     };
@@ -369,15 +438,19 @@
                     .join(" · ")}
                 </span>
               </a>
-              {#if actionPlanLoaded && (onAddToPlan !== undefined || currentSession !== null)}
+              {#if actionPlanLoaded && (onAddToPlan !== undefined || currentSession !== null || isSetlistQuickAdd)}
                 <div class="flex shrink-0 items-center gap-1">
                   {#if songActionsFor(song).addToPlan}
                     <IconButton
                       icon={ListPlus}
-                      label={m.addToPlan()}
+                      label={isSetlistQuickAdd
+                        ? m.addToSetlist()
+                        : m.addToPlan()}
                       title={externalOffline
                         ? m.currentSessionOffline()
-                        : m.addToPlan()}
+                        : isSetlistQuickAdd
+                          ? m.addToSetlist()
+                          : m.addToPlan()}
                       class="h-8 min-h-8 w-8 min-w-8"
                       disabled={addingKey !== "" ||
                         externalOffline ||

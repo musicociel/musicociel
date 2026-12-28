@@ -1,14 +1,22 @@
 import {
   addEntry,
+  createSetlist,
+  formatLibraryReference,
   InvalidSetlistCapoError,
   moveEntry,
   parseSetlist,
   removeEntry,
   resolveReference,
   updateEntry,
+  updateSetlistTitle,
 } from "@musicociel/format";
 import type { Setlist, SetlistEntry } from "@musicociel/format";
 import { parse } from "@musicociel/plain-yaml";
+import {
+  isInlinePlanEntry,
+  isLibraryPlanEntry,
+  type SessionPlanEntry,
+} from "../../protocol/index.js";
 
 export { InvalidSetlistCapoError };
 export class InvalidSetlistPathError extends Error {}
@@ -79,12 +87,14 @@ export function relocateSetlistReferences(
     throw new Error("Invalid setlist entries");
   }
   return value.entries.reduce((current, value) => {
-    if (
-      !isRecord(value) ||
-      typeof value.id !== "string" ||
-      typeof value.extends !== "string"
-    ) {
+    if (!isRecord(value) || typeof value.id !== "string") {
       throw new Error("Invalid setlist entry");
+    }
+    if (
+      typeof value.extends !== "string" ||
+      value.extends.startsWith("lib://")
+    ) {
+      return current;
     }
     const resolvedPath = normalizeSetlistPath(
       resolveReference(normalizedOldPath, value.extends),
@@ -128,4 +138,65 @@ export function canStartSetlistSession(
   parseError: string,
 ): boolean {
   return !creating && !dirty && !parseError;
+}
+
+export function renameSetlist(source: string, title: string): string {
+  return updateSetlistTitle(source, title);
+}
+
+export function setlistFromSessionPlan(options: {
+  title: string;
+  targetLibrary: string;
+  targetSetlistPath: string;
+  plan: readonly SessionPlanEntry[];
+  inlineForLocal?: Record<
+    string,
+    { type: "chordpro" | "opensong"; content: string }
+  >;
+}): string {
+  const normalizedTarget = normalizeSetlistPath(options.targetSetlistPath);
+  const entries: Array<Omit<SetlistEntry, "id"> & { id?: string }> = [];
+  for (const item of options.plan) {
+    if (isInlinePlanEntry(item)) {
+      entries.push({
+        id: item.id,
+        leadsheet: item.leadsheet,
+        ...(item.title ? { title: item.title } : {}),
+        ...(item.key ? { key: item.key } : {}),
+        ...(item.capo !== undefined ? { capo: item.capo } : {}),
+        ...(item.comment ? { comment: item.comment } : {}),
+      });
+      continue;
+    }
+    if (!isLibraryPlanEntry(item)) continue;
+    const inlineOverride =
+      options.inlineForLocal?.[`${item.library}\0${item.path}`];
+    if (inlineOverride) {
+      entries.push({
+        id: item.id,
+        leadsheet: inlineOverride,
+        ...(item.title ? { title: item.title } : {}),
+        ...(item.key ? { key: item.key } : {}),
+        ...(item.capo !== undefined ? { capo: item.capo } : {}),
+        ...(item.comment ? { comment: item.comment } : {}),
+      });
+      continue;
+    }
+    const extendsRef =
+      item.library === options.targetLibrary
+        ? referenceForSong(normalizedTarget, item.path)
+        : formatLibraryReference(item.library, item.path);
+    entries.push({
+      id: item.id,
+      extends: extendsRef,
+      ...(item.title ? { title: item.title } : {}),
+      ...(item.key ? { key: item.key } : {}),
+      ...(item.capo !== undefined ? { capo: item.capo } : {}),
+      ...(item.comment ? { comment: item.comment } : {}),
+    });
+  }
+  return createSetlist({
+    title: options.title.trim() || "Setlist",
+    entries,
+  });
 }
