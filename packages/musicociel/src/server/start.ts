@@ -3213,7 +3213,7 @@ export function cliUsageText(): string {
     "",
     "Subcommands:",
     "  musicociel users <list|add|passwd|groups|remove>  Manage local accounts",
-    "  musicociel publish <source...> --out <dir>        Build a static site",
+    "  musicociel publish [source...] --out <dir>        Build a static site",
     "",
     "Without a CLI library, the server starts empty. Add managed libraries in",
     "the web interface; their paths are created under data/libraries/<name>.",

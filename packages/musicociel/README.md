@@ -36,8 +36,9 @@ as `/#/join#i=…` and `/#/login#reset=…`.
 The client reads page-relative `ui.yml` instead of `/server.json`. On a server,
 pass `--ui <file>` or set `ui: <file>` in `config.yml` to disable account or
 session features; overrides cannot enable features or change the server's
-library URLs. Static publishing accepts `--ui <file>` to change library URLs,
-but cannot enable server features.
+library URLs. `musicociel publish [source...] --out <dir>` builds a static
+site; without sources, it publishes an empty app. Static publishing accepts
+`--ui <file>` to change library URLs, but cannot enable server features.
 
 Releases are made manually with the GitHub Actions **Release** workflow using
 a semver version such as `0.1.0`. See the repository README for package and

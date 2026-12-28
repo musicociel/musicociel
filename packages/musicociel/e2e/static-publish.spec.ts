@@ -1,6 +1,6 @@
 import { gotoApp, expectAppUrl } from "./helpers.js";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,13 +25,17 @@ test("published static site works under a subpath with hash routing and no serve
   page,
 }) => {
   const outDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-static-"));
-  const demoDir = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../../deploy/demo-library",
+  const sourceDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-static-src-"));
+  await copyFile(
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "fixtures/songs/amazing-grace.cho",
+    ),
+    join(sourceDir, "amazing-grace.cho"),
   );
 
   await publishSite({
-    sources: [{ dir: demoDir, name: "demo" }],
+    sources: [{ dir: sourceDir, name: "demo" }],
     outDir,
   });
 
@@ -99,7 +103,7 @@ test("published static site works under a subpath with hash routing and no serve
     ).toBeVisible();
     await expect(page.locator("header h1")).not.toHaveText("Libraries");
     await expect(
-      page.locator(".song-line").filter({ hasText: "That saved a wretch" }),
+      page.locator(".song-line").filter({ hasText: "grace! how" }),
     ).toBeVisible();
 
     expect(uiResponses.length).toBeGreaterThan(0);
@@ -122,5 +126,6 @@ test("published static site works under a subpath with hash routing and no serve
       server.close(() => resolveClose()),
     );
     await rm(outDir, { recursive: true, force: true });
+    await rm(sourceDir, { recursive: true, force: true });
   }
 });

@@ -117,7 +117,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Publish static site
-        run: node packages/musicociel/bin/musicociel.js publish deploy/demo-library --out dist-pages --name demo
+        run: node packages/musicociel/bin/musicociel.js publish --out dist-pages
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

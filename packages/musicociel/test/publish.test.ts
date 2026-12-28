@@ -28,6 +28,28 @@ afterEach(async () => {
 });
 
 describe("static site publication", () => {
+  it("publishes an empty app without source libraries", async () => {
+    const clientDir = await makeTempDir("musicociel-pub-empty-client-");
+    const outDir = await makeTempDir("musicociel-pub-empty-out-");
+    await writeFile(join(clientDir, "index.html"), "<!doctype html>");
+
+    const result = await publishSite({
+      sources: [],
+      outDir,
+      clientDir,
+    });
+
+    expect(result.libraries).toEqual([]);
+    expect(existsSync(join(outDir, "index.html"))).toBe(true);
+    expect(existsSync(join(outDir, ".nojekyll"))).toBe(true);
+    expect(
+      JSON.parse(await readFile(join(outDir, "publications.json"), "utf8")),
+    ).toEqual([]);
+    expect(
+      parseYaml<UiConfig>(await readFile(join(outDir, "ui.yml"), "utf8")),
+    ).toEqual(STATIC_UI_CONFIG);
+  });
+
   it("publishes songs and setlists and syncs cleanly under a subpath", async () => {
     const sourceDir = await makeTempDir("musicociel-pub-src-");
     const clientDir = await makeTempDir("musicociel-pub-client-");
@@ -247,5 +269,21 @@ describe("static site publication", () => {
       }),
     ).toBe(1);
     expect(err.join("\n")).toContain("--out");
+
+    const clientDir = await makeTempDir("musicociel-pub-cli-client-");
+    const emptyOutDir = await makeTempDir("musicociel-pub-cli-out-");
+    await writeFile(join(clientDir, "index.html"), "<!doctype html>");
+    expect(
+      await runPublishCli(["--out", emptyOutDir], {
+        stdout: (line) => out.push(line),
+        stderr: (line) => err.push(line),
+        clientDir,
+      }),
+    ).toBe(0);
+    expect(
+      JSON.parse(
+        await readFile(join(emptyOutDir, "publications.json"), "utf8"),
+      ),
+    ).toEqual([]);
   });
 });

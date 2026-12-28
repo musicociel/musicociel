@@ -130,9 +130,6 @@ async function resolveVersion(
 export async function publishSite(
   options: PublishOptions,
 ): Promise<PublishResult> {
-  if (!options.sources.length) {
-    throw new Error("At least one source library directory is required.");
-  }
   const uiOverride = options.uiFile
     ? parsePublishUiOverride(await readFile(options.uiFile, "utf8"))
     : {};
@@ -298,13 +295,13 @@ export async function publishSite(
 
 export function publishUsageText(): string {
   return [
-    "Usage: musicociel publish <source...> --out <dir> [--name <library>]",
+    "Usage: musicociel publish [source...] --out <dir> [--name <library>]",
     "",
     "Build a self-contained static Musicociel site (GitHub Pages / CDN / offline).",
     "",
     "Options:",
     "  -o, --out <dir>       Output directory for the static site (required)",
-    "  --name <library>      Library name (can be repeated once per <source>)",
+    "  --name <library>      Library name (can be repeated once per source)",
     "  --include-audio       Include arrangement audio tracks in the static site",
     "  --ui <file>           Override static library URLs",
     "  -h, --help            Show this help message",
@@ -313,13 +310,14 @@ export function publishUsageText(): string {
 
 export async function runPublishCli(
   args: string[],
-  io: {
+  options: {
     stdout?: (line: string) => void;
     stderr?: (line: string) => void;
+    clientDir?: string;
   } = {},
 ): Promise<number> {
-  const stdout = io.stdout ?? ((line: string) => console.log(line));
-  const stderr = io.stderr ?? ((line: string) => console.error(line));
+  const stdout = options.stdout ?? ((line: string) => console.log(line));
+  const stderr = options.stderr ?? ((line: string) => console.error(line));
 
   if (args.includes("-h") || args.includes("--help") || args.length === 0) {
     stdout(publishUsageText());
@@ -375,10 +373,6 @@ export async function runPublishCli(
     stderr("Missing required option: --out <dir>");
     return 1;
   }
-  if (!dirs.length) {
-    stderr("At least one source library directory is required.");
-    return 1;
-  }
   if (names.length > dirs.length) {
     stderr("More --name options provided than source directories.");
     return 1;
@@ -393,6 +387,7 @@ export async function runPublishCli(
       })),
       ...(uiFile ? { uiFile } : {}),
       ...(includeAudio ? { includeAudio: true } : {}),
+      ...(options.clientDir ? { clientDir: options.clientDir } : {}),
     });
     for (const lib of result.libraries) {
       stdout(
