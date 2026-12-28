@@ -2477,6 +2477,11 @@ export async function startServer(
           persisted = true;
           await auth.removeScope(`library:${name}`);
           stopWatchingLibrary(name);
+          lfsStores.delete(name);
+          await rm(join(dataDir, "lfs", name), {
+            recursive: true,
+            force: true,
+          });
           res.writeHead(204).end();
         } catch (error) {
           libraries.set(name, library);
