@@ -53,6 +53,7 @@
   const isHome = $derived(routeId === "/");
   const routeTitle = $derived.by(() => {
     if (isHome) return m.home();
+    if (routeId === "/login") return m.signIn();
     if (routeId === "/join") return m.joinSession();
     if (routeId === "/devices") return m.access();
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
@@ -184,7 +185,38 @@
       {#if headerActions.length}
         <div class="flex shrink-0 items-center gap-1">
           {#each headerActions as action (action.label)}
-            {#if action.iconOnly}
+            {#if action.menuItems?.length && !action.disabled}
+              <details class="relative shrink-0">
+                <summary
+                  class="inline-flex min-h-9 cursor-pointer list-none items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-2 text-sm font-medium text-neutral-900 hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-500 sm:px-3 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                  aria-label={action.label}
+                  title={action.title ?? action.label}
+                >
+                  <action.icon size={16} aria-hidden="true" />
+                  <span class="sr-only sm:not-sr-only">{action.label}</span>
+                </summary>
+                <div
+                  class="absolute right-0 top-full z-30 mt-1 grid min-w-44 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+                >
+                  {#each action.menuItems as item (item.label)}
+                    <button
+                      type="button"
+                      class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      onclick={(event) => {
+                        (
+                          event.currentTarget.closest(
+                            "details",
+                          ) as HTMLDetailsElement | null
+                        )?.removeAttribute("open");
+                        item.onclick();
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  {/each}
+                </div>
+              </details>
+            {:else if action.iconOnly}
               <IconButton
                 icon={action.icon}
                 label={action.label}

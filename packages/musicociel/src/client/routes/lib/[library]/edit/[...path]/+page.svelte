@@ -23,6 +23,7 @@
     type LibraryHead,
   } from "#lib/api";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+  import { repositories } from "#lib/repositories";
   import * as m from "#lib/paraglide/messages.js";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
@@ -153,25 +154,20 @@
 
   async function reload() {
     try {
-      if (isLocalLibraryId(library)) {
-        await localRepositories.init();
-        const backend = localRepositories.get(library);
-        if (!backend) throw new Error(m.error());
+      await repositories.init();
+      const backend = await repositories.get(library);
+      if (!backend) throw new Error(m.error());
+      if (backend.kind === "remote") {
+        const reloaded = await readLibraryFileAtHead(library, path);
+        source = reloaded.text;
+        baseCommit = reloaded.commit;
+      } else {
         source = await backend.readText(path);
-        sourceFormat = songFormat(path, source);
-        baselineSource = source;
-        baselinePath = path;
-        song = parsePreview(path, source, sourceFormat);
-        message = "";
-        return;
       }
-      const reloaded = await readLibraryFileAtHead(library, path);
-      source = reloaded.text;
       sourceFormat = songFormat(path, source);
       baselineSource = source;
       baselinePath = path;
       song = parsePreview(path, source, sourceFormat);
-      baseCommit = reloaded.commit;
       message = "";
     } catch {
       message = m.error();

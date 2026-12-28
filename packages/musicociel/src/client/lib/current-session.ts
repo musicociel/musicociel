@@ -11,6 +11,15 @@ import {
   saveSessionSnapshot,
   sessionSongActions,
 } from "./session-state.js";
+import {
+  getLocalSession,
+  isLocalSessionId,
+  openLocalSessionChannel,
+  saveLocalSession,
+  type PersistedLocalSession,
+} from "./local-sessions.js";
+
+export const LOCAL_SESSION_RIGHTS = ["host", "operator", "setPlan", "setSong"];
 
 const storageKey = "musicociel.currentSession";
 const actionTimeoutMs = 10_000;
@@ -201,10 +210,40 @@ export function prepareSessionEntryView(
   return `/session/${encodeURIComponent(room)}`;
 }
 
+function broadcastLocalSessionUpdate(session: PersistedLocalSession): void {
+  try {
+    const channel = openLocalSessionChannel(session.id);
+    channel.send({ type: "update", session });
+    channel.close();
+  } catch {
+    // BroadcastChannel is unavailable in some test environments; localStorage still persists.
+  }
+}
+
 export async function validateCurrentSession(): Promise<void> {
   const current = getCurrentSession();
-  if (!current || (typeof navigator !== "undefined" && !navigator.onLine))
+  if (!current) return;
+  if (isLocalSessionId(current.room)) {
+    const local = getLocalSession(current.room);
+    if (!local) {
+      clearCurrentSession(current.room);
+      return;
+    }
+    const nextName = local.title || current.name || m.localSession();
+    if (
+      nextName !== current.name ||
+      current.rights.length !== LOCAL_SESSION_RIGHTS.length ||
+      !LOCAL_SESSION_RIGHTS.every((right) => current.rights.includes(right))
+    ) {
+      setCurrentSession({
+        room: current.room,
+        name: nextName,
+        rights: [...LOCAL_SESSION_RIGHTS],
+      });
+    }
     return;
+  }
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
   try {
     const response = await fetch("/api/sessions", {
       headers: authHeaders(),
@@ -380,6 +419,17 @@ export async function loadCurrentSessionPlan(): Promise<
 > {
   const current = getCurrentSession();
   if (!current) return undefined;
+  if (isLocalSessionId(current.room)) {
+    const local = getLocalSession(current.room);
+    if (!local) {
+      clearCurrentSession(current.room);
+      return undefined;
+    }
+    return {
+      plan: local.plan,
+      ...(local.state.entry ? { liveEntryId: local.state.entry } : {}),
+    };
+  }
   const cached = loadSessionSnapshot(current.room);
   const cachedPlan: CurrentSessionPlan = {
     plan: cached.plan,
@@ -430,15 +480,48 @@ export async function addToCurrentSession(
 ): Promise<string> {
   const current = getCurrentSession();
   if (!current) throw new Error(m.sessionEnded());
+  const newEntry: SessionPlanEntry = {
+    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+    ...song,
+  };
+  if (isLocalSessionId(current.room)) {
+    const local = getLocalSession(current.room);
+    if (!local) {
+      clearCurrentSession(current.room);
+      const error = new Error(m.sessionEnded());
+      showCurrentSessionToast({ message: error.message });
+      throw error;
+    }
+    const updatedPlan = appendPlanEntryOnce(local.plan, newEntry) ?? local.plan;
+    const targetEntryId =
+      updatedPlan === local.plan
+        ? (local.plan.find(
+            (entry) =>
+              entry.library === song.library && entry.path === song.path,
+          )?.id ?? newEntry.id)
+        : newEntry.id;
+    const updated: PersistedLocalSession = {
+      ...local,
+      plan: updatedPlan,
+      planVersion:
+        updatedPlan === local.plan ? local.planVersion : local.planVersion + 1,
+      state: makeCurrent
+        ? {
+            ...local.state,
+            entry: targetEntryId,
+            slide: { entry: targetEntryId, section: 0 },
+          }
+        : local.state,
+    };
+    saveLocalSession(updated);
+    broadcastLocalSessionUpdate(updated);
+    return prepareSessionEntryView(current.room, targetEntryId, makeCurrent);
+  }
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     const error = new Error(m.currentSessionOffline());
     showCurrentSessionToast({ message: error.message });
     throw error;
   }
-  const newEntry: SessionPlanEntry = {
-    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
-    ...song,
-  };
   try {
     await withJoinedSession<void>(
       current.room,
@@ -566,6 +649,33 @@ export async function addToCurrentSession(
 export async function makeCurrentInSession(entryId: string): Promise<string> {
   const current = getCurrentSession();
   if (!current) throw new Error(m.sessionEnded());
+  if (isLocalSessionId(current.room)) {
+    const local = getLocalSession(current.room);
+    if (!local) {
+      clearCurrentSession(current.room);
+      const error = new Error(m.sessionEnded());
+      showCurrentSessionToast({ message: error.message });
+      throw error;
+    }
+    if (!local.plan.some((entry) => entry.id === entryId)) {
+      const error = new Error(m.error());
+      showCurrentSessionToast({ message: error.message });
+      throw error;
+    }
+    if (local.state.entry !== entryId) {
+      const updated: PersistedLocalSession = {
+        ...local,
+        state: {
+          ...local.state,
+          entry: entryId,
+          slide: { entry: entryId, section: 0 },
+        },
+      };
+      saveLocalSession(updated);
+      broadcastLocalSessionUpdate(updated);
+    }
+    return prepareSessionEntryView(current.room, entryId, true);
+  }
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     const error = new Error(m.currentSessionOffline());
     showCurrentSessionToast({ message: error.message });

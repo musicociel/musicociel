@@ -37,9 +37,16 @@ test("home song table filters, sorts, paginates, persists columns, and fits phon
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoApp(page, server.localUrl);
+  const newSessionTrigger = page.locator('[aria-label="New session"]');
+  await expect(newSessionTrigger).toBeVisible();
+  await newSessionTrigger.click();
   await expect(
-    page.getByRole("link", { name: "New session", exact: true }),
+    page.getByRole("link", { name: "Remote session", exact: true }),
   ).toHaveAttribute("href", appHref("/session/new"));
+  await expect(
+    page.getByRole("link", { name: "Local session", exact: true }),
+  ).toHaveAttribute("href", appHref("/session/local:new"));
+  await newSessionTrigger.click();
   const table = page.getByRole("table");
   const bodyRows = table.locator("tbody tr");
   await expect(bodyRows).toHaveCount(50);
@@ -161,9 +168,7 @@ test("home song table filters, sorts, paginates, persists columns, and fits phon
   });
   expect(toolbarLayout.searchWidth).toBeGreaterThanOrEqual(200);
   expect(toolbarLayout.fits).toBe(true);
-  await expect(
-    page.getByRole("link", { name: "New session", exact: true }),
-  ).toBeInViewport();
+  await expect(page.locator('[aria-label="New session"]')).toBeInViewport();
   await expect(
     page.getByRole("link", { name: "New song", exact: true }),
   ).toBeInViewport();

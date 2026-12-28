@@ -40,6 +40,7 @@
     LOCAL_FILE_ACCEPT,
     localRepositories,
     supportsDirectoryPicker,
+    isLocalLibraryId,
     supportsOpenFilePicker,
     type LocalLibraryDescriptor,
     type OpenedLocalFile,
@@ -47,6 +48,7 @@
   import { importFilesIntoLibrary } from "#lib/library-transfer";
   import {
     listLocalSessions,
+    LOCAL_SESSIONS_STORAGE_KEY,
     type PersistedLocalSession,
   } from "#lib/local-sessions";
   import {
@@ -176,7 +178,45 @@
   const canUseLocalSessions = $derived(
     apiConfig?.features.localSessions ?? true,
   );
+  const canCreateRemoteSession = $derived(canCreateSession && !offline);
+  const canStartAnySession = $derived(
+    canCreateRemoteSession || canUseLocalSessions,
+  );
   let activeLocalSessions = $state<PersistedLocalSession[]>([]);
+  const allLiveSessions = $derived.by(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      created: string;
+      currentSong?: string;
+      participants?: number;
+      local: boolean;
+    }> = [
+      ...activeSessions.map((session) => ({
+        id: session.id,
+        title: session.title ?? "",
+        created: session.created,
+        currentSong: session.currentSong,
+        participants: session.participants,
+        local: false,
+      })),
+      ...(canUseLocalSessions
+        ? activeLocalSessions.map((session) => {
+            const liveEntry = session.plan.find(
+              (entry) => entry.id === session.state.entry,
+            );
+            return {
+              id: session.id,
+              title: session.title,
+              created: session.createdAt,
+              currentSong: liveEntry?.title || liveEntry?.path,
+              local: true,
+            };
+          })
+        : []),
+    ];
+    return items.sort((a, b) => b.created.localeCompare(a.created));
+  });
 
   function libraryDisplayName(id: string): string {
     const local = localLibraries.find((item) => item.id === id);
@@ -561,10 +601,22 @@
     loading = false;
   }
 
-  function startFromSetlist(library: string, setlist: string) {
+  function canStartRemoteForSetlist(library: string): boolean {
+    return canCreateRemoteSession && !isLocalLibraryId(library);
+  }
+
+  function startFromSetlist(library: string, setlist: string, local = false) {
     const base = appBaseUrl();
+    const target = appLink(
+      base,
+      local ? "/session/local:new" : "/session/new",
+      {
+        library,
+        setlist,
+      },
+    );
     // eslint-disable-next-line svelte/no-navigation-without-resolve
-    void goto(appLink(base, "/session/new", { library, setlist }));
+    void goto(target);
   }
 
   async function createLibrary(event: Event) {
@@ -689,8 +741,16 @@
     tableSettingsLoaded = true;
     if (window.matchMedia("(min-width: 768px)").matches)
       requestAnimationFrame(() => searchInput?.focus());
+    const syncLocalSessions = (event: Event) => {
+      const key = (event as Event & { key?: string | null }).key;
+      if (key === LOCAL_SESSIONS_STORAGE_KEY || key === null) {
+        activeLocalSessions = canUseLocalSessions ? listLocalSessions() : [];
+      }
+    };
+    window.addEventListener("storage", syncLocalSessions);
     void refresh();
     return () => {
+      window.removeEventListener("storage", syncLocalSessions);
       for (const store of stores.values()) void store.close();
     };
   });
@@ -779,10 +839,36 @@
       class="max-sm:min-h-8 max-sm:min-w-8"
       onclick={() => (librariesOpen = true)}
     />
-    {#if canCreateSession || canUseLocalSessions}
+    {#if canCreateRemoteSession && canUseLocalSessions}
+      <details class="relative shrink-0">
+        <summary
+          class="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          aria-label={m.newSession()}
+          title={m.newSession()}
+        >
+          <Play size={18} fill="currentColor" aria-hidden="true" />
+        </summary>
+        <div
+          class="absolute right-0 top-full z-20 grid min-w-44 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+        >
+          <a
+            class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            href={resolve("/session/[room]", { room: "new" })}
+          >
+            {m.remoteSession()}
+          </a>
+          <a
+            class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            href={resolve("/session/[room]", { room: "local:new" })}
+          >
+            {m.localSession()}
+          </a>
+        </div>
+      </details>
+    {:else if canStartAnySession}
       <a
         href={resolve("/session/[room]", {
-          room: canCreateSession && !offline ? "new" : "local:new",
+          room: canCreateRemoteSession ? "new" : "local:new",
         })}
         aria-label={m.newSession()}
         title={m.newSession()}
@@ -860,7 +946,7 @@
     <span class="sr-only" role="status">{m.loading()}</span>
   {/if}
 
-  {#if activeSessions.length}
+  {#if allLiveSessions.length}
     <section
       class="min-w-0 rounded-lg border border-brand-200 bg-brand-50 p-3 dark:border-brand-900 dark:bg-brand-950 md:p-4"
       aria-labelledby="live-sessions-heading"
@@ -869,10 +955,10 @@
         <h2 id="live-sessions-heading" class="text-base font-semibold">
           {m.liveSessions()}
         </h2>
-        <Badge variant="brand">{activeSessions.length}</Badge>
+        <Badge variant="brand">{allLiveSessions.length}</Badge>
       </header>
       <ul class="grid gap-1">
-        {#each activeSessions as session (session.id)}
+        {#each allLiveSessions as session (session.id)}
           <li>
             <a
               href={resolve("/session/[room]", { room: session.id })}
@@ -892,7 +978,11 @@
                 {/if}
               </span>
               <span class="flex shrink-0 items-center gap-2">
-                <Badge>{session.participants}</Badge>
+                {#if session.local}
+                  <Badge>{m.localSessionBadge()}</Badge>
+                {:else}
+                  <Badge>{session.participants}</Badge>
+                {/if}
                 <span
                   class="hidden text-xs font-semibold text-brand-800 sm:inline dark:text-brand-200"
                 >
@@ -924,14 +1014,14 @@
     </p>
   {:else}
     <div
-      class="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
+      class="rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
     >
       <table class="w-full table-fixed text-left text-sm">
         <colgroup>
           {#each tableColumns as column (column)}
             <col style:width={tableColumnWidth(column)} />
           {/each}
-          {#if tableSettings.kind === "setlist" && canCreateSession}
+          {#if tableSettings.kind === "setlist" && canStartAnySession}
             <col style:width={tableColumnWidth("actions")} />
           {/if}
         </colgroup>
@@ -968,7 +1058,7 @@
                 </button>
               </th>
             {/each}
-            {#if tableSettings.kind === "setlist" && canCreateSession}
+            {#if tableSettings.kind === "setlist" && canStartAnySession}
               <th aria-label={m.actions()}></th>
             {/if}
           </tr>
@@ -1004,17 +1094,58 @@
                   {/if}
                 </td>
               {/each}
-              {#if row.kind === "setlist" && canCreateSession}
+              {#if row.kind === "setlist" && canStartAnySession}
                 <td class="px-1">
-                  <button
-                    type="button"
-                    aria-label={m.startFromSetlist()}
-                    title={m.startFromSetlist()}
-                    class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-                    onclick={() => startFromSetlist(row.library, row.path)}
-                  >
-                    <Play size={16} fill="currentColor" aria-hidden="true" />
-                  </button>
+                  {#if canStartRemoteForSetlist(row.library) && canUseLocalSessions}
+                    <details class="relative">
+                      <summary
+                        aria-label={m.startFromSetlist()}
+                        title={m.startFromSetlist()}
+                        class="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-lg text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+                      >
+                        <Play
+                          size={16}
+                          fill="currentColor"
+                          aria-hidden="true"
+                        />
+                      </summary>
+                      <div
+                        class="absolute right-0 top-full z-20 grid min-w-44 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+                      >
+                        <button
+                          type="button"
+                          class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                          onclick={() =>
+                            startFromSetlist(row.library, row.path, false)}
+                        >
+                          {m.remoteSession()}
+                        </button>
+                        <button
+                          type="button"
+                          class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                          onclick={() =>
+                            startFromSetlist(row.library, row.path, true)}
+                        >
+                          {m.localSession()}
+                        </button>
+                      </div>
+                    </details>
+                  {:else if canStartRemoteForSetlist(row.library) || canUseLocalSessions}
+                    <button
+                      type="button"
+                      aria-label={m.startFromSetlist()}
+                      title={m.startFromSetlist()}
+                      class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+                      onclick={() =>
+                        startFromSetlist(
+                          row.library,
+                          row.path,
+                          !canStartRemoteForSetlist(row.library),
+                        )}
+                    >
+                      <Play size={16} fill="currentColor" aria-hidden="true" />
+                    </button>
+                  {/if}
                 </td>
               {/if}
             </tr>
@@ -1062,15 +1193,6 @@
           class={loading ? "[&_svg]:animate-spin" : ""}
           onclick={refresh}
         />
-        {#if canUseLocalSessions}
-          <a
-            href={resolve("/session/[room]", { room: "local:new" })}
-            class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
-          >
-            <Play size={16} aria-hidden="true" />
-            {m.localSession()}
-          </a>
-        {/if}
         {#if canUseLocalFiles}
           <Button
             icon={FileUp}
@@ -1138,24 +1260,6 @@
       >
         {importStatus}
       </p>
-    {/if}
-    {#if activeLocalSessions.length > 0}
-      <div class="mb-3 grid gap-2">
-        {#each activeLocalSessions as session (session.id)}
-          <a
-            href={resolve("/session/[room]", { room: session.id })}
-            class="flex items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50/50 px-3 py-2 text-sm font-medium text-brand-900 hover:bg-brand-50 dark:border-brand-900 dark:bg-brand-950/40 dark:text-brand-100 dark:hover:bg-brand-950"
-          >
-            <span class="flex items-center gap-2 truncate">
-              <Play size={14} aria-hidden="true" />
-              <span class="truncate">
-                {session.title || m.localSession()}
-              </span>
-            </span>
-            <Badge variant="brand">{m.localSessionBadge()}</Badge>
-          </a>
-        {/each}
-      </div>
     {/if}
     <div class="grid gap-3">
       {#if visibleLibraries.length || localLibraries.length}

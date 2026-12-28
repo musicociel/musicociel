@@ -1,5 +1,10 @@
 export const APP_HEADER_CONTEXT = Symbol("musicociel.app-header");
 
+export interface AppHeaderActionMenuItem {
+  label: string;
+  onclick: () => void;
+}
+
 export interface AppHeaderAction {
   icon: typeof import("@lucide/svelte").Play;
   label: string;
@@ -7,7 +12,8 @@ export interface AppHeaderAction {
   variant?: "primary" | "secondary";
   disabled?: boolean;
   title?: string;
-  onclick: (event: MouseEvent) => void;
+  onclick?: (event: MouseEvent) => void;
+  menuItems?: AppHeaderActionMenuItem[];
 }
 
 export interface AppHeaderMenuActions {
@@ -28,6 +34,7 @@ export function isImmersiveRoute(routeId: string | null): boolean {
     routeId === "/projector" ||
     routeId === "/session/[room]" ||
     routeId === "/lib/[library]/song/[...path]" ||
-    routeId === "/lib/[library]/edit/[...path]"
+    routeId === "/lib/[library]/edit/[...path]" ||
+    routeId === "/lib/[library]/daw/[...path]"
   );
 }

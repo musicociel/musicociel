@@ -94,6 +94,7 @@
   let baseCommit = $state("");
   let canEdit = $state(false);
   let canCreateSession = $state(false);
+  let canUseLocalSessions = $state(false);
   let loading = $state(true);
   let saving = $state(false);
   let existingLoaded = $state(false);
@@ -107,7 +108,7 @@
   let saveNavigation = false;
   const canStartSession = $derived(
     !loading &&
-      canCreateSession &&
+      (canCreateSession || canUseLocalSessions) &&
       canStartSetlistSession(creating, dirty, parseError || pathError),
   );
   const saveDisabled = $derived(
@@ -187,6 +188,7 @@
     baseCommit = "";
     canEdit = false;
     canCreateSession = false;
+    canUseLocalSessions = false;
     loading = true;
     existingLoaded = false;
     existingLoadFailed = false;
@@ -217,6 +219,9 @@
         }
         canEdit = backend.access === "write" || backend.kind === "local-files";
         canCreateSession = false;
+        const config = await loadApiConfig().catch(() => undefined);
+        if (!isCurrent()) return;
+        canUseLocalSessions = config?.features.localSessions ?? true;
         if (!loadCreating) {
           try {
             const loadedSource = await backend.readText(path);
@@ -273,6 +278,7 @@
         config?.features.sessions &&
         (config.superuser || config.rights.server.includes("createSessions")),
       );
+      canUseLocalSessions = config?.features.localSessions ?? true;
       const loadedBaseCommit =
         libraries?.find((item) => item.name === currentLibrary)?.head ??
         (await store.getMeta("head").catch(() => undefined)) ??
@@ -614,10 +620,18 @@
     dirty = source !== sentSource || path !== sentPath;
   }
 
-  function openSession() {
+  function openSession(local = false) {
     const base = appBaseUrl();
+    const target = appLink(
+      base,
+      local ? "/session/local:new" : "/session/new",
+      {
+        library,
+        setlist: path,
+      },
+    );
     // eslint-disable-next-line svelte/no-navigation-without-resolve
-    void goto(appLink(base, "/session/new", { library, setlist: path }));
+    void goto(target);
   }
 
   let copyOpen = $state(false);
@@ -682,14 +696,27 @@
   $effect(() => {
     appHeader.setTitle(setlist.title);
     const actions: AppHeaderAction[] = [];
-    if (canCreateSession)
+    if (canCreateSession || canUseLocalSessions)
       actions.push({
         icon: Play,
         label: m.startSession(),
         variant: "secondary",
         disabled: !canStartSession,
         title: canStartSession ? m.startSession() : m.saveSetlistFirst(),
-        onclick: openSession,
+        ...(canCreateSession && canUseLocalSessions
+          ? {
+              menuItems: [
+                {
+                  label: m.remoteSession(),
+                  onclick: () => openSession(false),
+                },
+                {
+                  label: m.localSession(),
+                  onclick: () => openSession(true),
+                },
+              ],
+            }
+          : { onclick: () => openSession(!canCreateSession) }),
       });
     if (canEdit)
       actions.push({

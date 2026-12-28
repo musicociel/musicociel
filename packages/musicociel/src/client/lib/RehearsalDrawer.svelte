@@ -45,6 +45,7 @@
     type WaveformEnvelope,
   } from "@musicociel/multitrack";
   import * as m from "./paraglide/messages.js";
+  import HeaderStart from "./HeaderStart.svelte";
   import Button from "./ui/Button.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import WaveformCanvas from "./WaveformCanvas.svelte";
@@ -654,6 +655,7 @@
     <header
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900 sm:px-4"
     >
+      <HeaderStart />
       <div class="flex min-w-0 items-center gap-1.5">
         <IconButton
           icon={ArrowLeft}

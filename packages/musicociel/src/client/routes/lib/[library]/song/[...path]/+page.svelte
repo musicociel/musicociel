@@ -25,7 +25,6 @@
   import { parseSong } from "../../../../../../core/index.js";
   import {
     appLinkParams,
-    authHeaders,
     hasLibraryRight,
     libraryFileUrl,
     loadApiConfig,
@@ -77,7 +76,12 @@
   } from "#lib/shared-tracks";
   import { sectionLabel } from "#lib/section-label";
   import { BrowserPublicationStore } from "#lib/storage";
+  import {
+    RepositoryAccessError,
+    RepositoryConflictError,
+  } from "@musicociel/repository";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+  import { repositories } from "#lib/repositories";
   import { downloadLibraryFile } from "#lib/library-transfer";
   import { connectivityState } from "#lib/connectivity.svelte";
   import Badge from "#lib/ui/Badge.svelte";
@@ -631,48 +635,29 @@
     deletingSong = true;
     error = "";
     try {
-      if (isLocalLibraryId(library)) {
-        await localRepositories.init();
-        const backend = localRepositories.get(library);
-        if (!backend || !backend.capabilities.delete) {
-          error = m.forbidden();
-          return;
-        }
-        await backend.delete(path);
-        await goto(resolve("/"));
-        return;
-      }
-      const response = await fetch(libraryFileUrl(library, path), {
-        method: "DELETE",
-        headers: authHeaders({ "X-Base-Commit": baseCommit }),
+      await repositories.init();
+      const backend = await repositories.get(library, {
+        access: canEdit ? "write" : "read",
       });
-      if (response.status === 409) {
-        error = m.conflict();
-        return;
-      }
-      if (response.status === 403) {
+      if (!backend || !backend.capabilities.delete) {
         error = m.forbidden();
         return;
       }
-      if (response.status === 404) {
-        error = m.songNoLongerExists();
-        return;
-      }
-      if (!response.ok) {
-        error = m.error();
-        return;
-      }
-      const store = new BrowserPublicationStore(library);
-      try {
-        await store.delete(path);
-      } catch (cause) {
-        console.warn("Could not evict deleted song from offline cache", cause);
-      } finally {
-        await store.close().catch(() => undefined);
-      }
+      await backend.delete(
+        path,
+        baseCommit ? { expectedHead: baseCommit } : undefined,
+      );
       await goto(resolve("/"));
-    } catch {
-      error = m.error();
+    } catch (cause) {
+      if (cause instanceof RepositoryConflictError) {
+        error = m.conflict();
+      } else if (cause instanceof RepositoryAccessError) {
+        error = m.forbidden();
+      } else if (cause instanceof Error && cause.message.includes("(404)")) {
+        error = m.songNoLongerExists();
+      } else {
+        error = m.error();
+      }
     } finally {
       deletingSong = false;
     }

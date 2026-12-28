@@ -10,7 +10,7 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 
 ## Package Architecture (enforced by `eslint.config.js`)
 
-- **Generic packages** (`@musicociel/plain-yaml`, `@musicociel/git-server`, `@musicociel/publication`, `@musicociel/auth`, `@musicociel/live`): must remain framework-agnostic with zero Musicociel domain knowledge. Do not import `@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/format`, `musicociel`, `svelte`, `@sveltejs/*`, or `$app/*`.
+- **Generic packages** (`@musicociel/plain-yaml`, `@musicociel/git-server`, `@musicociel/publication`, `@musicociel/auth`, `@musicociel/live`, `@musicociel/repository`): must remain framework-agnostic with zero Musicociel domain knowledge. Do not import `@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/format`, `musicociel`, `svelte`, `@sveltejs/*`, or `$app/*`.
 - **Domain packages** (`@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/opensong`, `@musicociel/format`, `@musicociel/paginate`, `@musicociel/multitrack`): pure TypeScript libraries reusable outside the app.
 - **Browser-safe app logic** (`packages/musicociel/src/core/`, `src/protocol/`, `src/client/lib/`): no `node:*`, no server packages (`@musicociel/git-server`, `@musicociel/auth/server`, `@musicociel/live/server`), and no `svelte` / `@sveltejs/*` / `$app/*` imports. Only Svelte components and routes depend on SvelteKit.
 - **Server & CLI** (`packages/musicociel/src/server/`, `packages/musicociel/bin/musicociel.js`): composes the generic and domain packages.
@@ -30,6 +30,8 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 - **Insecure contexts (plain HTTP on LAN IPs)**: client code must work over plain HTTP on non-loopback IPs. Never call `crypto.randomUUID` or `crypto.subtle` directly (blocked by ESLint; use fallbacks). Test insecure-context flows via a non-loopback IP, not `localhost`.
 - **i18n & dates**: all user-facing text goes through Paraglide (`messages/`). Never call `toLocaleString`, `toLocaleDateString`, or `toLocaleTimeString` (blocked by ESLint; use `formatDate` / `formatDateTime` in `packages/musicociel/src/client/lib/format-date.ts`).
 - **Layout & UX**: phone-first and space-efficient — song content fills most of the viewport, secondary actions live in menus, no useless scrollbars, and loading indicators must never cause layout shift (reserve space or overlay).
+- **Consistent title bar**: every app page (excluding fullscreen display outputs `/projector`, `/obs`, `/display`) must render a consistent title bar with `<HeaderStart />` containing the logo (`BrandMark`), global search button (`HeaderSearchButton`), and back-to-current-live-session button (`CurrentSessionButton` when a live session is active).
+- **Local/remote parity & code sharing**: local features (browser-local libraries, mounted folders, opened files, local live sessions) must behave the same as their remote counterparts (as much as possible) and share code paths (`RepositoryRegistry`, unified session lists, `current-session` store) instead of parallel UIs or duplicated branches.
 - **Component reuse**: use a search picker (never a native `<select>`) for song selection, and reuse shared UI components for identical functions (e.g. grants/rights editors) instead of building parallel UIs.
 
 ## Performance & Efficiency

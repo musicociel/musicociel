@@ -3,7 +3,8 @@ import type { SessionPlanEntry, SessionState } from "../../protocol/index.js";
 
 export const LOCAL_SESSION_PREFIX = "local:";
 export const LOCAL_SONG_COMMIT = "local";
-const STORAGE_KEY = "musicociel.localSessions.v1";
+export const LOCAL_SESSIONS_STORAGE_KEY = "musicociel.localSessions.v1";
+const STORAGE_KEY = LOCAL_SESSIONS_STORAGE_KEY;
 
 export function isLocalSessionId(room: string): boolean {
   return room.startsWith(LOCAL_SESSION_PREFIX);

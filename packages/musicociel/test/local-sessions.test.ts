@@ -1,4 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  addToCurrentSession,
+  clearCurrentSession,
+  getCurrentSession,
+  loadCurrentSessionPlan,
+  LOCAL_SESSION_RIGHTS,
+  makeCurrentInSession,
+  setCurrentSession,
+  validateCurrentSession,
+} from "../src/client/lib/current-session.js";
 import {
   createLocalSession,
   endLocalSession,
@@ -68,5 +78,58 @@ describe("local-sessions", () => {
     endLocalSession(created.id, storage);
     expect(getLocalSession(created.id, storage)).toBeUndefined();
     expect(listLocalSessions(storage)).toHaveLength(0);
+  });
+});
+
+describe("current-session local parity", () => {
+  const originalLocalStorage = globalThis.localStorage;
+
+  afterEach(() => {
+    clearCurrentSession();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: originalLocalStorage,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it("validates, loads plan, adds songs, and switches live entry for local sessions", async () => {
+    const storage = memoryStorage();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: storage,
+      configurable: true,
+      writable: true,
+    });
+
+    const created = createLocalSession({ title: "Local Rehearsal" }, storage);
+    setCurrentSession({
+      room: created.id,
+      name: "Stale Name",
+      rights: ["host"],
+    });
+
+    await validateCurrentSession();
+    expect(getCurrentSession()).toEqual({
+      room: created.id,
+      name: "Local Rehearsal",
+      rights: [...LOCAL_SESSION_RIGHTS],
+    });
+
+    await addToCurrentSession(
+      { library: "local:library", path: "a.cho", commit: "local" },
+      false,
+    );
+    const planAfterAdd = await loadCurrentSessionPlan();
+    expect(planAfterAdd?.plan).toHaveLength(1);
+    expect(planAfterAdd?.liveEntryId).toBeUndefined();
+
+    const firstId = planAfterAdd!.plan[0]!.id;
+    await makeCurrentInSession(firstId);
+    const planAfterCurrent = await loadCurrentSessionPlan();
+    expect(planAfterCurrent?.liveEntryId).toBe(firstId);
+
+    endLocalSession(created.id, storage);
+    await validateCurrentSession();
+    expect(getCurrentSession()).toBeNull();
   });
 });

@@ -747,6 +747,7 @@
   "importFiles": "Importer des fichiers",
   "importedFilesCount": "{count} fichier(s) importé(s).",
   "localSession": "Session locale",
+  "remoteSession": "Session distante",
   "localSessionBadge": "Local",
   "openFolderForLinkedFiles": "Ouvrir le dossier pour charger les fichiers liés",
   "linkedFilesMissingHint": "Certains fichiers liés ne sont pas accessibles depuis ce fichier isolé."

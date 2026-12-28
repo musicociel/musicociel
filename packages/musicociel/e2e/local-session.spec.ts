@@ -13,11 +13,9 @@ test("drives a local projector over BroadcastChannel, persists across operator c
 }) => {
   await gotoApp(page, server.localUrl);
 
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Libraries" });
-  await drawer
-    .getByRole("link", { name: "Local session", exact: true })
-    .click();
+  // Start a local session from the home page's New session menu.
+  await page.locator('summary[aria-label="New session"]').click();
+  await page.getByRole("link", { name: "Local session", exact: true }).click();
 
   await expect(page).toHaveURL(/\/session\/local(:|%3A)[0-9a-f]+/u);
   const sessionUrl = page.url();
@@ -44,21 +42,47 @@ test("drives a local projector over BroadcastChannel, persists across operator c
     projector.locator(".projector-screen .song-line").first(),
   ).toContainText(/Amazing/iu);
 
-  // Close the operator tab — projector must stay active with no disconnected notice!
+  // Close the operator tab and trigger visibilitychange + online on the projector:
+  // the projector must stay active and never mark the local session as ended.
   await page.close();
+  await projector.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(projector.locator(".projector-screen")).toHaveAttribute(
+    "data-connected",
+    "true",
+  );
   await expect(
     projector.locator(".projector-screen .song-line").first(),
   ).toContainText(/Amazing/iu);
+  await expect(projector.getByText(/ended/iu)).toHaveCount(0);
   await expect(projector.locator('[aria-label="Disconnected"]')).toHaveCount(0);
 
-  // Rejoin the persisted local session from the home page.
+  // Verify the DAW page has the consistent title bar (logo, search, current-session button).
   const reopened = await context.newPage();
+  await gotoApp(
+    reopened,
+    `${server.localUrl}/#/lib/main/daw/amazing-grace.cho`,
+  );
+  await expect(
+    reopened.getByRole("link", { name: "Musicociel" }),
+  ).toBeVisible();
+  await expect(
+    reopened.getByRole("button", { name: "Search", exact: true }),
+  ).toBeVisible();
+  await expect(
+    reopened.getByRole("button", { name: /Back to /u }),
+  ).toBeVisible();
+
+  // Rejoin the persisted local session from the home page's unified Live sessions section.
   await gotoApp(reopened, server.localUrl);
-  await reopened
-    .getByRole("button", { name: "Libraries", exact: true })
-    .click();
-  const reopenedDrawer = reopened.getByRole("dialog", { name: "Libraries" });
-  await reopenedDrawer
+  const liveSessions = reopened.locator(
+    'section[aria-labelledby="live-sessions-heading"]',
+  );
+  await expect(liveSessions).toBeVisible();
+  await expect(liveSessions.getByText("Local", { exact: true })).toBeVisible();
+  await liveSessions
     .locator(`a[href*="${roomId}"], a[href*="${encodeURIComponent(roomId)}"]`)
     .first()
     .click();

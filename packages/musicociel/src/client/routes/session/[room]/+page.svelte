@@ -33,6 +33,7 @@
     endLocalSession,
     getLocalSession,
     isLocalSessionId,
+    LOCAL_SONG_COMMIT,
     openLocalSessionChannel,
     openRemoteOfflineMirrorChannel,
     saveLocalSession,
@@ -84,6 +85,7 @@
     currentSessionRecordAfterJoin,
     clearCurrentSession,
     getCurrentSession,
+    LOCAL_SESSION_RIGHTS,
     readCurrentSession,
     refreshCurrentSessionRecord,
     setCurrentSession,
@@ -1756,14 +1758,49 @@
           await goto(resolve("/"));
           return;
         }
-        let persisted =
-          routeRoom === "local:new"
-            ? createLocalSession()
-            : getLocalSession(routeRoom);
+        let persisted: ReturnType<typeof getLocalSession>;
+        if (routeRoom === "local:new") {
+          const query = appLinkParams(page.url.hash);
+          const libraryName = query.get("library");
+          const setlistPath = query.get("setlist");
+          let plan: SessionPlanEntry[] = [];
+          if (libraryName && setlistPath) {
+            try {
+              let head = LOCAL_SONG_COMMIT;
+              if (!isLocalLibraryId(libraryName)) {
+                try {
+                  libraries = await getLibraries();
+                } catch {
+                  // Offline or static: fall back to cached publication head.
+                }
+                head =
+                  libraries.find((item) => item.name === libraryName)?.head ??
+                  (await storeFor(libraryName).getMeta("head")) ??
+                  LOCAL_SONG_COMMIT;
+              }
+              plan = await planFromSetlist(libraryName, setlistPath, head);
+            } catch (cause) {
+              console.error("Could not load setlist for local session", cause);
+              message = m.errorDetails({
+                message: cause instanceof Error ? cause.message : String(cause),
+              });
+            }
+          }
+          persisted = createLocalSession({
+            plan,
+            state: plan[0]
+              ? { entry: plan[0].id, slide: { entry: plan[0].id, section: 0 } }
+              : {},
+            songTexts: { ...localSongTexts },
+          });
+        } else {
+          persisted = getLocalSession(routeRoom);
+        }
         if (!persisted) {
           activeRoom = routeRoom;
           sessionEnded = true;
           connected = false;
+          clearCurrentSession(routeRoom);
           return;
         }
         activeRoom = persisted.id;
@@ -1776,6 +1813,15 @@
         planVersion = persisted.planVersion;
         localSongTexts = { ...persisted.songTexts };
         snapshot = { plan: persisted.plan, state: persisted.state };
+        setCurrentSession({
+          room: persisted.id,
+          name:
+            persisted.title ||
+            m.sessionAt({ date: formatDateTime(persisted.createdAt) }),
+          rights: [...LOCAL_SESSION_RIGHTS],
+        });
+        if (appLinkParams(page.url.hash).get("follow") === "1")
+          following = true;
         restoreViewedEntry(activeRoom);
         reconcileViewedEntry();
         await loadSessionSong();
@@ -1787,6 +1833,7 @@
             sessionPanelTab = "songs";
             snapshot = { plan: [], state: null };
             viewedEntryId = "";
+            clearCurrentSession(activeRoom);
             clearSessionContent();
             return;
           }

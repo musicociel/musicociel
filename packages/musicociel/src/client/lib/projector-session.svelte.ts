@@ -22,6 +22,7 @@ import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
 import {
   getLocalSession,
   isLocalSessionId,
+  LOCAL_SESSIONS_STORAGE_KEY,
   openLocalSessionChannel,
   openRemoteOfflineMirrorChannel,
   songTextKey,
@@ -207,6 +208,7 @@ export function createProjectorSession(initialRoom = "") {
   async function startClient() {
     if (
       !state.room ||
+      isLocalSessionId(state.room) ||
       disposed ||
       client ||
       starting ||
@@ -244,8 +246,34 @@ export function createProjectorSession(initialRoom = "") {
     }
   }
 
+  function refreshLocalSessionFromStorage() {
+    if (
+      !state.room ||
+      !isLocalSessionId(state.room) ||
+      disposed ||
+      state.accessRevoked ||
+      state.sessionEnded
+    )
+      return;
+    const persisted = getLocalSession(state.room);
+    if (!persisted) {
+      state.sessionEnded = true;
+      state.connected = false;
+      clearProjectorSession();
+      return;
+    }
+    state.connected = true;
+    localSongTexts = { ...localSongTexts, ...persisted.songTexts };
+    state.snapshot = { plan: persisted.plan, state: persisted.state };
+    loadCurrentSong();
+  }
+
   function retryConnection() {
     if (disposed || state.accessRevoked || state.sessionEnded) return;
+    if (isLocalSessionId(state.room)) {
+      refreshLocalSessionFromStorage();
+      return;
+    }
     if (client) client.retryNow();
     else {
       clearStartupRetry();
@@ -259,13 +287,14 @@ export function createProjectorSession(initialRoom = "") {
 
   function syncSnapshotFromStorage(event: Event) {
     const storageKey = (event as Event & { key?: string | null }).key;
-    if (
-      state.connected ||
-      state.accessRevoked ||
-      state.sessionEnded ||
-      !state.room ||
-      storageKey !== sessionSnapshotStorageKey(state.room)
-    )
+    if (state.accessRevoked || state.sessionEnded || !state.room) return;
+    if (isLocalSessionId(state.room)) {
+      if (storageKey === LOCAL_SESSIONS_STORAGE_KEY || storageKey === null) {
+        refreshLocalSessionFromStorage();
+      }
+      return;
+    }
+    if (state.connected || storageKey !== sessionSnapshotStorageKey(state.room))
       return;
     state.snapshot = loadSessionSnapshot(state.room);
     loadCurrentSong();
