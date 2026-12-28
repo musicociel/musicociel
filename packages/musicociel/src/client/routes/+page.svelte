@@ -44,6 +44,7 @@
     type LocalLibraryDescriptor,
     type OpenedLocalFile,
   } from "#lib/local-repositories";
+  import { importFilesIntoLibrary } from "#lib/library-transfer";
   import {
     DEFAULT_SONG_TABLE_SETTINGS,
     parseSongTableSettings,
@@ -72,6 +73,9 @@
   let localLibraries = $state<LocalLibraryDescriptor[]>([]);
   let fileInput = $state<HTMLInputElement>();
   let folderInput = $state<HTMLInputElement>();
+  let importInput = $state<HTMLInputElement>();
+  let importTargetLibrary = $state("");
+  let importStatus = $state("");
   const contents = new SvelteMap<string, CachedLibrary>();
   let query = $state("");
   let loading = $state(true);
@@ -295,6 +299,33 @@
     await localRepositories.unmountFolder(id);
     contents.delete(id);
     await refreshLocalLibraries();
+  }
+
+  function triggerImportIntoLibrary(targetLibrary: string) {
+    importTargetLibrary = targetLibrary;
+    importStatus = "";
+    importInput?.click();
+  }
+
+  async function handleImportInputChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = input.files;
+    const target = importTargetLibrary;
+    if (!files?.length || !target) return;
+    libraryActionError = "";
+    try {
+      const result = await importFilesIntoLibrary(target, files);
+      if (result.imported > 0) {
+        importStatus = m.importedFilesCount({ count: result.imported });
+        await refresh();
+      }
+      if (result.failed > 0) {
+        libraryActionError = m.saveError();
+      }
+    } finally {
+      input.value = "";
+      importTargetLibrary = "";
+    }
   }
 
   async function closeOpenedFiles() {
@@ -1054,6 +1085,15 @@
             onchange={(event) => void handleFolderInputChange(event)}
           />
         {/if}
+        <input
+          bind:this={importInput}
+          type="file"
+          multiple
+          accept={LOCAL_FILE_ACCEPT}
+          class="sr-only"
+          aria-label={m.importFiles()}
+          onchange={(event) => void handleImportInputChange(event)}
+        />
       </div>
       {#if canManageLibraries}
         <Button
@@ -1071,6 +1111,14 @@
         </Button>
       {/if}
     </div>
+    {#if importStatus}
+      <p
+        class="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+        role="status"
+      >
+        {importStatus}
+      </p>
+    {/if}
     <div class="grid gap-3">
       {#if visibleLibraries.length || localLibraries.length}
         {#each localLibraries as local (local.id)}
@@ -1124,6 +1172,18 @@
                       >
                         {m.newSetlist()}
                       </a>
+                      <button
+                        type="button"
+                        class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        onclick={(event) => {
+                          event.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          triggerImportIntoLibrary(local.id);
+                        }}
+                      >
+                        {m.importFiles()}
+                      </button>
                     </div>
                   </details>
                 {/if}
@@ -1199,6 +1259,18 @@
                       >
                         {m.newSetlist()}
                       </a>
+                      <button
+                        type="button"
+                        class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        onclick={(event) => {
+                          event.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          triggerImportIntoLibrary(library.name);
+                        }}
+                      >
+                        {m.importFiles()}
+                      </button>
                     </div>
                   </details>
                 {/if}

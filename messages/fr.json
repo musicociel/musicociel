@@ -735,5 +735,15 @@
   "reconnectFolder": "Reconnecter",
   "unmountFolder": "Fermer le dossier",
   "clearOpenedFiles": "Fermer les fichiers ouverts",
-  "savedAsDownload": "Fichier mis à jour téléchargé."
+  "savedAsDownload": "Fichier mis à jour téléchargé.",
+  "download": "Télécharger",
+  "copyToLibrary": "Copier vers une bibliothèque",
+  "copy": "Copier",
+  "targetLibrary": "Bibliothèque de destination",
+  "overwriteExisting": "Remplacer si le fichier existe déjà",
+  "alsoCopyReferencedFiles": "Copier aussi les fichiers référencés ({count})",
+  "copiedToLibrary": "Copié dans {library}.",
+  "noWritableLibraries": "Aucune bibliothèque modifiable disponible.",
+  "importFiles": "Importer des fichiers",
+  "importedFilesCount": "{count} fichier(s) importé(s)."
 }

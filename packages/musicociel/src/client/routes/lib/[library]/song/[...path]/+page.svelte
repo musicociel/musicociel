@@ -78,9 +78,11 @@
   import { sectionLabel } from "#lib/section-label";
   import { BrowserPublicationStore } from "#lib/storage";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+  import { downloadLibraryFile } from "#lib/library-transfer";
   import { connectivityState } from "#lib/connectivity.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
+  import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -95,6 +97,17 @@
   let baseCommit = $state("");
   let deleteConfirmOpen = $state(false);
   let deletingSong = $state(false);
+  let copyOpen = $state(false);
+  let transferMessage = $state("");
+
+  async function handleDownloadSong() {
+    transferMessage = "";
+    try {
+      await downloadLibraryFile(library, path);
+    } catch {
+      error = m.error();
+    }
+  }
   let showChords = $state(true);
   let chordNames = $state<ChordNameStyle>("source");
   let semitones = $state(0);
@@ -849,12 +862,36 @@
     <MoreMenu
       fileActionLabel={canEdit ? m.delete() : undefined}
       onFileAction={canEdit ? requestDeleteSong : undefined}
+      onDownload={() => void handleDownloadSong()}
+      onCopyToLibrary={() => {
+        transferMessage = "";
+        copyOpen = true;
+      }}
       onDisplaySettings={toggleSettings}
       displaySettingsOpen={settingsOpen}
       onRehearsal={toggleRehearsal}
       {rehearsalOpen}
     />
   </header>
+
+  {#if transferMessage}
+    <p
+      class="shrink-0 bg-emerald-50 px-3 py-1.5 text-center text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+      role="status"
+    >
+      {transferMessage}
+    </p>
+  {/if}
+
+  <CopyToLibraryDrawer
+    open={copyOpen}
+    sourceLibrary={library}
+    sourcePath={path}
+    onClose={() => (copyOpen = false)}
+    onCopied={(target) => {
+      transferMessage = m.copiedToLibrary({ library: target });
+    }}
+  />
 
   <GlobalSearch showTrigger={false} bind:open={globalSearchOpen} />
 

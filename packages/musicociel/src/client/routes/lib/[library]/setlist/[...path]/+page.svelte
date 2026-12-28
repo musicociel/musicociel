@@ -39,6 +39,8 @@
     Save,
     Trash2,
   } from "@lucide/svelte";
+  import { downloadLibraryFile } from "#lib/library-transfer";
+  import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import Button from "#lib/ui/Button.svelte";
@@ -612,6 +614,17 @@
     void goto(appLink(base, "/session/new", { library, setlist: path }));
   }
 
+  let copyOpen = $state(false);
+
+  async function handleDownloadSetlist() {
+    if (!path || creating) return;
+    try {
+      await downloadLibraryFile(library, path);
+    } catch {
+      message = m.error();
+    }
+  }
+
   $effect(() => {
     appHeader.setTitle(setlist.title);
     const actions: AppHeaderAction[] = [];
@@ -632,6 +645,14 @@
         onclick: save,
       });
     appHeader.setActions(actions);
+    appHeader.setMenuActions(
+      !creating && existingLoaded
+        ? {
+            onCopyToLibrary: () => (copyOpen = true),
+            onDownload: () => void handleDownloadSetlist(),
+          }
+        : undefined,
+    );
   });
 
   $effect(() => {
@@ -650,6 +671,7 @@
   onDestroy(() => {
     appHeader.setTitle(undefined);
     appHeader.setActions();
+    appHeader.setMenuActions();
   });
 </script>
 
@@ -658,6 +680,16 @@
 </svelte:head>
 
 <div class="flex min-h-full flex-col gap-3 px-3 py-3 md:gap-4 md:px-4 md:py-4">
+  <CopyToLibraryDrawer
+    open={copyOpen}
+    sourceLibrary={library}
+    sourcePath={path}
+    isSetlist={true}
+    onClose={() => (copyOpen = false)}
+    onCopied={(target) => {
+      message = m.copiedToLibrary({ library: target });
+    }}
+  />
   {#if creating && canEdit}
     <label class="grid gap-1">
       <span class="text-xs font-medium text-neutral-600 dark:text-neutral-300">

@@ -8,6 +8,7 @@
     isImmersiveRoute,
     type AppHeaderAction,
     type AppHeaderContext,
+    type AppHeaderMenuActions,
   } from "#lib/app-header";
   import * as m from "#lib/paraglide/messages.js";
   import { appLinkParams } from "#lib/api";
@@ -24,6 +25,7 @@
   let globalSearchOpen = $state(false);
   let headerTitle = $state<string | undefined>();
   let headerActions = $state<AppHeaderAction[]>([]);
+  let headerMenuActions = $state<AppHeaderMenuActions>({});
   const preloadReloadKey = "musicociel.preload-reload";
   setContext<AppHeaderContext>(APP_HEADER_CONTEXT, {
     setTitle(title) {
@@ -31,6 +33,9 @@
     },
     setActions(actions) {
       headerActions = actions ?? [];
+    },
+    setMenuActions(actions) {
+      headerMenuActions = actions ?? {};
     },
   });
   const projector = $derived(
@@ -159,7 +164,10 @@
           </Badge>
         {/if}
       </div>
-      <MoreMenu />
+      <MoreMenu
+        onCopyToLibrary={headerMenuActions.onCopyToLibrary}
+        onDownload={headerMenuActions.onDownload}
+      />
     </header>
     <main
       id="main"

@@ -10,9 +10,15 @@ export interface AppHeaderAction {
   onclick: (event: MouseEvent) => void;
 }
 
+export interface AppHeaderMenuActions {
+  onCopyToLibrary?: () => void;
+  onDownload?: () => void;
+}
+
 export interface AppHeaderContext {
   setTitle(title?: string): void;
   setActions(actions?: AppHeaderAction[]): void;
+  setMenuActions(actions?: AppHeaderMenuActions): void;
 }
 
 export function isImmersiveRoute(routeId: string | null): boolean {

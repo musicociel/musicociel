@@ -2,6 +2,8 @@
   import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import {
+    Copy,
+    Download,
     EllipsisVertical,
     Headphones,
     Settings2,
@@ -26,6 +28,8 @@
   interface Props {
     fileActionLabel?: string;
     onFileAction?: () => void;
+    onDownload?: () => void;
+    onCopyToLibrary?: () => void;
     onDisplaySettings?: () => void;
     displaySettingsOpen?: boolean;
     onRehearsal?: () => void;
@@ -35,6 +39,8 @@
   let {
     fileActionLabel,
     onFileAction,
+    onDownload,
+    onCopyToLibrary,
     onDisplaySettings,
     displaySettingsOpen = false,
     onRehearsal,
@@ -177,6 +183,32 @@
         >
           <Trash2 size={16} aria-hidden="true" />
           {fileActionLabel}
+        </button>
+      {/if}
+      {#if onCopyToLibrary}
+        <button
+          type="button"
+          onclick={() => {
+            open = false;
+            onCopyToLibrary?.();
+          }}
+          class="flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+        >
+          <Copy size={16} aria-hidden="true" />
+          {m.copyToLibrary()}
+        </button>
+      {/if}
+      {#if onDownload}
+        <button
+          type="button"
+          onclick={() => {
+            open = false;
+            onDownload?.();
+          }}
+          class="flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+        >
+          <Download size={16} aria-hidden="true" />
+          {m.download()}
         </button>
       {/if}
       {#if onRehearsal}

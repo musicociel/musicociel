@@ -735,5 +735,15 @@
   "reconnectFolder": "Reconnect",
   "unmountFolder": "Close folder",
   "clearOpenedFiles": "Close opened files",
-  "savedAsDownload": "Downloaded updated file."
+  "savedAsDownload": "Downloaded updated file.",
+  "download": "Download",
+  "copyToLibrary": "Copy to library",
+  "copy": "Copy",
+  "targetLibrary": "Target library",
+  "overwriteExisting": "Overwrite if file already exists",
+  "alsoCopyReferencedFiles": "Also copy referenced files ({count})",
+  "copiedToLibrary": "Copied to {library}.",
+  "noWritableLibraries": "No writable libraries available.",
+  "importFiles": "Import files",
+  "importedFilesCount": "Imported {count} file(s)."
 }
