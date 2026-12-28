@@ -271,6 +271,24 @@ describe("Musicociel server", () => {
       limit: 1,
     });
 
+    const single = await fetch(`${baseUrl}/api/auth/users/${owner.id}`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(single.status).toBe(200);
+    expect(await single.json()).toMatchObject({
+      id: owner.id,
+      name: "Library Owner",
+      hasPassword: true,
+    });
+    const forbidden = await fetch(`${baseUrl}/api/auth/users/${owner.id}`, {
+      headers: { Cookie: ownerCookie! },
+    });
+    expect(forbidden.status).toBe(403);
+    const missing = await fetch(`${baseUrl}/api/auth/users/missing`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(missing.status).toBe(404);
+
     const directoryQuery = new URLSearchParams({
       kind: "user",
       q: "owner",

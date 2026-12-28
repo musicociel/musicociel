@@ -72,7 +72,8 @@ test("access pickers work without secure-context-only browser APIs", async ({
   await gotoApp(page, server.localUrl);
   await openLibraryActions(page, "e2e");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  const accessDrawer = page.getByRole("dialog", { name: "Access: e2e" });
+  await expect(page).toHaveURL(/\/lib\/e2e\/access/u);
+  const accessDrawer = page.getByRole("main");
   await selectSubjectByName(page, "Find a person, group, or device", groupName);
   await expect(
     accessDrawer.getByRole("button", { name: "Grant access", exact: true }),

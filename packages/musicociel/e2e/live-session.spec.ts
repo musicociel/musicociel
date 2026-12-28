@@ -19,6 +19,8 @@ import {
   gotoApp,
   expectAppUrl,
   answerConfirmDialog,
+  openSessionShare,
+  closeSessionShare,
 } from "./helpers.js";
 
 test("empty sessions reset key and capo before the first song", async ({
@@ -270,8 +272,7 @@ test("live song and slide controls update followers", async ({
     ).toHaveText("B");
     await leader.getByRole("button", { name: "Settings", exact: true }).click();
 
-    await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    await openSessionShare(leader);
     const followLink = await createGuestPass(leader, {
       label: "E2E live follow",
       roles: ["follower"],
@@ -280,6 +281,7 @@ test("live song and slide controls update followers", async ({
       label: "E2E live slides",
       roles: ["operator"],
     });
+    await closeSessionShare(leader);
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",
       viewport: desktopViewport,
@@ -383,6 +385,22 @@ test("live song and slide controls update followers", async ({
     await expect(
       follower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
+    await follower
+      .locator(".session-song .song-section")
+      .nth(1)
+      .locator(".song-line")
+      .first()
+      .click();
+    await expect(
+      follower.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await follower.keyboard.press("PageDown");
+    await expect(
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
     await slideController
       .locator(".session-song .song-section[role='button']")
       .nth(1)
@@ -410,7 +428,9 @@ test("live song and slide controls update followers", async ({
       .getAttribute("id");
     await openSessionPanel(slideController);
     await slideController
-      .getByRole("tab", { name: "Songs", exact: true })
+      .getByRole("dialog", { name: "Session", exact: true })
+      .locator("header")
+      .getByRole("button")
       .focus();
     await slideController.keyboard.press("PageDown");
     await expect(
@@ -447,9 +467,20 @@ test("live song and slide controls update followers", async ({
     await expect(
       slideController.getByRole("button", { name: "Following", exact: true }),
     ).toBeEnabled();
+    for (const key of ["PageDown", "PageUp"]) {
+      await slideController.keyboard.press("ArrowDown");
+      await expect(notFollowing).toBeVisible();
+      await slideController.keyboard.press(key);
+      await expect(
+        slideController.getByRole("button", { name: "Following", exact: true }),
+      ).toBeVisible();
+      await expect(slideController.locator(".session-song")).toHaveAttribute(
+        "data-viewed-entry",
+        liveEntryBeforeLocalBrowse ?? "",
+      );
+    }
     await slideController.setViewportSize(desktopViewport);
 
-    await leader.getByRole("tab", { name: "Songs", exact: true }).click();
     const originalPlanCount = await leader.locator(".plan-row").count();
     await addSongToSessionPlan(leader, "Swing Low");
     await expect(leader.locator(".plan-row")).toHaveCount(
@@ -522,7 +553,6 @@ test("live song and slide controls update followers", async ({
     ).toBeVisible();
 
     await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Songs", exact: true }).click();
     const viewedEntryAfterBrowse = await follower
       .locator(".session-song")
       .getAttribute("data-viewed-entry");
@@ -566,7 +596,6 @@ test("live song and slide controls update followers", async ({
 
     await closeSessionPanel(leader);
     await openSessionPanel(follower);
-    await follower.getByRole("tab", { name: "Songs", exact: true }).click();
     await follower
       .locator(".plan-row")
       .nth(1)
@@ -761,7 +790,6 @@ test("session navigation uses pages, songs, and live-slide boundaries", async ({
     "Long Paged Reader",
   );
   await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Songs", exact: true }).click();
   await addSongToSessionPlan(page, "Swing Low");
   await closeSessionPanel(page);
 
@@ -945,7 +973,6 @@ test("the session header sync button follows the live song after browsing", asyn
     "Long Paged Reader",
   );
   await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Songs", exact: true }).click();
   await addSongToSessionPlan(page, "Swing Low");
   await closeSessionPanel(page);
 
@@ -1009,13 +1036,13 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
     "Long Paged Reader",
   );
   await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Songs", exact: true }).click();
   await addSongToSessionPlan(page, "Swing Low");
-  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  await openSessionShare(page);
   const songAndSlideLink = await createGuestPass(page, {
     label: "E2E song and slide control",
     roles: ["operator"],
   });
+  await closeSessionShare(page);
   expect(songAndSlideLink.grants).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -1333,15 +1360,15 @@ test("inline Guest QR and plan menus stay within the session panel", async ({
   await openSessionPanel(page);
 
   const panel = page.getByRole("dialog", { name: "Session", exact: true });
-  await panel.getByRole("tab", { name: "Share", exact: true }).click();
-  await panel.getByRole("button", { name: "Create Guest QR" }).click();
+  await openSessionShare(page);
+  const share = page.getByRole("main");
+  await share.getByRole("button", { name: "Create Guest QR" }).click();
   await expect(
-    panel.getByRole("img", { name: "Guest pass QR code" }),
+    share.getByRole("img", { name: "Guest pass QR code" }),
   ).toBeVisible();
-  await expect(panel).toBeVisible();
+  await openSessionPanel(page);
 
   await page.setViewportSize({ width: 320, height: 640 });
-  await panel.getByRole("tab", { name: "Songs", exact: true }).click();
   const planActions = page
     .locator(".plan-row")
     .first()
@@ -1387,8 +1414,8 @@ test("session access section stays stable while grants load", async ({
   });
 
   try {
-    await openSessionPanel(page);
-    const panel = page.getByRole("dialog", { name: "Session", exact: true });
+    await openSessionShare(page);
+    const panel = page.getByRole("main");
     const peopleTab = panel.getByRole("tab", {
       name: "People",
       exact: true,

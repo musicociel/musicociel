@@ -6,10 +6,10 @@ import {
   appUrl,
   authenticateAsAdmin,
   desktopViewport,
-  openSessionPanel,
   startSession,
   gotoApp,
   waitForAppUrl,
+  openSessionShare,
 } from "./helpers.js";
 
 const screenshotDirectory = process.env.MUSICOCIEL_PHASE3_SHOTS;
@@ -145,8 +145,7 @@ test("projector options and paired displays follow live sessions", async ({
     await capture(display, "display-waiting-1280x720.png");
 
     await page.setViewportSize({ width: 360, height: 640 });
-    await openSessionPanel(page);
-    await page.getByRole("tab", { name: "Share", exact: true }).click();
+    await openSessionShare(page);
     const displays = page
       .getByRole("heading", {
         name: "Display Groups",

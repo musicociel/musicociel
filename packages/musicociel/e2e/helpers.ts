@@ -313,14 +313,34 @@ export async function selectSong(
   await page.keyboard.press("Escape");
 }
 
+export async function closeSessionShare(page: Page): Promise<void> {
+  const close = page.getByRole("link", {
+    name: "Close people and sharing",
+    exact: true,
+  });
+  if (!(await close.isVisible())) return;
+  await close.click();
+  await expect(close).toHaveCount(0);
+}
+
 export async function openSessionPanel(page: Page): Promise<void> {
+  await closeSessionShare(page);
   const toggle = page.locator('nav button[aria-controls="session-panel"]');
   if ((await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
+export async function openSessionShare(page: Page): Promise<void> {
+  await openSessionPanel(page);
+  await page
+    .getByRole("button", { name: "People & sharing", exact: true })
+    .click();
+  await page.getByRole("tab", { name: "Share", exact: true }).click();
+}
+
 export async function closeSessionPanel(page: Page): Promise<void> {
+  await closeSessionShare(page);
   const toggle = page.locator('nav button[aria-controls="session-panel"]');
   if ((await toggle.getAttribute("aria-expanded")) === "true") {
     const dialog = page.getByRole("dialog", { name: "Session", exact: true });
@@ -452,9 +472,8 @@ export async function createGuestPassFromUi(
   page: Page,
   { label, role }: { label: string; role: string },
 ): Promise<CreatedGuestPassFromUi> {
-  await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Share", exact: true }).click();
-  const share = page.getByRole("dialog", { name: "Session", exact: true });
+  await openSessionShare(page);
+  const share = page.getByRole("main");
   await share.getByPlaceholder("Label (optional)").fill(label);
   await share.getByLabel("Guest role").selectOption(role);
   const createdResponse = page.waitForResponse(
@@ -545,7 +564,6 @@ export async function addSongToSessionPlan(
   searchText: string,
 ): Promise<void> {
   await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Songs", exact: true }).click();
   await page.getByRole("button", { name: "Add song", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   await search

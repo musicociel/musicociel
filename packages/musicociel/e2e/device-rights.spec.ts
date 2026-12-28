@@ -149,8 +149,10 @@ test("user access management shows named scope and role labels", async ({
     .filter({ hasText: user.name })
     .first();
   await card.getByRole("button", { name: "Access", exact: true }).click();
-  await expect(card.getByText("Server", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/devices\/users\/[^/]+/u);
+  const userPage = page.getByRole("main");
+  await expect(userPage.getByText("Server", { exact: true })).toBeVisible();
   await expect(
-    card.getByText("Administer server", { exact: true }),
+    userPage.getByText("Administer server", { exact: true }),
   ).toBeVisible();
 });

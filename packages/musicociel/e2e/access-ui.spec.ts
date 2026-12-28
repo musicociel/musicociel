@@ -146,18 +146,18 @@ test("named access management, pagination, and device pairing", async ({
   await editorUserRow
     .getByRole("button", { name: "Access", exact: true })
     .click();
-  const editorScope = editorUserRow.locator("select");
+  await expect(page).toHaveURL(/\/devices\/users\/[^/]+/u);
+  const userPage = page.getByRole("main");
+  const editorScope = userPage.locator("select");
   await expect(editorScope).toHaveValue("server");
   await editorScope.selectOption("library:e2e");
-  await editorUserRow.getByRole("checkbox", { name: "Editor" }).check();
+  await userPage.getByRole("checkbox", { name: "Editor" }).check();
   const editorGrantResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/api/auth/grants" &&
       response.request().method() === "PUT",
   );
-  await editorUserRow
-    .getByRole("button", { name: "Save", exact: true })
-    .click();
+  await userPage.getByRole("button", { name: "Save", exact: true }).click();
   expect((await editorGrantResponse).status()).toBe(200);
   const editorUserPage = (await (
     await page.request.get(
@@ -179,6 +179,7 @@ test("named access management, pagination, and device pairing", async ({
       }),
     ]),
   );
+  await page.goBack();
   await page.getByPlaceholder("Search users", { exact: true }).fill("");
 
   for (const [width, height, suffix] of [
@@ -390,9 +391,8 @@ test("named access management, pagination, and device pairing", async ({
     await ownerPage
       .getByRole("menuitem", { name: "Access", exact: true })
       .click();
-    const libraryDrawer = ownerPage.getByRole("dialog", {
-      name: "Access: e2e",
-    });
+    await expect(ownerPage).toHaveURL(/\/lib\/e2e\/access/u);
+    const libraryDrawer = ownerPage.getByRole("main");
     const ownerPicker = libraryDrawer.getByPlaceholder(
       "Find a person, group, or device",
       { exact: true },

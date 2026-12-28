@@ -6,28 +6,11 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onDestroy, onMount } from "svelte";
-  import {
-    CirclePlay,
-    CirclePlus,
-    Headphones,
-    ListPlus,
-    Settings2,
-    X,
-  } from "@lucide/svelte";
-  import { metadata, sections } from "@musicociel/chordpro";
+  import { Headphones, Settings2, X } from "@lucide/svelte";
+  import { metadata } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
-  import {
-    markerTimeForSection,
-    MultitrackEngine,
-    newTrackId,
-    normalizeTrackName,
-    upsertSectionMarker,
-    type MultitrackState,
-    type TrackConfig,
-  } from "@musicociel/multitrack";
   import { parseSong } from "../../../../../../core/index.js";
   import {
-    appLinkParams,
     hasLibraryRight,
     libraryFileUrl,
     loadApiConfig,
@@ -50,38 +33,15 @@
   import { labelValue } from "#lib/label-value";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
-    addToCurrentSetlist,
-    buildInlineSessionEntry,
-    currentListStore,
-    type CurrentListRecord,
-  } from "#lib/current-list";
-  import {
-    addToCurrentSession,
-    loadCurrentSessionPlan,
-    makeCurrentInSession,
-    type CurrentSessionRecord,
-  } from "#lib/current-session";
-  import { isLocalSessionId } from "#lib/local-sessions";
-  import {
     hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
     pageDirectionFromKeyboardEvent,
-    sessionSnapshotUpdatedEvent,
-    sessionSongActions,
     shouldIgnoreSessionShortcut,
   } from "#lib/session-state";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
   import RehearsalBar from "#lib/RehearsalBar.svelte";
-  import type { SectionItem } from "#lib/RehearsalDrawer.svelte";
-  import { LfsBlobCache } from "@musicociel/git-lfs/client";
-  import { LocalTrackStore } from "#lib/local-tracks";
-  import {
-    fetchSharedTrackBlob,
-    loadSharedArrangement,
-  } from "#lib/shared-tracks";
-  import { sectionLabel } from "#lib/section-label";
   import { BrowserPublicationStore } from "#lib/storage";
   import {
     RepositoryAccessError,
@@ -97,7 +57,8 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
-
+  import { createRehearsal } from "./rehearsal.svelte";
+  import CurrentListActions from "./CurrentListActions.svelte";
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
   let loading = $state(true);
@@ -129,54 +90,22 @@
   const path = $derived(page.params.path ?? "");
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
-
-  const engine = new MultitrackEngine();
-  let trackStore: LocalTrackStore | undefined;
-  let lfsCache: LfsBlobCache | undefined;
-  let mtState = $state<MultitrackState>(engine.getState());
-  let rehearsalOpen = $state(false);
-  let followPlayback = $state(true);
-  let markMode = $state(false);
-  let loopDraftStart = $state<number | null>(null);
-  let latencyMs = $state<number | undefined>(undefined);
-  let canRecord = $state(false);
+  const rehearsal = createRehearsal({
+    get library() {
+      return library;
+    },
+    get path() {
+      return path;
+    },
+    get source() {
+      return source;
+    },
+    get tempo() {
+      return songMetadata.tempo;
+    },
+  });
   let lastFollowedSection: number | undefined;
-  let tracksLoadGeneration = 0;
 
-  const songSectionItems = $derived.by<SectionItem[]>(() => {
-    if (!source) return [];
-    const list = sections(source);
-    return list.map((section, position) => ({
-      index: section.index,
-      label: sectionLabel(section, list) || `${m.section()} ${position + 1}`,
-    }));
-  });
-  const nextUnmarkedSection = $derived.by<SectionItem | undefined>(() => {
-    const marked = new Set(
-      mtState.markers.map((item) => item.position.section),
-    );
-    return songSectionItems.find((item) => !marked.has(item.index));
-  });
-  const rehearsalActiveSection = $derived(
-    rehearsalOpen && followPlayback && mtState.markers.length > 0
-      ? mtState.activeSection
-      : undefined,
-  );
-  const canSelectSectionForRehearsal = $derived(
-    rehearsalOpen && (markMode || mtState.markers.length > 0),
-  );
-  let currentList = $state<CurrentListRecord | null>(null);
-  const currentSession = $derived(
-    currentList?.kind === "session" ? currentList : null,
-  );
-  const currentSetlist = $derived(
-    currentList?.kind === "setlist" ? currentList : null,
-  );
-  let addingToSetlist = $state(false);
-  let currentSessionPlan = $state<
-    Awaited<ReturnType<typeof loadCurrentSessionPlan>> | undefined
-  >(undefined);
-  let sessionPlanLookup = 0;
   let loadGeneration = 0;
   let loadController: { abort(): void } | undefined;
   const currentKey = $derived(
@@ -191,67 +120,6 @@
         )
       : undefined,
   );
-  const currentSessionIsLocal = $derived(
-    isLocalSessionId(currentSession?.room),
-  );
-  const currentSessionOffline = $derived(
-    !currentSessionIsLocal &&
-      (connectivityState.server === "offline" ||
-        (typeof navigator !== "undefined" && !navigator.onLine)),
-  );
-  const canAddSongToCurrentSession = $derived(
-    !currentSessionOffline &&
-      (currentSessionIsLocal ||
-        isLocalLibraryId(library) ||
-        Boolean(baseCommit)),
-  );
-  const currentSessionActions = $derived(
-    !loading && !error && currentSession && currentSessionPlan
-      ? sessionSongActions(
-          currentSessionPlan.plan,
-          currentSessionPlan.liveEntryId,
-          { library, path },
-          currentSession.rights,
-        )
-      : undefined,
-  );
-
-  function refreshCurrentSessionPlan(
-    session: CurrentSessionRecord | null = currentSession,
-  ) {
-    if (!session) {
-      currentSessionPlan = undefined;
-      return undefined;
-    }
-    const lookup = ++sessionPlanLookup;
-    currentSessionPlan = undefined;
-    void loadCurrentSessionPlan()
-      .then((plan) => {
-        if (
-          lookup === sessionPlanLookup &&
-          currentSession?.room === session.room
-        )
-          currentSessionPlan = plan;
-      })
-      .catch(() => {});
-    return lookup;
-  }
-
-  $effect(() => {
-    const session = currentSession;
-    const requestedLibrary = library;
-    const requestedPath = path;
-    if (!session || !requestedLibrary || !requestedPath) {
-      currentSessionPlan = undefined;
-      return;
-    }
-    const lookup = refreshCurrentSessionPlan(session);
-    return () => {
-      if (lookup !== undefined && lookup === sessionPlanLookup)
-        sessionPlanLookup += 1;
-    };
-  });
-
   function toggleSettings() {
     settingsOpen = !settingsOpen;
     localStorage.setItem("musicociel.settingsOpen", String(settingsOpen));
@@ -282,14 +150,14 @@
     )
       return;
     if (
-      rehearsalOpen &&
-      !mtState.recording &&
-      !mtState.countingIn &&
+      rehearsal.open &&
+      !rehearsal.state.recording &&
+      !rehearsal.state.countingIn &&
       event.key === " "
     ) {
-      if (mtState.duration > 0) {
+      if (rehearsal.state.duration > 0) {
         event.preventDefault();
-        handlePlayPause();
+        rehearsal.playPause();
       }
       return;
     }
@@ -297,259 +165,6 @@
     if (songPageCount <= 1 || direction === undefined) return;
     event.preventDefault();
     changeSongPage(direction);
-  }
-
-  function getTrackStore(): LocalTrackStore {
-    trackStore ??= new LocalTrackStore();
-    return trackStore;
-  }
-
-  function getLfsCache(): LfsBlobCache | undefined {
-    if (typeof indexedDB === "undefined") return undefined;
-    lfsCache ??= new LfsBlobCache();
-    return lfsCache;
-  }
-
-  async function loadLocalTracks(
-    requestedLibrary: string,
-    requestedPath: string,
-  ) {
-    const generation = ++tracksLoadGeneration;
-    engine.cancelRecording();
-    engine.clearTracks();
-    engine.setMarkers([]);
-    engine.setLoop(null);
-    engine.setSpatialMode("stereo");
-    loopDraftStart = null;
-    markMode = appLinkParams(page.url.hash).get("mark") === "1";
-    if (markMode) rehearsalOpen = true;
-    latencyMs = undefined;
-    lastFollowedSection = undefined;
-
-    let loadedLocal:
-      Awaited<ReturnType<LocalTrackStore["loadSong"]>> | undefined;
-    try {
-      loadedLocal = await getTrackStore().loadSong(
-        requestedLibrary,
-        requestedPath,
-      );
-      if (generation !== tracksLoadGeneration) return;
-      latencyMs = loadedLocal.latencyMs;
-      engine.setSpatialMode(loadedLocal.spatialMode);
-    } catch {
-      // Local tracks are optional; keep song view working even if IDB fails
-    }
-
-    if (
-      loadedLocal &&
-      (loadedLocal.tracks.length > 0 || loadedLocal.markers.length > 0)
-    ) {
-      engine.setMarkers(loadedLocal.markers);
-      if (loadedLocal.tracks.length > 0) rehearsalOpen = true;
-      for (const item of loadedLocal.tracks) {
-        if (generation !== tracksLoadGeneration) return;
-        await engine.loadTrack(item.config, item.blob);
-      }
-      return;
-    }
-
-    try {
-      const shared = await loadSharedArrangement(
-        requestedLibrary,
-        requestedPath,
-      );
-      if (generation !== tracksLoadGeneration || !shared) return;
-      engine.setMarkers(shared.markers);
-      if (shared.tracks.length > 0) rehearsalOpen = true;
-      const cache = getLfsCache();
-      for (const item of shared.tracks) {
-        if (generation !== tracksLoadGeneration) return;
-        try {
-          const blob = await fetchSharedTrackBlob(
-            requestedLibrary,
-            item.repoPath,
-            item.oid,
-            cache,
-          );
-          if (generation !== tracksLoadGeneration) return;
-          await engine.loadTrack(item.config, blob);
-        } catch {
-          // Skip audio tracks that cannot be fetched offline
-        }
-      }
-    } catch {
-      // Shared tracks are optional; keep song view working offline
-    }
-  }
-
-  function handlePlayPause() {
-    if (mtState.playing) engine.pause();
-    else void engine.play();
-  }
-
-  function handleSeek(time: number) {
-    engine.seek(time);
-  }
-
-  async function handleRecordStart() {
-    if (!canRecord) return;
-    rehearsalOpen = true;
-    const parsedTempo = Number(songMetadata.tempo);
-    const bpm =
-      Number.isFinite(parsedTempo) && parsedTempo >= 40 && parsedTempo <= 240
-        ? parsedTempo
-        : 100;
-    try {
-      await engine.startRecording({
-        countInBeats: 0,
-        bpm,
-        ...(latencyMs !== undefined ? { latencyMs } : {}),
-      });
-    } catch {
-      // Ignore mic rejection
-    }
-  }
-
-  async function handleRecordStop() {
-    const take = await engine.stopRecording();
-    if (!take) return;
-    const config: TrackConfig = {
-      id: newTrackId(),
-      name: normalizeTrackName(
-        "",
-        m.trackDefaultName({ number: mtState.tracks.length + 1 }),
-      ),
-      gain: 1,
-      pan: 0,
-      mute: false,
-      solo: false,
-      offset: take.suggestedOffset,
-    };
-    const loaded = await engine.loadTrack(config, take.blob);
-    if (loaded.error) {
-      engine.removeTrack(config.id);
-      return;
-    }
-    await getTrackStore()
-      .addTrack(library, path, config, take.blob)
-      .catch(() => undefined);
-  }
-
-  function handleRecordCancel() {
-    engine.cancelRecording();
-  }
-
-  function handleLoopClick() {
-    if (mtState.loop?.enabled) {
-      engine.setLoop(null);
-      loopDraftStart = null;
-      return;
-    }
-    if (loopDraftStart === null) {
-      loopDraftStart = mtState.currentTime;
-      return;
-    }
-    const start = Math.min(loopDraftStart, mtState.currentTime);
-    const end = Math.max(loopDraftStart, mtState.currentTime);
-    loopDraftStart = null;
-    if (end - start < 0.2) {
-      engine.setLoop(null);
-      return;
-    }
-    engine.setLoop({ start, end, enabled: true });
-  }
-
-  function handleSetSectionMarkerNow(sectionIndex: number) {
-    const next = upsertSectionMarker(
-      mtState.markers,
-      sectionIndex,
-      mtState.currentTime,
-    );
-    engine.setMarkers(next);
-    void getTrackStore()
-      .saveMarkers(library, path, next)
-      .catch(() => undefined);
-  }
-
-  function handleSectionSelect(sectionIndex: number) {
-    if (markMode) {
-      handleSetSectionMarkerNow(sectionIndex);
-      return;
-    }
-    const time = markerTimeForSection(mtState.markers, sectionIndex);
-    if (time !== undefined) {
-      engine.seek(time);
-    }
-  }
-
-  function handleMarkNextSection() {
-    if (!nextUnmarkedSection) return;
-    handleSetSectionMarkerNow(nextUnmarkedSection.index);
-  }
-
-  function toggleRehearsal() {
-    if (rehearsalOpen) {
-      engine.cancelRecording();
-      engine.pause();
-      markMode = false;
-      rehearsalOpen = false;
-    } else {
-      rehearsalOpen = true;
-    }
-  }
-
-  async function updateCurrentSession(makeCurrent: boolean) {
-    if (!currentSession || !canAddSongToCurrentSession) return;
-    try {
-      let href: string;
-      if (!currentSessionIsLocal && isLocalLibraryId(library)) {
-        const inlineEntry = await buildInlineSessionEntry("temp", {
-          library,
-          path,
-          title: songMetadata.title,
-          artist: songMetadata.artist,
-        });
-        href = await addToCurrentSession(
-          {
-            leadsheet: inlineEntry.leadsheet!,
-            title: inlineEntry.title,
-            artist: inlineEntry.artist,
-          },
-          makeCurrent,
-        );
-      } else {
-        href = await addToCurrentSession(
-          { library, path, commit: baseCommit || "local" },
-          makeCurrent,
-        );
-      }
-      await goto(resolve(href.slice(1) as `session/${string}`));
-    } catch {
-      // Handled by toast in addToCurrentSession
-    }
-  }
-
-  async function addSongToCurrentSetlist() {
-    if (!currentSetlist?.canEdit || addingToSetlist) return;
-    addingToSetlist = true;
-    try {
-      await addToCurrentSetlist({
-        library,
-        path,
-        title: songMetadata.title,
-        artist: songMetadata.artist,
-      });
-    } catch {
-      error = m.error();
-    } finally {
-      addingToSetlist = false;
-    }
-  }
-
-  function makeCurrentInCurrentSession(entryId: string) {
-    void makeCurrentInSession(entryId)
-      .then((href) => goto(resolve(href.slice(1) as `session/${string}`)))
-      .catch(() => {});
   }
 
   async function load(requestedLibrary: string, requestedPath: string) {
@@ -733,59 +348,21 @@
   onMount(() => {
     settingsOpen = localStorage.getItem("musicociel.settingsOpen") === "true";
     chordNames = storedChordNameStyle();
-    canRecord =
-      typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof MediaRecorder !== "undefined";
-    const unsubscribeMt = engine.subscribe((value) => {
-      mtState = value;
-    });
-    const unsubscribe = currentListStore.subscribe((value) => {
-      currentList = value;
-      currentSessionPlan = undefined;
-    });
-    const refreshCurrentPlan = () => {
-      if (document.visibilityState === "visible") refreshCurrentSessionPlan();
-    };
-    const handleSnapshotUpdate = (event: Event) => {
-      const room = (event as Event & { detail?: { room?: string } }).detail
-        ?.room;
-      if (room && room === currentSession?.room) refreshCurrentSessionPlan();
-    };
-    const handleStorage = (event: Event) => {
-      const key = (event as Event & { key?: string }).key;
-      if (currentSession && key === `musicociel.session.${currentSession.room}`)
-        refreshCurrentSessionPlan();
-    };
-    window.addEventListener("focus", refreshCurrentPlan);
-    document.addEventListener("visibilitychange", refreshCurrentPlan);
-    window.addEventListener(sessionSnapshotUpdatedEvent, handleSnapshotUpdate);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      unsubscribeMt();
-      unsubscribe();
-      window.removeEventListener("focus", refreshCurrentPlan);
-      document.removeEventListener("visibilitychange", refreshCurrentPlan);
-      window.removeEventListener(
-        sessionSnapshotUpdatedEvent,
-        handleSnapshotUpdate,
-      );
-      window.removeEventListener("storage", handleStorage);
-    };
+    return rehearsal.mount();
   });
 
-  onDestroy(() => {
-    engine.dispose();
-    void trackStore?.close().catch(() => undefined);
-    void lfsCache?.close().catch(() => undefined);
-  });
+  onDestroy(rehearsal.destroy);
 
   $effect(() => {
-    if (!rehearsalOpen || !followPlayback || !mtState.playing) {
+    if (
+      !rehearsal.open ||
+      !rehearsal.followPlayback ||
+      !rehearsal.state.playing
+    ) {
       lastFollowedSection = undefined;
       return;
     }
-    const active = mtState.activeSection;
+    const active = rehearsal.state.activeSection;
     if (active === undefined || active === lastFollowedSection) return;
     lastFollowedSection = active;
     const targetPage = sectionFirstPages[active];
@@ -799,7 +376,7 @@
     const requestedPath = path;
     if (!requestedLibrary || !requestedPath) return;
     void load(requestedLibrary, requestedPath);
-    void loadLocalTracks(requestedLibrary, requestedPath);
+    void rehearsal.load(requestedLibrary, requestedPath);
     return () => loadController?.abort();
   });
 </script>
@@ -845,67 +422,25 @@
     >
       <Badge variant="danger">{m.offline()}</Badge>
     </span>
-    {#if currentSetlist?.canEdit && !loading && !error}
-      <IconButton
-        icon={ListPlus}
-        label={m.addToSetlist()}
-        title={m.addToSetlist()}
-        class="h-8 min-h-8 w-8 min-w-8"
-        disabled={addingToSetlist}
-        onclick={() => void addSongToCurrentSetlist()}
-      />
-    {:else if currentSession && currentSessionPlan && currentSessionActions}
-      {#if currentSessionActions.inPlan}
-        {#if currentSessionActions.makeCurrent && currentSessionActions.makeCurrentEntryId}
-          <IconButton
-            icon={CirclePlay}
-            label={m.makeCurrent()}
-            title={currentSessionOffline
-              ? m.currentSessionOffline()
-              : m.makeCurrent()}
-            class="h-8 min-h-8 w-8 min-w-8"
-            disabled={currentSessionOffline}
-            onclick={() =>
-              makeCurrentInCurrentSession(
-                currentSessionActions.makeCurrentEntryId!,
-              )}
-          />
-        {/if}
-      {:else if currentSessionActions.addToPlan}
-        <IconButton
-          icon={ListPlus}
-          label={m.addToPlan()}
-          title={currentSessionOffline
-            ? m.currentSessionOffline()
-            : m.addToPlan()}
-          class="h-8 min-h-8 w-8 min-w-8"
-          disabled={!canAddSongToCurrentSession}
-          onclick={() => updateCurrentSession(false)}
-        />
-        {#if currentSessionActions.addAndMakeCurrent}
-          <IconButton
-            icon={CirclePlus}
-            label={m.addAndMakeCurrent()}
-            title={currentSessionOffline
-              ? m.currentSessionOffline()
-              : m.addAndMakeCurrent()}
-            class="h-8 min-h-8 w-8 min-w-8"
-            disabled={!canAddSongToCurrentSession}
-            onclick={() => updateCurrentSession(true)}
-          />
-        {/if}
-      {/if}
-    {/if}
+    <CurrentListActions
+      {library}
+      {path}
+      metadata={songMetadata}
+      {baseCommit}
+      {loading}
+      {error}
+      onError={(value) => (error = value)}
+    />
     <IconButton
       icon={Headphones}
       label={m.rehearsal()}
-      pressed={rehearsalOpen}
+      pressed={rehearsal.open}
       class={`song-topbar-settings h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10 ${
-        rehearsalOpen
+        rehearsal.open
           ? "!bg-brand-50 !text-brand-700 dark:!bg-brand-950 dark:!text-brand-200"
           : ""
       }`}
-      onclick={toggleRehearsal}
+      onclick={rehearsal.toggle}
     />
     <IconButton
       icon={Settings2}
@@ -925,8 +460,8 @@
       }}
       onDisplaySettings={toggleSettings}
       displaySettingsOpen={settingsOpen}
-      onRehearsal={toggleRehearsal}
-      {rehearsalOpen}
+      onRehearsal={rehearsal.toggle}
+      rehearsalOpen={rehearsal.open}
     />
   </PageHeader>
 
@@ -1002,9 +537,9 @@
         {capo}
         displayNotation={notationForChordNameStyle(chordNames)}
         {fontSize}
-        activeSection={rehearsalActiveSection}
-        onSelectSection={canSelectSectionForRehearsal
-          ? handleSectionSelect
+        activeSection={rehearsal.activeSection}
+        onSelectSection={rehearsal.canSelectSection
+          ? rehearsal.selectSection
           : undefined}
         paged
         bind:page={songPage}
@@ -1014,26 +549,26 @@
     {/if}
   </main>
 
-  {#if rehearsalOpen}
+  {#if rehearsal.open}
     <RehearsalBar
-      state={mtState}
-      {canRecord}
-      {followPlayback}
-      {markMode}
-      {loopDraftStart}
-      nextSectionLabel={nextUnmarkedSection?.label}
-      onPlayPause={handlePlayPause}
-      onSeek={handleSeek}
-      onRecordStart={() => void handleRecordStart()}
-      onRecordStop={() => void handleRecordStop()}
-      onRecordCancel={handleRecordCancel}
-      onLoopClick={handleLoopClick}
-      onToggleFollow={() => (followPlayback = !followPlayback)}
+      state={rehearsal.state}
+      canRecord={rehearsal.canRecord}
+      followPlayback={rehearsal.followPlayback}
+      markMode={rehearsal.markMode}
+      loopDraftStart={rehearsal.loopDraftStart}
+      nextSectionLabel={rehearsal.nextUnmarkedSection?.label}
+      onPlayPause={rehearsal.playPause}
+      onSeek={rehearsal.seek}
+      onRecordStart={() => void rehearsal.recordStart()}
+      onRecordStop={() => void rehearsal.recordStop()}
+      onRecordCancel={rehearsal.recordCancel}
+      onLoopClick={rehearsal.loopClick}
+      onToggleFollow={rehearsal.toggleFollow}
       onOpenMixer={() =>
         void goto(resolve("/lib/[library]/daw/[...path]", { library, path }))}
-      onMarkNextSection={handleMarkNextSection}
-      onToggleMarkMode={() => (markMode = !markMode)}
-      onClose={toggleRehearsal}
+      onMarkNextSection={rehearsal.markNextSection}
+      onToggleMarkMode={rehearsal.toggleMarkMode}
+      onClose={rehearsal.toggle}
     />
   {/if}
 </div>

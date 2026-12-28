@@ -3,6 +3,7 @@
   import {
     CirclePlay,
     FileCode2,
+    FileInput,
     FilePlus2,
     MessageSquare,
     MoreHorizontal,
@@ -44,6 +45,7 @@
     onMakeCurrent?: (id: string, index: number) => void;
     onEditOptions?: (id: string, index: number) => void;
     onEditInline?: (id: string, index: number) => void;
+    onConvertToInline?: (id: string, index: number) => void;
     onMove?: (id: string, direction: -1 | 1, index: number) => void;
     onRemove?: (id: string, index: number) => void;
     onAddSong?: () => void;
@@ -61,6 +63,7 @@
     onMakeCurrent,
     onEditOptions,
     onEditInline,
+    onConvertToInline,
     onMove,
     onRemove,
     onAddSong,
@@ -253,6 +256,14 @@
                   onclick={() => onEditInline(item.id, index)}
                 />
               {/if}
+              {#if canEdit && !item.isInline && onConvertToInline}
+                <IconButton
+                  icon={FileInput}
+                  label={m.convertToInline()}
+                  {disabled}
+                  onclick={() => onConvertToInline(item.id, index)}
+                />
+              {/if}
               {#if canEdit && onEditOptions}
                 <IconButton
                   icon={Settings2}
@@ -323,6 +334,20 @@
                   >
                     <Pencil size={18} aria-hidden="true" />
                     <span>{m.editInlineSong()}</span>
+                  </button>
+                {/if}
+                {#if canEdit && !item.isInline && onConvertToInline}
+                  <button
+                    type="button"
+                    class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                    {disabled}
+                    onclick={() => {
+                      closeMenu(index);
+                      onConvertToInline(item.id, index);
+                    }}
+                  >
+                    <FileInput size={18} aria-hidden="true" />
+                    <span>{m.convertToInline()}</span>
                   </button>
                 {/if}
                 {#if canEdit && onEditOptions}

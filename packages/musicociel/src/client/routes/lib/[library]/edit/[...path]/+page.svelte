@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { storedChordNameStyle } from "#lib/chord-style";
-  import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { onMount } from "svelte";
-  import { RefreshCw, Save, X } from "@lucide/svelte";
+  import { RefreshCw } from "@lucide/svelte";
   import { metadata, parse as parseChordPro } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
   import {
@@ -26,19 +24,9 @@
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
   import * as m from "#lib/paraglide/messages.js";
-  import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
-  import { installUnsavedGuard } from "../../../../unsaved-guard.js";
-  import {
-    notationForChordNameStyle,
-    type ChordNameStyle,
-  } from "#lib/song-layout";
-  import SongText from "#lib/SongText.svelte";
-  import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
-  import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
-  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import SongSourceEditor from "../../../../SongSourceEditor.svelte";
 
   const library = $derived(page.params.library ?? "");
   const routePath = $derived(page.params.path ?? "new");
@@ -58,21 +46,8 @@
   );
   let saveNavigation = false;
   let message = $state("");
-  let editorView = $state("source");
-  let chordNames = $state<ChordNameStyle>("source");
   let song = $state<ChordProSong>(parseChordPro(initialSource));
   let songTitle = $derived(metadata(song).title ?? path);
-  const editorViewOptions = [
-    { value: "source", label: m.source() },
-    { value: "preview", label: m.preview() },
-  ];
-
-  installUnsavedGuard(
-    () => dirty,
-    m.confirmLeaveEditor(),
-    () => saveNavigation,
-  );
-
   function parsePreview(
     path: string,
     text: string,
@@ -311,7 +286,6 @@
   }
 
   onMount(() => {
-    chordNames = storedChordNameStyle();
     void load();
   });
 </script>
@@ -320,8 +294,25 @@
   <title>{creating ? m.newSong() : songTitle} · {m.appName()}</title>
 </svelte:head>
 
-<div class="flex h-full min-h-0 flex-col">
-  <PageHeader>
+<SongSourceEditor
+  {source}
+  onSourceChange={updateSource}
+  {song}
+  previewTitle={metadata(song).title ?? path}
+  {dirty}
+  allowLeave={() => saveNavigation}
+  {canEdit}
+  {loading}
+  error={message}
+  saveDisabled={!isEditorSaveReady(loading, loaded) ||
+    !canEdit ||
+    (!isLocalLibraryId(library) && !baseCommit)}
+  onSave={save}
+  closeHref={creating
+    ? resolve("/")
+    : resolve("/lib/[library]/song/[...path]", { library, path })}
+>
+  {#snippet heading()}
     {#if creating}
       <label class="min-w-0 flex-1">
         <span class="sr-only">{m.path()}</span>
@@ -337,119 +328,14 @@
         {songTitle}
       </h1>
     {/if}
-    {#if dirty}
-      <span
-        class="shrink-0 text-xs font-medium text-amber-700 dark:text-amber-300"
-        role="status"
-        aria-label={m.unsavedChanges()}
-        title={m.unsavedChanges()}
-      >
-        <span class="hidden sm:inline">{m.unsavedChanges()}</span>
-        <span
-          class="inline-block size-2 rounded-full bg-amber-500 sm:hidden"
-          aria-hidden="true"
-        ></span>
-      </span>
-    {/if}
-    <div class="ml-auto flex shrink-0 items-center gap-0.5">
-      {#if message === m.conflict()}
-        <IconButton
-          icon={RefreshCw}
-          label={m.reloadConflict()}
-          onclick={reload}
-        />
-      {/if}
-      <a
-        class="inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-        href={creating
-          ? resolve("/")
-          : resolve("/lib/[library]/song/[...path]", { library, path })}
-        aria-label={m.closeEditor()}
-        title={m.closeEditor()}
-      >
-        <X size={18} aria-hidden="true" />
-      </a>
-      <Button
-        size="sm"
-        icon={Save}
-        disabled={!isEditorSaveReady(loading, loaded) ||
-          !canEdit ||
-          (!isLocalLibraryId(library) && !baseCommit)}
-        onclick={save}
-      >
-        <span class="hidden sm:inline">{m.save()}</span>
-        <span class="sr-only sm:hidden">{m.save()}</span>
-      </Button>
-      <MoreMenu />
-    </div>
-  </PageHeader>
-
-  {#if canEdit}
-    <div
-      class="flex shrink-0 justify-center px-3 py-1 md:hidden"
-      data-editor-tabs
-    >
-      <SegmentedControl
-        ariaLabel={m.preview()}
-        options={editorViewOptions}
-        value={editorView}
-        onChange={(value) => (editorView = value)}
+  {/snippet}
+  {#snippet actions()}
+    {#if message === m.conflict()}
+      <IconButton
+        icon={RefreshCw}
+        label={m.reloadConflict()}
+        onclick={reload}
       />
-    </div>
-  {/if}
-  <div class="relative min-h-0 flex-1">
-    <StatusOverlay {loading} error={message} />
-    {#if canEdit}
-      <div
-        class="grid h-full min-h-0 gap-3 overflow-hidden p-3 md:grid-cols-2 md:p-4"
-      >
-        <section
-          class={`min-h-0 flex-col ${
-            editorView === "source" ? "flex" : "hidden"
-          } md:flex`}
-        >
-          <label class="sr-only" for="chordpro-source">{m.source()}</label>
-          <textarea
-            id="chordpro-source"
-            value={source}
-            spellcheck="false"
-            oninput={(event) => updateSource(event.currentTarget.value)}
-            class="min-h-0 flex-1 resize-none rounded-lg border border-neutral-200 bg-white p-3 font-mono text-sm leading-6 text-neutral-900 shadow-sm focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
-          ></textarea>
-        </section>
-        <section
-          class={`min-h-0 flex-col ${
-            editorView === "preview" ? "flex" : "hidden"
-          } md:flex`}
-        >
-          <h2
-            class="mb-2 shrink-0 text-xs font-semibold uppercase tracking-wide text-neutral-500"
-          >
-            {m.preview()}
-          </h2>
-          <div
-            class="min-h-0 flex-1 overflow-auto rounded-lg border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
-          >
-            <div
-              class="border-b border-neutral-100 px-3 py-2 dark:border-neutral-800"
-              data-editor-preview-header
-            >
-              <h3 class="break-words text-sm font-semibold">
-                {metadata(song).title ?? path}
-              </h3>
-              <SongHeaderSubline
-                {song}
-                artist={metadata(song).artist}
-                class="text-xs text-neutral-500 dark:text-neutral-400"
-              />
-            </div>
-            <SongText
-              {song}
-              displayNotation={notationForChordNameStyle(chordNames)}
-            />
-          </div>
-        </section>
-      </div>
     {/if}
-  </div>
-</div>
+  {/snippet}
+</SongSourceEditor>

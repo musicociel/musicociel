@@ -9,6 +9,8 @@ import {
   openSessionPanel,
   startSession,
   gotoApp,
+  openSessionShare,
+  closeSessionPanel,
 } from "./helpers.js";
 
 test("phone home and Guest QR fit a 390px viewport", async ({
@@ -46,9 +48,8 @@ test("phone home and Guest QR fit a 390px viewport", async ({
   await startSession(page, server, "Phone layout leader", server.localUrl);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectPageFits(page);
-  await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Share", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "Session", exact: true });
+  await openSessionShare(page);
+  const panel = page.getByRole("main");
   await panel.getByRole("button", { name: "Create Guest QR" }).click();
   const qr = panel.getByRole("img", { name: "Guest pass QR code" });
   await expect(qr).toBeVisible();
@@ -182,11 +183,10 @@ test("small-phone routes fit at 320px and 360px", async ({
     .getByRole("button", { name: "Actions for small-phone" })
     .click();
   await libraryCard.getByRole("menuitem", { name: "Access" }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Access: small-phone" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/lib\/small-phone\/access/u);
   await capture("library-access");
-  await page.keyboard.press("Escape");
+  await page.goBack();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await libraryCard
     .getByRole("button", { name: "Actions for small-phone" })
     .click();
@@ -432,13 +432,9 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await capture("session-plan-key-capo");
   await page.keyboard.press("Escape");
-  await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  await openSessionShare(page);
   await capture("session-share");
-  const shareDialog = page.getByRole("dialog", {
-    name: "Session",
-    exact: true,
-  });
+  const shareDialog = page.getByRole("main");
   await shareDialog.getByLabel("Guest role").selectOption("follower");
   await shareDialog
     .getByRole("button", {
@@ -451,10 +447,9 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await capture("session-share-dialog");
   await page.keyboard.press("Escape");
-  await openSessionPanel(page);
   await page.getByRole("tab", { name: "People", exact: true }).click();
   await capture("session-people");
-  await page.keyboard.press("Escape");
+  await closeSessionPanel(page);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const sessionSearch = page.getByRole("dialog", { name: "Search" });
   const sessionSearchInput = sessionSearch.getByRole("searchbox", {

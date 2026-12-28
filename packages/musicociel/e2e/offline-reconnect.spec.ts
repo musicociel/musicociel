@@ -113,7 +113,6 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
     await waitForConnection(coLeader, true);
     await waitForServiceWorkerControl(coLeader);
     await openSessionPanel(coLeader);
-    await coLeader.getByRole("tab", { name: "Songs", exact: true }).click();
     const rows = coLeader.locator(".plan-row");
     const initialCount = await rows.count();
     const movedRow = rows.last();
@@ -135,7 +134,6 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
       coLeader.locator(".session-song .song-line").first(),
     ).toBeVisible();
     await openSessionPanel(coLeader);
-    await coLeader.getByRole("tab", { name: "Songs", exact: true }).click();
     await expect(
       coLeader
         .locator(".plan-row")
@@ -145,7 +143,6 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
     ).toContainText(movedTitle);
 
     await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Songs", exact: true }).click();
     await leader
       .locator(".plan-row")
       .filter({ hasText: movedTitle })
@@ -164,7 +161,6 @@ test("offline plan conflicts adopt the server plan after reconnect", async ({
       }),
     ).toBeVisible({ timeout: 30_000 });
     await openSessionPanel(coLeader);
-    await coLeader.getByRole("tab", { name: "Songs", exact: true }).click();
     await expect(coLeader.locator(".plan-row")).toHaveCount(initialCount - 1);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

@@ -783,5 +783,8 @@
   "sessionName": "Session name",
   "createSession": "Create session",
   "disableUser": "Disable",
-  "enableUser": "Enable"
+  "enableUser": "Enable",
+  "sessionManage": "People & sharing",
+  "closeSessionManage": "Close people and sharing",
+  "convertToInline": "Convert to inline song"
 }
