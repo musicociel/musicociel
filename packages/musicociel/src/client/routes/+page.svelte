@@ -101,7 +101,7 @@
     Array<{
       id: string;
       title?: string;
-      created: string;
+      created: number | string;
       currentSong?: string;
       participants: number;
       rights: string[];
@@ -183,11 +183,17 @@
     canCreateRemoteSession || canUseLocalSessions,
   );
   let activeLocalSessions = $state<PersistedLocalSession[]>([]);
+  function sessionCreatedMs(value: number | string): number {
+    if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
   const allLiveSessions = $derived.by(() => {
     const items: Array<{
       id: string;
       title: string;
-      created: string;
+      created: number | string;
       currentSong?: string;
       participants?: number;
       local: boolean;
@@ -215,7 +221,9 @@
           })
         : []),
     ];
-    return items.sort((a, b) => b.created.localeCompare(a.created));
+    return items.sort(
+      (a, b) => sessionCreatedMs(b.created) - sessionCreatedMs(a.created),
+    );
   });
 
   function libraryDisplayName(id: string): string {
