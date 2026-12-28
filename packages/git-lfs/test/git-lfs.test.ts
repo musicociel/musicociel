@@ -19,6 +19,8 @@ import {
   LfsIntegrityError,
   LfsObjectTooLargeError,
   openLfsStore,
+  pullLfsObjects,
+  pushLfsObjects,
 } from "../src/server.js";
 
 const dirs: string[] = [];
@@ -356,6 +358,161 @@ describe("@musicociel/git-lfs/server store and HTTP handler", () => {
       });
       expect(unauthInvalidJsonRes.status).toBe(401);
     } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("pushes and pulls LFS objects between stores, skips existing, and reports missing/oversized", async () => {
+    const remoteStore = await openLfsStore(await tempDir("lfs-remote-"), {
+      maxObjectBytes: 64,
+    });
+    const localStore = await openLfsStore(await tempDir("lfs-local-"), {
+      maxObjectBytes: 128,
+    });
+    const uploadedOids: string[] = [];
+
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.headers.authorization !== "Bearer secret-token") {
+        res.writeHead(401).end();
+        return;
+      }
+      if (!url.pathname.startsWith("/peer/lfs/")) {
+        res.writeHead(404).end();
+        return;
+      }
+      void handleLfsHttp(remoteStore, req, res, {
+        subPath: url.pathname.slice("/peer/lfs/".length),
+        // Intentionally point baseUrl at a different host to verify sync stays on remoteUrl.
+        baseUrl: "https://wrong-host.invalid/peer/lfs",
+        canDownload: true,
+        canUpload: true,
+        onUploadComplete: (pointer) => {
+          uploadedOids.push(pointer.oid);
+        },
+      });
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as { port: number }).port;
+    const remoteUrl = `http://127.0.0.1:${port}/peer/lfs`;
+
+    try {
+      const pLocal = await localStore.writeBuffer(Buffer.from("hello local"));
+      const pShared = await localStore.writeBuffer(Buffer.from("shared bytes"));
+      await remoteStore.writeBuffer(Buffer.from("shared bytes"));
+      const pTooBig = await localStore.writeBuffer(Buffer.alloc(80, 7));
+      const pMissing = { oid: "f".repeat(64), size: 12 };
+
+      const pushRes = await pushLfsObjects(
+        localStore,
+        [pLocal, pShared, pTooBig, pMissing],
+        { remoteUrl, authorization: "Bearer secret-token" },
+      );
+      expect(pushRes.transferred).toBe(1);
+      expect(pushRes.skipped).toBe(1);
+      expect(pushRes.failed.map((f) => f.oid).sort()).toEqual(
+        [pMissing.oid, pTooBig.oid].sort(),
+      );
+      expect(uploadedOids).toEqual([pLocal.oid]);
+      expect(await remoteStore.has(pLocal.oid)).toBe(true);
+
+      const pRemote = await remoteStore.writeBuffer(
+        Buffer.from("hello remote"),
+      );
+      const pEmpty = await remoteStore.writeBuffer(Buffer.alloc(0));
+      const pullRes = await pullLfsObjects(
+        localStore,
+        [pRemote, pEmpty, pShared, pMissing],
+        { remoteUrl, authorization: "Bearer secret-token" },
+      );
+      expect(pullRes.transferred).toBe(2);
+      expect(pullRes.skipped).toBe(1);
+      expect(pullRes.failed.map((f) => f.oid)).toEqual([pMissing.oid]);
+      expect(await localStore.has(pRemote.oid)).toBe(true);
+      expect(await localStore.stat(pEmpty.oid)).toEqual(pEmpty);
+
+      // Second pull with all objects present makes no transfers.
+      const pullAgain = await pullLfsObjects(
+        localStore,
+        [pRemote, pEmpty, pShared],
+        { remoteUrl, authorization: "Bearer secret-token" },
+      );
+      expect(pullAgain).toEqual({ transferred: 0, skipped: 3, failed: [] });
+
+      // Pulling into a store with a smaller maxObjectBytes fails before GET.
+      const tinyStore = await openLfsStore(await tempDir("lfs-tiny-"), {
+        maxObjectBytes: 4,
+      });
+      const pullTooBig = await pullLfsObjects(tinyStore, [pRemote], {
+        remoteUrl,
+        authorization: "Bearer secret-token",
+      });
+      expect(pullTooBig.transferred).toBe(0);
+      expect(pullTooBig.failed).toHaveLength(1);
+      expect(pullTooBig.failed[0]?.oid).toBe(pRemote.oid);
+      expect(pullTooBig.failed[0]?.message).toContain("exceeds max size");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("cancels the HTTP response body when writeStream rejects a download", async () => {
+    let serverClosedStream = false;
+    const expectedOid = sha256Hex(Buffer.from("abcd"));
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/lfs/objects/batch") {
+        res.writeHead(200, { "Content-Type": LFS_MEDIA_TYPE });
+        res.end(
+          JSON.stringify({
+            transfer: "basic",
+            objects: [
+              {
+                oid: expectedOid,
+                size: 4,
+                actions: {
+                  download: {
+                    href: `http://127.0.0.1/lfs/objects/${expectedOid}`,
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (url.pathname === `/lfs/objects/${expectedOid}`) {
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.write(Buffer.alloc(1024, 1));
+        res.on("close", () => {
+          serverClosedStream = true;
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as { port: number }).port;
+    const store = await openLfsStore(await tempDir("lfs-cancel-"), {
+      maxObjectBytes: 64,
+    });
+    try {
+      const result = await pullLfsObjects(
+        store,
+        [{ oid: expectedOid, size: 4 }],
+        { remoteUrl: `http://127.0.0.1:${port}/lfs` },
+      );
+      expect(result.transferred).toBe(0);
+      expect(result.failed).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(serverClosedStream).toBe(true);
+    } finally {
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

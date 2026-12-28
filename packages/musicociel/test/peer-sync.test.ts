@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAccountStore, createAuth } from "@musicociel/auth/server";
+import { formatLfsPointer, LFS_MEDIA_TYPE } from "@musicociel/git-lfs/server";
 import { createMusicocielAuthPolicy } from "../src/protocol/rights.js";
 import { createGitAdminStore } from "../src/server/admin-store.js";
 import { loadServerConfig } from "../src/server/config.js";
@@ -782,5 +783,673 @@ describe("Two-way peer sync", () => {
     expect(validatePrimaryUrl("http://127.0.0.1:8080/")).toBe(
       "http://127.0.0.1:8080",
     );
+  });
+
+  it("syncs reachable LFS objects both ways across primary and venues, including history and publicUrl", async () => {
+    const tokenA = randomBytes(24).toString("hex");
+    const tokenB = randomBytes(24).toString("hex");
+    const cookieSecretFile = await writeCookieSecret(
+      await makeDir("musicociel-lfs-secrets-"),
+    );
+    const primaryDir = await makeDir("musicociel-lfs-primary-");
+    const venueADir = await makeDir("musicociel-lfs-venue-a-");
+    const venueBDir = await makeDir("musicociel-lfs-venue-b-");
+
+    const primaryAdminStore = await createGitAdminStore(primaryDir);
+    const primaryAccounts = await createAccountStore(join(primaryDir, "auth"), {
+      store: primaryAdminStore,
+    });
+    const admin = await primaryAccounts.createUser({
+      username: "admin",
+      password: "password123",
+      name: "Admin",
+    });
+    const primaryAuth = await createAuth({
+      dataDir: primaryDir,
+      store: primaryAdminStore,
+      policy: createMusicocielAuthPolicy(),
+    });
+    await primaryAuth.grantSystem(`user:${admin.id}`, "server", ["admin"]);
+    await primaryAuth.flush();
+
+    const primary = await startServer({
+      dataDir: primaryDir,
+      port: 0,
+      host: "127.0.0.1",
+      publicUrl: "https://songs.example.org",
+      cookieSecretFile,
+      peer: primaryPeer({ "venue-a": tokenA, "venue-b": tokenB }),
+    });
+    const primaryUrl = `http://127.0.0.1:${String(primary.port)}`;
+
+    const sha = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+    let pat = "";
+    const uploadLfs = async (serverUrl: string, lib: string, bytes: Buffer) => {
+      const oid = sha(bytes);
+      const res = await fetch(
+        `${serverUrl}/git/${lib}/info/lfs/objects/${oid}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Length": String(bytes.byteLength),
+          },
+          body: new Uint8Array(bytes),
+        },
+      );
+      expect(res.status).toBe(200);
+      return { oid, size: bytes.byteLength };
+    };
+
+    let venueA: Awaited<ReturnType<typeof startServer>> | undefined;
+    let venueB: Awaited<ReturnType<typeof startServer>> | undefined;
+    try {
+      const loginRes = await fetch(`${primaryUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "admin",
+          password: "password123",
+        }),
+      });
+      expect(loginRes.status).toBe(200);
+      const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          label: "lfs-test",
+          scopes: [
+            { scope: "library:audio", rights: ["git_pull", "git_push"] },
+          ],
+        }),
+      });
+      expect(patRes.status).toBe(201);
+      pat = ((await patRes.json()) as { token: string }).token;
+
+      const createLib = await fetch(`${primaryUrl}/api/libraries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ name: "audio", public: true }),
+      });
+      expect(createLib.status).toBe(201);
+
+      // Commit v1 LFS object, then replace it with v2 on primary.
+      const v1Bytes = Buffer.from("audio-version-1-bytes");
+      const v1Ptr = await uploadLfs(primaryUrl, "audio", v1Bytes);
+      const putV1 = await fetch(
+        `${primaryUrl}/api/libraries/audio/files/track.opus`,
+        {
+          method: "PUT",
+          headers: { Cookie: cookie },
+          body: formatLfsPointer(v1Ptr),
+        },
+      );
+      expect(putV1.status).toBe(200);
+      const v1Commit = ((await putV1.json()) as { commit: string }).commit;
+
+      const v2Bytes = Buffer.from("audio-version-2-replacement");
+      const v2Ptr = await uploadLfs(primaryUrl, "audio", v2Bytes);
+      const putV2 = await fetch(
+        `${primaryUrl}/api/libraries/audio/files/track.opus`,
+        {
+          method: "PUT",
+          headers: { Cookie: cookie },
+          body: formatLfsPointer(v2Ptr),
+        },
+      );
+      expect(putV2.status).toBe(200);
+
+      venueA = await startServer({
+        dataDir: venueADir,
+        port: 0,
+        host: "127.0.0.1",
+        publicUrl: "https://songs.example.org",
+        cookieSecretFile,
+        peer: {
+          role: "local",
+          id: "venue-a",
+          primaryUrl,
+          token: tokenA,
+          syncIntervalSec: 60,
+        },
+      });
+      venueB = await startServer({
+        dataDir: venueBDir,
+        port: 0,
+        host: "127.0.0.1",
+        publicUrl: "https://songs.example.org",
+        cookieSecretFile,
+        peer: {
+          role: "local",
+          id: "venue-b",
+          primaryUrl,
+          token: tokenB,
+          syncIntervalSec: 60,
+        },
+      });
+      const venueAUrl = `http://127.0.0.1:${String(venueA.port)}`;
+      const venueBUrl = `http://127.0.0.1:${String(venueB.port)}`;
+
+      const statusA = await venueA.syncPeerNow!();
+      expect(statusA.connected).toBe(true);
+      expect(statusA.lastError).toBeUndefined();
+
+      // Venue A has both HEAD (v2) and historical (v1) LFS objects.
+      const headRes = await fetch(
+        `${venueAUrl}/api/libraries/audio/files/track.opus`,
+      );
+      expect(headRes.status).toBe(200);
+      expect(Buffer.from(await headRes.arrayBuffer())).toEqual(v2Bytes);
+
+      const histRes = await fetch(
+        `${venueAUrl}/api/libraries/audio/at/${v1Commit}/track.opus`,
+      );
+      expect(histRes.status).toBe(200);
+      expect(Buffer.from(await histRes.arrayBuffer())).toEqual(v1Bytes);
+
+      // Push a new LFS object on Venue A -> syncs to primary -> syncs to Venue B.
+      const v3Bytes = Buffer.from("recorded-at-venue-a");
+      const v3Ptr = await uploadLfs(venueAUrl, "audio", v3Bytes);
+      const putV3 = await fetch(
+        `${venueAUrl}/api/libraries/audio/files/local.opus`,
+        {
+          method: "PUT",
+          headers: { Cookie: cookie },
+          body: formatLfsPointer(v3Ptr),
+        },
+      );
+      expect(putV3.status).toBe(200);
+
+      const statusA2 = await venueA.syncPeerNow!();
+      expect(statusA2.lastError).toBeUndefined();
+      const primaryV3 = await fetch(
+        `${primaryUrl}/api/libraries/audio/files/local.opus`,
+      );
+      expect(primaryV3.status).toBe(200);
+      expect(Buffer.from(await primaryV3.arrayBuffer())).toEqual(v3Bytes);
+
+      const statusB = await venueB.syncPeerNow!();
+      expect(statusB.lastError).toBeUndefined();
+      const venueBV3 = await fetch(
+        `${venueBUrl}/api/libraries/audio/files/local.opus`,
+      );
+      expect(venueBV3.status).toBe(200);
+      expect(Buffer.from(await venueBV3.arrayBuffer())).toEqual(v3Bytes);
+
+      // Peer LFS endpoint enforces auth and library createdAt version.
+      const unauthBatch = await fetch(
+        `${primaryUrl}/api/peer/git/libraries/audio/wrong-version/info/lfs/objects/batch`,
+        {
+          method: "POST",
+          headers: { "Content-Type": LFS_MEDIA_TYPE },
+          body: JSON.stringify({ operation: "download", objects: [v1Ptr] }),
+        },
+      );
+      expect(unauthBatch.status).toBe(401);
+
+      const wrongVerBatch = await fetch(
+        `${primaryUrl}/api/peer/git/libraries/audio/wrong-version/info/lfs/objects/batch`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${tokenA}`,
+            "Content-Type": LFS_MEDIA_TYPE,
+          },
+          body: JSON.stringify({ operation: "download", objects: [v1Ptr] }),
+        },
+      );
+      expect(wrongVerBatch.status).toBe(404);
+    } finally {
+      await venueB?.close();
+      await venueA?.close();
+      await primary.close();
+    }
+  });
+
+  it("recovers from missing LFS objects on later upload and preserves conflict-branch LFS objects", async () => {
+    const token = randomBytes(24).toString("hex");
+    const cookieSecretFile = await writeCookieSecret(
+      await makeDir("musicociel-lfs-edge-secrets-"),
+    );
+    const primaryDir = await makeDir("musicociel-lfs-edge-primary-");
+    const localDir = await makeDir("musicociel-lfs-edge-local-");
+
+    const primaryAdminStore = await createGitAdminStore(primaryDir);
+    const primaryAccounts = await createAccountStore(join(primaryDir, "auth"), {
+      store: primaryAdminStore,
+    });
+    const admin = await primaryAccounts.createUser({
+      username: "admin",
+      password: "password123",
+      name: "Admin",
+    });
+    const primaryAuth = await createAuth({
+      dataDir: primaryDir,
+      store: primaryAdminStore,
+      policy: createMusicocielAuthPolicy(),
+    });
+    await primaryAuth.grantSystem(`user:${admin.id}`, "server", ["admin"]);
+    await primaryAuth.flush();
+
+    let primary = await startServer({
+      dataDir: primaryDir,
+      port: 0,
+      host: "127.0.0.1",
+      cookieSecretFile,
+      peer: primaryPeer({ booth: token }),
+    });
+    const primaryPort = primary.port;
+    const primaryUrl = `http://127.0.0.1:${String(primaryPort)}`;
+    const sha = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+
+    let local: Awaited<ReturnType<typeof startServer>> | undefined;
+    try {
+      const loginRes = await fetch(`${primaryUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: "password123" }),
+      });
+      const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          label: "lfs",
+          scopes: [{ scope: "library:mix", rights: ["git_pull", "git_push"] }],
+        }),
+      });
+      expect(patRes.status).toBe(201);
+      const pat = ((await patRes.json()) as { token: string }).token;
+
+      await fetch(`${primaryUrl}/api/libraries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ name: "mix", public: true }),
+      });
+
+      // Commit one valid LFS file and one pointer whose object is not uploaded yet.
+      const goodBytes = Buffer.from("good-audio");
+      const goodOid = sha(goodBytes);
+      await fetch(`${primaryUrl}/git/mix/info/lfs/objects/${goodOid}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${pat}`,
+          "Content-Length": String(goodBytes.byteLength),
+        },
+        body: new Uint8Array(goodBytes),
+      });
+      await fetch(`${primaryUrl}/api/libraries/mix/files/good.opus`, {
+        method: "PUT",
+        headers: { Cookie: cookie },
+        body: formatLfsPointer({ oid: goodOid, size: goodBytes.byteLength }),
+      });
+
+      const lateBytes = Buffer.from("late-uploaded-audio");
+      const lateOid = sha(lateBytes);
+      await fetch(`${primaryUrl}/api/libraries/mix/files/late.opus`, {
+        method: "PUT",
+        headers: { Cookie: cookie },
+        body: formatLfsPointer({ oid: lateOid, size: lateBytes.byteLength }),
+      });
+
+      local = await startServer({
+        dataDir: localDir,
+        port: 0,
+        host: "127.0.0.1",
+        cookieSecretFile,
+        peer: {
+          role: "local",
+          id: "booth",
+          primaryUrl,
+          token,
+          syncIntervalSec: 60,
+        },
+      });
+      const localUrl = `http://127.0.0.1:${String(local.port)}`;
+
+      const s1 = await local.syncPeerNow!();
+      expect(s1.connected).toBe(true);
+      expect(s1.lastError).toContain(lateOid.slice(0, 12));
+      // The valid object still synced despite the missing one.
+      const goodRes = await fetch(
+        `${localUrl}/api/libraries/mix/files/good.opus`,
+      );
+      expect(goodRes.status).toBe(200);
+      expect(Buffer.from(await goodRes.arrayBuffer())).toEqual(goodBytes);
+
+      // Late LFS upload on primary -> next sync recovers and clears lastError.
+      const latePut = await fetch(
+        `${primaryUrl}/git/mix/info/lfs/objects/${lateOid}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Length": String(lateBytes.byteLength),
+          },
+          body: new Uint8Array(lateBytes),
+        },
+      );
+      expect(latePut.status).toBe(200);
+      const s2 = await local.syncPeerNow!();
+      expect(s2.lastError).toBeUndefined();
+      const lateRes = await fetch(
+        `${localUrl}/api/libraries/mix/files/late.opus`,
+      );
+      expect(lateRes.status).toBe(200);
+      expect(Buffer.from(await lateRes.arrayBuffer())).toEqual(lateBytes);
+
+      // Conflict: stop primary so both sides diverge on good.opus.
+      await primary.close();
+      const localConflictBytes = Buffer.from("local-conflict-audio");
+      const localConflictOid = sha(localConflictBytes);
+      const localLfsPut = await fetch(
+        `${localUrl}/git/mix/info/lfs/objects/${localConflictOid}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Length": String(localConflictBytes.byteLength),
+          },
+          body: new Uint8Array(localConflictBytes),
+        },
+      );
+      expect(localLfsPut.status).toBe(200);
+      await fetch(`${localUrl}/api/libraries/mix/files/good.opus`, {
+        method: "PUT",
+        headers: { Cookie: cookie },
+        body: formatLfsPointer({
+          oid: localConflictOid,
+          size: localConflictBytes.byteLength,
+        }),
+      });
+
+      // Restart primary on the same port and edit good.opus to a different LFS object.
+      primary = await startServer({
+        dataDir: primaryDir,
+        port: primaryPort,
+        host: "127.0.0.1",
+        cookieSecretFile,
+        peer: primaryPeer({ booth: token }),
+      });
+      const primaryConflictBytes = Buffer.from("primary-conflict-audio");
+      const primaryConflictOid = sha(primaryConflictBytes);
+      await fetch(
+        `${primaryUrl}/git/mix/info/lfs/objects/${primaryConflictOid}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Length": String(primaryConflictBytes.byteLength),
+          },
+          body: new Uint8Array(primaryConflictBytes),
+        },
+      );
+      await fetch(`${primaryUrl}/api/libraries/mix/files/good.opus`, {
+        method: "PUT",
+        headers: { Cookie: cookie },
+        body: formatLfsPointer({
+          oid: primaryConflictOid,
+          size: primaryConflictBytes.byteLength,
+        }),
+      });
+
+      const s3 = await local.syncPeerNow!();
+      expect(s3.lastError).toBeUndefined();
+      expect(s3.conflicts.length).toBe(1);
+
+      // Local now serves primary's version.
+      const resolvedLocal = await fetch(
+        `${localUrl}/api/libraries/mix/files/good.opus`,
+      );
+      expect(Buffer.from(await resolvedLocal.arrayBuffer())).toEqual(
+        primaryConflictBytes,
+      );
+
+      // Primary received local's conflict-branch LFS object before the reset.
+      const conflictObjOnPrimary = await fetch(
+        `${primaryUrl}/git/mix/info/lfs/objects/${localConflictOid}`,
+        { headers: { Authorization: `Bearer ${pat}` } },
+      );
+      expect(conflictObjOnPrimary.status).toBe(200);
+      expect(Buffer.from(await conflictObjOnPrimary.arrayBuffer())).toEqual(
+        localConflictBytes,
+      );
+
+      // Late conflict-branch audio: commit a conflicting pointer on local WITHOUT its bytes,
+      // let the conflict reset main to primary, then upload the bytes late and verify they reach primary.
+      await primary.close();
+      const lateConflictBytes = Buffer.from("late-conflict-audio");
+      const lateConflictOid = sha(lateConflictBytes);
+      await fetch(`${localUrl}/api/libraries/mix/files/good.opus`, {
+        method: "PUT",
+        headers: { Cookie: cookie },
+        body: formatLfsPointer({
+          oid: lateConflictOid,
+          size: lateConflictBytes.byteLength,
+        }),
+      });
+
+      primary = await startServer({
+        dataDir: primaryDir,
+        port: primaryPort,
+        host: "127.0.0.1",
+        cookieSecretFile,
+        peer: primaryPeer({ booth: token }),
+      });
+      const primaryConflictBytes2 = Buffer.from("primary-conflict-audio-2");
+      const primaryConflictOid2 = sha(primaryConflictBytes2);
+      await fetch(
+        `${primaryUrl}/git/mix/info/lfs/objects/${primaryConflictOid2}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Length": String(primaryConflictBytes2.byteLength),
+          },
+          body: new Uint8Array(primaryConflictBytes2),
+        },
+      );
+      await fetch(`${primaryUrl}/api/libraries/mix/files/good.opus`, {
+        method: "PUT",
+        headers: { Cookie: cookie },
+        body: formatLfsPointer({
+          oid: primaryConflictOid2,
+          size: primaryConflictBytes2.byteLength,
+        }),
+      });
+
+      const s4 = await local.syncPeerNow!();
+      expect(s4.conflicts.length).toBe(2);
+      const beforeLateConflict = await fetch(
+        `${primaryUrl}/git/mix/info/lfs/objects/${lateConflictOid}`,
+        { headers: { Authorization: `Bearer ${pat}` } },
+      );
+      expect(beforeLateConflict.status).toBe(404);
+
+      // Now upload the missing conflict-branch object on the venue; next sync must upload it to primary.
+      const lateConflictPut = await fetch(
+        `${localUrl}/git/mix/info/lfs/objects/${lateConflictOid}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Length": String(lateConflictBytes.byteLength),
+          },
+          body: new Uint8Array(lateConflictBytes),
+        },
+      );
+      expect(lateConflictPut.status).toBe(200);
+      const s5 = await local.syncPeerNow!();
+      expect(s5.lastError).toBeUndefined();
+      const afterLateConflict = await fetch(
+        `${primaryUrl}/git/mix/info/lfs/objects/${lateConflictOid}`,
+        { headers: { Authorization: `Bearer ${pat}` } },
+      );
+      expect(afterLateConflict.status).toBe(200);
+      expect(Buffer.from(await afterLateConflict.arrayBuffer())).toEqual(
+        lateConflictBytes,
+      );
+    } finally {
+      await local?.close();
+      await primary.close();
+    }
+  });
+
+  it("uploads LFS audio committed between Pass 1 scan and Git sync", async () => {
+    const primaryDir = await makeDir("peer-race-primary-");
+    const localDir = await makeDir("peer-race-local-");
+    const cookieSecretFile = await writeCookieSecret(primaryDir);
+    const token = "r".repeat(40);
+    const sha = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+
+    const primaryAdminStore = await createGitAdminStore(primaryDir);
+    const primaryAccounts = await createAccountStore(join(primaryDir, "auth"), {
+      store: primaryAdminStore,
+    });
+    const admin = await primaryAccounts.createUser({
+      username: "admin",
+      password: "password123",
+      name: "Admin",
+    });
+    const primaryAuth = await createAuth({
+      dataDir: primaryDir,
+      store: primaryAdminStore,
+      policy: createMusicocielAuthPolicy(),
+    });
+    await primaryAuth.grantSystem(`user:${admin.id}`, "server", ["admin"]);
+    await primaryAuth.flush();
+
+    const primary = await startServer({
+      dataDir: primaryDir,
+      port: 0,
+      host: "127.0.0.1",
+      cookieSecretFile,
+      peer: primaryPeer({ booth: token }),
+    });
+    const primaryUrl = `http://127.0.0.1:${String(primary.port)}`;
+    let local: Awaited<ReturnType<typeof startServer>> | undefined;
+    try {
+      const loginRes = await fetch(`${primaryUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: "password123" }),
+      });
+      const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          label: "race-test",
+          scopes: [{ scope: "library:race", rights: ["git_pull", "git_push"] }],
+        }),
+      });
+      expect(patRes.status).toBe(201);
+      const pat = ((await patRes.json()) as { token: string }).token;
+
+      await fetch(`${primaryUrl}/api/libraries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ name: "race", public: true }),
+      });
+
+      local = await startServer({
+        dataDir: localDir,
+        port: 0,
+        host: "127.0.0.1",
+        cookieSecretFile,
+        peer: {
+          role: "local",
+          id: "booth",
+          primaryUrl,
+          token,
+          syncIntervalSec: 3600,
+        },
+      });
+      await local.syncPeerNow!();
+      await local.close();
+      local = undefined;
+
+      // Drive createPeerSyncService directly and commit a new LFS file right after head() is read.
+      const { createPeerSyncService } = await import("../src/server/peer.js");
+      const { openLfsStore } = await import("@musicociel/git-lfs/server");
+      const { execFileSync } = await import("node:child_process");
+      const libDir = join(localDir, "libraries", "race");
+      const adminDir = join(localDir, "admin");
+      const store = await openLfsStore(join(localDir, "lfs", "race"));
+      const racedBytes = Buffer.from("raced-commit-audio");
+      const racedOid = sha(racedBytes);
+      let injected = false;
+
+      const sync = createPeerSyncService({
+        peerId: "booth",
+        primaryUrl,
+        token,
+        syncIntervalSec: 3600,
+        adminDir,
+        getLibrary: (lib) =>
+          lib.name === "race"
+            ? {
+                dir: libDir,
+                head: async () => {
+                  const current = execFileSync("git", ["rev-parse", "HEAD"], {
+                    cwd: libDir,
+                    encoding: "utf8",
+                  }).trim();
+                  if (!injected) {
+                    injected = true;
+                    // Commit a new LFS pointer + store its bytes AFTER Pass 1 reads `current`
+                    // so syncRepoWithRemote pushes it without Pass 1 having scanned it.
+                    await store.writeBuffer(racedBytes);
+                    await writeFile(
+                      join(libDir, "raced.opus"),
+                      formatLfsPointer({
+                        oid: racedOid,
+                        size: racedBytes.byteLength,
+                      }),
+                    );
+                    execFileSync("git", ["add", "raced.opus"], { cwd: libDir });
+                    execFileSync(
+                      "git",
+                      [
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.com",
+                        "commit",
+                        "-m",
+                        "raced audio",
+                      ],
+                      { cwd: libDir },
+                    );
+                  }
+                  return current;
+                },
+                lfsStore: async () => store,
+              }
+            : undefined,
+        applyAdminChanges: async () => {},
+        onLibraryUpdated: async () => {},
+      });
+      try {
+        await sync.syncNow();
+        // Run the follow-up sync; lastPushedHead must NOT have skipped the raced commit.
+        const s2 = await sync.syncNow();
+        expect(s2.lastError).toBeUndefined();
+        const racedOnPrimary = await fetch(
+          `${primaryUrl}/git/race/info/lfs/objects/${racedOid}`,
+          { headers: { Authorization: `Bearer ${pat}` } },
+        );
+        expect(racedOnPrimary.status).toBe(200);
+        expect(Buffer.from(await racedOnPrimary.arrayBuffer())).toEqual(
+          racedBytes,
+        );
+      } finally {
+        await sync.stop();
+      }
+    } finally {
+      await local?.close();
+      await primary.close();
+    }
   });
 });

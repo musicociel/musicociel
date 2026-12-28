@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { isLfsOid, LFS_MEDIA_TYPE, type LfsPointer } from "./index.js";
 
 export {
@@ -74,6 +75,25 @@ export interface LfsHttpOptions {
   canUpload: boolean;
   unauthorizedOnDenied?: boolean;
   maxObjectBytes?: number;
+  onUploadComplete?: (pointer: LfsPointer) => void | Promise<void>;
+}
+
+export interface LfsRemoteSyncOptions {
+  remoteUrl: string;
+  authorization?: string;
+  concurrency?: number;
+  signal?: AbortSignal;
+}
+
+export interface LfsSyncFailure {
+  oid: string;
+  message: string;
+}
+
+export interface LfsSyncResult {
+  transferred: number;
+  skipped: number;
+  failed: LfsSyncFailure[];
 }
 
 function parseByteRange(
@@ -622,11 +642,12 @@ export async function handleLfsHttp(
         expectedSize = parsed;
       }
       try {
-        await store.writeStream(req, {
+        const pointer = await store.writeStream(req, {
           expectedOid: oid,
           ...(expectedSize !== undefined ? { expectedSize } : {}),
           maxBytes,
         });
+        await options.onUploadComplete?.(pointer);
         res.writeHead(200).end();
       } catch (error) {
         if (error instanceof LfsObjectTooLargeError) {
@@ -654,4 +675,300 @@ export async function handleLfsHttp(
   }
 
   return false;
+}
+
+interface LfsBatchObjectResponse {
+  oid?: unknown;
+  size?: unknown;
+  actions?: {
+    download?: { href?: unknown };
+    upload?: { href?: unknown };
+  };
+  error?: { code?: unknown; message?: unknown };
+}
+
+function deduplicatePointers(pointers: readonly LfsPointer[]): LfsPointer[] {
+  const byOid = new Map<string, LfsPointer>();
+  for (const pointer of pointers) {
+    if (isLfsOid(pointer.oid) && !byOid.has(pointer.oid)) {
+      byOid.set(pointer.oid, pointer);
+    }
+  }
+  return [...byOid.values()];
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (!items.length) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let nextIndex = 0;
+  async function runWorker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const item = items[nextIndex]!;
+      nextIndex += 1;
+      await worker(item);
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+}
+
+async function requestLfsBatch(
+  baseUrl: string,
+  operation: "download" | "upload",
+  objects: readonly LfsPointer[],
+  options: LfsRemoteSyncOptions,
+): Promise<Map<string, LfsBatchObjectResponse>> {
+  const result = new Map<string, LfsBatchObjectResponse>();
+  for (let i = 0; i < objects.length; i += MAX_BATCH_OBJECTS) {
+    const chunk = objects.slice(i, i + MAX_BATCH_OBJECTS);
+    const headers: Record<string, string> = {
+      Accept: LFS_MEDIA_TYPE,
+      "Content-Type": LFS_MEDIA_TYPE,
+      ...(options.authorization
+        ? { Authorization: options.authorization }
+        : {}),
+    };
+    const response = await fetch(`${baseUrl}/objects/batch`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        operation,
+        transfers: ["basic"],
+        objects: chunk.map(({ oid, size }) => ({ oid, size })),
+      }),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (!response.ok) {
+      throw new Error(
+        `LFS batch ${operation} returned HTTP ${String(response.status)}`,
+      );
+    }
+    const payload = (await response.json()) as { objects?: unknown };
+    if (!Array.isArray(payload.objects)) {
+      throw new Error(`Invalid LFS batch ${operation} response`);
+    }
+    for (const raw of payload.objects) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const entry = raw as LfsBatchObjectResponse;
+      if (typeof entry.oid === "string") {
+        result.set(entry.oid, entry);
+      }
+    }
+  }
+  return result;
+}
+
+function batchErrorMessage(entry: LfsBatchObjectResponse | undefined): string {
+  const message =
+    typeof entry?.error?.message === "string" && entry.error.message
+      ? entry.error.message
+      : undefined;
+  const code =
+    typeof entry?.error?.code === "number"
+      ? `HTTP ${String(entry.error.code)}`
+      : undefined;
+  return message ?? code ?? "LFS batch error";
+}
+
+export async function pushLfsObjects(
+  store: Pick<LfsStore, "stat" | "pathFor">,
+  pointers: readonly LfsPointer[],
+  options: LfsRemoteSyncOptions,
+): Promise<LfsSyncResult> {
+  const unique = deduplicatePointers(pointers);
+  if (!unique.length) return { transferred: 0, skipped: 0, failed: [] };
+
+  const baseUrl = options.remoteUrl.replace(/\/+$/u, "");
+  const failed: LfsSyncFailure[] = [];
+  const present: LfsPointer[] = [];
+
+  for (const pointer of unique) {
+    const info = await store.stat(pointer.oid);
+    if (!info) {
+      failed.push({ oid: pointer.oid, message: "Object missing locally" });
+      continue;
+    }
+    if (info.size !== pointer.size) {
+      failed.push({
+        oid: pointer.oid,
+        message: `Local object size mismatch: expected ${pointer.size}, got ${info.size}`,
+      });
+      continue;
+    }
+    present.push(pointer);
+  }
+  if (!present.length) return { transferred: 0, skipped: 0, failed };
+
+  const batch = await requestLfsBatch(baseUrl, "upload", present, options);
+  let skipped = 0;
+  const toUpload: LfsPointer[] = [];
+  for (const pointer of present) {
+    const entry = batch.get(pointer.oid);
+    if (!entry) {
+      failed.push({
+        oid: pointer.oid,
+        message: "Object omitted from LFS batch response",
+      });
+      continue;
+    }
+    if (entry.error) {
+      failed.push({ oid: pointer.oid, message: batchErrorMessage(entry) });
+      continue;
+    }
+    if (!entry.actions?.upload) {
+      skipped += 1;
+      continue;
+    }
+    toUpload.push(pointer);
+  }
+
+  let transferred = 0;
+  await runWithConcurrency(toUpload, options.concurrency ?? 4, async (item) => {
+    const fileStream = createReadStream(store.pathFor(item.oid));
+    try {
+      const init: RequestInit & { duplex: "half" } = {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(item.size),
+          ...(options.authorization
+            ? { Authorization: options.authorization }
+            : {}),
+        },
+        body: Readable.toWeb(fileStream) as unknown as BodyInit,
+        duplex: "half",
+        ...(options.signal ? { signal: options.signal } : {}),
+      };
+      const response = await fetch(`${baseUrl}/objects/${item.oid}`, init);
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        failed.push({
+          oid: item.oid,
+          message: `Upload returned HTTP ${String(response.status)}${text ? `: ${text.slice(0, 200)}` : ""}`,
+        });
+        return;
+      }
+      await response.body?.cancel().catch(() => undefined);
+      transferred += 1;
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      failed.push({
+        oid: item.oid,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      if (!fileStream.destroyed) fileStream.destroy();
+    }
+  });
+
+  return { transferred, skipped, failed };
+}
+
+export async function pullLfsObjects(
+  store: Pick<LfsStore, "stat" | "writeStream" | "writeBuffer"> & {
+    readonly maxObjectBytes?: number;
+  },
+  pointers: readonly LfsPointer[],
+  options: LfsRemoteSyncOptions,
+): Promise<LfsSyncResult> {
+  const unique = deduplicatePointers(pointers);
+  if (!unique.length) return { transferred: 0, skipped: 0, failed: [] };
+
+  const baseUrl = options.remoteUrl.replace(/\/+$/u, "");
+  let skipped = 0;
+  const failed: LfsSyncFailure[] = [];
+  const missing: LfsPointer[] = [];
+
+  for (const pointer of unique) {
+    const info = await store.stat(pointer.oid);
+    if (info && info.size === pointer.size) {
+      skipped += 1;
+    } else if (
+      store.maxObjectBytes !== undefined &&
+      pointer.size > store.maxObjectBytes
+    ) {
+      failed.push({
+        oid: pointer.oid,
+        message: `LFS object exceeds max size of ${store.maxObjectBytes} bytes`,
+      });
+    } else {
+      missing.push(pointer);
+    }
+  }
+  if (!missing.length) return { transferred: 0, skipped, failed };
+
+  const batch = await requestLfsBatch(baseUrl, "download", missing, options);
+  const toDownload: LfsPointer[] = [];
+  for (const pointer of missing) {
+    const entry = batch.get(pointer.oid);
+    if (!entry) {
+      failed.push({
+        oid: pointer.oid,
+        message: "Object omitted from LFS batch response",
+      });
+      continue;
+    }
+    if (entry.error) {
+      failed.push({ oid: pointer.oid, message: batchErrorMessage(entry) });
+      continue;
+    }
+    toDownload.push(pointer);
+  }
+
+  let transferred = 0;
+  await runWithConcurrency(
+    toDownload,
+    options.concurrency ?? 4,
+    async (item) => {
+      let response: Response | undefined;
+      try {
+        response = await fetch(`${baseUrl}/objects/${item.oid}`, {
+          method: "GET",
+          headers: {
+            ...(options.authorization
+              ? { Authorization: options.authorization }
+              : {}),
+          },
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          failed.push({
+            oid: item.oid,
+            message: `Download returned HTTP ${String(response.status)}`,
+          });
+          return;
+        }
+        if (!response.body) {
+          if (item.size === 0) {
+            await store.writeBuffer(new Uint8Array(0), {
+              expectedOid: item.oid,
+              expectedSize: 0,
+            });
+            transferred += 1;
+          } else {
+            failed.push({ oid: item.oid, message: "Empty response body" });
+          }
+          return;
+        }
+        await store.writeStream(response.body, {
+          expectedOid: item.oid,
+          expectedSize: item.size,
+        });
+        transferred += 1;
+      } catch (error) {
+        await response?.body?.cancel().catch(() => undefined);
+        if (options.signal?.aborted) throw error;
+        failed.push({
+          oid: item.oid,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  );
+
+  return { transferred, skipped, failed };
 }

@@ -23,6 +23,7 @@ import {
   ConflictError,
   createReadApi,
   DirtyError,
+  listReachableLfsPointers,
   GitError,
   handleSmartHttp,
   IsDirectoryError,
@@ -971,5 +972,64 @@ describe("git working copies", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("lists LFS pointers reachable from HEAD including history and supports incremental sinceCommit", async () => {
+    const dir = await tempDir();
+    const repo = await openWorkingCopy(dir, { init: true });
+    const oidA = "a".repeat(64);
+    const oidB = "b".repeat(64);
+    const oidC = "c".repeat(64);
+    const pointerText = (oid: string, size: number) =>
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${size}\n`;
+    const parsePointer = (bytes: Uint8Array) => {
+      const text = Buffer.from(bytes).toString("utf8");
+      const match =
+        /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([0-9a-f]{64})\nsize (\d+)\n$/u.exec(
+          text,
+        );
+      return match ? { oid: match[1]!, size: Number(match[2]) } : undefined;
+    };
+    const author = { name: "Tester", email: "tester@example.test" };
+
+    const c1 = await repo.commitChanges(
+      [
+        { path: "track.mp3", content: pointerText(oidA, 1234) },
+        { path: "song.cho", content: "{title: Song}\n" },
+        { path: "large.txt", content: "x".repeat(2048) },
+      ],
+      { message: "add track v1", author },
+    );
+    // Replace track.mp3 and add a duplicate pointer to oidA
+    await repo.commitChanges(
+      [
+        { path: "track.mp3", content: pointerText(oidB, 5678) },
+        { path: "copy.mp3", content: pointerText(oidA, 1234) },
+      ],
+      { message: "replace track with v2", author },
+    );
+    // Delete copy.mp3 and add track2.mp3
+    await repo.commitChanges(
+      [
+        { path: "copy.mp3", content: null },
+        { path: "track2.mp3", content: pointerText(oidC, 42) },
+      ],
+      { message: "delete copy, add track2", author },
+    );
+
+    const all = await listReachableLfsPointers(dir, parsePointer);
+    expect(all.sort((x, y) => x.oid.localeCompare(y.oid))).toEqual([
+      { oid: oidA, size: 1234 },
+      { oid: oidB, size: 5678 },
+      { oid: oidC, size: 42 },
+    ]);
+
+    const incremental = await listReachableLfsPointers(dir, parsePointer, {
+      sinceCommit: c1,
+    });
+    expect(incremental.sort((x, y) => x.oid.localeCompare(y.oid))).toEqual([
+      { oid: oidB, size: 5678 },
+      { oid: oidC, size: 42 },
+    ]);
   });
 });

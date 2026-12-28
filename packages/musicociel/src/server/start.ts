@@ -955,8 +955,7 @@ export async function startServer(
   const oidc = createOidcManager(config.oidc ?? [], {
     signer: auth.cookieSigner,
   });
-  function baseUrlOf(req: IncomingMessage): string {
-    if (config.publicUrl) return config.publicUrl.replace(/\/+$/u, "");
+  function requestOriginOf(req: IncomingMessage): string {
     const proto =
       typeof req.headers["x-forwarded-proto"] === "string"
         ? req.headers["x-forwarded-proto"].split(",")[0]?.trim()
@@ -965,6 +964,10 @@ export async function startServer(
           : "http";
     const hostHeader = req.headers.host ?? `localhost:${serverPort}`;
     return `${proto}://${hostHeader}`;
+  }
+  function baseUrlOf(req: IncomingMessage): string {
+    if (config.publicUrl) return config.publicUrl.replace(/\/+$/u, "");
+    return requestOriginOf(req);
   }
   function isSecureReq(req: IncomingMessage): boolean {
     if (config.publicUrl?.startsWith("https://")) return true;
@@ -1661,6 +1664,10 @@ export async function startServer(
           canDownload,
           canUpload,
           unauthorizedOnDenied: !principal.user,
+          onUploadComplete: () => {
+            peerSync?.notifyLocalLfsUpload(libName);
+            peerLiveHub?.broadcastSyncHint("library", libName);
+          },
         });
         if (!handled) res.writeHead(404).end("Not found");
         return;
@@ -1805,6 +1812,20 @@ export async function startServer(
           version !== peerLibraryVersion(libraryMetadata.get(libName) ?? {})
         ) {
           writeJson(res, 404, { error: "not_found" });
+          return;
+        }
+        if (subPath.startsWith("info/lfs/")) {
+          const store = await lfsStoreFor(libName);
+          const handled = await handleLfsHttp(store, req, res, {
+            subPath: subPath.slice("info/lfs/".length),
+            baseUrl: `${requestOriginOf(req)}/api/peer/git/libraries/${encodeURIComponent(libName)}/${encodeURIComponent(version)}/info/lfs`,
+            canDownload: true,
+            canUpload: true,
+            onUploadComplete: () => {
+              peerLiveHub?.broadcastSyncHint("library", libName);
+            },
+          });
+          if (!handled) writeJson(res, 404, { error: "not_found" });
           return;
         }
         const handled = await handleSmartHttp(library.dir, req, res, {
@@ -2931,14 +2952,23 @@ export async function startServer(
       token: peerConfig.token,
       syncIntervalSec: peerConfig.syncIntervalSec ?? 60,
       adminDir: adminStore.dir,
-      getLibraryDir: ({ name, createdAt }) => {
+      getLibrary: ({ name, createdAt }) => {
         const local = libraryMetadata.get(name)?.createdAt;
         // `--lib` libraries have no creation date: their name identifies them.
-        return local === undefined ||
-          createdAt === undefined ||
-          local === createdAt
-          ? peerSyncedLibrary(name)?.dir
-          : undefined;
+        if (
+          local !== undefined &&
+          createdAt !== undefined &&
+          local !== createdAt
+        ) {
+          return undefined;
+        }
+        const library = peerSyncedLibrary(name);
+        if (!library) return undefined;
+        return {
+          dir: library.dir,
+          head: () => library.head(),
+          lfsStore: () => lfsStoreFor(name),
+        };
       },
       applyAdminChanges,
       onLibraryUpdated: async (name, result) => {

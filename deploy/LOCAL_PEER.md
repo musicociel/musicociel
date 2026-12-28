@@ -121,7 +121,7 @@ Add a local DNS override on the venue router:
 
 ## 5. What Syncs, and How Conflicts Resolve
 
-All servers accept every change, with or without internet: songs, accounts, groups, rights, guest passes, invites, screens and libraries. While connected, a change is announced to the other servers, which sync right away. The `syncIntervalSec` timer (60 seconds by default) only catches missed announcements. After an outage, servers catch up on reconnection.
+All servers accept every change, with or without internet: songs, Git LFS files (such as audio), accounts, groups, rights, guest passes, invites, screens and libraries. While connected, a change is announced to the other servers, which sync right away. The `syncIntervalSec` timer (60 seconds by default) only catches missed announcements. After an outage, servers catch up on reconnection.
 
 When both servers changed the same thing during an outage:
 

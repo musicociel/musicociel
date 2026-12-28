@@ -150,9 +150,13 @@ async function run(
   }
 }
 
-async function catFileBatch(dir: string, objectIds: string[]): Promise<Buffer> {
+async function runCatFile(
+  dir: string,
+  args: string[],
+  objectIds: string[],
+): Promise<Buffer> {
   return new Promise((resolveBatch, rejectBatch) => {
-    const child = spawn("git", ["cat-file", "--batch"], {
+    const child = spawn("git", args, {
       cwd: dir,
       env: gitEnv,
       windowsHide: true,
@@ -175,7 +179,7 @@ async function catFileBatch(dir: string, objectIds: string[]): Promise<Buffer> {
       if (code !== 0) {
         rejectBatch(
           new GitError(
-            `git cat-file --batch exited with status ${code}`,
+            `git ${args.join(" ")} exited with status ${code}`,
             Buffer.concat(stderr).toString(),
           ),
         );
@@ -185,6 +189,10 @@ async function catFileBatch(dir: string, objectIds: string[]): Promise<Buffer> {
     });
     child.stdin.end(`${objectIds.join("\n")}\n`);
   });
+}
+
+async function catFileBatch(dir: string, objectIds: string[]): Promise<Buffer> {
+  return runCatFile(dir, ["cat-file", "--batch"], objectIds);
 }
 
 async function readBlob(dir: string, objectId: string): Promise<Buffer> {
@@ -1717,4 +1725,80 @@ export async function syncRepoWithRemote(
       }
     }
   });
+}
+
+const DEFAULT_MAX_LFS_POINTER_BYTES = 1024;
+const CAT_FILE_CHUNK_SIZE = 2000;
+
+/**
+ * Lists deduplicated LFS pointers found in blobs reachable from `ref` (default
+ * `HEAD`). When `sinceCommit` exists in the repository, only objects newly
+ * reachable in `sinceCommit..ref` are scanned.
+ */
+export async function listReachableLfsPointers(
+  repoDir: string,
+  parseLfsPointer: (bytes: Uint8Array) => LfsPointerInfo | undefined,
+  options: {
+    ref?: string;
+    sinceCommit?: string;
+    maxPointerBytes?: number;
+  } = {},
+): Promise<LfsPointerInfo[]> {
+  const realDir = await realPathOrResolved(resolve(repoDir));
+  const ref = options.ref ?? "HEAD";
+  if (!ref || ref.startsWith("-")) {
+    throw new Error(`Invalid Git ref: ${ref}`);
+  }
+  const maxPointerBytes =
+    options.maxPointerBytes ?? DEFAULT_MAX_LFS_POINTER_BYTES;
+  const range =
+    options.sinceCommit &&
+    isGitObjectId(options.sinceCommit) &&
+    (await commitExists(realDir, options.sinceCommit))
+      ? `${options.sinceCommit}..${ref}`
+      : ref;
+
+  const revList = (
+    await run(realDir, ["rev-list", "--objects", "--no-object-names", range])
+  ).toString();
+  const objectIds = revList
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!objectIds.length) return [];
+
+  const candidateBlobs: string[] = [];
+  for (let i = 0; i < objectIds.length; i += CAT_FILE_CHUNK_SIZE) {
+    const chunk = objectIds.slice(i, i + CAT_FILE_CHUNK_SIZE);
+    const meta = (
+      await runCatFile(
+        realDir,
+        ["cat-file", "--batch-check=%(objecttype) %(objectsize) %(objectname)"],
+        chunk,
+      )
+    ).toString("utf8");
+    for (const line of meta.split(/\r?\n/u)) {
+      if (!line) continue;
+      const [type, sizeText, oid] = line.split(" ");
+      if (type !== "blob" || !oid || !sizeText) continue;
+      const size = Number(sizeText);
+      if (Number.isSafeInteger(size) && size > 0 && size <= maxPointerBytes) {
+        candidateBlobs.push(oid);
+      }
+    }
+  }
+  if (!candidateBlobs.length) return [];
+
+  const pointers = new Map<string, LfsPointerInfo>();
+  for (let i = 0; i < candidateBlobs.length; i += CAT_FILE_CHUNK_SIZE) {
+    const chunk = candidateBlobs.slice(i, i + CAT_FILE_CHUNK_SIZE);
+    const batch = await catFileBatch(realDir, chunk);
+    for (const content of parseCatFileBatch(batch, chunk).values()) {
+      const pointer = parseLfsPointer(content);
+      if (pointer && !pointers.has(pointer.oid)) {
+        pointers.set(pointer.oid, pointer);
+      }
+    }
+  }
+  return [...pointers.values()];
 }
