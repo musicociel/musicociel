@@ -279,11 +279,43 @@ export async function loadApiConfig(
   };
 }
 
+export function principalKey(config: ApiConfig | undefined): string {
+  if (!config) return "anonymous";
+  if (config.user) return `user:${config.user.id}`;
+  if (config.client) return `client:${config.client.id}`;
+  if (config.pass) return `pass:${config.pass.passId}`;
+  return "anonymous";
+}
+
+function clearStoredSetlistDrafts(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (
+        key &&
+        (key.startsWith("musicociel.setlistDraft.") ||
+          key === "musicociel.currentList")
+      ) {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable in a restricted browser context.
+  }
+}
+
 export async function logoutAccount(): Promise<void> {
+  clearStoredSetlistDrafts();
   await fetch("/api/auth/logout", { method: "POST" });
 }
 
 export async function leaveGuestPass(): Promise<void> {
+  clearStoredSetlistDrafts();
   await fetch("/api/auth/pass", { method: "DELETE" });
 }
 

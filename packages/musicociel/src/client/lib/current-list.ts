@@ -39,6 +39,7 @@ export interface CurrentSetlistRecord {
   path: string;
   name: string;
   canEdit: boolean;
+  owner?: string;
 }
 
 export interface CurrentSessionListRecord extends CurrentSessionRecord {
@@ -50,6 +51,7 @@ export type CurrentListRecord = CurrentSessionListRecord | CurrentSetlistRecord;
 export interface SetlistDraftRecord {
   library: string;
   path: string;
+  owner?: string;
   draftSource: string;
   baseSource?: string;
   updatedAt: number;
@@ -105,6 +107,9 @@ function parseListRecord(value: string | null): CurrentListRecord | null {
           path: candidate.path,
           name: candidate.name,
           canEdit: candidate.canEdit,
+          ...(typeof candidate.owner === "string"
+            ? { owner: candidate.owner }
+            : {}),
         };
       }
       return null;
@@ -241,19 +246,25 @@ export function setlistHref(library: string, path: string): string {
     .join("/")}`;
 }
 
-export function setlistDraftStorageKey(library: string, path: string): string {
-  return `${draftKeyPrefix}${library}\0${path}`;
+export function setlistDraftStorageKey(
+  library: string,
+  path: string,
+  owner = "",
+): string {
+  return `${draftKeyPrefix}${owner}\0${library}\0${path}`;
 }
 
 export function getSetlistDraft(
   library: string,
   path: string,
   storage?: StorageLike,
+  owner = "",
 ): SetlistDraftRecord | null {
   try {
     const raw =
-      storageTarget(storage)?.getItem(setlistDraftStorageKey(library, path)) ??
-      null;
+      storageTarget(storage)?.getItem(
+        setlistDraftStorageKey(library, path, owner),
+      ) ?? null;
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (
@@ -275,18 +286,20 @@ export function saveSetlistDraft(
   draftSource: string,
   baseSource?: string,
   storage?: StorageLike,
+  owner = "",
 ): SetlistDraftRecord {
-  const existing = getSetlistDraft(library, path, storage);
+  const existing = getSetlistDraft(library, path, storage, owner);
   const record: SetlistDraftRecord = {
     library,
     path,
+    ...(owner ? { owner } : {}),
     draftSource,
     baseSource: baseSource ?? existing?.baseSource,
     updatedAt: Date.now(),
   };
   try {
     storageTarget(storage)?.setItem(
-      setlistDraftStorageKey(library, path),
+      setlistDraftStorageKey(library, path, owner),
       JSON.stringify(record),
     );
   } catch {
@@ -295,7 +308,7 @@ export function saveSetlistDraft(
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(setlistDraftUpdatedEvent, {
-        detail: { library, path },
+        detail: { library, path, owner },
       }),
     );
   }
@@ -306,16 +319,19 @@ export function clearSetlistDraft(
   library: string,
   path: string,
   storage?: StorageLike,
+  owner = "",
 ): void {
   try {
-    storageTarget(storage)?.removeItem(setlistDraftStorageKey(library, path));
+    storageTarget(storage)?.removeItem(
+      setlistDraftStorageKey(library, path, owner),
+    );
   } catch {
     // Ignore storage errors
   }
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(setlistDraftUpdatedEvent, {
-        detail: { library, path },
+        detail: { library, path, owner },
       }),
     );
   }
@@ -325,8 +341,9 @@ export function hasSetlistDraft(
   library: string,
   path: string,
   storage?: StorageLike,
+  owner = "",
 ): boolean {
-  return getSetlistDraft(library, path, storage) !== null;
+  return getSetlistDraft(library, path, storage, owner) !== null;
 }
 
 async function readSongText(library: string, path: string): Promise<string> {
@@ -485,7 +502,13 @@ export async function addToCurrentSetlist(
   if (!current.canEdit) {
     throw new Error(m.forbidden());
   }
-  const existingDraft = getSetlistDraft(current.library, current.path, storage);
+  const owner = current.owner ?? "";
+  const existingDraft = getSetlistDraft(
+    current.library,
+    current.path,
+    storage,
+    owner,
+  );
   let baseSource = existingDraft?.baseSource;
   let workingSource = existingDraft?.draftSource;
   if (workingSource === undefined) {
@@ -504,6 +527,7 @@ export async function addToCurrentSetlist(
     nextSource,
     baseSource,
     storage,
+    owner,
   );
   const href = setlistHref(current.library, current.path);
   showCurrentSessionToast({

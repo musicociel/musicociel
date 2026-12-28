@@ -43,7 +43,7 @@
   const hasUnsavedDraft = $derived.by(() => {
     void draftRevision;
     return current?.kind === "setlist"
-      ? hasSetlistDraft(current.library, current.path)
+      ? hasSetlistDraft(current.library, current.path, undefined, current.owner)
       : false;
   });
 

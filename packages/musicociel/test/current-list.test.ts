@@ -88,6 +88,18 @@ describe("current-list store & setlist drafts", () => {
     expect(hasSetlistDraft(lib, path, storage)).toBe(false);
   });
 
+  it("isolates setlist drafts across different accounts", () => {
+    const storage = memoryStorage();
+    const lib = "choir";
+    const path = "setlists/sunday.musicociel";
+
+    saveSetlistDraft(lib, path, "alice-draft", "base", storage, "user:alice");
+    expect(hasSetlistDraft(lib, path, storage, "user:alice")).toBe(true);
+    expect(hasSetlistDraft(lib, path, storage, "user:bob")).toBe(false);
+    expect(hasSetlistDraft(lib, path, storage, "anonymous")).toBe(false);
+    expect(getSetlistDraft(lib, path, storage, "user:bob")).toBeNull();
+  });
+
   it("converts a mixed session plan into a setlist with relative, lib://, and inline entries", () => {
     const commit = "a".repeat(40);
     const yaml = setlistFromSessionPlan({

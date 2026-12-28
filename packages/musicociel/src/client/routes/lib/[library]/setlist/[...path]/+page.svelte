@@ -31,7 +31,12 @@
     parseSongOrEmpty,
     songTitleFromPath,
   } from "../../../../../../core/index.js";
-  import { loadApiConfig, hasLibraryRight, type ApiConfig } from "#lib/api";
+  import {
+    loadApiConfig,
+    hasLibraryRight,
+    principalKey,
+    type ApiConfig,
+  } from "#lib/api";
   import { capoFromInput } from "#lib/capo";
   import {
     buildSetlistEntryForSong,
@@ -424,6 +429,10 @@
     }
   }
 
+  function currentDraftOwner(): string {
+    return isLocalLib ? "local" : principalKey(apiConfig);
+  }
+
   function applySource(value: string, markDirty = true) {
     source = value;
     try {
@@ -440,13 +449,22 @@
     if (markDirty) {
       dirty = true;
       message = "";
-      if (!isNew && !parseError) {
-        saveSetlistDraft(library, routePath, value, savedSource);
+      if (!isNew && !parseError && canEdit) {
+        const owner = currentDraftOwner();
+        saveSetlistDraft(
+          library,
+          routePath,
+          value,
+          savedSource,
+          undefined,
+          owner,
+        );
         setCurrentSetlist({
           library,
           path: routePath,
           name: setlist.title || routePath,
           canEdit,
+          owner,
         });
       }
     }
@@ -506,12 +524,15 @@
         ]);
         baseCommit = head ?? "";
         savedSource = loaded;
-        const draft = getSetlistDraft(library, routePath);
+        const owner = currentDraftOwner();
+        const draft = canEdit
+          ? getSetlistDraft(library, routePath, undefined, owner)
+          : null;
         if (draft && draft.draftSource !== loaded) {
           applySource(draft.draftSource, false);
           dirty = true;
         } else {
-          if (draft) clearSetlistDraft(library, routePath);
+          if (draft) clearSetlistDraft(library, routePath, undefined, owner);
           applySource(loaded, false);
           dirty = false;
         }
@@ -520,6 +541,7 @@
           path: routePath,
           name: setlist.title || routePath,
           canEdit,
+          owner,
         });
       }
     } catch {
@@ -561,16 +583,30 @@
         source = relocateSetlistReferences(source, referencePath, targetPath);
       }
       dirty = editedDuringSave;
+      const owner = currentDraftOwner();
       if (!editedDuringSave) {
-        clearSetlistDraft(library, isNew ? targetPath : routePath);
+        clearSetlistDraft(
+          library,
+          isNew ? targetPath : routePath,
+          undefined,
+          owner,
+        );
       } else {
-        saveSetlistDraft(library, targetPath, source, savedSource);
+        saveSetlistDraft(
+          library,
+          targetPath,
+          source,
+          savedSource,
+          undefined,
+          owner,
+        );
       }
       setCurrentSetlist({
         library,
         path: targetPath,
         name: setlist.title || targetPath,
         canEdit,
+        owner,
       });
       message = m.setlistSaved();
       if (isNew) {
@@ -618,7 +654,7 @@
         routePath,
         baseCommit ? { expectedHead: baseCommit } : undefined,
       );
-      clearSetlistDraft(library, routePath);
+      clearSetlistDraft(library, routePath, undefined, currentDraftOwner());
       clearCurrentSetlist(library, routePath);
       await goto(resolve("/"));
     } catch (cause) {
@@ -887,8 +923,13 @@
       defaultSongFontSize(window.innerWidth),
     );
     const syncExternalDraft = () => {
-      if (isNew) return;
-      const draft = getSetlistDraft(library, routePath);
+      if (isNew || !canEdit) return;
+      const draft = getSetlistDraft(
+        library,
+        routePath,
+        undefined,
+        currentDraftOwner(),
+      );
       if (draft && draft.draftSource !== source) {
         applySource(draft.draftSource, false);
         dirty = true;
