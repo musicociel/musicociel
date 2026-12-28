@@ -62,6 +62,12 @@ import { createLiveServer } from "@musicociel/live/server";
 import type { LiveRoomSnapshot, LiveServer } from "@musicociel/live/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
+import {
+  archiveLibraryFolder,
+  markLibraryFolder,
+  moveLfsFolder,
+  restoreLibraryFolders,
+} from "./library-folders.js";
 import { appLink } from "../core/app-link.js";
 import {
   mergeUiConfig,
@@ -698,8 +704,11 @@ export async function startServer(
       public: library.public,
       createdAt: library.createdAt,
     });
-  if (managedLibraries.length)
-    await mkdir(join(realDataDir, "libraries"), { recursive: true });
+  await restoreLibraryFolders(
+    realDataDir,
+    managedLibraries,
+    hiddenByCliLibrary,
+  );
   for (const library of libraryConfigs) {
     if (!validLibraryName(library.name))
       throw new Error(`Invalid library name: ${library.name}`);
@@ -1062,11 +1071,12 @@ export async function startServer(
   }
   const libraries = new Map<string, GitWorkingCopy>();
   for (const library of libraryConfigs) {
-    const options =
-      libraryMetadata.get(library.name)?.source === "managed"
-        ? { init: true, standalone: true, parseLfsPointer }
-        : { init: true, parseLfsPointer };
+    const createdAt = libraryMetadata.get(library.name)?.createdAt;
+    const options = createdAt
+      ? { init: true, standalone: true, parseLfsPointer }
+      : { init: true, parseLfsPointer };
     libraries.set(library.name, await openWorkingCopy(library.path, options));
+    if (createdAt) await markLibraryFolder(library.path, createdAt);
   }
   const readApi = createReadApi(
     libraries,
@@ -1454,15 +1464,6 @@ export async function startServer(
       return undefined;
     }
   }
-  async function pathExists(path: string): Promise<boolean> {
-    try {
-      await stat(path);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw error;
-    }
-  }
   function stopWatchingLibrary(name: string): void {
     const stop = stopWatchingByLibrary.get(name);
     if (!stop) return;
@@ -1471,16 +1472,6 @@ export async function startServer(
     const index = stopWatching.indexOf(stop);
     if (index >= 0) stopWatching.splice(index, 1);
   }
-  async function libraryArchivePath(name: string): Promise<string> {
-    const archiveRoot = join(realDataDir, "libraries-removed");
-    await mkdir(archiveRoot, { recursive: true });
-    const base = join(archiveRoot, `${name}-${String(Date.now())}`);
-    let path = base;
-    for (let suffix = 1; await pathExists(path); suffix += 1)
-      path = `${base}-${String(suffix)}`;
-    return path;
-  }
-
   /** Opens, renames or archives managed libraries to match the admin repository. */
   async function reconcileManagedLibraries(): Promise<void> {
     const loaded = await loadManagedLibraries(adminStore);
@@ -1503,28 +1494,30 @@ export async function startServer(
       moved.push({ from: name, ...(current ? { to: current.name } : {}) });
     }
     for (const { from, to } of moved) {
-      const target = to
-        ? join(librariesRoot, to)
-        : await libraryArchivePath(from);
-      await rename(join(librariesRoot, from), target);
-      const fromLfs = join(dataDir, "lfs", from);
-      if (await pathExists(fromLfs)) {
-        if (to && !hiddenByCliLibrary(to)) {
-          lfsStores.delete(to);
-          await rename(fromLfs, join(dataDir, "lfs", to));
-        } else {
-          await rm(fromLfs, { recursive: true, force: true });
-        }
-      }
+      if (to) lfsStores.delete(to);
+      await moveLfsFolder(
+        realDataDir,
+        from,
+        to && !hiddenByCliLibrary(to) ? to : undefined,
+      );
+      if (to) await rename(join(librariesRoot, from), join(librariesRoot, to));
+      else await archiveLibraryFolder(realDataDir, from);
     }
+    await restoreLibraryFolders(
+      realDataDir,
+      managedLibraries,
+      hiddenByCliLibrary,
+    );
     for (const { name, public: isPublic, createdAt } of managedLibraries) {
       if (hiddenByCliLibrary(name)) continue;
       if (!libraries.has(name)) {
-        const library = await openWorkingCopy(join(librariesRoot, name), {
+        const path = join(librariesRoot, name);
+        const library = await openWorkingCopy(path, {
           init: true,
           standalone: true,
           parseLfsPointer,
         });
+        await markLibraryFolder(path, createdAt);
         const stop = await library.watch((commit) => {
           void scheduleLibraryRefresh(name, commit).catch(() => undefined);
         });
@@ -2328,6 +2321,7 @@ export async function startServer(
             public: isPublic,
             createdAt: new Date().toISOString(),
           };
+          await markLibraryFolder(libraryPath, record.createdAt);
           const next = [...managedLibraries, record];
           const saved = await saveManagedLibraries(
             adminStore,
@@ -2469,16 +2463,14 @@ export async function startServer(
           return;
         }
         const managedPath = join(realDataDir, "libraries", name);
-        const archivePath = await libraryArchivePath(name);
+        let archivePath: string | undefined;
         const previous = managedLibraries;
         const next = previous.filter((item) => item.name !== name);
         libraries.delete(name);
         libraryMetadata.delete(name);
-        let moved = false;
         let persisted = false;
         try {
-          await rename(managedPath, archivePath);
-          moved = true;
+          archivePath = await archiveLibraryFolder(realDataDir, name);
           savedManagedLibraries = await saveManagedLibraries(
             adminStore,
             savedManagedLibraries,
@@ -2489,10 +2481,7 @@ export async function startServer(
           await auth.removeScope(`library:${name}`);
           stopWatchingLibrary(name);
           lfsStores.delete(name);
-          await rm(join(dataDir, "lfs", name), {
-            recursive: true,
-            force: true,
-          });
+          await moveLfsFolder(realDataDir, name);
           res.writeHead(204).end();
         } catch (error) {
           libraries.set(name, library);
@@ -2511,7 +2500,7 @@ export async function startServer(
               return savedManagedLibraries;
             });
           }
-          if (moved)
+          if (archivePath)
             await rename(archivePath, managedPath).catch(
               (rollbackError: unknown) => {
                 console.error(
