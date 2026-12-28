@@ -412,8 +412,9 @@ export async function buildSetlistEntryForSong(
 export async function buildInlineSessionEntry(
   id: string,
   song: SongCandidate,
+  read: (library: string, path: string) => Promise<string> = readSongText,
 ): Promise<SessionPlanEntry> {
-  const content = await readSongText(song.library, song.path);
+  const content = await read(song.library, song.path);
   const type = inlineLeadsheetTypeFor(song.path, content);
   let songMetadata: ReturnType<typeof metadata> = {};
   try {

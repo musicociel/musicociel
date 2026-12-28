@@ -1055,6 +1055,13 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     // Admin user & user-grant management (server:admin only)
+    const userRow = (user: ReturnType<typeof accounts.listUsers>[number]) => ({
+      ...user,
+      local: Boolean(user.localUsername),
+      hasPassword: accounts.hasLocalPassword(user.id),
+      grants: auth.listSubjectGrants(userSubject(user.id)),
+    });
+
     if (pathname === "/api/auth/users" && method === "GET") {
       if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
         ctx.writeJson(res, 403, { error: "forbidden" });
@@ -1062,12 +1069,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       const result = accounts
         .listUsers()
-        .map((u) => ({
-          ...u,
-          local: Boolean(u.localUsername),
-          hasPassword: accounts.hasLocalPassword(u.id),
-          grants: auth.listSubjectGrants(userSubject(u.id)),
-        }))
+        .map(userRow)
         .sort((a, b) => a.name.localeCompare(b.name));
       ctx.writeJson(
         res,
@@ -1231,6 +1233,16 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       if (!userId || userId.includes("/")) {
         ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+
+      if (!actionSuffix && method === "GET") {
+        const user = accounts.getUser(userId);
+        if (!user) ctx.writeJson(res, 404, { error: "not_found" });
+        else
+          ctx.writeJson(res, 200, userRow(user), {
+            "Cache-Control": "no-store",
+          });
         return true;
       }
 

@@ -80,14 +80,15 @@ test("inline songs are visibly marked and editable in place in setlists and sess
 
   // Add an inline song in the setlist
   await page.getByRole("button", { name: "Add inline song" }).click();
-  const inlineDialog = page.getByRole("dialog", { name: "Edit inline song" });
-  await expect(inlineDialog).toBeVisible();
-  await inlineDialog.getByLabel("Title").fill("Custom Benediction");
-  await inlineDialog
-    .getByLabel("Song content")
+  await expect(page).toHaveURL(/e2e\.setlist\.musicociel\/entry\/new/u);
+  await page
+    .getByRole("textbox", { name: "Title", exact: true })
+    .fill("Custom Benediction");
+  await page
+    .getByRole("textbox", { name: "Source", exact: true })
     .fill("{title: Custom Benediction}\n{key: G}\n[G]Grace and peace");
-  await inlineDialog.getByRole("button", { name: "Save" }).click();
-  await expect(inlineDialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/e2e\.setlist\.musicociel$/u);
 
   const inlineRow = page
     .locator('[data-inline="true"]')
@@ -104,16 +105,15 @@ test("inline songs are visibly marked and editable in place in setlists and sess
   await startSession(page, server, "Parity live session");
   await openSessionPanel(page);
   await page.getByRole("button", { name: "Add inline song" }).click();
-  const sessionInlineDialog = page.getByRole("dialog", {
-    name: "Edit inline song",
-  });
-  await expect(sessionInlineDialog).toBeVisible();
-  await sessionInlineDialog.getByLabel("Title").fill("Session Inline Song");
-  await sessionInlineDialog
-    .getByLabel("Song content")
+  await expect(page).toHaveURL(/\/session\/[^/]+\/edit\/new/u);
+  await page
+    .getByRole("textbox", { name: "Title", exact: true })
+    .fill("Session Inline Song");
+  await page
+    .getByRole("textbox", { name: "Source", exact: true })
     .fill("{title: Session Inline Song}\n[C]Hello live");
-  await sessionInlineDialog.getByRole("button", { name: "Save" }).click();
-  await expect(sessionInlineDialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).not.toHaveURL(/\/edit\//u);
 
   if (
     !(await page
@@ -134,7 +134,9 @@ test("inline songs are visibly marked and editable in place in setlists and sess
     name: "Save plan as setlist",
   });
   await expect(saveAsDialog).toBeVisible();
-  await saveAsDialog.getByLabel("Title").fill("Saved From Session");
+  await saveAsDialog
+    .getByRole("textbox", { name: "Title", exact: true })
+    .fill("Saved From Session");
   await saveAsDialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(saveAsDialog).toHaveCount(0);
 });

@@ -14,6 +14,7 @@ import {
   waitForAppUrl,
   waitForServiceWorkerControl,
   answerConfirmDialog,
+  openSessionShare,
 } from "./helpers.js";
 
 test("projector fits, captions comment-only sections, and exits cleanly", async ({
@@ -29,8 +30,7 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
     await startSession(leader, server, "Projector leader");
     const roomId = appPath(leader.url()).split("/").at(-1);
     if (!roomId) throw new Error("Session route has no room id");
-    await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    await openSessionShare(leader);
     const slidesLink = await createGuestPass(leader, {
       label: "E2E projector slide control",
       roles: ["operator"],
@@ -416,8 +416,6 @@ test("projector scrolls oversized sections to their last line", async ({
     for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
     await expect(lineLimit.locator("output")).toHaveText("Off");
     await leader.getByRole("button", { name: "Settings", exact: true }).click();
-    await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Share", exact: true }).click();
     const projector = await leaderContext.newPage();
     await projector.setViewportSize({ width: 1280, height: 720 });
     const roomId = appPath(leader.url()).split("/").at(-1);
@@ -495,8 +493,7 @@ test("projector persists the current slide for an offline reload", async ({
     ).toBeVisible();
     await waitForServiceWorkerControl(projector);
 
-    await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    await openSessionShare(leader);
     const slidesLink = await createGuestPass(leader, {
       label: "E2E projector snapshot slide control",
       roles: ["operator"],
@@ -554,8 +551,7 @@ test("projector clears cached content when a Guest Pass is paused", async ({
     const leader = page;
     await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Revoked projector");
-    await openSessionPanel(leader);
-    await leader.getByRole("tab", { name: "Share", exact: true }).click();
+    await openSessionShare(leader);
     const followLink = await createGuestPass(leader, {
       label: "E2E revoked projector viewer",
       roles: ["follower"],

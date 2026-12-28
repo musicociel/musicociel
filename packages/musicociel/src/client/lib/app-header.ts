@@ -32,9 +32,9 @@ export function isImmersiveRoute(routeId: string | null): boolean {
     routeId === "/obs" ||
     routeId === "/display" ||
     routeId === "/projector" ||
-    routeId === "/session/[room]" ||
+    routeId?.startsWith("/session/[room]") === true ||
     routeId === "/lib/[library]/song/[...path]" ||
-    routeId === "/lib/[library]/setlist/[...path]" ||
+    routeId?.startsWith("/lib/[library]/setlist/[...path]") === true ||
     routeId === "/lib/[library]/edit/[...path]" ||
     routeId === "/lib/[library]/daw/[...path]"
   );

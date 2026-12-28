@@ -22,6 +22,8 @@ import {
   waitForCurrentSong,
   gotoApp,
   waitForAppUrl,
+  openSessionShare,
+  closeSessionShare,
 } from "./helpers.js";
 
 const localPassword = "common-flow-password";
@@ -76,18 +78,12 @@ async function grantGroupLibraryViewer(
   await gotoApp(page, server.localUrl);
   await openLibraryActions(page, library);
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: `Access: ${library}` });
+  await expect(page).toHaveURL(/\/lib\/[^/]+\/access/u);
+  const drawer = page.getByRole("main");
   await selectSubjectByName(page, "Find a person, group, or device", groupName);
   await drawer.getByRole("button", { name: "Grant access" }).click();
   const grant = drawer.getByRole("listitem").filter({ hasText: groupName });
   await expect(grant.getByRole("checkbox", { name: "Viewer" })).toBeChecked();
-  await drawer
-    .getByRole("button", { name: `Close Access: ${library}` })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Libraries" })
-    .getByRole("button", { name: "Close Libraries" })
-    .click();
 }
 
 async function createBandLibrary(
@@ -175,7 +171,8 @@ async function changeGroupLibraryRole(
   await gotoApp(page, server.localUrl);
   await openLibraryActions(page, library);
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: `Access: ${library}` });
+  await expect(page).toHaveURL(/\/lib\/[^/]+\/access/u);
+  const drawer = page.getByRole("main");
   const grant = drawer.getByRole("listitem").filter({ hasText: groupName });
   const editor = grant.getByRole("checkbox", {
     name: "Editor",
@@ -192,13 +189,6 @@ async function changeGroupLibraryRole(
   await expect(editor).toBeChecked({ checked: role === "editor" });
   if (role === "viewer")
     await expect(grant.getByRole("checkbox", { name: "Viewer" })).toBeChecked();
-  await drawer
-    .getByRole("button", { name: `Close Access: ${library}` })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Libraries" })
-    .getByRole("button", { name: "Close Libraries" })
-    .click();
 }
 
 interface PairedDevice {
@@ -377,8 +367,7 @@ async function castDisplayGroup(
   groupName: string,
   cast: boolean,
 ): Promise<void> {
-  await openSessionPanel(page);
-  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  await openSessionShare(page);
   const displaySection = page
     .getByRole("heading", { name: "Display Groups", exact: true })
     .locator("xpath=ancestor::section[1]");
@@ -393,6 +382,7 @@ async function castDisplayGroup(
     await expect(groupRow.getByText("Casting", { exact: true })).toBeVisible();
   else
     await expect(groupRow.getByText("Casting", { exact: true })).toHaveCount(0);
+  await closeSessionShare(page);
 }
 
 async function confirmNextDialog(page: Page, action: () => Promise<void>) {
@@ -715,7 +705,6 @@ test("a follower Guest QR follows the live song and loses access when paused", a
       "Amazing Grace",
     );
     await openSessionPanel(page);
-    await page.getByRole("tab", { name: "Songs", exact: true }).click();
     const originalPlanSize = await page.locator(".plan-row").count();
     await addSongToSessionPlan(page, "Swing Low");
     await addSongToSessionPlan(page, "Be Thou My Vision");
@@ -735,6 +724,7 @@ test("a follower Guest QR follows the live song and loses access when paused", a
       pass.secret,
       "Guest follower",
     );
+    await closeSessionShare(page);
     const hostSong = page.locator(".session-topbar h1");
     const guestSong = guest.locator(".session-topbar h1");
     await expect(
@@ -752,13 +742,13 @@ test("a follower Guest QR follows the live song and loses access when paused", a
       guest.getByRole("button", { name: "Previous slide", exact: true }),
     ).toHaveCount(0);
 
-    await share.getByRole("tab", { name: "Songs", exact: true }).click();
+    await openSessionPanel(page);
     const nextSong = page.locator(".plan-row").nth(1);
     await nextSong.getByRole("button", { name: "Make current" }).click();
     await expect(hostSong).toHaveText("Be Thou My Vision");
     await expect(guestSong).toHaveText("Be Thou My Vision");
 
-    await share.getByRole("tab", { name: "Share", exact: true }).click();
+    await openSessionShare(page);
     const passCard = share
       .locator("li")
       .filter({ has: page.getByText("Follower Guest QR", { exact: true }) });
@@ -878,7 +868,6 @@ test("a paired device with cast access can operate a live session but not manage
 
     const hostSong = page.locator(".session-topbar h1");
     await openSessionPanel(device.page);
-    await device.page.getByRole("tab", { name: "Songs", exact: true }).click();
     const planRows = device.page.locator(".plan-row");
     const nextSong = planRows.nth(1);
     await nextSong.getByRole("button", { name: "Make current" }).click();
@@ -894,10 +883,10 @@ test("a paired device with cast access can operate a live session but not manage
       device.page.getByRole("button", { name: "End session", exact: true }),
     ).toHaveCount(0);
     await expect(
-      device.page.getByRole("tab", { name: "People", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      device.page.getByRole("tab", { name: "Share", exact: true }),
+      device.page.getByRole("button", {
+        name: "People & sharing",
+        exact: true,
+      }),
     ).toHaveCount(0);
     await closeSessionPanel(device.page);
     const nextSection = device.page.getByRole("button", {

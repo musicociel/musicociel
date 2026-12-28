@@ -67,7 +67,10 @@
     if (isHome) return m.home();
     if (routeId === "/login") return m.signIn();
     if (routeId === "/join") return m.joinSession();
-    if (routeId === "/devices") return m.access();
+    if (routeId === "/devices" || routeId === "/devices/users/[id]")
+      return m.access();
+    if (routeId === "/lib/[library]/access")
+      return m.libraryAccess({ name: page.params.library ?? "" });
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
     if (routeId === "/lib/[library]/setlist/[...path]") return m.setlist();
     return m.appName();

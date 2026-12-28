@@ -3,21 +3,32 @@ import { onMount } from "svelte";
 import { confirmAction } from "#lib/confirm.svelte";
 import * as m from "#lib/paraglide/messages.js";
 
+type Target = Parameters<Parameters<typeof beforeNavigate>[0]>[0]["to"];
+
+// Shared by the guards of nested pages so that only one of them asks.
+let discarding = false;
+let asking = false;
+
 export function installUnsavedGuard(
   isDirty: () => boolean,
   message: string,
-  shouldSkip: () => boolean = () => false,
+  shouldSkip: (to?: Target) => boolean = () => false,
 ) {
-  let discarding = false;
-
   afterNavigate(() => {
     discarding = false;
   });
 
   beforeNavigate((navigation) => {
-    if (discarding || !isDirty() || navigation.willUnload || shouldSkip())
+    if (
+      discarding ||
+      !isDirty() ||
+      navigation.willUnload ||
+      shouldSkip(navigation.to)
+    )
       return;
     navigation.cancel();
+    if (asking) return;
+    asking = true;
     const { type, to } = navigation;
     const delta = type === "popstate" ? navigation.delta : undefined;
     void confirmAction({
@@ -25,6 +36,7 @@ export function installUnsavedGuard(
       message,
       confirmLabel: m.discardChanges(),
     }).then(async (confirmed) => {
+      asking = false;
       if (!confirmed || !to) return;
       discarding = true;
       if (delta) history.go(delta);

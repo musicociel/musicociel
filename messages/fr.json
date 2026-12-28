@@ -783,5 +783,8 @@
   "sessionName": "Nom de la session",
   "createSession": "Créer la session",
   "disableUser": "Désactiver",
-  "enableUser": "Activer"
+  "enableUser": "Activer",
+  "sessionManage": "Participants et partage",
+  "closeSessionManage": "Fermer les participants et le partage",
+  "convertToInline": "Convertir en chant intégré"
 }

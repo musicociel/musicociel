@@ -75,7 +75,6 @@
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
-  import LibraryAccess from "#lib/ui/LibraryAccess.svelte";
   import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
 
@@ -98,7 +97,6 @@
   let newLibraryPublic = $state(false);
   let libraryActionBusy = $state(false);
   let libraryActionError = $state("");
-  let accessLibrary = $state<LibraryHead>();
   let libraryToRemove = $state<LibraryHead>();
   let globalSearchOpen = $state(false);
   let activeSessions = $state<
@@ -152,14 +150,6 @@
       library.rights?.admin ||
       hasLibraryRight(apiConfig?.rights.libraries, library.name, "admin"),
     );
-  }
-
-  function libraryRightsForAccess(library: LibraryHead): string[] {
-    const rights: string[] = [];
-    if (library.rights?.view) rights.push("view");
-    if (library.rights?.edit) rights.push("edit");
-    if (library.rights?.admin) rights.push("admin");
-    return rights;
   }
 
   function storeFor(name: string): BrowserPublicationStore {
@@ -731,7 +721,6 @@
           stores.delete(library.name);
         }
       }
-      if (accessLibrary?.name === library.name) accessLibrary = undefined;
       libraryToRemove = undefined;
       await refresh();
     } catch {
@@ -742,7 +731,7 @@
   }
 
   function openLibraryAccess(library: LibraryHead) {
-    accessLibrary = library;
+    void goto(resolve("/lib/[library]/access", { library: library.name }));
   }
 
   onMount(() => {
@@ -1504,31 +1493,6 @@
     </div>
   </form>
 </Drawer>
-
-{#if accessLibrary}
-  <Drawer
-    open={true}
-    title={m.libraryAccess({ name: accessLibrary.name })}
-    onClose={() => (accessLibrary = undefined)}
-  >
-    {#key accessLibrary.name}
-      <LibraryAccess
-        scope={`library:${accessLibrary.name}`}
-        rights={libraryRightsForAccess(accessLibrary)}
-        deviceId={apiConfig?.user?.id ?? apiConfig?.client?.id ?? ""}
-        canManage={Boolean(
-          accessLibrary.rights?.admin ||
-          hasLibraryRight(
-            apiConfig?.rights.libraries,
-            accessLibrary.name,
-            "admin",
-          ) ||
-          canManageLibraries,
-        )}
-      />
-    {/key}
-  </Drawer>
-{/if}
 
 {#if libraryToRemove}
   <ConfirmDialog

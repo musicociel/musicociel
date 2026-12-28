@@ -84,9 +84,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   await gotoApp(page, emptyServer.localUrl);
   await openLibraryActions(page, "private");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Access: private" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/lib\/private\/access/u);
   const readPass = await createGuestPass(page, {
     label: "Private library read",
     scope: "library:private",
@@ -305,8 +303,8 @@ test("captures library-management sheets and the private plus CLI home", async (
 
   await openLibraryActions(page, "private");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  const accessDialog = page.getByRole("dialog", { name: "Access: private" });
-  await expect(accessDialog).toBeVisible();
+  await expect(page).toHaveURL(/\/lib\/private\/access/u);
+  const accessDialog = page.getByRole("main");
   await expect(accessDialog.getByText("Devices with access")).toBeVisible();
   for (const [size, filename] of [
     [phoneViewport, "library-access-390x844.png"],
