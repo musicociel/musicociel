@@ -347,6 +347,14 @@ describe("@musicociel/git-lfs/server store and HTTP handler", () => {
       canDownload = false;
       const unauthDlRes = await fetch(`${lfsBase}/objects/${oid}`);
       expect(unauthDlRes.status).toBe(401);
+
+      // Invalid JSON batch body must still return 401 when caller has no permissions
+      const unauthInvalidJsonRes = await fetch(`${lfsBase}/objects/batch`, {
+        method: "POST",
+        headers: { "Content-Type": LFS_MEDIA_TYPE },
+        body: "{not-json",
+      });
+      expect(unauthInvalidJsonRes.status).toBe(401);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

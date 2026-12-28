@@ -409,6 +409,11 @@ export async function handleLfsHttp(
   const baseUrl = options.baseUrl.replace(/\/+$/u, "");
   const maxBytes = options.maxObjectBytes ?? store.maxObjectBytes;
 
+  if (!options.canDownload && !options.canUpload) {
+    writeLfsDenied(res, options.unauthorizedOnDenied);
+    return true;
+  }
+
   if (req.method === "POST" && subPath === "objects/batch") {
     let payload: unknown;
     try {
