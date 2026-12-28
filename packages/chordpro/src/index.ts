@@ -7,7 +7,7 @@ export interface ChordSegment {
 }
 
 export interface ChordProLine {
-  type: "directive" | "comment" | "empty" | "lyrics";
+  type: "directive" | "comment" | "empty" | "lyrics" | "raw";
   raw: string;
   ending: string;
   name?: string;
@@ -68,6 +68,14 @@ const commentDirectives = new Set([
 ]);
 const startPattern = /^(?:start_of_|begin_)([a-z][a-z0-9_]*)(?:\s|$)/i;
 const endPattern = /^(?:end_of_|end_)([a-z][a-z0-9_]*)(?:\s|$)/i;
+const delegatedEnvironments = new Set(["abc", "svg", "ly", "textblock"]);
+const nonSplittableSections = new Set([
+  "grid",
+  "tab",
+  ...delegatedEnvironments,
+]);
+const attributesOnlyPattern =
+  /^(?:[a-z_][a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|\S+)(?:\s+|$))+$/i;
 
 function sectionDirectiveName(line: ChordProLine): string | undefined {
   return line.type === "directive" && line.name
@@ -232,10 +240,47 @@ function parseLine(raw: string, ending: string): ChordProLine {
 export function parse(text: string): ChordProSong {
   const lines: ChordProLine[] = [];
   let match: RegExpExecArray | null;
+  let activeDelegated: string | undefined;
   linePattern.lastIndex = 0;
   while ((match = linePattern.exec(text)) !== null) {
     if (!match[1] && !match[2]) break;
-    lines.push(parseLine(match[1] ?? "", match[2] ?? ""));
+    const raw = match[1] ?? "";
+    const ending = match[2] ?? "";
+    if (activeDelegated) {
+      const directive = directivePattern.exec(raw.trim());
+      const directiveName = directive?.[1]?.toLowerCase();
+      const canonical = directiveName
+        ? (sectionShortcuts[directiveName] ?? directiveName)
+        : undefined;
+      const endMatch = canonical ? endPattern.exec(canonical) : null;
+      if (
+        directiveName &&
+        endMatch &&
+        endMatch[1]!.toLowerCase() === activeDelegated
+      ) {
+        activeDelegated = undefined;
+        lines.push({
+          type: "directive",
+          raw,
+          ending,
+          name: directiveName,
+          args: directive![2] ?? "",
+        });
+      } else {
+        lines.push({
+          type: raw.trim() ? "raw" : "empty",
+          raw,
+          ending,
+        });
+      }
+    } else {
+      const parsed = parseLine(raw, ending);
+      lines.push(parsed);
+      const canonical = sectionDirectiveName(parsed);
+      const startMatch = canonical ? startPattern.exec(canonical) : null;
+      const env = startMatch?.[1]?.toLowerCase();
+      if (env && delegatedEnvironments.has(env)) activeDelegated = env;
+    }
     if (match[0] === "") break;
   }
   return { source: text, lines };
@@ -473,7 +518,9 @@ function extractSections(song: ChordProSong): SongSection[] {
         labelMatch?.[1] ??
         labelMatch?.[2] ??
         labelMatch?.[3] ??
-        args.replace(/^\s*label\s*=\s*/, "");
+        (attributesOnlyPattern.test(args)
+          ? ""
+          : args.replace(/^\s*label\s*=\s*/, ""));
       const trailingLabel = closeOpen(i - 1, "start", Boolean(directiveLabel));
       flushParagraph();
       const label = directiveLabel || trailingLabel || pendingComment?.label;
@@ -495,16 +542,9 @@ function extractSections(song: ChordProSong): SongSection[] {
         closeOpen(i - 1, "end", false, i);
         continue;
       }
-      if (
-        line.type === "empty" &&
-        (open.type === "grid" || open.type === "tab")
-      )
+      if (line.type === "empty" && nonSplittableSections.has(open.type))
         continue;
-      if (
-        line.type === "empty" &&
-        open.type !== "grid" &&
-        open.type !== "tab"
-      ) {
+      if (line.type === "empty" && !nonSplittableSections.has(open.type)) {
         if (flushOpenSegment(i - 1)) open.carryStartLine = i + 1;
         continue;
       }
@@ -606,7 +646,7 @@ export function sections(
   const output: SongSection[] = [];
   for (const section of extracted) {
     const lyricLines: number[] = [];
-    if (section.type !== "grid" && section.type !== "tab") {
+    if (!nonSplittableSections.has(section.type)) {
       for (
         let lineIndex = section.startLine;
         lineIndex <= section.endLine;
@@ -657,6 +697,24 @@ export function sectionLines(
   section: SongSection,
 ): ChordProLine[] {
   return song.lines.slice(section.startLine, section.endLine + 1);
+}
+
+export function sectionRawContent(
+  song: ChordProSong,
+  section: SongSection,
+): string {
+  const lines = sectionLines(song, section);
+  let start = 0;
+  let end = lines.length;
+  if (start < end && isSectionStart(lines[start])) start += 1;
+  if (end > start) {
+    const lastName = sectionDirectiveName(lines[end - 1]!);
+    if (lastName && endPattern.test(lastName)) end -= 1;
+  }
+  return lines
+    .slice(start, end)
+    .map((line) => line.raw)
+    .join("\n");
 }
 
 export function transposeGridLine(

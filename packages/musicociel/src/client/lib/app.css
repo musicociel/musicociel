@@ -298,6 +298,39 @@ a {
   white-space: pre-wrap;
 }
 
+.abc-block {
+  max-width: 100%;
+  color: inherit;
+}
+
+.abc-block svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  color: inherit;
+}
+
+.abc-block svg [fill="#000000"],
+.abc-block svg [fill="black"],
+.abc-block svg [fill="#000"] {
+  fill: currentColor;
+}
+
+.abc-block svg [stroke="#000000"],
+.abc-block svg [stroke="black"],
+.abc-block svg [stroke="#000"] {
+  stroke: currentColor;
+}
+
+.abc-block svg .abcjs-chord {
+  fill: #7e22ce;
+  font-weight: 700;
+}
+
+.dark .abc-block svg .abcjs-chord {
+  fill: #d8b4fe;
+}
+
 .projector-screen {
   position: relative;
   display: flex;

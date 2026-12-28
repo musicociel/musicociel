@@ -713,5 +713,6 @@
   "emailVerificationSent": "Si la messagerie est configurée, un lien de vérification a été envoyé.",
   "emailSavedWithoutMail": "E-mail enregistré. Configurez la messagerie pour le vérifier.",
   "emailUpdateFailed": "Impossible de modifier l’adresse e-mail.",
-  "mailNotConfigured": "La messagerie n’est pas configurée sur ce serveur."
+  "mailNotConfigured": "La messagerie n’est pas configurée sur ce serveur.",
+  "abcRenderError": "Impossible d’afficher la notation ABC."
 }

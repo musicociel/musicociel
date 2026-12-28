@@ -3,10 +3,13 @@
   import {
     balancedChunks,
     sectionLines,
+    sectionRawContent,
     sections,
     transposeGridLine,
   } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
+  import { abcTransposition, extractAbcLyrics } from "./abc.js";
+  import AbcBlock from "./AbcBlock.svelte";
   import {
     computeChordLineSpacing,
     layoutChordWords,
@@ -87,30 +90,42 @@
       : songSections.filter((section) => section.index === onlySection),
   );
   const visibleSectionLayouts = $derived(
-    visibleSections.map((section) => ({
-      section,
-      lines: sectionLines(song, section).map((line, lineIndex) => {
-        const chordWords =
-          line.type === "lyrics" && section.type !== "grid"
-            ? layoutChordWords(line)
-            : [];
-        return {
-          line,
-          lineIndex,
-          chordWords,
-          lineHasLyrics: chordWords.some(
-            (item) =>
-              item.type === "word" &&
-              item.segments.some((segment) => Boolean(segment.lyrics.trim())),
-          ),
-          lineHasChords: chordWords.some(
-            (item) =>
-              item.type === "word" &&
-              item.segments.some((segment) => segment.chord),
-          ),
-        };
-      }),
-    })),
+    visibleSections.map((section) => {
+      const isAbc = section.type === "abc";
+      const abcSource = isAbc ? sectionRawContent(song, section) : undefined;
+      const abcLyrics = abcSource ? extractAbcLyrics(abcSource) : [];
+      return {
+        section,
+        isAbc,
+        abcSource,
+        abcLyrics,
+        lines: isAbc
+          ? []
+          : sectionLines(song, section).map((line, lineIndex) => {
+              const chordWords =
+                line.type === "lyrics" && section.type !== "grid"
+                  ? layoutChordWords(line)
+                  : [];
+              return {
+                line,
+                lineIndex,
+                chordWords,
+                lineHasLyrics: chordWords.some(
+                  (item) =>
+                    item.type === "word" &&
+                    item.segments.some((segment) =>
+                      Boolean(segment.lyrics.trim()),
+                    ),
+                ),
+                lineHasChords: chordWords.some(
+                  (item) =>
+                    item.type === "word" &&
+                    item.segments.some((segment) => segment.chord),
+                ),
+              };
+            }),
+      };
+    }),
   );
   type RenderedSectionLayout = (typeof visibleSectionLayouts)[number];
   type RenderedLineLayout = RenderedSectionLayout["lines"][number];
@@ -124,6 +139,24 @@
   const visibleSectionFragments = $derived.by(() => {
     const fragments: SectionFragmentLayout[] = [];
     for (const sectionLayout of visibleSectionLayouts) {
+      if (sectionLayout.isAbc) {
+        if (
+          !showChords &&
+          sectionLayout.abcLyrics.length === 0 &&
+          !sectionLabel(sectionLayout.section, songSections) &&
+          onlySection === undefined
+        ) {
+          continue;
+        }
+        fragments.push({
+          key: `${sectionLayout.section.index}-0`,
+          sectionLayout,
+          lines: [],
+          partIndex: 0,
+          partCount: 1,
+        });
+        continue;
+      }
       const lineCount = sectionLayout.lines.length;
       const requestedCount =
         sectionPartCounts[sectionLayout.section.index] ?? 1;
@@ -174,6 +207,7 @@
     ) {
       if (scales[fragmentIndex]! >= MIN_READABLE_SCALE) continue;
       const fragment = visibleSectionFragments[fragmentIndex]!;
+      if (fragment.sectionLayout.isAbc) continue;
       const sectionIndex = fragment.sectionLayout.section.index;
       const lineCount = fragment.sectionLayout.lines.length;
       const currentCount = Math.min(
@@ -537,7 +571,17 @@
       }}
     >
       {#if fragmentLayout.partIndex === 0}
-        {#if showCommentSections && projectorCommentText(song, fragmentLayout.sectionLayout.section)}
+        {#if fragmentLayout.sectionLayout.isAbc}
+          {#if !showChords && fragmentLayout.sectionLayout.abcLyrics.length === 0 && showCommentSections && sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
+            <p class="projector-comment">
+              {sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
+            </p>
+          {:else if sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
+            <h2>
+              {sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
+            </h2>
+          {/if}
+        {:else if showCommentSections && projectorCommentText(song, fragmentLayout.sectionLayout.section)}
           <p class="projector-comment">
             {projectorCommentText(song, fragmentLayout.sectionLayout.section)}
           </p>
@@ -547,6 +591,27 @@
               {sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
             </h2>
           {/if}
+        {/if}
+      {/if}
+      {#if fragmentLayout.sectionLayout.isAbc}
+        {#if showChords}
+          <AbcBlock
+            source={fragmentLayout.sectionLayout.abcSource ?? ""}
+            transposition={abcTransposition(
+              sourceKey,
+              targetKey,
+              semitones,
+              capo,
+            )}
+            {displayNotation}
+            {fontSize}
+          />
+        {:else}
+          {#each fragmentLayout.sectionLayout.abcLyrics as lyric, lyricIndex (`${fragmentLayout.sectionLayout.section.index}-abc-lyric-${lyricIndex}`)}
+            <div class="song-line">
+              <span class="lyric-segment">{lyric}</span>
+            </div>
+          {/each}
         {/if}
       {/if}
       {#each fragmentLayout.lines as lineLayout (`${fragmentLayout.sectionLayout.section.index}-${lineLayout.lineIndex}`)}

@@ -713,5 +713,6 @@
   "emailVerificationSent": "If mail is configured, a verification link has been sent.",
   "emailSavedWithoutMail": "E-mail saved. Configure mail to verify it.",
   "emailUpdateFailed": "Could not update the e-mail address.",
-  "mailNotConfigured": "Mail is not configured on this server."
+  "mailNotConfigured": "Mail is not configured on this server.",
+  "abcRenderError": "Could not render ABC notation."
 }

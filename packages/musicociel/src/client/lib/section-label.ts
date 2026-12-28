@@ -9,7 +9,7 @@ export function sectionLabel(
   if (section.continued) return "";
 
   const type = section.type.toLowerCase().replaceAll("_", "-");
-  if (type === "paragraph") return "";
+  if (type === "paragraph" || type === "abc") return "";
   const verse = /^verse(?:-?(\d+))?$/.exec(type);
   if (verse) {
     const previousVerses = allSections.filter(

@@ -1,0 +1,25 @@
+{title: Morning Melody}
+{artist: E2E Ensemble}
+{key: G}
+
+{start_of_abc: label="Intro"}
+X:1
+M:4/4
+L:1/4
+K:G
+"G"G B d B | "C"c e g e | "B"B ^d f ^d | "Bb"_B d f d |
+{end_of_abc}
+
+{start_of_verse: Verse 1}
+[G]Wake up to the [C]light of day
+[D]Sing a song a[G]long the way
+{end_of_verse}
+
+{start_of_abc: label="Chorus Melody"}
+X:1
+M:4/4
+L:1/4
+K:G
+"G"G2 B2 | "C"c2 A2 | "D"F2 A2 | "G"G4 |
+w: Sing a-loud the mor-ning song
+{end_of_abc}

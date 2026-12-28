@@ -8,6 +8,7 @@ import {
   metadata,
   parse,
   sectionLines,
+  sectionRawContent,
   sections,
   transpose,
   transposeGridLine,
@@ -914,5 +915,64 @@ describe("ChordPro", () => {
       args: "",
     });
     expect(sections(song)).toMatchObject([{ type: "verse2" }]);
+  });
+
+  it("preserves {start_of_abc} blocks verbatim without splitting or mangling on transpose", () => {
+    const source = [
+      "{title: Mixed Song}",
+      "{key: G}",
+      "",
+      '{start_of_abc: label="Intro"}',
+      "X:1",
+      "M:4/4",
+      "K:G",
+      "% comment",
+      '|: "G"[GBd]2 {g}B2 | [K:D] "C"c2 A2 :|',
+      "# not a chordpro comment",
+      "",
+      "w: A-ma-zing grace",
+      "{end_of_abc}",
+      "",
+      "{start_of_verse: Verse 1}",
+      "[G]Amazing [C]grace",
+      "{end_of_verse}",
+      "",
+    ].join("\n");
+    const song = parse(source);
+    expect(format(song)).toBe(source);
+
+    const parsedSections = sections(song, { maxLines: 2 });
+    expect(parsedSections).toMatchObject([
+      { index: 0, type: "abc", label: "Intro", startLine: 3, endLine: 12 },
+      { index: 1, type: "verse", label: "Verse 1", startLine: 14, endLine: 16 },
+    ]);
+
+    expect(sectionRawContent(song, parsedSections[0]!)).toBe(
+      [
+        "X:1",
+        "M:4/4",
+        "K:G",
+        "% comment",
+        '|: "G"[GBd]2 {g}B2 | [K:D] "C"c2 A2 :|',
+        "# not a chordpro comment",
+        "",
+        "w: A-ma-zing grace",
+      ].join("\n"),
+    );
+
+    const transposed = transpose(song, 2);
+    expect(sectionRawContent(transposed, parsedSections[0]!)).toBe(
+      sectionRawContent(song, parsedSections[0]!),
+    );
+    expect(format(transposed)).toContain("{key: A}");
+    expect(format(transposed)).toContain("[A]Amazing [D]grace");
+  });
+
+  it("ignores non-label key=value attributes as section label", () => {
+    const song = parse(
+      "{start_of_abc: scale=0.8}\nX:1\nK:C\nC D E F|\n{end_of_abc}\n",
+    );
+    expect(sections(song)).toMatchObject([{ index: 0, type: "abc" }]);
+    expect(sections(song)[0]?.label).toBeUndefined();
   });
 });

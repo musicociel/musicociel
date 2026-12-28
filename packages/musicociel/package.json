@@ -35,6 +35,7 @@
     "dist/**/*.d.ts"
   ],
   "dependencies": {
+    "abcjs": "^6.7.3",
     "ajv": "^8.17.1",
     "fast-xml-parser": "^5.12.2",
     "nodemailer": "10.6.7",

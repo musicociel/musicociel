@@ -21,7 +21,7 @@ export type SongFormat = "chordpro" | "opensong";
 interface CoreSong {
   source: string;
   lines: Array<{
-    type: "directive" | "comment" | "empty" | "lyrics";
+    type: "directive" | "comment" | "empty" | "lyrics" | "raw";
     raw: string;
     ending: string;
     name?: string;
