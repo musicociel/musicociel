@@ -2570,8 +2570,7 @@ export async function startServer(
         }
         if (parts.length === 5 && req.method === "HEAD") {
           const principal = await resolveRequestPrincipal(req);
-          const rights = libraryRightsFor(principal, name);
-          if (!rights.viewer && !rights.editor) {
+          if (!libraryRightsFor(principal, name).editor) {
             res.writeHead(404).end();
             return;
           }

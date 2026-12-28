@@ -158,7 +158,7 @@ describe("multi-track LFS upload and atomic commit API", () => {
       expect(uploaded.oid).toBe(audioOid);
       expect(uploaded.size).toBe(audioBytes.byteLength);
 
-      // HEAD confirms presence
+      // HEAD confirms presence for editors, but not for viewers
       const headRes = await fetch(
         `${baseUrl}/api/libraries/songs/lfs/${audioOid}`,
         {
@@ -167,6 +167,14 @@ describe("multi-track LFS upload and atomic commit API", () => {
         },
       );
       expect(headRes.status).toBe(200);
+      const viewerHeadRes = await fetch(
+        `${baseUrl}/api/libraries/songs/lfs/${audioOid}`,
+        {
+          method: "HEAD",
+          headers: { Cookie: viewerCookie },
+        },
+      );
+      expect(viewerHeadRes.status).toBe(404);
 
       // Commit with missing LFS object is rejected with 422
       const missingRes = await fetch(`${baseUrl}/api/libraries/songs/commit`, {
