@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { entryNotesTarget, SongNotes } from "#lib/notes.svelte.js";
+  import NotesButton from "#lib/ui/NotesButton.svelte";
   import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
   import { confirmAction } from "#lib/confirm.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
@@ -301,6 +303,19 @@
     activeEntry ? songContents.get(activeEntry.id) : undefined,
   );
   const currentSong = $derived(viewedContent?.song);
+  const notes = new SongNotes(
+    () =>
+      activeEntry &&
+      !isProjector &&
+      (isInlinePlanEntry(activeEntry) || isLibraryPlanEntry(activeEntry))
+        ? entryNotesTarget(
+            isLibraryPlanEntry(activeEntry) ? activeEntry : undefined,
+            activeEntry.id,
+            currentSong,
+          )
+        : undefined,
+    () => currentSong,
+  );
   const sectionList = $derived(
     currentSong
       ? sections(currentSong, {
@@ -2174,6 +2189,7 @@
           onclick={() => editInlineEntry(activeEntry.id)}
         />
       {/if}
+      <NotesButton {notes} />
       <div
         class="flex h-10 w-10 shrink-0 items-center justify-center"
         role={!connected ? "status" : undefined}
@@ -2329,6 +2345,7 @@
           {#if activeEntry && currentSong}
             <SongText
               song={currentSong}
+              notes={notes.songText}
               maxLines={sessionMaxSlideLines(snapshot.state)}
               activeSection={visibleSection}
               onSelectSection={!sessionEnded ? selectSection : undefined}

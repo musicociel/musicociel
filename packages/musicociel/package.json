@@ -32,7 +32,8 @@
     "bin",
     "lib",
     "build/client",
-    "dist/**/*.d.ts"
+    "dist/**/*.d.ts",
+    "!dist/core/annotations.d.ts"
   ],
   "dependencies": {
     "abcjs": "^6.7.3",

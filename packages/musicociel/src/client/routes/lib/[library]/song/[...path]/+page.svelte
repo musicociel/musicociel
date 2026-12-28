@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { SongNotes } from "#lib/notes.svelte.js";
+  import NotesButton from "#lib/ui/NotesButton.svelte";
   import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
   import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
@@ -81,6 +83,10 @@
   let sectionFirstPages = $state<number[]>([]);
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
+  const notes = new SongNotes(
+    () => (source && path ? { library, path } : undefined),
+    () => source,
+  );
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
   const rehearsal = createRehearsal({
@@ -415,6 +421,7 @@
     >
       <Badge variant="danger">{m.offline()}</Badge>
     </span>
+    <NotesButton {notes} />
     <CurrentListActions
       {library}
       {path}
@@ -528,6 +535,7 @@
     {#if source}
       <SongText
         song={source}
+        notes={notes.songText}
         {showChords}
         sourceKey={songMetadata.key}
         {semitones}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { entryNotesTarget, SongNotes } from "#lib/notes.svelte.js";
+  import NotesButton from "#lib/ui/NotesButton.svelte";
   import SetlistListView from "./SetlistListView.svelte";
   import SetlistSongSettings from "./SetlistSongSettings.svelte";
   import SetlistSongView from "./SetlistSongView.svelte";
@@ -312,6 +314,17 @@
           "edit",
         )),
     ),
+  );
+
+  const notes = new SongNotes(
+    () =>
+      activeEntry &&
+      entryNotesTarget(
+        activeEntry.leadsheet ? undefined : activeResolvedRef,
+        activeEntry.id,
+        activeSong,
+      ),
+    () => activeSong,
   );
 
   const optionsEntry = $derived(
@@ -1014,6 +1027,7 @@
           </div>
         </div>
 
+        <NotesButton {notes} />
         {#if canEdit && activeEntry.leadsheet}
           <IconButton
             icon={Pencil}
@@ -1154,6 +1168,7 @@
         <SetlistSongView
           comment={activeEntry.comment}
           song={activeSong}
+          notes={notes.songText}
           error={songLoadError}
           {showChords}
           semitones={activeKeyShift + transpose}
