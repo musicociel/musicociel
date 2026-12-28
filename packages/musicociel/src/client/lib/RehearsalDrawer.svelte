@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageHeader from "#lib/ui/PageHeader.svelte";
   import { onDestroy } from "svelte";
   import {
     ArrowLeft,
@@ -45,7 +46,6 @@
     type WaveformEnvelope,
   } from "@musicociel/multitrack";
   import * as m from "./paraglide/messages.js";
-  import HeaderStart from "./HeaderStart.svelte";
   import Button from "./ui/Button.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import WaveformCanvas from "./WaveformCanvas.svelte";
@@ -652,10 +652,7 @@
       </div>
     {/if}
     <!-- Top DAW transport & toolbar -->
-    <header
-      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900 sm:px-4"
-    >
-      <HeaderStart />
+    <PageHeader class="!h-auto min-h-11 flex-wrap gap-2 px-2.5 py-2 sm:px-4">
       <div class="flex min-w-0 items-center gap-1.5">
         <IconButton
           icon={ArrowLeft}
@@ -913,7 +910,7 @@
           />
         {/if}
       </div>
-    </header>
+    </PageHeader>
 
     <!-- Live recording meter strip -->
     {#if mt.recording || mt.countingIn}

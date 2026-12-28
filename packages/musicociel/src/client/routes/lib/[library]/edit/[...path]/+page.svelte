@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { storedChordNameStyle } from "#lib/chord-style";
+  import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -11,7 +13,6 @@
     songFormat,
     type SongFormat,
   } from "../../../../../../core/index.js";
-  import HeaderStart from "#lib/HeaderStart.svelte";
   import {
     authHeaders,
     commitFromWriteResponse,
@@ -29,7 +30,6 @@
   import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
   import { installUnsavedGuard } from "../../../../unsaved-guard.js";
   import {
-    chordNameStyleFromStorage,
     notationForChordNameStyle,
     type ChordNameStyle,
   } from "#lib/song-layout";
@@ -311,9 +311,7 @@
   }
 
   onMount(() => {
-    chordNames = chordNameStyleFromStorage(
-      localStorage.getItem("musicociel.chordNames"),
-    );
+    chordNames = storedChordNameStyle();
     void load();
   });
 </script>
@@ -323,10 +321,7 @@
 </svelte:head>
 
 <div class="flex h-full min-h-0 flex-col">
-  <header
-    class="z-10 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:gap-2 md:px-4"
-  >
-    <HeaderStart />
+  <PageHeader>
     {#if creating}
       <label class="min-w-0 flex-1">
         <span class="sr-only">{m.path()}</span>
@@ -387,7 +382,7 @@
       </Button>
       <MoreMenu />
     </div>
-  </header>
+  </PageHeader>
 
   {#if canEdit}
     <div

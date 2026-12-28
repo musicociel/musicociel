@@ -396,12 +396,9 @@ async function castDisplayGroup(
 }
 
 async function confirmNextDialog(page: Page, action: () => Promise<void>) {
-  const dialogPromise = page.waitForEvent("dialog");
-  const actionPromise = action();
-  const dialog = await dialogPromise;
-  expect(dialog.type()).toBe("confirm");
-  await dialog.accept();
-  await actionPromise;
+  await action();
+  const dialog = page.locator('[role="dialog"][aria-modal="true"]').last();
+  await dialog.getByRole("button").filter({ hasNotText: "Cancel" }).click();
 }
 
 test("admin bootstrap, sign-out, and sign-in update the menu", async ({

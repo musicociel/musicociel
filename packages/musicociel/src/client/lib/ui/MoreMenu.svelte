@@ -6,6 +6,8 @@
     Download,
     EllipsisVertical,
     Headphones,
+    Maximize,
+    Minimize,
     Settings2,
     Trash2,
   } from "@lucide/svelte";
@@ -21,9 +23,17 @@
   } from "#lib/api";
   import * as m from "../paraglide/messages.js";
   import { getLocale, setLocale } from "../paraglide/runtime.js";
+  import { fullscreen } from "../fullscreen.svelte.js";
+  import {
+    setThemePreference,
+    themePreference,
+    type ThemePreference,
+  } from "../theme.js";
+  import Alert from "./Alert.svelte";
   import Button from "./Button.svelte";
   import { dismissDialogOnEscape } from "./dialog-escape.js";
-  import IconButton from "./IconButton.svelte";
+  import Menu from "./Menu.svelte";
+  import { menuDangerItemClass, menuItemClass } from "./menu-classes.js";
 
   interface Props {
     fileActionLabel?: string;
@@ -54,15 +64,10 @@
   let nameDialogOpen = $state(false);
   let nameSaving = $state(false);
   let nameError = $state("");
-  let theme = $state<"system" | "light" | "dark">("system");
-
-  function applyTheme(preference = theme) {
-    const dark =
-      preference === "dark" ||
-      (preference === "system" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches);
-    document.documentElement.classList.toggle("dark", dark);
-  }
+  let theme = $state<ThemePreference>("system");
+  const hasDocumentActions = $derived(
+    Boolean(onRehearsal || onDisplaySettings || onCopyToLibrary || onDownload),
+  );
 
   function changeLocale(event: Event) {
     void setLocale(
@@ -71,9 +76,8 @@
   }
 
   function changeTheme(event: Event) {
-    theme = (event.currentTarget as HTMLSelectElement).value as typeof theme;
-    localStorage.setItem("musicociel.theme", theme);
-    applyTheme();
+    theme = (event.currentTarget as HTMLSelectElement).value as ThemePreference;
+    setThemePreference(theme);
   }
 
   async function saveName() {
@@ -130,96 +134,47 @@
     };
     window.addEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);
     void reloadConfig();
-    const savedTheme = localStorage.getItem("musicociel.theme");
-    if (
-      savedTheme === "system" ||
-      savedTheme === "light" ||
-      savedTheme === "dark"
-    )
-      theme = savedTheme;
-    applyTheme();
-
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const updateSystemTheme = () => {
-      if (theme === "system") applyTheme();
-    };
-    media.addEventListener("change", updateSystemTheme);
+    theme = themePreference();
+    const unwatchFullscreen = fullscreen.watch();
 
     return () => {
       window.removeEventListener(AUTH_CHANGED_EVENT, handleAuthChanged);
-      media.removeEventListener("change", updateSystemTheme);
+      unwatchFullscreen();
     };
   });
 </script>
 
-<div class="relative">
-  <IconButton
-    icon={EllipsisVertical}
-    label={m.more()}
-    class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
-    expanded={open}
-    controls="header-more-menu"
-    onclick={() => (open = !open)}
-  />
-  {#if open}
-    <button
-      type="button"
-      class="fixed inset-0 z-20"
-      aria-label={m.close()}
-      onclick={() => (open = false)}
-    ></button>
+<Menu
+  bind:open
+  label={m.more()}
+  panelId="header-more-menu"
+  panelClass="right-0 w-64 max-h-[calc(100dvh-3.5rem)] overflow-y-auto gap-1 p-2"
+  class="inline-flex h-9 w-9 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 sm:h-10 sm:w-10 dark:text-neutral-300 dark:hover:bg-neutral-800"
+>
+  {#snippet trigger()}
+    <EllipsisVertical size={20} strokeWidth={1.9} aria-hidden="true" />
+  {/snippet}
+
+  {#if hasDocumentActions}
     <div
-      id="header-more-menu"
-      class="absolute right-0 top-full z-30 grid w-64 gap-3 rounded-xl border border-neutral-200 bg-white p-3 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+      class={[
+        "flex flex-col gap-0.5 border-b border-neutral-200 pb-1 last:border-b-0 dark:border-neutral-700",
+        !onCopyToLibrary && !onDownload && "more-menu-display-settings",
+      ]}
+      role="group"
+      aria-label={m.menuSongOrList()}
     >
-      {#if fileActionLabel && onFileAction}
-        <button
-          type="button"
-          onclick={() => {
-            open = false;
-            onFileAction?.();
-          }}
-          class="flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
-        >
-          <Trash2 size={16} aria-hidden="true" />
-          {fileActionLabel}
-        </button>
-      {/if}
-      {#if onCopyToLibrary}
-        <button
-          type="button"
-          onclick={() => {
-            open = false;
-            onCopyToLibrary?.();
-          }}
-          class="flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
-        >
-          <Copy size={16} aria-hidden="true" />
-          {m.copyToLibrary()}
-        </button>
-      {/if}
-      {#if onDownload}
-        <button
-          type="button"
-          onclick={() => {
-            open = false;
-            onDownload?.();
-          }}
-          class="flex min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
-        >
-          <Download size={16} aria-hidden="true" />
-          {m.download()}
-        </button>
-      {/if}
+      <p
+        class="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-neutral-500 uppercase dark:text-neutral-400"
+      >
+        {m.menuSongOrList()}
+      </p>
       {#if onRehearsal}
         <button
           type="button"
-          onclick={() => {
-            open = false;
-            onRehearsal?.();
-          }}
-          class="more-menu-display-settings min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+          class={`more-menu-display-settings ${menuItemClass}`}
           aria-pressed={rehearsalOpen}
+          onclick={() => onRehearsal?.()}
         >
           <Headphones size={16} aria-hidden="true" />
           {m.rehearsal()}
@@ -228,127 +183,180 @@
       {#if onDisplaySettings}
         <button
           type="button"
-          onclick={() => {
-            open = false;
-            onDisplaySettings?.();
-          }}
-          class="more-menu-display-settings min-h-10 items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+          class={`more-menu-display-settings ${menuItemClass}`}
+          onclick={() => onDisplaySettings?.()}
         >
           <Settings2 size={16} aria-hidden="true" />
           {displaySettingsOpen ? m.hideDisplaySettings() : m.settings()}
         </button>
       {/if}
-      {#if apiConfig?.features.account}
+      {#if onCopyToLibrary}
         <button
           type="button"
-          onclick={() => {
-            nameDraft = deviceName;
-            nameError = "";
-            nameDialogOpen = true;
-            open = false;
-          }}
-          class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-left text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+          class={menuItemClass}
+          onclick={() => onCopyToLibrary?.()}
         >
-          <span>{m.yourName()}</span>
-          <span class="max-w-28 truncate text-xs font-normal text-neutral-500">
-            {deviceName}
-          </span>
+          <Copy size={16} aria-hidden="true" />
+          {m.copyToLibrary()}
         </button>
-        {#if apiConfig?.user}
-          <a
-            href={resolve("/login#manage=1")}
-            onclick={() => (open = false)}
-            class="flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-          >
-            <span>{m.account()}</span>
-            <span
-              class="max-w-28 truncate text-xs font-normal text-neutral-500"
-            >
-              {apiConfig.user.name}
-            </span>
-          </a>
-          <button
-            type="button"
-            onclick={handleSignOut}
-            class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
-          >
-            {m.signOut()}
-          </button>
-        {:else}
-          <a
-            href={resolve("/login")}
-            onclick={() => (open = false)}
-            class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-          >
-            {m.signIn()}
-          </a>
-        {/if}
-        {#if apiConfig?.client}
-          <div
-            class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
-          >
-            {m.pairedDeviceLabel()} <strong>{apiConfig.client.label}</strong> (
-            {apiConfig.client.code})
-          </div>
-          <button
-            type="button"
-            onclick={handleRemoveDevice}
-            class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
-          >
-            {m.removeThisDevice()}
-          </button>
-        {/if}
-        {#if apiConfig?.pass}
-          <button
-            type="button"
-            onclick={handleLeavePass}
-            class="flex min-h-10 items-center rounded-lg px-3 text-left text-sm font-semibold text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950"
-          >
-            {m.leaveGuestPass()}
-          </button>
-        {/if}
       {/if}
-      {#if apiConfig?.features.account && canManageAccess}
-        <a
-          href={resolve("/devices")}
-          onclick={() => (open = false)}
-          class="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
+      {#if onDownload}
+        <button
+          type="button"
+          class={menuItemClass}
+          onclick={() => onDownload?.()}
         >
-          {m.access()}
-        </a>
+          <Download size={16} aria-hidden="true" />
+          {m.download()}
+        </button>
       {/if}
-      <label
-        class="grid gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300"
-      >
-        <span>{m.language()}</span>
-        <select
-          aria-label={m.selectLanguage()}
-          value={getLocale()}
-          onchange={changeLocale}
-          class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
-        >
-          <option value="en">{m.languageEnglish()}</option>
-          <option value="fr">{m.languageFrench()}</option>
-        </select>
-      </label>
-      <label
-        class="grid gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300"
-      >
-        <span>{m.theme()}</span>
-        <select
-          aria-label={m.theme()}
-          value={theme}
-          onchange={changeTheme}
-          class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
-        >
-          <option value="system">{m.themeSystem()}</option>
-          <option value="light">{m.themeLight()}</option>
-          <option value="dark">{m.themeDark()}</option>
-        </select>
-      </label>
     </div>
   {/if}
-</div>
+
+  <div
+    class="grid gap-0.5 border-b border-neutral-200 pb-1 last:border-b-0 dark:border-neutral-700"
+    role="group"
+    aria-label={m.menuView()}
+  >
+    <p
+      class="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-neutral-500 uppercase dark:text-neutral-400"
+    >
+      {m.menuView()}
+    </p>
+    {#if fullscreen.supported}
+      <button
+        type="button"
+        class={menuItemClass}
+        onclick={() => void fullscreen.toggle()}
+      >
+        {#if fullscreen.active}
+          <Minimize size={16} aria-hidden="true" />
+          {m.exitFullscreen()}
+        {:else}
+          <Maximize size={16} aria-hidden="true" />
+          {m.fullscreen()}
+        {/if}
+      </button>
+    {/if}
+    <label
+      class="grid gap-1 px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-300"
+    >
+      <span>{m.theme()}</span>
+      <select
+        aria-label={m.theme()}
+        value={theme}
+        onchange={changeTheme}
+        class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+      >
+        <option value="system">{m.themeSystem()}</option>
+        <option value="light">{m.themeLight()}</option>
+        <option value="dark">{m.themeDark()}</option>
+      </select>
+    </label>
+    <label
+      class="grid gap-1 px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-300"
+    >
+      <span>{m.language()}</span>
+      <select
+        aria-label={m.selectLanguage()}
+        value={getLocale()}
+        onchange={changeLocale}
+        class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+      >
+        <option value="en">{m.languageEnglish()}</option>
+        <option value="fr">{m.languageFrench()}</option>
+      </select>
+    </label>
+  </div>
+
+  {#if apiConfig?.features.account}
+    <div
+      class="grid gap-0.5 border-b border-neutral-200 pb-1 last:border-b-0 dark:border-neutral-700"
+      role="group"
+      aria-label={m.menuAccount()}
+    >
+      <p
+        class="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-neutral-500 uppercase dark:text-neutral-400"
+      >
+        {m.menuAccount()}
+      </p>
+      <button
+        type="button"
+        class={`justify-between ${menuItemClass}`}
+        onclick={() => {
+          nameDraft = deviceName;
+          nameError = "";
+          nameDialogOpen = true;
+        }}
+      >
+        <span>{m.yourName()}</span>
+        <span class="max-w-28 truncate text-xs text-neutral-500">
+          {deviceName}
+        </span>
+      </button>
+      {#if apiConfig.user}
+        <a
+          href={resolve("/login#manage=1")}
+          class={`justify-between ${menuItemClass}`}
+        >
+          <span>{m.account()}</span>
+          <span class="max-w-28 truncate text-xs text-neutral-500">
+            {apiConfig.user.name}
+          </span>
+        </a>
+        <button type="button" class={menuItemClass} onclick={handleSignOut}>
+          {m.signOut()}
+        </button>
+      {:else}
+        <a href={resolve("/login")} class={menuItemClass}>{m.signIn()}</a>
+      {/if}
+      {#if apiConfig.client}
+        <div
+          class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+        >
+          {m.pairedDeviceLabel()} <strong>{apiConfig.client.label}</strong> (
+          {apiConfig.client.code})
+        </div>
+        <button
+          type="button"
+          class={menuDangerItemClass}
+          onclick={handleRemoveDevice}
+        >
+          {m.removeThisDevice()}
+        </button>
+      {/if}
+      {#if apiConfig.pass}
+        <button type="button" class={menuItemClass} onclick={handleLeavePass}>
+          {m.leaveGuestPass()}
+        </button>
+      {/if}
+    </div>
+  {/if}
+  {#if apiConfig?.features.account && canManageAccess}
+    <div
+      class="grid gap-0.5 border-b border-neutral-200 pb-1 last:border-b-0 dark:border-neutral-700"
+      role="group"
+      aria-label={m.menuAdmin()}
+    >
+      <p
+        class="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-neutral-500 uppercase dark:text-neutral-400"
+      >
+        {m.menuAdmin()}
+      </p>
+      <a href={resolve("/devices")} class={menuItemClass}>{m.access()}</a>
+    </div>
+  {/if}
+  {#if fileActionLabel && onFileAction}
+    <button
+      type="button"
+      class={menuDangerItemClass}
+      onclick={() => onFileAction?.()}
+    >
+      <Trash2 size={16} aria-hidden="true" />
+      {fileActionLabel}
+    </button>
+  {/if}
+</Menu>
 
 {#if nameDialogOpen}
   <div
@@ -376,9 +384,7 @@
         />
       </label>
       {#if nameError}
-        <p class="text-sm text-red-700 dark:text-red-300" role="alert">
-          {nameError}
-        </p>
+        <Alert>{nameError}</Alert>
       {/if}
       <div class="flex justify-end gap-2">
         <Button

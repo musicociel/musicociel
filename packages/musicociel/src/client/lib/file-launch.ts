@@ -138,6 +138,7 @@ export function installLaunchQueueConsumer(
     launchQueue?: LaunchQueueLike;
     manager?: LocalRepositoryManager;
     isEnabled?: () => boolean | Promise<boolean>;
+    onError?: (error: unknown) => void;
   },
 ): boolean {
   const queue =
@@ -147,9 +148,14 @@ export function installLaunchQueueConsumer(
   queue.setConsumer(async (launchParams) => {
     const files = launchParams?.files;
     if (!files || files.length === 0) return;
-    if (options?.isEnabled && !(await options.isEnabled())) return;
-    const target = await handleLaunchedFiles(files, options?.manager);
-    if (target) await onTarget(target);
+    try {
+      if (options?.isEnabled && !(await options.isEnabled())) return;
+      const target = await handleLaunchedFiles(files, options?.manager);
+      if (target) await onTarget(target);
+    } catch (error) {
+      if (!options?.onError) throw error;
+      options.onError(error);
+    }
   });
   return true;
 }

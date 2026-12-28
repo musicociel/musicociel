@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
+  import { confirmAction } from "#lib/confirm.svelte";
+  import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -104,7 +107,6 @@
   import { repositories } from "#lib/repositories";
   import { newSetlistPath, setlistFromSessionPlan } from "#lib/setlist";
   import {
-    chordNameStyleFromStorage,
     clampKeyTranspose,
     defaultSongFontSize,
     effectiveSourceKey,
@@ -168,7 +170,6 @@
   import SongText from "#lib/SongText.svelte";
   import StepperControl from "#lib/ui/StepperControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
-  import HeaderStart from "#lib/HeaderStart.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
@@ -1280,7 +1281,8 @@
         const head = libraries.find((item) => item.name === libraryName)?.head;
         if (head) plan = await planFromSetlist(libraryName, setlistPath, head);
       }
-      client?.send({ type: "create", plan });
+      const title = query.get("title");
+      client?.send({ type: "create", plan, ...(title ? { title } : {}) });
       return;
     }
     snapshot = loadSessionSnapshot(room);
@@ -1461,7 +1463,7 @@
 
   function changeChordNames(value: ChordNameStyle) {
     chordNames = value;
-    localStorage.setItem("musicociel.chordNames", value);
+    storeChordNameStyle(value);
   }
 
   function changeTranspose(value: number) {
@@ -1613,35 +1615,6 @@
     const [entry] = plan.splice(from, 1);
     if (entry) plan.splice(to, 0, entry);
     setPlan(plan);
-  }
-
-  function closeOpenPlanMenuOnOutside(event: Event) {
-    const path = event.composedPath();
-    for (const menu of document.querySelectorAll<HTMLElement>(
-      "[popover]:popover-open",
-    )) {
-      const trigger = menu.parentElement?.querySelector(
-        `[aria-controls="${menu.id}"]`,
-      );
-      if (path.includes(menu) || (trigger && path.includes(trigger))) continue;
-      menu.hidePopover();
-    }
-  }
-
-  function closeOpenPlanMenuOnEscape(event: KeyboardEvent) {
-    if (event.key !== "Escape") return;
-    const menus = document.querySelectorAll<HTMLElement>(
-      ".plan-actions-popover:popover-open",
-    );
-    const menu = menus.item(menus.length - 1);
-    if (!menu) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-    menu.hidePopover();
-    document
-      .querySelector<HTMLElement>(`[aria-controls="${menu.id}"]`)
-      ?.focus();
   }
 
   async function editPlanOptions(id: string) {
@@ -1819,9 +1792,14 @@
     songContents.clear();
   }
 
-  function endSession() {
+  async function endSession() {
     if (sessionEnded || !canManageRights) return;
-    if (!window.confirm(m.confirmEndSession())) return;
+    const confirmed = await confirmAction({
+      title: m.endSession(),
+      message: m.confirmEndSession(),
+      confirmLabel: m.endSession(),
+    });
+    if (!confirmed || sessionEnded) return;
     if (isLocalSession) {
       endLocalSession(activeRoom);
       localChannel?.send({ type: "ended", room: activeRoom });
@@ -1850,9 +1828,7 @@
   function applySettingsFromStorage() {
     settingsOpen = localStorage.getItem("musicociel.settingsOpen") === "true";
     showChords = localStorage.getItem("musicociel.songMode") !== "lyrics";
-    chordNames = chordNameStyleFromStorage(
-      localStorage.getItem("musicociel.chordNames"),
-    );
+    chordNames = storedChordNameStyle();
     const savedFontSize = localStorage.getItem("musicociel.fontSize");
     fontSize = songFontSizeFromStorage(
       savedFontSize,
@@ -1958,7 +1934,6 @@
     };
     void loadServerUrls();
     window.addEventListener("keydown", handleKeyboard);
-    window.addEventListener("keydown", closeOpenPlanMenuOnEscape, true);
     window.addEventListener("online", retryConnection);
     document.addEventListener("visibilitychange", retryWhenVisible);
 
@@ -1999,6 +1974,7 @@
             }
           }
           persisted = createLocalSession({
+            title: appLinkParams(page.url.hash).get("title") ?? "",
             plan,
             state: plan[0]
               ? { entry: plan[0].id, slide: { entry: plan[0].id, section: 0 } }
@@ -2140,7 +2116,6 @@
       client?.close();
       for (const store of stores.values()) void store.close();
       window.removeEventListener("keydown", handleKeyboard);
-      window.removeEventListener("keydown", closeOpenPlanMenuOnEscape, true);
     };
   });
 
@@ -2189,8 +2164,6 @@
   });
 </script>
 
-<svelte:window onclick={closeOpenPlanMenuOnOutside} />
-
 <svelte:head>
   <title>{m.session()} · {m.appName()}</title>
 </svelte:head>
@@ -2236,16 +2209,16 @@
     class="flex h-full min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
   >
     <a class="skip-link" href="#session-song">{m.skipToContent()}</a>
-    <header
-      class="song-topbar session-topbar z-20 flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-3 dark:border-neutral-800 dark:bg-neutral-900 md:h-12 md:px-4"
+    <PageHeader
+      class="song-topbar session-topbar gap-2 px-3"
       data-connected={connected}
+      start={{
+        sessionPage: true,
+        following,
+        ended: sessionEnded,
+        onSync: syncToLive,
+      }}
     >
-      <HeaderStart
-        sessionPage
-        {following}
-        ended={sessionEnded}
-        onSync={syncToLive}
-      />
       <div class="song-identity min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
           <h1
@@ -2312,7 +2285,7 @@
         onDisplaySettings={toggleSettings}
         displaySettingsOpen={settingsOpen}
       />
-    </header>
+    </PageHeader>
 
     <GlobalSearch
       showTrigger={false}

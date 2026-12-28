@@ -1,4 +1,9 @@
 <script lang="ts">
+  import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
+  import type { NewSessionRequest } from "#lib/session-links";
+  import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
+  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
+  import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -77,7 +82,6 @@
     reorderSong,
   } from "#lib/setlist";
   import {
-    chordNameStyleFromStorage,
     clampKeyTranspose,
     defaultSongFontSize,
     displayedSongKey as displayedKeyForChords,
@@ -93,7 +97,6 @@
   } from "@musicociel/repository";
   import EntryOptionsDrawer from "#lib/EntryOptionsDrawer.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
-  import HeaderStart from "#lib/HeaderStart.svelte";
   import InlineSongEditorDrawer from "#lib/InlineSongEditorDrawer.svelte";
   import SongControls from "#lib/SongControls.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
@@ -230,6 +233,7 @@
   }
 
   // Start session menu
+  let sessionRequest = $state<NewSessionRequest>();
   let startSessionMenuOpen = $state(false);
 
   const referencePath = $derived(isNew ? pathInput : routePath);
@@ -803,14 +807,12 @@
   function openSession(local: boolean) {
     startSessionMenuOpen = false;
     if (!canStartSession) return;
-    const params = new URLSearchParams({
+    sessionRequest = {
+      local,
       library,
       setlist: routePath,
-      ...(local ? { local: "1" } : {}),
-    });
-    void goto(
-      resolve(`/session/new?${params.toString()}` as `session/${string}`),
-    );
+      title: setlist.title,
+    };
   }
 
   function handleStartSessionClick() {
@@ -914,9 +916,7 @@
   });
 
   onMount(() => {
-    chordNames = chordNameStyleFromStorage(
-      localStorage.getItem("musicociel.chordNames"),
-    );
+    chordNames = storedChordNameStyle();
     showChords = localStorage.getItem("musicociel.songMode") !== "lyrics";
     fontSize = songFontSizeFromStorage(
       localStorage.getItem("musicociel.fontSize"),
@@ -949,11 +949,7 @@
 <main
   class="flex h-dvh min-h-0 flex-col overflow-hidden bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
 >
-  <header
-    class="flex shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900 sm:px-4"
-  >
-    <HeaderStart />
-
+  <PageHeader class="!h-auto min-h-11 gap-2 px-2.5 py-2 sm:px-4">
     {#if viewMode === "song" && activeEntry}
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <div class="min-w-0 flex-1">
@@ -1090,7 +1086,7 @@
       onDownload={!isNew ? () => void handleDownloadSetlist() : undefined}
       onCopyToLibrary={!isNew ? () => (copyOpen = true) : undefined}
     />
-  </header>
+  </PageHeader>
 
   {#if viewMode === "song" && activeEntry && settingsOpen}
     <div
@@ -1120,7 +1116,7 @@
             }}
             onChordNamesChange={(value) => {
               chordNames = value;
-              localStorage.setItem("musicociel.chordNames", value);
+              storeChordNameStyle(value);
             }}
             onTransposeChange={(value) =>
               (transpose = clampKeyTranspose(value))}
@@ -1370,6 +1366,13 @@
   </div>
 </Drawer>
 
+{#if sessionRequest}
+  <NewSessionDialog
+    request={sessionRequest}
+    onClose={() => (sessionRequest = undefined)}
+  />
+{/if}
+
 <CopyToLibraryDrawer
   open={copyOpen}
   sourceLibrary={library}
@@ -1380,22 +1383,12 @@
   }}
 />
 
-<Drawer
-  open={deleteConfirmOpen}
-  title={m.deleteSetlist()}
-  onClose={() => (deleteConfirmOpen = false)}
->
-  <div class="grid gap-4">
-    <p class="text-sm text-neutral-700 dark:text-neutral-300">
-      {m.delete()} — {setlist.title || routePath}
-    </p>
-    <div class="flex justify-end gap-2">
-      <Button variant="secondary" onclick={() => (deleteConfirmOpen = false)}>
-        {m.cancel()}
-      </Button>
-      <Button variant="danger" onclick={() => void deleteSetlistFile()}>
-        {m.delete()}
-      </Button>
-    </div>
-  </div>
-</Drawer>
+{#if deleteConfirmOpen}
+  <ConfirmDialog
+    title={m.deleteSetlist()}
+    message={`${m.delete()} — ${setlist.title || routePath}`}
+    confirmLabel={m.delete()}
+    onConfirm={() => void deleteSetlistFile()}
+    onCancel={() => (deleteConfirmOpen = false)}
+  />
+{/if}

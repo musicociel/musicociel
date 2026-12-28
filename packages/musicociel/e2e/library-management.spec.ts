@@ -23,8 +23,7 @@ async function openNewFileMenu(page: Page): Promise<void> {
   if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
     await librariesButton.click();
   await page
-    .locator("summary")
-    .filter({ hasText: "New song, New setlist" })
+    .getByRole("button", { name: "New song, New setlist" })
     .last()
     .click();
 }

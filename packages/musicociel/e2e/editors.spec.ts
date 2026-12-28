@@ -8,6 +8,7 @@ import {
   gotoApp,
   expectAppUrl,
   waitForAppUrl,
+  answerConfirmDialog,
 } from "./helpers.js";
 
 async function currentHead(page: Page): Promise<string> {
@@ -41,12 +42,8 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   });
   await expect(sessionButton).toBeVisible();
 
-  const dialogPromise = page.waitForEvent("dialog");
-  const click = sessionButton.click();
-  const dialog = await dialogPromise;
-  expect(dialog.type()).toBe("confirm");
-  await dialog.dismiss();
-  await click;
+  await sessionButton.click();
+  await answerConfirmDialog(page, "Unsaved changes", "Cancel");
 
   await expectAppUrl(page, /\/lib\/e2e\/edit\/minor-key-capo\.cho$/u);
   await expect(source).toHaveValue(draft);
@@ -69,12 +66,8 @@ test("a new song path alone prompts before leaving the editor", async ({
     name: /^Back to session:/u,
   });
   await expect(sessionButton).toBeVisible();
-  const dialogPromise = page.waitForEvent("dialog");
-  const click = sessionButton.click();
-  const dialog = await dialogPromise;
-  expect(dialog.type()).toBe("confirm");
-  await dialog.dismiss();
-  await click;
+  await sessionButton.click();
+  await answerConfirmDialog(page, "Unsaved changes", "Cancel");
 
   await expectAppUrl(page, /\/lib\/e2e\/edit\/new$/u);
   await expect(pathInput).toHaveValue("path-only-draft.cho");
@@ -98,12 +91,8 @@ test("the editor close button returns to the song or home", async ({
     name: "Close editor",
     exact: true,
   });
-  const confirm = page.waitForEvent("dialog");
-  const closeClick = close.click();
-  const dialog = await confirm;
-  expect(dialog.type()).toBe("confirm");
-  await dialog.dismiss();
-  await closeClick;
+  await close.click();
+  await answerConfirmDialog(page, "Unsaved changes", "Cancel");
   await expectAppUrl(page, /\/lib\/e2e\/edit\/amazing-grace\.cho$/u);
   await source.fill(original);
   await close.click();
@@ -131,12 +120,8 @@ test("dirty setlist drafts stay open when navigation is cancelled", async ({
   });
   await expect(sessionButton).toBeVisible();
 
-  const dialogPromise = page.waitForEvent("dialog");
-  const click = sessionButton.click();
-  const dialog = await dialogPromise;
-  expect(dialog.type()).toBe("confirm");
-  await dialog.dismiss();
-  await click;
+  await sessionButton.click();
+  await answerConfirmDialog(page, "Unsaved changes", "Cancel");
 
   await expectAppUrl(page, /\/lib\/e2e\/setlist\/new$/u);
   await expect(page.getByRole("button", { name: "Add song" })).toBeVisible();
@@ -463,8 +448,9 @@ test("setlist load failures can be retried and songs can be added via search", a
     beforeCount + 1,
   );
 
-  page.once("dialog", (dialog) => void dialog.accept());
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  const leave = gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  await answerConfirmDialog(page, "Unsaved changes", "Discard changes");
+  await leave;
   await expect(
     page.getByRole("button", { name: "Save", exact: true }),
   ).toBeEnabled();

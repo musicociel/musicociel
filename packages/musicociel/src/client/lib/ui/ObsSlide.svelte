@@ -2,6 +2,8 @@
   import type { parseSong } from "../../../core/index.js";
   import * as m from "#lib/paraglide/messages.js";
   import SongText from "#lib/SongText.svelte";
+  import { storedChordNameStyle } from "#lib/chord-style";
+  import { notationForChordNameStyle } from "#lib/song-layout";
   import type { ObsOptions } from "../projector-options.js";
 
   interface Props {
@@ -28,6 +30,7 @@
       {maxLines}
       onlySection={section}
       showChords={options.chords}
+      displayNotation={notationForChordNameStyle(storedChordNameStyle())}
       fontSize={options.size}
       autoFit
       showCommentSections

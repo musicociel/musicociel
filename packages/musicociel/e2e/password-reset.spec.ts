@@ -78,7 +78,7 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     const memberRow = page
       .locator("article")
       .filter({ hasText: "Reset Member" });
-    await memberRow.locator("summary[aria-label='More user actions']").click();
+    await memberRow.getByRole("button", { name: "More user actions" }).click();
     await memberRow
       .getByRole("button", { name: "Create set-password link" })
       .click();

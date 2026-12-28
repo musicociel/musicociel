@@ -125,3 +125,23 @@ describe("PWA file launch helpers", () => {
     });
   });
 });
+
+it("installLaunchQueueConsumer reports files the browser refuses to read", async () => {
+  let consumer:
+    ((params: LaunchParamsLike) => void | Promise<void>) | undefined;
+  const errors: unknown[] = [];
+  const failure = new Error("SecurityError");
+  installLaunchQueueConsumer(() => {}, {
+    isEnabled: () => {
+      throw failure;
+    },
+    onError: (error) => errors.push(error),
+    launchQueue: {
+      setConsumer(value) {
+        consumer = value;
+      },
+    },
+  });
+  await consumer!({ files: [makeFakeFileHandle("a.cho", "")] });
+  expect(errors).toEqual([failure]);
+});

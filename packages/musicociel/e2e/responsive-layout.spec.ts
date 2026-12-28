@@ -178,14 +178,18 @@ test("small-phone routes fit at 320px and 360px", async ({
     has: page.getByRole("heading", { name: "small-phone", exact: true }),
   });
   await expect(libraryCard).toBeVisible();
-  await libraryCard.locator("summary").last().click();
+  await libraryCard
+    .getByRole("button", { name: "Actions for small-phone" })
+    .click();
   await libraryCard.getByRole("menuitem", { name: "Access" }).click();
   await expect(
     page.getByRole("dialog", { name: "Access: small-phone" }),
   ).toBeVisible();
   await capture("library-access");
   await page.keyboard.press("Escape");
-  await libraryCard.locator("summary").last().click();
+  await libraryCard
+    .getByRole("button", { name: "Actions for small-phone" })
+    .click();
   await libraryCard.getByRole("menuitem", { name: "Remove library" }).click();
   await expect(
     page.getByRole("dialog", { name: "Remove library" }),
@@ -642,7 +646,8 @@ test("More menu stays above display settings and closes them on song and session
         .toBe("false");
       await openSettings();
     } else {
-      await topbar.getByRole("button", { name: "Close", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
     }
     await panel
       .getByRole("button", { name: "Hide display settings", exact: true })
