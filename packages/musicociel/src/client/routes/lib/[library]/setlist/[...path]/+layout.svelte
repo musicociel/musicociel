@@ -724,11 +724,9 @@
     );
   }
 
-  function moveItem(id: string, direction: -1 | 1, index: number) {
+  function moveItem(id: string, toIndex: number) {
     if (!canEdit || parseError) return;
-    const target = index + direction;
-    if (target < 0 || target >= setlist.entries.length) return;
-    applySource(reorderSong(source, id, target));
+    applySource(reorderSong(source, id, toIndex));
   }
 
   function removeItem(id: string) {
@@ -1202,7 +1200,7 @@
             onEditOptions={(id) => void openEntryOptions(id)}
             onEditInline={editInlineSong}
             onConvertToInline={(id) => void convertToInline(id)}
-            onMove={(id, direction, index) => moveItem(id, direction, index)}
+            onMove={moveItem}
             onRemove={(id) => removeItem(id)}
             onAddSong={canEdit ? () => (globalSearchOpen = true) : undefined}
             onAddInlineSong={canEdit

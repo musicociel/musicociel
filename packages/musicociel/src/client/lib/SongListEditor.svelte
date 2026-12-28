@@ -1,10 +1,12 @@
 <script lang="ts">
   import { formatSongKey } from "#lib/chord-style";
+  import { startRowDrag } from "#lib/drag-reorder";
   import {
     CirclePlay,
     FileCode2,
     FileInput,
     FilePlus2,
+    GripVertical,
     MessageSquare,
     MoreHorizontal,
     MoveDown,
@@ -46,7 +48,7 @@
     onEditOptions?: (id: string, index: number) => void;
     onEditInline?: (id: string, index: number) => void;
     onConvertToInline?: (id: string, index: number) => void;
-    onMove?: (id: string, direction: -1 | 1, index: number) => void;
+    onMove?: (id: string, toIndex: number) => void;
     onRemove?: (id: string, index: number) => void;
     onAddSong?: () => void;
     onAddInlineSong?: () => void;
@@ -71,6 +73,42 @@
   }: Props = $props();
 
   let openMenuIndex = $state<number | undefined>(undefined);
+
+  let list = $state<HTMLElement>();
+  let drag = $state<{ id: string; to?: number }>();
+  let cancelDrag: (() => void) | undefined;
+
+  const reorderable = $derived(
+    canEdit && !disabled && Boolean(onMove) && items.length > 1,
+  );
+  const dragFrom = $derived(items.findIndex((item) => item.id === drag?.id));
+
+  function dropMarker(index: number) {
+    const to = drag?.to;
+    if (to === undefined || dragFrom < 0 || to === dragFrom || index !== to) {
+      return undefined;
+    }
+    return to < dragFrom ? "before" : "after";
+  }
+
+  function startDrag(event: PointerEvent, id: string) {
+    if (drag || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    closeMenu();
+    drag = { id };
+    cancelDrag = startRowDrag(event, {
+      rows: () => [...(list?.querySelectorAll<HTMLElement>(".plan-row") ?? [])],
+      from: () =>
+        reorderable ? items.findIndex((item) => item.id === id) : -1,
+      onTarget: (to) => (drag = { id, to }),
+      onDrop: (to) => {
+        if (items.findIndex((item) => item.id === id) !== to) onMove?.(id, to);
+      },
+      onEnd: () => (drag = undefined),
+    });
+  }
+
+  $effect(() => () => cancelDrag?.());
 
   function menuId(index: number) {
     return `${menuIdPrefix}-${index}`;
@@ -161,10 +199,10 @@
   </div>
 
   {#if items.length}
-    <div class="grid gap-2">
+    <div class="grid gap-2" bind:this={list}>
       {#each items as item, index (item.id)}
         <article
-          class={`plan-row flex min-h-[52px] min-w-0 items-center gap-1 rounded-lg border px-2 py-1.5 md:gap-2 md:px-2.5 ${
+          class={`plan-row relative flex min-h-[52px] min-w-0 items-center gap-1 rounded-lg border px-2 py-1.5 data-[dragging=true]:opacity-60 data-[dragging=true]:ring-2 data-[dragging=true]:ring-brand-500 data-[drop]:before:absolute data-[drop]:before:inset-x-0 data-[drop]:before:h-1 data-[drop]:before:rounded-full data-[drop]:before:bg-brand-600 data-[drop=after]:before:-bottom-1.5 data-[drop=before]:before:-top-1.5 md:gap-2 md:px-2.5 ${
             item.isActive
               ? "border-brand-300 bg-brand-50/70 dark:border-brand-800 dark:bg-brand-950/60"
               : "border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
@@ -172,7 +210,24 @@
           data-live={item.isLive ? "true" : "false"}
           data-inline={item.isInline ? "true" : "false"}
           data-setlist-entry={item.id}
+          data-dragging={drag?.to !== undefined && drag.id === item.id
+            ? "true"
+            : undefined}
+          data-drop={dropMarker(index)}
         >
+          {#if reorderable}
+            <!-- Pointer-only: keyboard users reorder with Move up/down. -->
+            <span
+              class="-my-1.5 -ml-1 flex w-7 shrink-0 cursor-grab touch-none select-none items-center justify-center self-stretch text-neutral-400 [-webkit-touch-callout:none] dark:text-neutral-500"
+              data-drag-handle
+              aria-hidden="true"
+              title={m.dragToReorder()}
+              onpointerdown={(event) => startDrag(event, item.id)}
+              oncontextmenu={(event) => event.preventDefault()}
+            >
+              <GripVertical size={18} />
+            </span>
+          {/if}
           <button
             type="button"
             class="min-w-0 flex-1 text-left"
@@ -277,13 +332,13 @@
                   icon={MoveUp}
                   label={m.moveUp()}
                   disabled={disabled || index === 0}
-                  onclick={() => onMove(item.id, -1, index)}
+                  onclick={() => onMove(item.id, index - 1)}
                 />
                 <IconButton
                   icon={MoveDown}
                   label={m.moveDown()}
                   disabled={disabled || index === items.length - 1}
-                  onclick={() => onMove(item.id, 1, index)}
+                  onclick={() => onMove(item.id, index + 1)}
                 />
               {/if}
               {#if canEdit && onRemove}
@@ -371,7 +426,7 @@
                     disabled={disabled || index === 0}
                     onclick={() => {
                       closeMenu(index);
-                      onMove(item.id, -1, index);
+                      onMove(item.id, index - 1);
                     }}
                   >
                     <MoveUp size={18} aria-hidden="true" />
@@ -383,7 +438,7 @@
                     disabled={disabled || index === items.length - 1}
                     onclick={() => {
                       closeMenu(index);
-                      onMove(item.id, 1, index);
+                      onMove(item.id, index + 1);
                     }}
                   >
                     <MoveDown size={18} aria-hidden="true" />

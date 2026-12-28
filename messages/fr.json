@@ -786,5 +786,6 @@
   "enableUser": "Activer",
   "sessionManage": "Participants et partage",
   "closeSessionManage": "Fermer les participants et le partage",
+  "dragToReorder": "Faire glisser pour réorganiser",
   "convertToInline": "Convertir en chant intégré"
 }

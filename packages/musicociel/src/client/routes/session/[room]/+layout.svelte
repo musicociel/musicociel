@@ -153,6 +153,7 @@
   } from "#lib/session-state";
   import { BrowserPublicationStore } from "#lib/storage";
   import EntryOptionsDrawer from "#lib/EntryOptionsDrawer.svelte";
+  import { moveToIndex } from "#lib/drag-reorder";
   import type { SongListItem } from "#lib/SongListEditor.svelte";
   import ProjectorExitControl from "#lib/ui/ProjectorExitControl.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -1510,14 +1511,10 @@
     setPlan(plan);
   }
 
-  function movePlanEntry(id: string, offset: number) {
+  function movePlanEntry(id: string, toIndex: number) {
     if (sessionEnded || !canEditPlan) return;
-    const plan = [...snapshot.plan];
-    const from = plan.findIndex((entry) => entry.id === id);
-    const to = Math.max(0, Math.min(plan.length - 1, from + offset));
-    const [entry] = plan.splice(from, 1);
-    if (entry) plan.splice(to, 0, entry);
-    setPlan(plan);
+    const plan = moveToIndex(snapshot.plan, id, toIndex);
+    if (plan !== snapshot.plan) setPlan(plan);
   }
 
   async function editPlanOptions(id: string) {
@@ -2448,7 +2445,7 @@
       onEditOptions={(id) => void editPlanOptions(id)}
       onEditInline={editInlineEntry}
       onConvertToInline={(id) => void convertToInline(id)}
-      onMove={(id, direction) => movePlanEntry(id, direction)}
+      onMove={movePlanEntry}
       onRemove={(id) => removePlanEntry(id)}
       onAddSong={() => (globalSearchOpen = true)}
       onAddInlineSong={() => editInlineEntry(NEW_ENTRY)}
