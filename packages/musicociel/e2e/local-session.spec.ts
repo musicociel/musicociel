@@ -75,6 +75,28 @@ test("drives a local projector over BroadcastChannel, persists across operator c
     reopened.getByRole("button", { name: /Back to /u }),
   ).toBeVisible();
 
+  // Verify a song page in the browser-local library can be added to the active local session.
+  await gotoApp(reopened, `${server.localUrl}/#/lib/local:library/edit/new`);
+  await reopened
+    .getByLabel("File path", { exact: true })
+    .fill("local-song.cho");
+  await reopened
+    .locator("textarea")
+    .fill("{title: Local Song}\n[C]Local lyrics");
+  await reopened.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(reopened).toHaveURL(
+    /\/lib\/local(:|%3A)library\/song\/local-song\.cho/u,
+  );
+  const addFromSongPage = reopened.getByRole("button", {
+    name: "Add to plan",
+    exact: true,
+  });
+  await expect(addFromSongPage).toBeEnabled();
+  await addFromSongPage.click();
+  await expect(reopened).toHaveURL(
+    new RegExp(roomId.replace(":", "(:|%3A)"), "u"),
+  );
+
   // Rejoin the persisted local session from the home page's unified Live sessions section.
   await gotoApp(reopened, server.localUrl);
   const liveSessions = reopened.locator(

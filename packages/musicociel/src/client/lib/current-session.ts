@@ -19,7 +19,7 @@ import {
   type PersistedLocalSession,
 } from "./local-sessions.js";
 
-export const LOCAL_SESSION_RIGHTS = ["host", "operator", "setPlan", "setSong"];
+export const LOCAL_SESSION_RIGHTS = ["host", "operator", "editPlan", "setSong"];
 
 const storageKey = "musicociel.currentSession";
 const actionTimeoutMs = 10_000;

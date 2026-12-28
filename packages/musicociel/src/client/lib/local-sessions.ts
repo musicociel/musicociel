@@ -6,8 +6,8 @@ export const LOCAL_SONG_COMMIT = "local";
 export const LOCAL_SESSIONS_STORAGE_KEY = "musicociel.localSessions.v1";
 const STORAGE_KEY = LOCAL_SESSIONS_STORAGE_KEY;
 
-export function isLocalSessionId(room: string): boolean {
-  return room.startsWith(LOCAL_SESSION_PREFIX);
+export function isLocalSessionId(room: string | undefined): boolean {
+  return Boolean(room && room.startsWith(LOCAL_SESSION_PREFIX));
 }
 
 export interface PersistedLocalSession {

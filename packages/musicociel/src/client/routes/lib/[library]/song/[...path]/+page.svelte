@@ -55,6 +55,7 @@
     makeCurrentInSession,
     type CurrentSessionRecord,
   } from "#lib/current-session";
+  import { isLocalSessionId } from "#lib/local-sessions";
   import {
     hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
@@ -179,9 +180,18 @@
         )
       : undefined,
   );
+  const currentSessionIsLocal = $derived(
+    isLocalSessionId(currentSession?.room),
+  );
   const currentSessionOffline = $derived(
-    connectivityState.server === "offline" ||
-      (typeof navigator !== "undefined" && !navigator.onLine),
+    !currentSessionIsLocal &&
+      (connectivityState.server === "offline" ||
+        (typeof navigator !== "undefined" && !navigator.onLine)),
+  );
+  const canAddSongToCurrentSession = $derived(
+    !currentSessionOffline &&
+      (currentSessionIsLocal ||
+        (!isLocalLibraryId(library) && Boolean(baseCommit))),
   );
   const currentSessionActions = $derived(
     !loading && !error && currentSession && currentSessionPlan
@@ -477,8 +487,11 @@
   }
 
   function updateCurrentSession(makeCurrent: boolean) {
-    if (!currentSession || !baseCommit) return;
-    void addToCurrentSession({ library, path, commit: baseCommit }, makeCurrent)
+    if (!currentSession || !canAddSongToCurrentSession) return;
+    void addToCurrentSession(
+      { library, path, commit: baseCommit || "local" },
+      makeCurrent,
+    )
       .then((href) => goto(resolve(href.slice(1) as `session/${string}`)))
       .catch(() => {});
   }
@@ -509,6 +522,7 @@
         const text = await backend.readText(requestedPath);
         if (generation !== loadGeneration) return;
         canEdit = backend.access === "write" || backend.kind === "local-files";
+        baseCommit = "local";
         source = parseSong(requestedPath, text);
         songMetadata = metadata(source);
         capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
@@ -552,7 +566,10 @@
         config?.rights.server.includes("edit") ||
         hasLibraryRight(config?.rights.libraries, requestedLibrary, "edit"),
       );
-      baseCommit = response?.headers.get("etag")?.replace(/^"|"$/g, "") ?? "";
+      baseCommit =
+        response?.headers.get("etag")?.replace(/^"|"$/g, "") ??
+        (await store.getMeta("head")) ??
+        "";
       const content = await resolveSongContent(
         response,
         async () => (await store.get(requestedPath))?.bytes,
@@ -793,7 +810,7 @@
               ? m.currentSessionOffline()
               : m.makeCurrent()}
             class="h-8 min-h-8 w-8 min-w-8"
-            disabled={currentSessionOffline || !baseCommit}
+            disabled={currentSessionOffline}
             onclick={() =>
               makeCurrentInCurrentSession(
                 currentSessionActions.makeCurrentEntryId!,
@@ -808,7 +825,7 @@
             ? m.currentSessionOffline()
             : m.addToPlan()}
           class="h-8 min-h-8 w-8 min-w-8"
-          disabled={currentSessionOffline || !baseCommit}
+          disabled={!canAddSongToCurrentSession}
           onclick={() => updateCurrentSession(false)}
         />
         {#if currentSessionActions.addAndMakeCurrent}
@@ -819,7 +836,7 @@
               ? m.currentSessionOffline()
               : m.addAndMakeCurrent()}
             class="h-8 min-h-8 w-8 min-w-8"
-            disabled={currentSessionOffline || !baseCommit}
+            disabled={!canAddSongToCurrentSession}
             onclick={() => updateCurrentSession(true)}
           />
         {/if}

@@ -11,6 +11,7 @@
     makeCurrentInSession,
     type CurrentSessionRecord,
   } from "#lib/current-session";
+  import { isLocalSessionId } from "#lib/local-sessions";
   import {
     globalSearchActionsEnabled,
     globalSearchQueryMatchesLyrics,
@@ -104,6 +105,7 @@
   );
   const externalOffline = $derived(
     !onAddToPlan &&
+      !isLocalSessionId(currentSession?.room) &&
       (connectivityState.server === "offline" ||
         (typeof navigator !== "undefined" && !navigator.onLine)),
   );
