@@ -9,6 +9,7 @@ COPY packages/auth/package.json packages/auth/
 COPY packages/chordpro/package.json packages/chordpro/
 COPY packages/chords/package.json packages/chords/
 COPY packages/format/package.json packages/format/
+COPY packages/git-lfs/package.json packages/git-lfs/
 COPY packages/git-server/package.json packages/git-server/
 COPY packages/live/package.json packages/live/
 COPY packages/multitrack/package.json packages/multitrack/
