@@ -1499,6 +1499,7 @@ export async function startServer(
       stopWatchingLibrary(name);
       libraries.delete(name);
       libraryMetadata.delete(name);
+      lfsStores.delete(name);
       moved.push({ from: name, ...(current ? { to: current.name } : {}) });
     }
     for (const { from, to } of moved) {
@@ -1506,6 +1507,15 @@ export async function startServer(
         ? join(librariesRoot, to)
         : await libraryArchivePath(from);
       await rename(join(librariesRoot, from), target);
+      const fromLfs = join(dataDir, "lfs", from);
+      if (await pathExists(fromLfs)) {
+        if (to && !hiddenByCliLibrary(to)) {
+          lfsStores.delete(to);
+          await rename(fromLfs, join(dataDir, "lfs", to));
+        } else {
+          await rm(fromLfs, { recursive: true, force: true });
+        }
+      }
     }
     for (const { name, public: isPublic, createdAt } of managedLibraries) {
       if (hiddenByCliLibrary(name)) continue;
@@ -1513,6 +1523,7 @@ export async function startServer(
         const library = await openWorkingCopy(join(librariesRoot, name), {
           init: true,
           standalone: true,
+          parseLfsPointer,
         });
         const stop = await library.watch((commit) => {
           void scheduleLibraryRefresh(name, commit).catch(() => undefined);
