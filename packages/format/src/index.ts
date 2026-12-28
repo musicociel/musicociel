@@ -50,8 +50,39 @@ export interface ArrangementMarker {
   };
 }
 
+export const ANNOTATION_TYPES = ["note", "highlight", "mark", "chord"] as const;
+
+export type AnnotationType = (typeof ANNOTATION_TYPES)[number];
+
+export interface AnnotationQuote {
+  exact: string;
+  prefix: string;
+  suffix: string;
+}
+
+export interface AnnotationAnchor {
+  commit?: string;
+  position: { section: number; line: number };
+  label?: string;
+  quote?: AnnotationQuote;
+}
+
+export interface Annotation {
+  id: string;
+  type: AnnotationType;
+  text?: string;
+  chord?: string;
+  replaces?: string;
+  baseKey?: string;
+  created: string;
+  updated: string;
+  anchor: AnnotationAnchor;
+}
+
 export interface Arrangement {
   format: "musicociel/1";
+  extends?: string;
+  annotations?: Annotation[];
   title?: string;
   leadsheet?: string;
   tracks?: ArrangementTrack[];
@@ -85,6 +116,77 @@ function assertRelativeRepoPath(value: string, label: string): void {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+const isOptionalString = (value: unknown) =>
+  value === undefined || typeof value === "string";
+
+const isIndex = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+export function isAnnotation(value: unknown): value is Annotation {
+  if (!isRecord(value) || !isRecord(value.anchor)) return false;
+  const { position, quote, label, commit } = value.anchor;
+  return (
+    typeof value.id === "string" &&
+    value.id !== "" &&
+    (ANNOTATION_TYPES as readonly unknown[]).includes(value.type) &&
+    typeof value.created === "string" &&
+    typeof value.updated === "string" &&
+    [value.text, value.chord, value.replaces, value.baseKey].every(
+      isOptionalString,
+    ) &&
+    (value.type !== "chord" || typeof value.chord === "string") &&
+    isRecord(position) &&
+    isIndex(position.section) &&
+    isIndex(position.line) &&
+    isOptionalString(label) &&
+    isOptionalString(commit) &&
+    (quote === undefined ||
+      (isRecord(quote) &&
+        typeof quote.exact === "string" &&
+        typeof quote.prefix === "string" &&
+        typeof quote.suffix === "string"))
+  );
+}
+
+export function createNotesArrangement(extendsReference?: string): string {
+  return edit("format: musicociel/1\n", (doc) => {
+    if (extendsReference) doc.set("extends", extendsReference);
+    doc.set("annotations", doc.createNode([]));
+  });
+}
+
+function editAnnotations(
+  text: string,
+  change: (items: any[], doc: any) => void,
+): string {
+  parseArrangement(text);
+  const result = edit(text, (doc: any) => {
+    if (!doc.get("annotations", true))
+      doc.set("annotations", doc.createNode([]));
+    const node = doc.get("annotations", true);
+    node.flow = false;
+    change(node.items, doc);
+  });
+  parseArrangement(result);
+  return result;
+}
+
+export function upsertAnnotation(text: string, annotation: Annotation): string {
+  return editAnnotations(text, (items, doc) => {
+    const index = items.findIndex((item) => item.get("id") === annotation.id);
+    const node = doc.createNode(JSON.parse(JSON.stringify(annotation)));
+    if (index < 0) items.push(node);
+    else items[index] = node;
+  });
+}
+
+export function removeAnnotation(text: string, id: string): string {
+  return editAnnotations(text, (items) => {
+    const index = items.findIndex((item) => item.get("id") === id);
+    if (index >= 0) items.splice(index, 1);
+  });
 }
 
 function assertArrangement(value: unknown): asserts value is Arrangement {
@@ -165,6 +267,17 @@ function assertArrangement(value: unknown): asserts value is Arrangement {
           clipIds.add(clip.id);
         }
       }
+    }
+  }
+  if (value.extends !== undefined && typeof value.extends !== "string") {
+    throw new Error("Arrangement extends must be a string");
+  }
+  if (value.annotations !== undefined) {
+    if (
+      !Array.isArray(value.annotations) ||
+      !value.annotations.every(isAnnotation)
+    ) {
+      throw new Error("Invalid arrangement annotation");
     }
   }
   if (value.markers !== undefined) {

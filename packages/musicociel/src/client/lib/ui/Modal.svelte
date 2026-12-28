@@ -10,7 +10,7 @@
 
   let { title, onClose, children }: Props = $props();
   const focusable =
-    "input:not([disabled]), select:not([disabled]), button:not([disabled])";
+    "input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])";
 
   function trapFocus(node: HTMLElement) {
     const previous = document.activeElement;

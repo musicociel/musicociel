@@ -13,12 +13,14 @@
   } from "#lib/song-layout";
   import * as m from "#lib/paraglide/messages.js";
   import SongText from "#lib/SongText.svelte";
+  import type { SongTextNotes } from "#lib/song-notes-layout";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
 
   interface Props {
     comment: string | undefined;
     song: ChordProSong | undefined;
+    notes: SongTextNotes;
     error: string;
     showChords: boolean;
     semitones: number;
@@ -40,6 +42,7 @@
   let {
     comment,
     song,
+    notes,
     error,
     showChords,
     semitones,
@@ -76,6 +79,7 @@
     {#if song}
       <SongText
         {song}
+        {notes}
         {showChords}
         {semitones}
         {capo}

@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
+import { normalizeRepositoryPath } from "@musicociel/repository";
 import { stringify as stringifyYaml } from "@musicociel/plain-yaml";
 import { clientSubject, userSubject, type Principal } from "@musicociel/auth";
 import {
@@ -96,7 +97,10 @@ import {
   displayScope,
   libraryScope,
   sessionScope,
+  isPersonalLibraryName,
+  personalLibraryName,
 } from "../protocol/rights.js";
+import { inlineNotesPath, songNotesPath } from "../core/annotations.js";
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 import { createAccountRouteHandler } from "./account-routes.js";
@@ -1500,6 +1504,99 @@ export async function startServer(
     const index = stopWatching.indexOf(stop);
     if (index >= 0) stopWatching.splice(index, 1);
   }
+  async function createManagedLibrary(
+    name: string,
+    isPublic: boolean,
+    principal: Principal,
+  ): Promise<"created" | "exists"> {
+    return withLibraryMutationLock(async () => {
+      if (
+        [...libraryMetadata.keys()].some(
+          (existing) => existing.toLowerCase() === name.toLowerCase(),
+        )
+      ) {
+        return "exists";
+      }
+      const librariesRoot = join(realDataDir, "libraries");
+      await mkdir(librariesRoot, { recursive: true });
+      if (resolve(await realpath(librariesRoot)) !== resolve(librariesRoot))
+        throw new Error("Managed library directory must be inside data dir");
+      const libraryPath = join(librariesRoot, name);
+      try {
+        await mkdir(libraryPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          return "exists";
+        }
+        throw error;
+      }
+      let stop: (() => void) | undefined;
+      try {
+        const library = await openWorkingCopy(libraryPath, {
+          init: true,
+          standalone: true,
+          initialAuthor: apiCommitAuthor(principal),
+          parseLfsPointer,
+        });
+        const createdHead = await library.head();
+        stop = await library.watch((commit) => {
+          void scheduleLibraryRefresh(name, commit).catch(() => undefined);
+        });
+        const record: ManagedLibrary = {
+          name,
+          public: isPublic,
+          createdAt: new Date().toISOString(),
+        };
+        await markLibraryFolder(libraryPath, record.createdAt);
+        const next = [...managedLibraries, record];
+        const saved = await saveManagedLibraries(
+          adminStore,
+          savedManagedLibraries,
+          next,
+        );
+        // A sync that isn't loaded yet can hold another library of that name.
+        const kept = await adminStore.read(`libraries/${name}.json`);
+        if (
+          (JSON.parse(kept ?? "{}") as Partial<ManagedLibrary>).createdAt !==
+          record.createdAt
+        ) {
+          stop();
+          await rm(libraryPath, { recursive: true, force: true });
+          return "exists";
+        }
+        savedManagedLibraries = saved;
+        managedLibraries = next;
+        libraries.set(record.name, library);
+        libraryMetadata.set(record.name, {
+          source: "managed",
+          public: record.public,
+          createdAt: record.createdAt,
+        });
+        if (principal.user) {
+          await auth.grantSystem(
+            userSubject(principal.user.id),
+            libraryScope(record.name),
+            ["owner"],
+          );
+        }
+        if (record.public) {
+          await auth.grantSystem("anonymous", libraryScope(record.name), [
+            "viewer",
+          ]);
+        }
+        stopWatching.push(stop);
+        stopWatchingByLibrary.set(record.name, stop);
+        void scheduleLibraryRefresh(record.name, createdHead).catch(
+          () => undefined,
+        );
+        return "created";
+      } catch (error) {
+        stop?.();
+        await rm(libraryPath, { recursive: true, force: true });
+        throw error;
+      }
+    });
+  }
   /** Opens, renames or archives managed libraries to match the admin repository. */
   async function reconcileManagedLibraries(): Promise<void> {
     const loaded = await loadManagedLibraries(adminStore);
@@ -2272,11 +2369,74 @@ export async function startServer(
       );
       return;
     }
+    if (
+      url.pathname === "/api/libraries/personal" &&
+      (req.method === "GET" || req.method === "POST")
+    ) {
+      const principal = await resolveRequestPrincipal(req);
+      if (!principal.user || principal.patId) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
+      const name = personalLibraryName(principal.user.id);
+      if (req.method === "POST" && !libraries.has(name))
+        await createManagedLibrary(name, false, principal);
+      writeJson(res, 200, { name, exists: libraries.has(name) });
+      return;
+    }
+    if (url.pathname === "/api/notes" && req.method === "GET") {
+      const principal = await resolveRequestPrincipal(req);
+      const library = url.searchParams.get("library");
+      const path = url.searchParams.get("path");
+      const key = url.searchParams.get("key");
+      let notesPath: string;
+      try {
+        notesPath = normalizeRepositoryPath(
+          key ? inlineNotesPath(key) : songNotesPath(library!, path!),
+        );
+      } catch {
+        writeJson(res, 400, { error: "invalid_request" });
+        return;
+      }
+      if (!key && (!library || !path)) {
+        writeJson(res, 400, { error: "invalid_request" });
+        return;
+      }
+      const personal = principal.user && personalLibraryName(principal.user.id);
+      const files = await Promise.all(
+        [...libraries].map(async ([name, copy]) => {
+          const rights = libraryRightsFor(principal, name);
+          // Inline notes exist only in personal libraries.
+          if (!rights.viewer || (key && name !== personal)) return [];
+          try {
+            const content = await copy.readFile(notesPath);
+            return [
+              {
+                library: name,
+                path: notesPath,
+                personal: name === personal,
+                writable: rights.editor,
+                head: await copy.head(),
+                text: new TextDecoder().decode(content),
+              },
+            ];
+          } catch {
+            return [];
+          }
+        }),
+      );
+      writeJson(res, 200, files.flat());
+      return;
+    }
     if (url.pathname === "/api/libraries" && req.method === "GET") {
       const principal = await resolveRequestPrincipal(req);
       const result = await Promise.all(
         [...libraries]
-          .filter(([name]) => libraryRightsFor(principal, name).viewer)
+          .filter(
+            ([name]) =>
+              !isPersonalLibraryName(name) &&
+              libraryRightsFor(principal, name).viewer,
+          )
           .map(async ([name, library]) => {
             const metadata = libraryMetadata.get(name)!;
             return {
@@ -2310,6 +2470,13 @@ export async function startServer(
         return;
       }
       if (
+        typeof payload?.name === "string" &&
+        isPersonalLibraryName(payload.name)
+      ) {
+        writeJson(res, 400, { error: "invalid_name" });
+        return;
+      }
+      if (
         !payload ||
         Object.keys(payload).some((key) => !["name", "public"].includes(key)) ||
         typeof payload.name !== "string" ||
@@ -2328,96 +2495,9 @@ export async function startServer(
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
-      await withLibraryMutationLock(async () => {
-        if (
-          [...libraryMetadata.keys()].some(
-            (existing) => existing.toLowerCase() === name.toLowerCase(),
-          )
-        ) {
-          writeJson(res, 409, { error: "exists" });
-          return;
-        }
-        const librariesRoot = join(realDataDir, "libraries");
-        await mkdir(librariesRoot, { recursive: true });
-        if (resolve(await realpath(librariesRoot)) !== resolve(librariesRoot))
-          throw new Error("Managed library directory must be inside data dir");
-        const libraryPath = join(librariesRoot, name);
-        try {
-          await mkdir(libraryPath);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-            writeJson(res, 409, { error: "exists" });
-            return;
-          }
-          throw error;
-        }
-        let stop: (() => void) | undefined;
-        try {
-          const library = await openWorkingCopy(libraryPath, {
-            init: true,
-            standalone: true,
-            initialAuthor: apiCommitAuthor(principal),
-            parseLfsPointer,
-          });
-          const createdHead = await library.head();
-          stop = await library.watch((commit) => {
-            void scheduleLibraryRefresh(name, commit).catch(() => undefined);
-          });
-          const record: ManagedLibrary = {
-            name,
-            public: isPublic,
-            createdAt: new Date().toISOString(),
-          };
-          await markLibraryFolder(libraryPath, record.createdAt);
-          const next = [...managedLibraries, record];
-          const saved = await saveManagedLibraries(
-            adminStore,
-            savedManagedLibraries,
-            next,
-          );
-          // A sync that isn't loaded yet can hold another library of that name.
-          const kept = await adminStore.read(`libraries/${name}.json`);
-          if (
-            (JSON.parse(kept ?? "{}") as Partial<ManagedLibrary>).createdAt !==
-            record.createdAt
-          ) {
-            stop();
-            await rm(libraryPath, { recursive: true, force: true });
-            writeJson(res, 409, { error: "exists" });
-            return;
-          }
-          savedManagedLibraries = saved;
-          managedLibraries = next;
-          libraries.set(record.name, library);
-          libraryMetadata.set(record.name, {
-            source: "managed",
-            public: record.public,
-            createdAt: record.createdAt,
-          });
-          if (principal.user) {
-            await auth.grantSystem(
-              userSubject(principal.user.id),
-              libraryScope(record.name),
-              ["owner"],
-            );
-          }
-          if (record.public) {
-            await auth.grantSystem("anonymous", libraryScope(record.name), [
-              "viewer",
-            ]);
-          }
-          stopWatching.push(stop);
-          stopWatchingByLibrary.set(record.name, stop);
-          void scheduleLibraryRefresh(record.name, createdHead).catch(
-            () => undefined,
-          );
-          writeJson(res, 201, { name: record.name });
-        } catch (error) {
-          stop?.();
-          await rm(libraryPath, { recursive: true, force: true });
-          throw error;
-        }
-      });
+      const result = await createManagedLibrary(name, isPublic, principal);
+      if (result === "exists") writeJson(res, 409, { error: "exists" });
+      else writeJson(res, 201, { name });
       return;
     }
     const libraryRouteParts = url.pathname.split("/").filter(Boolean);
@@ -2442,6 +2522,10 @@ export async function startServer(
       const isLibraryOwner = () =>
         auth.can(principal, libraryScope(name), "owner");
       if (!isLibraryOwner()) {
+        writeJson(res, 403, { error: "forbidden" });
+        return;
+      }
+      if (req.method === "PATCH" && isPersonalLibraryName(name)) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }

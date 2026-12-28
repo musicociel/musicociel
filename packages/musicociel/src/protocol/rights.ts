@@ -1,3 +1,5 @@
+import { sha256 } from "@musicociel/publication/client";
+
 export const SERVER_ROLES = [
   "admin",
   "createLibraries",
@@ -52,6 +54,15 @@ export function libraryScope(name: string): string {
   return `library:${name}`;
 }
 
+export function personalLibraryName(userId: string): string {
+  const hash = sha256(new TextEncoder().encode(userId));
+  return `personal-${hash.slice(0, 32)}`;
+}
+
+export function isPersonalLibraryName(name: string): boolean {
+  return /^personal-[0-9a-f]{32}$/iu.test(name);
+}
+
 export function sessionScope(room: string): string {
   return `session:${room}`;
 }
@@ -104,6 +115,12 @@ export function createMusicocielAuthPolicy(
       "displayGroup:": { flat: DISPLAY_GROUP_ROLES, adminImplies: true },
     },
     admin: { scope: "server", role: "admin" },
+    restrict(principal: unknown, scope: string): boolean {
+      const name = scope.startsWith("library:") ? scope.slice(8) : "";
+      if (!isPersonalLibraryName(name)) return false;
+      const userId = (principal as { user?: { id?: string } } | null)?.user?.id;
+      return !userId || personalLibraryName(userId) !== name;
+    },
     passAllowed(scope: string, role: string): boolean {
       const kind = scopeKind(scope);
       if (kind === "library") return role === "viewer";

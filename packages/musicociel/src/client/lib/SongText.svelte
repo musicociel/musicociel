@@ -17,9 +17,16 @@
     segmentLyricText,
     transposeForKeyAndCapo,
     type Notation,
+    keyTransposition,
   } from "./song-layout.js";
   import { continuedSectionDetails, sectionLabel } from "./section-label.js";
   import PagedView from "./PagedView.svelte";
+  import { annotatable } from "./annotatable.js";
+  import {
+    annotateWords,
+    type LineNote,
+    type SongTextNotes,
+  } from "./song-notes-layout.js";
   import * as m from "./paraglide/messages.js";
 
   interface Props {
@@ -45,6 +52,7 @@
     showPager?: boolean;
     itemPages?: number[];
     sectionPages?: number[][];
+    notes?: SongTextNotes;
   }
 
   let {
@@ -70,6 +78,7 @@
     showPager = true,
     itemPages = $bindable([]),
     sectionPages = $bindable([]),
+    notes,
   }: Props = $props();
   const MIN_READABLE_SCALE = 0.8;
   const CHORD_GAP_EM = 0.45;
@@ -102,11 +111,13 @@
         lines: isAbc
           ? []
           : sectionLines(song, section).map((line, lineIndex) => {
+              const lineNotes = notes?.lines.get(line) ?? [];
               const chordWords =
                 line.type === "lyrics" && section.type !== "grid"
-                  ? layoutChordWords(line)
+                  ? annotateWords(layoutChordWords(line), lineNotes)
                   : [];
               return {
+                lineNotes,
                 line,
                 lineIndex,
                 chordWords,
@@ -372,6 +383,43 @@
     });
   }
 
+  function annotationParams(line: RenderedLineLayout["line"] | undefined) {
+    return {
+      line,
+      annotating: notes?.annotating ?? false,
+      onAnnotate: notes
+        ? (target: RenderedLineLayout["line"]) =>
+            notes.onAnnotate(target, displayedTransposition())
+        : undefined,
+    };
+  }
+
+  function displayedTransposition() {
+    return keyTransposition(sourceKey, targetKey) + semitones - capo;
+  }
+
+  function openNote(segment: object) {
+    const id = "noteId" in segment ? segment.noteId : undefined;
+    return typeof id === "string"
+      ? () => notes?.onOpen(id, displayedTransposition())
+      : undefined;
+  }
+
+  function visibleNotes(line: RenderedLineLayout) {
+    return line.lineNotes.filter(
+      (note) => note.type !== "chord" || !line.lineHasLyrics,
+    );
+  }
+
+  function noteLabel(note: LineNote) {
+    if (note.text ?? note.chord) return note.text ?? note.chord;
+    return note.type === "highlight"
+      ? m.noteHighlight()
+      : note.type === "mark"
+        ? m.noteMark()
+        : m.noteNote();
+  }
+
   function transposeGrid(raw: string) {
     return transposeGridLine(raw, (chord) =>
       transposeForKeyAndCapo(
@@ -465,6 +513,7 @@
       autoFit,
       showCommentSections,
       paged,
+      notes?.lines,
     ];
     if (
       previousFragmentationSettings &&
@@ -587,7 +636,15 @@
           </p>
         {:else}
           {#if sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
-            <h2>
+            <h2
+              {@attach annotatable(
+                annotationParams(
+                  fragmentLayout.lines.find(
+                    (item) => item.line.type === "lyrics",
+                  )?.line,
+                ),
+              )}
+            >
               {sectionLabel(fragmentLayout.sectionLayout.section, songSections)}
             </h2>
           {/if}
@@ -618,17 +675,31 @@
         {#if lineLayout.line.type === "lyrics"}
           {#if fragmentLayout.sectionLayout.section.type === "grid"}
             {#if showChords}
-              <div class="song-grid whitespace-pre font-mono">
+              <div
+                class="song-grid whitespace-pre font-mono"
+                {@attach annotatable(annotationParams(lineLayout.line))}
+              >
                 {transposeGrid(lineLayout.line.raw)}
               </div>
             {/if}
           {:else if showChords && lineLayout.lineHasChords && !lineLayout.lineHasLyrics}
-            <div class="song-line chords-only">
+            <div
+              class="song-line chords-only"
+              {@attach annotatable(annotationParams(lineLayout.line))}
+            >
               {#each lineLayout.chordWords as item, itemIndex (`${lineLayout.lineIndex}-${itemIndex}`)}
                 {#if item.type === "word"}
                   {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
                     {#if segment.chord}
-                      <span class="chord-symbol">
+                      <svelte:element
+                        this={openNote(segment) ? "button" : "span"}
+                        class={[
+                          "chord-symbol",
+                          "noteId" in segment && "annotation-chord",
+                        ]}
+                        role={openNote(segment) ? "button" : undefined}
+                        onclick={openNote(segment)}
+                      >
                         {transposeForKeyAndCapo(
                           segment.chord,
                           sourceKey,
@@ -637,23 +708,42 @@
                           capo,
                           displayNotation,
                         )}
-                      </span>
+                      </svelte:element>
                     {/if}
                   {/each}
                 {/if}
               {/each}
             </div>
           {:else if lineLayout.lineHasLyrics || showChords}
-            <div class="song-line">
+            <div
+              class="song-line"
+              {@attach annotatable(annotationParams(lineLayout.line))}
+            >
               {#each lineLayout.chordWords as item, itemIndex (`${lineLayout.lineIndex}-${itemIndex}`)}
                 {#if item.type === "space"}
                   <span class="song-space">{item.text}</span>
                 {:else}
-                  <span class="song-word" data-lyrics={item.lyrics}>
+                  <span
+                    class={[
+                      "song-word",
+                      "highlighted" in item &&
+                        item.highlighted &&
+                        "note-highlight",
+                    ]}
+                    data-lyrics={item.lyrics}
+                  >
                     {#each item.segments as segment, segmentIndex (`${itemIndex}-${segmentIndex}`)}
                       {#if showChords && segment.chord}
                         <span class="chord-segment">
-                          <span class="chord-symbol">
+                          <svelte:element
+                            this={openNote(segment) ? "button" : "span"}
+                            class={[
+                              "chord-symbol",
+                              "noteId" in segment && "annotation-chord",
+                            ]}
+                            role={openNote(segment) ? "button" : undefined}
+                            onclick={openNote(segment)}
+                          >
                             {transposeForKeyAndCapo(
                               segment.chord,
                               sourceKey,
@@ -662,7 +752,7 @@
                               capo,
                               displayNotation,
                             )}
-                          </span>
+                          </svelte:element>
                           <span class="lyric-segment">
                             {segmentLyricText(
                               segment,
@@ -692,6 +782,21 @@
               {/each}
             </div>
           {/if}
+          {#if visibleNotes(lineLayout).length}
+            <div class="line-notes">
+              {#each visibleNotes(lineLayout) as note (note.id)}
+                <button
+                  type="button"
+                  class={["line-note", `line-note-${note.type}`]}
+                  data-layer={note.layer}
+                  onclick={() =>
+                    notes?.onOpen(note.id, displayedTransposition())}
+                >
+                  {noteLabel(note)}
+                </button>
+              {/each}
+            </div>
+          {/if}
         {:else if lineLayout.line.type === "empty"}
           <div class="song-line" aria-hidden="true">&nbsp;</div>
         {/if}
@@ -703,7 +808,11 @@
 {#if paged}
   <article
     bind:this={root}
-    class="reader paged-reader"
+    class={[
+      "reader paged-reader",
+      notes && "annotatable",
+      notes?.annotating && "annotating",
+    ]}
     style={`--song-size: ${fontSize}px`}
   >
     <PagedView
@@ -719,7 +828,15 @@
     </PagedView>
   </article>
 {:else}
-  <article bind:this={root} class="reader" style={`--song-size: ${fontSize}px`}>
+  <article
+    bind:this={root}
+    class={[
+      "reader",
+      notes && "annotatable",
+      notes?.annotating && "annotating",
+    ]}
+    style={`--song-size: ${fontSize}px`}
+  >
     {@render sectionItems()}
   </article>
 {/if}

@@ -909,6 +909,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (principal.patScopes && principal.patScopes.length > 0) {
       if (!patAllows(policy, principal.patScopes, scope, role)) return false;
     }
+    if (policy.restrict?.(principal, scope, role)) return false;
     if (baseCan(principal, scope, role)) return true;
     if (policy.dynamicCan && isActiveForDynamicCan(principal)) {
       return policy.dynamicCan(principal, scope, role, baseCan, can);

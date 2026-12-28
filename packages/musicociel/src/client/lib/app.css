@@ -244,6 +244,77 @@ a {
   box-shadow: inset 4px 0 0 var(--color-brand-400);
 }
 
+.annotation-chord {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+  color: #b45309;
+}
+
+.dark .annotation-chord {
+  color: #fbbf24;
+}
+
+.note-highlight {
+  background: color-mix(in srgb, #facc15 45%, transparent);
+}
+
+.dark .note-highlight {
+  background: color-mix(in srgb, #facc15 28%, transparent);
+}
+
+.line-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.1rem 0 0.35rem;
+  font-family: system-ui, sans-serif;
+  font-size: 0.65em;
+}
+
+.line-note {
+  border-radius: 0.375rem;
+  padding: 0.15rem 0.5rem;
+  background: #fef3c7;
+  color: #451a03;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.line-note-mark {
+  font-weight: 700;
+  border: 2px solid #b45309;
+}
+
+.line-note[data-layer="group"] {
+  background: #dbeafe;
+  color: #172554;
+}
+
+.dark .line-note {
+  background: #78350f;
+  color: #fef3c7;
+}
+
+.dark .line-note[data-layer="group"] {
+  background: #1e3a8a;
+  color: #dbeafe;
+}
+
+.annotating .song-line,
+.annotating .song-grid,
+.annotating .song-section h2 {
+  cursor: copy;
+  outline: 1px dashed var(--color-brand-500);
+}
+
+@media (pointer: coarse) {
+  .annotatable .song-line {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
+}
+
 .song-line {
   min-height: 1.45em;
   overflow-wrap: anywhere;

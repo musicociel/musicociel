@@ -125,6 +125,8 @@ export interface AuthPolicy {
     role: string,
     can: (principal: Principal, scope: string, role: string) => boolean,
   ) => boolean;
+  /** Returning true denies the role, whatever grants the principal has. */
+  restrict?: (principal: unknown, scope: string, role: string) => boolean;
   /** Optional dynamic permission hook (e.g. booth operator rule). */
   dynamicCan?: (
     principal: Principal,
