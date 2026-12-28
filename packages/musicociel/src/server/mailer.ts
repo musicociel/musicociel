@@ -15,22 +15,18 @@ export interface Mailer {
 export function mailConfigured(
   smtp: SmtpConfig | undefined,
   publicUrl: string | undefined,
-  password: string | undefined,
 ): boolean {
-  return Boolean(smtp && publicUrl && (!smtp.user || password?.trim()));
+  return Boolean(smtp && publicUrl && (!smtp.user || smtp.password));
 }
 
-export function createSmtpMailer(
-  smtp: SmtpConfig,
-  password: string | undefined,
-): Mailer {
+export function createSmtpMailer(smtp: SmtpConfig): Mailer {
   const transport = nodemailer.createTransport({
     host: smtp.host,
     port: smtp.port,
     secure: smtp.secure,
     requireTLS: !smtp.secure && smtp.requireTls !== false,
-    ...(smtp.user && password
-      ? { auth: { user: smtp.user, pass: password } }
+    ...(smtp.user && smtp.password
+      ? { auth: { user: smtp.user, pass: smtp.password } }
       : {}),
   });
   return {

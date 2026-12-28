@@ -6,8 +6,10 @@ smtp:
   secure: false
   requireTls: true
   user: musicociel
+  passwordFile: /run/secrets/musicociel-smtp
   from: "Musicociel <no-reply@example.org>"
 
 # Set requireTls: false only for a trusted local plaintext SMTP relay.
-# Set MUSICOCIEL_SMTP_PASSWORD in the server environment; passwords in this
-# file are ignored.
+# Secrets are read from files: paths are absolute or relative to the data
+# directory. A secret written directly in this file is ignored. Each file
+# contains exactly the secret, without a newline at the end.

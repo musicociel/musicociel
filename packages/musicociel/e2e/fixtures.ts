@@ -122,19 +122,21 @@ function createServer(
     },
     async start() {
       if (serverProcess) throw new Error("E2E server is already running");
-      const serverEnv = { ...process.env };
       if (uiText) await writeFile(uiPath, uiText);
       if (smtpPort) {
         await mkdir(dataPath, { recursive: true });
         await writeFile(
           join(dataPath, "config.yml"),
-          `publicUrl: ${localUrl}\nsmtp:\n  requireTls: false\n`,
+          [
+            `publicUrl: ${localUrl}`,
+            "smtp:",
+            "  host: 127.0.0.1",
+            `  port: ${smtpPort}`,
+            "  requireTls: false",
+            "  from: Musicociel E2E <mail@example.test>",
+            "",
+          ].join("\n"),
         );
-        serverEnv.MUSICOCIEL_SMTP_HOST = "127.0.0.1";
-        serverEnv.MUSICOCIEL_SMTP_PORT = String(smtpPort);
-        serverEnv.MUSICOCIEL_SMTP_SECURE = "false";
-        serverEnv.MUSICOCIEL_SMTP_REQUIRE_TLS = "0";
-        serverEnv.MUSICOCIEL_SMTP_FROM = "Musicociel E2E <mail@example.test>";
       }
       const args = [
         cliPath,
@@ -149,7 +151,7 @@ function createServer(
       if (uiText) args.push("--ui", uiPath);
       const child = spawn(process.execPath, args, {
         cwd: repoRoot,
-        env: serverEnv,
+        env: process.env,
         stdio: ["ignore", "pipe", "pipe"],
       });
       serverProcess = child;

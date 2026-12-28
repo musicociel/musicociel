@@ -140,7 +140,6 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   too_many_subjects: () => m.tooManySubjects(),
   unauthorized: () => m.unauthorized(),
   unknown_provider: () => m.unknownProvider(),
-  username_reserved: () => m.usernameReserved(),
   username_taken: () => m.usernameTaken(),
 };
 

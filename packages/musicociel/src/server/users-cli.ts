@@ -4,7 +4,7 @@ import { createAccountStore, createAuth } from "@musicociel/auth/server";
 import { appLink } from "../core/app-link.js";
 import { createMusicocielAuthPolicy } from "../protocol/rights.js";
 import { createGitAdminStore } from "./admin-store.js";
-import { loadServerConfig } from "./config.js";
+import { loadServerConfig, readSecretFile } from "./config.js";
 
 function parseFlagValue(
   args: readonly string[],
@@ -34,8 +34,8 @@ export function usersCliUsageText(): string {
     "",
     "Password input (for add / passwd):",
     "  --password-stdin                     Read password from stdin (recommended)",
-    "  MUSICOCIEL_PASSWORD                  Environment variable",
-    "  --password <pw>                      Command-line argument",
+    "  --password-file <path>               Read password from a file",
+    "  The input is used exactly: a newline at the end is part of the password.",
     "",
     "Global options:",
     "  --data <dir>                         Data directory",
@@ -56,8 +56,8 @@ export async function runUsersCli(
   let dataDir = defaultDataDir;
   let name: string | undefined;
   let email: string | undefined;
-  let password: string | undefined;
   let passwordStdin = false;
+  let passwordFile: string | undefined;
   let grantAdmin = false;
   const positional: string[] = [];
 
@@ -90,9 +90,9 @@ export async function runUsersCli(
         passwordStdin = true;
         continue;
       }
-      if (arg === "--password" || arg.startsWith("--password=")) {
-        const parsed = parseFlagValue(args, i, "--password");
-        password = parsed.value;
+      if (arg === "--password-file" || arg.startsWith("--password-file=")) {
+        const parsed = parseFlagValue(args, i, "--password-file");
+        passwordFile = parsed.value;
         i = parsed.nextIndex;
         continue;
       }
@@ -101,7 +101,8 @@ export async function runUsersCli(
         continue;
       }
       if (arg.startsWith("-")) {
-        throw new Error(`Unknown option: ${arg}`);
+        // The value may be a password.
+        throw new Error(`Unknown option: ${arg.split("=", 1)[0]!}`);
       }
       positional.push(arg);
     }
@@ -164,7 +165,6 @@ export async function runUsersCli(
     }
 
     async function resolvePassword(): Promise<string | undefined> {
-      if (password !== undefined) return password;
       if (passwordStdin) {
         const chunks: Buffer[] = [];
         for await (const chunk of process.stdin) {
@@ -172,11 +172,11 @@ export async function runUsersCli(
             typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer),
           );
         }
-        return Buffer.concat(chunks)
-          .toString("utf8")
-          .replace(/[\r\n]+$/u, "");
+        return Buffer.concat(chunks).toString("utf8");
       }
-      return process.env.MUSICOCIEL_PASSWORD || undefined;
+      return passwordFile === undefined
+        ? undefined
+        : readSecretFile(process.cwd(), passwordFile, "--password-file");
     }
 
     if (command === "add") {
@@ -225,7 +225,7 @@ export async function runUsersCli(
       const resolvedPassword = await resolvePassword();
       if (!resolvedPassword)
         throw new Error(
-          "Missing password (pass --password-stdin, MUSICOCIEL_PASSWORD, or --password)",
+          "Missing password (pass --password-stdin or --password-file)",
         );
       const ok = await accounts.setPassword(target, resolvedPassword);
       if (!ok) throw new Error(`User "${target}" not found`);

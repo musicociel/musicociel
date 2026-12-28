@@ -673,7 +673,6 @@
   "tooManySubjects": "Too many users or devices were selected.",
   "unauthorized": "You are not authorized to perform this action.",
   "unknownProvider": "The sign-in provider is unavailable.",
-  "usernameReserved": "That username is reserved.",
   "usernameTaken": "That username is already in use.",
   "invalidPassword": "Passwords must be at least 8 characters long.",
   "invalidUsername": "The username is invalid.",

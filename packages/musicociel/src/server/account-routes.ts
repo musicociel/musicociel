@@ -76,8 +76,6 @@ export interface AccountRoutesContext {
   mailer?: Mailer;
   now?: () => number;
   clientAddress?: (req: IncomingMessage) => string;
-  /** Declarative provider-scoped admin identities (`local:<username>` or `oidc:<provider>:<subOrUsername>`). */
-  adminIdentities?: readonly string[];
   onSessionChange?: () => void;
   baseUrlOf(req: IncomingMessage): string;
   isSecureRequest(req: IncomingMessage): boolean;
@@ -160,7 +158,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   const accounts = ctx.accounts as AccountStore;
   const oidc = ctx.oidc as OidcManager;
   const directory = createDirectory({ auth, accounts });
-  const adminIdentities = new Set(ctx.adminIdentities ?? []);
   const attempts = new Map<
     string,
     { timestamps: number[]; windowMs: number }
@@ -260,15 +257,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         "If you did not request this, you can ignore this message.",
       ].join("\n"),
     });
-  }
-
-  async function applyDeclarativeAdminSeed(
-    userId: string,
-    candidates: readonly string[],
-  ): Promise<void> {
-    if (candidates.some((c) => adminIdentities.has(c))) {
-      await auth.seedAdmins([userSubject(userId)]);
-    }
   }
 
   return async function handleAccountRoutes(
@@ -463,11 +451,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 401, { error: "invalid_credentials" });
         return true;
       }
-      if (user.localUsername) {
-        await applyDeclarativeAdminSeed(user.id, [
-          `local:${user.localUsername}`,
-        ]);
-      }
       const session = await accounts.createSession(user, "local");
       ctx.writeJson(
         res,
@@ -515,10 +498,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         auth.allowsLocalSignupForInvite(body.inviteSecret);
       if (!inviteAllowed) {
         ctx.writeJson(res, 403, { error: "signup_disabled" });
-        return true;
-      }
-      if (adminIdentities.has(`local:${normalizedUsername}`)) {
-        ctx.writeJson(res, 409, { error: "username_reserved" });
         return true;
       }
       try {
@@ -706,13 +685,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         }
 
         const account = await accounts.findOrProvisionOidcUser(result.identity);
-        const seedCandidates = [
-          `oidc:${result.identity.provider}:${result.identity.subject}`,
-          ...(result.identity.username
-            ? [`oidc:${result.identity.provider}:${result.identity.username}`]
-            : []),
-        ];
-        await applyDeclarativeAdminSeed(account.id, seedCandidates);
         const user = {
           id: account.id,
           name: account.name,
@@ -814,17 +786,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         typeof body.password !== "string"
       ) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
-        return true;
-      }
-      const normalizedUsername = normalizeUsername(body.username);
-      const currentUsername = accounts.getUser(
-        principal.user.id,
-      )?.localUsername;
-      if (
-        adminIdentities.has(`local:${normalizedUsername}`) &&
-        normalizeUsername(currentUsername ?? "") !== normalizedUsername
-      ) {
-        ctx.writeJson(res, 409, { error: "username_reserved" });
         return true;
       }
       try {

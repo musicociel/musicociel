@@ -163,6 +163,8 @@ export interface AuthOptions {
   policy: AuthPolicy;
   store?: AdminFileStore;
   cookieSigner?: CookieSigner;
+  /** File holding the shared cookie key, instead of a generated one. */
+  cookieSecretFile?: string;
   resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
   isUserActive?: (userId: string) => boolean;
   isUserPrincipalActive?: (principal: Principal) => boolean;
@@ -473,7 +475,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
   const cookieSigner =
     options.cookieSigner ??
-    createCookieSigner(await loadOrCreateCookieSecret(authDir));
+    createCookieSigner(
+      await loadOrCreateCookieSecret(authDir, options.cookieSecretFile),
+    );
 
   const store = options.store ?? createDirFileStore(authDir);
 

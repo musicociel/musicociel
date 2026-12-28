@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
 
 export interface OidcClaimsConfig {
@@ -26,6 +26,7 @@ export interface SmtpConfig {
   secure: boolean;
   requireTls?: boolean;
   user?: string;
+  password?: string;
   from: string;
 }
 
@@ -33,8 +34,9 @@ export interface ServerConfig {
   publicUrl?: string;
   ui?: string;
   trustProxy?: boolean;
+  /** Absolute path; the key is generated in the data directory without it. */
+  cookieSecretFile?: string;
   smtp?: SmtpConfig;
-  admins: string[];
   auth: {
     oidc: OidcProviderConfig[];
   };
@@ -64,10 +66,22 @@ function asStringMap(value: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function envSecretForProvider(id: string): string | undefined {
-  const normalized = id.replace(/[^a-zA-Z0-9]+/gu, "_").toUpperCase();
-  const value = process.env[`MUSICOCIEL_OIDC_${normalized}_CLIENT_SECRET`];
-  return value?.trim() || undefined;
+/** The file must contain exactly the secret. `path` is relative to the data directory. */
+export async function readSecretFile(
+  dataDir: string,
+  path: string,
+  setting: string,
+): Promise<string> {
+  const file = resolve(dataDir, path);
+  let secret: string;
+  try {
+    secret = await readFile(file, "utf8");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    throw new Error(`Cannot read ${setting} "${file}": ${code ?? "error"}`);
+  }
+  if (!secret) throw new Error(`${setting} "${file}" is empty`);
+  return secret;
 }
 
 function parseBoolean(value: unknown): boolean | undefined {
@@ -97,35 +111,40 @@ function parsePort(value: unknown): number | undefined {
     : undefined;
 }
 
-function parseSmtp(raw: unknown): SmtpConfig | undefined {
+async function parseSmtp(
+  raw: unknown,
+  dataDir: string,
+): Promise<SmtpConfig | undefined> {
   const obj =
     raw && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : {};
-  const host = asString(process.env.MUSICOCIEL_SMTP_HOST) ?? asString(obj.host);
-  const port =
-    parsePort(process.env.MUSICOCIEL_SMTP_PORT) ?? parsePort(obj.port);
-  const secure =
-    parseBoolean(process.env.MUSICOCIEL_SMTP_SECURE) ??
-    parseBoolean(obj.secure) ??
-    false;
-  const requireTls =
-    parseBoolean(process.env.MUSICOCIEL_SMTP_REQUIRE_TLS) ??
-    parseBoolean(obj.requireTls ?? obj.require_tls);
-  const user = asString(process.env.MUSICOCIEL_SMTP_USER) ?? asString(obj.user);
-  const from = asString(process.env.MUSICOCIEL_SMTP_FROM) ?? asString(obj.from);
+  const host = asString(obj.host);
+  const port = parsePort(obj.port);
+  const secure = parseBoolean(obj.secure) ?? false;
+  const requireTls = parseBoolean(obj.requireTls ?? obj.require_tls);
+  const user = asString(obj.user);
+  const from = asString(obj.from);
   if (!host || !port || !from) return undefined;
+  const passwordFile = asString(obj.passwordFile ?? obj.password_file);
+  const password = passwordFile
+    ? await readSecretFile(dataDir, passwordFile, "smtp.passwordFile")
+    : undefined;
   return {
     host,
     port,
     secure,
     ...(requireTls === undefined ? {} : { requireTls }),
     ...(user ? { user } : {}),
+    ...(password ? { password } : {}),
     from,
   };
 }
 
-function parseOidcProvider(raw: unknown): OidcProviderConfig | undefined {
+async function parseOidcProvider(
+  raw: unknown,
+  dataDir: string,
+): Promise<OidcProviderConfig | undefined> {
   if (!raw || typeof raw !== "object") return undefined;
   const obj = raw as Record<string, unknown>;
   const id = asString(obj.id);
@@ -133,8 +152,16 @@ function parseOidcProvider(raw: unknown): OidcProviderConfig | undefined {
   const clientId = asString(obj.clientId ?? obj.client_id);
   if (!id || !issuer || !clientId) return undefined;
   const name = asString(obj.name);
-  const clientSecret =
-    asString(obj.clientSecret ?? obj.client_secret) ?? envSecretForProvider(id);
+  const clientSecretFile = asString(
+    obj.clientSecretFile ?? obj.client_secret_file,
+  );
+  const clientSecret = clientSecretFile
+    ? await readSecretFile(
+        dataDir,
+        clientSecretFile,
+        `clientSecretFile of OIDC provider "${id}"`,
+      )
+    : undefined;
   const scopes = asStringArray(obj.scopes);
   const rawClaims =
     obj.claims && typeof obj.claims === "object"
@@ -180,7 +207,6 @@ export function normalizePublicUrl(
 export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const empty: ServerConfig = {
     trustProxy: false,
-    admins: [],
     auth: { oidc: [] },
   };
   const filePath = join(dataDir, "config.yml");
@@ -200,22 +226,26 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
   const ui = asString(root.ui);
   const rawTrustProxy = root.trustProxy ?? root.trust_proxy;
   const trustProxy = typeof rawTrustProxy === "boolean" ? rawTrustProxy : false;
-  const smtp = parseSmtp(root.smtp);
-  const admins = asStringArray(root.admins);
+  const cookieSecretFile = asString(
+    root.cookieSecretFile ?? root.cookie_secret_file,
+  );
+  const smtp = await parseSmtp(root.smtp, dataDir);
   const authObj =
     root.auth && typeof root.auth === "object"
       ? (root.auth as Record<string, unknown>)
       : undefined;
   const rawOidc = Array.isArray(authObj?.oidc) ? authObj.oidc : [];
-  const oidc = rawOidc
-    .map(parseOidcProvider)
-    .filter((item): item is OidcProviderConfig => item !== undefined);
+  const oidc = (
+    await Promise.all(rawOidc.map((raw) => parseOidcProvider(raw, dataDir)))
+  ).filter((item): item is OidcProviderConfig => item !== undefined);
   return {
     ...(publicUrl ? { publicUrl } : {}),
     ...(ui ? { ui } : {}),
     trustProxy,
+    ...(cookieSecretFile
+      ? { cookieSecretFile: resolve(dataDir, cookieSecretFile) }
+      : {}),
     ...(smtp ? { smtp } : {}),
-    admins,
     auth: { oidc },
   };
 }

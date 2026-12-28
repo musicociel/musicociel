@@ -13,11 +13,41 @@ header. Direct requests without that header use the socket address.
 
 ---
 
+## Secret files
+
+Secrets are read from files at startup. `config.yml` holds only their paths,
+relative to the data directory or absolute:
+
+```yaml
+cookieSecretFile: /run/secrets/musicociel-cookie
+smtp:
+  passwordFile: /run/secrets/musicociel-smtp
+auth:
+  oidc:
+    - id: authelia
+      issuer: https://auth.example.org
+      clientId: musicociel
+      clientSecretFile: /run/secrets/musicociel-oidc
+```
+
+- Each file contains exactly the secret: spaces and newlines count, including a
+  newline at the end. Write it with `printf %s` or pipe it through `tr -d '\n'`,
+  as `echo` and most editors add one. Make it readable only by the server's user.
+- A missing or empty file stops the server at startup.
+- `cookieSecretFile` holds at least 64 hex characters (`openssl rand -hex 32 | tr -d '\n'`).
+  Without it, the server creates `auth/cookie-secret` in its data directory.
+- The server needs the actual value of these three secrets, so a hash can't
+  replace them.
+- Files are the only source: a secret in an environment variable or directly in
+  `config.yml` is ignored.
+
+---
+
 ## Email verification and password recovery
 
 Configure `publicUrl` and SMTP to enable verification and password-reset mail.
-SMTP passwords are read only from `MUSICOCIEL_SMTP_PASSWORD`; do not put a
-password in `config.yml`.
+The SMTP password is read from the file set in `passwordFile` (see
+[Secret files](#secret-files)).
 
 ```yaml
 publicUrl: https://music.example.org
@@ -27,13 +57,11 @@ smtp:
   secure: false
   requireTls: true
   user: musicociel
+  passwordFile: /run/secrets/musicociel-smtp
   from: Musicociel <no-reply@example.org>
 ```
 
-The SMTP settings can also be supplied with `MUSICOCIEL_SMTP_HOST`,
-`MUSICOCIEL_SMTP_PORT`, `MUSICOCIEL_SMTP_SECURE`, `MUSICOCIEL_SMTP_USER`, and
-`MUSICOCIEL_SMTP_FROM`. `requireTls` (or `require_tls`) defaults to true when
-`secure` is false; `MUSICOCIEL_SMTP_REQUIRE_TLS=1|0` overrides it. Disable
+`requireTls` (or `require_tls`) defaults to true when `secure` is false. Disable
 STARTTLS only for a trusted local plaintext relay. If SMTP or `publicUrl` is
 missing, mail actions stay disabled. Use `musicociel users reset-link
 <username>` to generate a 24-hour set-password link for an account without a

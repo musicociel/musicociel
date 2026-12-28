@@ -33,7 +33,6 @@ import {
   createOidcManager,
   diffEntityChanges,
   formatEntityJson,
-  normalizeUsername,
   patFromAuthHeader,
   readJsonEntities,
   sessionTokenFromCookie,
@@ -160,8 +159,8 @@ export interface ServerConfig {
   uiPath?: string;
   uiOverride?: ServerUiOverride;
   trustProxy?: boolean;
-  admins?: string[];
   oidc?: OidcProviderConfig[];
+  cookieSecretFile?: string;
   smtp?: SmtpConfig;
   allowPublicLibraries?: boolean;
   allowGitAccess?: boolean;
@@ -613,11 +612,10 @@ export async function startServer(
   const dataDir = resolve(config.dataDir ?? defaultDataDir());
   const principalResolver = testPrincipalResolver(config);
   const authNow = testAuthNow(config);
-  const password = process.env.MUSICOCIEL_SMTP_PASSWORD?.trim();
-  const mailEnabled = mailConfigured(config.smtp, config.publicUrl, password);
+  const mailEnabled = mailConfigured(config.smtp, config.publicUrl);
   const mailer =
     mailEnabled && config.smtp
-      ? (testMailer(config) ?? createSmtpMailer(config.smtp, password))
+      ? (testMailer(config) ?? createSmtpMailer(config.smtp))
       : undefined;
   await mkdir(dataDir, { recursive: true });
   const realDataDir = await realpath(dataDir);
@@ -748,6 +746,9 @@ export async function startServer(
   const authRef: { current?: AuthEngine } = {};
   const auth = await createAuth({
     dataDir,
+    ...(config.cookieSecretFile
+      ? { cookieSecretFile: config.cookieSecretFile }
+      : {}),
     store: adminStore,
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
@@ -870,35 +871,6 @@ export async function startServer(
     return auth.principalOf(req, tokenFromQuery);
   }
 
-  // Declarative admin seeding from config / CLI
-  const adminIdentities: string[] = [];
-  const adminSubjectsToSeed: string[] = [];
-  for (const raw of config.admins ?? []) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    if (trimmed.startsWith("group:")) {
-      adminSubjectsToSeed.push(trimmed);
-    } else if (trimmed.startsWith("user:")) {
-      const id = trimmed.slice("user:".length);
-      if (id.includes(":")) {
-        adminIdentities.push(id);
-      } else {
-        adminIdentities.push(`local:${normalizeUsername(id)}`);
-        const existing =
-          accounts.findUserByLocalUsername(id) ?? accounts.getUser(id);
-        if (existing) adminSubjectsToSeed.push(userSubject(existing.id));
-      }
-    } else {
-      adminIdentities.push(`local:${normalizeUsername(trimmed)}`);
-      const existing =
-        accounts.findUserByLocalUsername(trimmed) ?? accounts.getUser(trimmed);
-      if (existing) adminSubjectsToSeed.push(userSubject(existing.id));
-    }
-  }
-  if (adminSubjectsToSeed.length > 0) {
-    await auth.seedAdmins(adminSubjectsToSeed);
-  }
-
   const oidc = createOidcManager(config.oidc ?? [], {
     signer: auth.cookieSigner,
   });
@@ -939,7 +911,6 @@ export async function startServer(
     ...(mailer ? { mailer } : {}),
     ...(authNow ? { now: authNow } : {}),
     clientAddress,
-    adminIdentities,
     onSessionChange: () => {
       void liveServerRef.current?.refreshAccess();
     },
@@ -2421,7 +2392,6 @@ export function parseCliArgs(args: string[]): {
 } {
   const config: ServerConfig = {};
   const libraries: LibraryConfig[] = [];
-  const admins: string[] = [];
   let positional: string | undefined;
   let pairRights: string[] | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -2440,12 +2410,6 @@ export function parseCliArgs(args: string[]): {
         throw new Error(
           "--pair roles must be admin,createLibraries,createSessions",
         );
-    } else if (arg === "--admin") {
-      const value = args[++i];
-      if (!value) throw new Error("--admin requires a subject");
-      admins.push(value);
-    } else if (arg.startsWith("--admin=")) {
-      admins.push(arg.slice("--admin=".length));
     } else if (arg === "--public-url") {
       const value = args[++i];
       if (!value) throw new Error("--public-url requires a URL");
@@ -2504,7 +2468,6 @@ export function parseCliArgs(args: string[]): {
       throw new Error(`Invalid library name: ${library.name}`);
   assertUniqueLibraryNames(libraries);
   if (libraries.length) config.libraries = libraries;
-  if (admins.length) config.admins = admins;
   return {
     config,
     noticePaths: libraries.map(({ path }) => path),
@@ -2586,10 +2549,12 @@ export async function runCli(
     ...parsed.config,
     ...(publicUrl ? { publicUrl } : {}),
     trustProxy,
+    ...(fileConfig.cookieSecretFile
+      ? { cookieSecretFile: fileConfig.cookieSecretFile }
+      : {}),
     ...(smtp ? { smtp } : {}),
     ...(uiOverride ? { uiOverride } : {}),
     ...(fileConfig.auth.oidc.length > 0 ? { oidc: fileConfig.auth.oidc } : {}),
-    admins: [...fileConfig.admins, ...(parsed.config.admins ?? [])],
   };
   const running = await startServer(mergedConfig);
   const urls = advertisedUrls(running.host, running.port);

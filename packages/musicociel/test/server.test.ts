@@ -322,89 +322,6 @@ describe("Musicociel server", () => {
     ]);
   });
 
-  it("rejects reserved local usernames for non-admin account updates", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-reserved-"));
-    directories.push(dataDir);
-    const server = await startServer({
-      dataDir,
-      port: 0,
-      host: "127.0.0.1",
-      admins: ["reserved-user", "Alice"],
-    });
-    runningServers.push(server);
-    const baseUrl = `http://127.0.0.1:${server.port}`;
-    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
-
-    const created = await fetch(`${baseUrl}/api/auth/users`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: adminCookie,
-      },
-      body: JSON.stringify({
-        username: "member",
-        password: "member-password-123",
-      }),
-    });
-    expect(created.status).toBe(201);
-
-    const login = await fetch(`${baseUrl}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: "member",
-        password: "member-password-123",
-      }),
-    });
-    expect(login.status).toBe(200);
-    const memberCookie = login.headers.get("set-cookie")?.split(";")[0];
-    expect(memberCookie).toBeTruthy();
-
-    const reserved = await fetch(`${baseUrl}/api/auth/me/local`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: memberCookie!,
-      },
-      body: JSON.stringify({
-        username: "reserved-user",
-        password: "member-password-123",
-      }),
-    });
-    expect(reserved.status).toBe(409);
-    expect(await reserved.json()).toEqual({ error: "username_reserved" });
-
-    const inviteResponse = await fetch(`${baseUrl}/api/auth/invites`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: adminCookie,
-      },
-      body: JSON.stringify({
-        label: "Reserved Alice",
-        groups: [],
-        allowLocalSignup: true,
-        expiresInMinutes: 60,
-      }),
-    });
-    expect(inviteResponse.status).toBe(201);
-    const { invite } = (await inviteResponse.json()) as {
-      invite: { secret: string };
-    };
-    const aliceSignup = await fetch(`${baseUrl}/api/auth/signup`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: "alice",
-        name: "Alice",
-        password: "alice-password-123",
-        inviteSecret: invite.secret,
-      }),
-    });
-    expect(aliceSignup.status).toBe(409);
-    expect(await aliceSignup.json()).toEqual({ error: "username_reserved" });
-  });
-
   it("throttles login and signup attempts per normalized username", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-throttle-"));
     directories.push(dataDir);
@@ -1126,7 +1043,58 @@ describe("Musicociel server", () => {
     expect(patReset.status).toBe(403);
   });
 
-  it("loads SMTP environment overrides without accepting a config-file password", async () => {
+  it("reads secrets from files", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-secrets-"));
+    directories.push(dataDir);
+    const load = async (lines: string[]) => {
+      await writeFile(join(dataDir, "config.yml"), lines.join("\n"));
+      return loadServerConfig(dataDir);
+    };
+    const provider = (secret: string) => [
+      "auth:",
+      "  oidc:",
+      "    - id: sso",
+      "      issuer: https://sso.example.test",
+      "      clientId: music",
+      `      ${secret}`,
+    ];
+    await writeFile(join(dataDir, "oidc-secret"), "client-secret");
+    const loaded = await load([
+      "cookieSecretFile: cookie-key",
+      ...provider("clientSecretFile: oidc-secret"),
+    ]);
+    expect(loaded.cookieSecretFile).toBe(join(dataDir, "cookie-key"));
+    expect(loaded.auth.oidc[0]?.clientSecret).toBe("client-secret");
+
+    await expect(load(provider("clientSecretFile: missing"))).rejects.toThrow(
+      /clientSecretFile.*ENOENT/u,
+    );
+    await writeFile(join(dataDir, "empty"), "");
+    await expect(load(provider("clientSecretFile: empty"))).rejects.toThrow(
+      /is empty/u,
+    );
+  });
+
+  it("signs sessions with the configured cookie secret file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "musicociel-cookie-file-"));
+    directories.push(root);
+    const start = (cookieSecretFile: string) =>
+      startServer({
+        dataDir: join(root, "data"),
+        port: 0,
+        host: "127.0.0.1",
+        cookieSecretFile,
+      });
+    const cookieSecretFile = join(root, "cookie-key");
+    await expect(start(cookieSecretFile)).rejects.toThrow(/ENOENT/u);
+    await writeFile(cookieSecretFile, "ab".repeat(32));
+    runningServers.push(await start(cookieSecretFile));
+    await expect(
+      readFile(join(root, "data", "auth", "cookie-secret")),
+    ).rejects.toThrow(/ENOENT/u);
+  });
+
+  it("loads SMTP settings and reads the password from a file", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-smtp-config-"));
     directories.push(dataDir);
     const configPath = join(dataDir, "config.yml");
@@ -1140,45 +1108,25 @@ describe("Musicociel server", () => {
         "  require_tls: false",
         "  user: file-user",
         "  from: file@example.test",
-        "  password: forbidden-file-password",
+        "  passwordFile: smtp-password",
       ].join("\n"),
     );
-    vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "");
-    vi.stubEnv("MUSICOCIEL_SMTP_HOST", "env-smtp.example.test");
-    vi.stubEnv("MUSICOCIEL_SMTP_PORT", "2526");
-    vi.stubEnv("MUSICOCIEL_SMTP_SECURE", "true");
-    vi.stubEnv("MUSICOCIEL_SMTP_USER", "env-user");
-    vi.stubEnv("MUSICOCIEL_SMTP_FROM", "env@example.test");
-    vi.stubEnv("MUSICOCIEL_SMTP_PASSWORD", "env-only-password");
-    try {
-      const fileConfigured = await loadServerConfig(dataDir);
-      expect(fileConfigured.smtp?.requireTls).toBe(false);
-
-      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "1");
-      const loaded = await loadServerConfig(dataDir);
-      expect(loaded.smtp).toEqual({
-        host: "env-smtp.example.test",
-        port: 2526,
-        secure: true,
-        requireTls: true,
-        user: "env-user",
-        from: "env@example.test",
-      });
-      expect(loaded.smtp).not.toHaveProperty("password");
-
-      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "0");
-      expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(false);
-
-      vi.stubEnv("MUSICOCIEL_SMTP_REQUIRE_TLS", "");
-      const configText = await readFile(configPath, "utf8");
-      await writeFile(
-        configPath,
-        configText.replace("require_tls: false", "requireTls: true"),
-      );
-      expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await writeFile(join(dataDir, "smtp-password"), " file-password\n");
+    expect((await loadServerConfig(dataDir)).smtp).toEqual({
+      host: "file-smtp.example.test",
+      port: 2525,
+      secure: false,
+      requireTls: false,
+      user: "file-user",
+      password: " file-password\n",
+      from: "file@example.test",
+    });
+    const configText = await readFile(configPath, "utf8");
+    await writeFile(
+      configPath,
+      configText.replace("require_tls: false", "requireTls: true"),
+    );
+    expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(true);
 
     const emptyDataDir = join(dataDir, "without-public-url");
     const server = await startServer({

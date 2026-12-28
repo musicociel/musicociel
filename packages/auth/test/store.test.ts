@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,11 +42,8 @@ function countingStore(inner: AdminFileStore): AdminFileStore & {
 
 describe("cookie secret & stateless sessions & AdminFileStore", () => {
   const tempDirs: string[] = [];
-  const originalEnv = process.env.MUSICOCIEL_COOKIE_SECRET;
 
   afterEach(async () => {
-    if (originalEnv === undefined) delete process.env.MUSICOCIEL_COOKIE_SECRET;
-    else process.env.MUSICOCIEL_COOKIE_SECRET = originalEnv;
     await Promise.all(
       tempDirs
         .splice(0)
@@ -60,17 +57,25 @@ describe("cookie secret & stateless sessions & AdminFileStore", () => {
     return dir;
   }
 
-  it("loads MUSICOCIEL_COOKIE_SECRET from env and validates hex format", async () => {
+  it("reads the cookie secret from a configured file and never creates that file", async () => {
     const dir = await makeDir();
+    const file = join(dir, "shared-key");
+    await expect(loadOrCreateCookieSecret(dir, file)).rejects.toThrow(
+      /ENOENT/u,
+    );
+
     const hex = randomBytes(32).toString("hex");
-    process.env.MUSICOCIEL_COOKIE_SECRET = hex;
-    const secret = await loadOrCreateCookieSecret(dir);
+    await writeFile(file, hex);
+    const secret = await loadOrCreateCookieSecret(dir, file);
     expect(secret.toString("hex")).toBe(hex);
 
-    process.env.MUSICOCIEL_COOKIE_SECRET = "too-short";
-    await expect(loadOrCreateCookieSecret(dir)).rejects.toThrow(
-      /MUSICOCIEL_COOKIE_SECRET/u,
-    );
+    for (const invalid of ["too-short", `${hex}\n`]) {
+      await writeFile(file, invalid);
+      await expect(loadOrCreateCookieSecret(dir, file)).rejects.toThrow(
+        /Cookie secret file/u,
+      );
+    }
+    expect(await readdir(dir)).toEqual(["shared-key"]);
   });
 
   it("validates stateless sessions across two instances and revokes via sessionVersion + reload", async () => {

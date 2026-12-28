@@ -673,7 +673,6 @@
   "tooManySubjects": "Trop d’utilisateurs ou d’appareils ont été sélectionnés.",
   "unauthorized": "Vous n’êtes pas autorisé à effectuer cette action.",
   "unknownProvider": "Le fournisseur de connexion est indisponible.",
-  "usernameReserved": "Ce nom d’utilisateur est réservé.",
   "usernameTaken": "Ce nom d’utilisateur est déjà utilisé.",
   "invalidPassword": "Le mot de passe doit comporter au moins 8 caractères.",
   "invalidUsername": "Le nom d’utilisateur est invalide.",

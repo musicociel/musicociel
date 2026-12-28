@@ -66,21 +66,23 @@ export function createCookieSigner(secret: Buffer): CookieSigner {
   return { sign, verify, signJson, verifyJson };
 }
 
+/** A configured `secretFile` must exist; the default one is created when missing. */
 export async function loadOrCreateCookieSecret(
   dataDir: string,
+  secretFile?: string,
 ): Promise<Buffer> {
-  const envSecret = process.env.MUSICOCIEL_COOKIE_SECRET?.trim();
-  if (envSecret) {
-    if (!/^[0-9a-f]{64,}$/iu.test(envSecret) || envSecret.length % 2 !== 0) {
+  if (secretFile) {
+    const hex = await readFile(secretFile, "utf8");
+    if (!/^[0-9a-f]{64,}$/iu.test(hex) || hex.length % 2 !== 0) {
       throw new Error(
-        "MUSICOCIEL_COOKIE_SECRET must be a valid hex string of at least 32 bytes (64 hex chars)",
+        `Cookie secret file "${secretFile}" must contain only a hex string of at least 32 bytes (64 hex chars), without a newline`,
       );
     }
-    return Buffer.from(envSecret, "hex");
+    return Buffer.from(hex, "hex");
   }
   const filePath = join(dataDir, "cookie-secret");
   try {
-    const raw = (await readFile(filePath, "utf8")).trim();
+    const raw = await readFile(filePath, "utf8");
     const buf = Buffer.from(raw, "hex");
     if (buf.length >= 32) return buf;
   } catch (error) {
@@ -89,7 +91,7 @@ export async function loadOrCreateCookieSecret(
   const secret = randomBytes(32);
   await mkdir(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
-  await writeFile(tmp, `${secret.toString("hex")}\n`, {
+  await writeFile(tmp, secret.toString("hex"), {
     encoding: "utf8",
     mode: 0o600,
   });
