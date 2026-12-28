@@ -179,13 +179,25 @@ a {
 .song-section {
   break-inside: avoid;
   margin: 0 0 1.5rem;
-  padding: 0.25rem 0.35rem 0.5rem;
+  padding: 0.25rem 0.35rem 0.5rem 0.55rem;
   overflow-wrap: anywhere;
 }
 
-.song-section.active {
+.song-section.active,
+.song-section.selectable.active:hover {
   border-radius: 0.625rem;
-  background: color-mix(in srgb, #9333ea 8%, transparent);
+  background: color-mix(in srgb, var(--color-brand-600) 18%, transparent);
+  box-shadow:
+    inset 0.3rem 0 0 var(--color-brand-600),
+    inset 0 0 0 1px var(--color-brand-600);
+}
+
+.dark .song-section.active,
+.dark .song-section.selectable.active:hover {
+  background: color-mix(in srgb, var(--color-brand-500) 34%, transparent);
+  box-shadow:
+    inset 0.3rem 0 0 var(--color-brand-300),
+    inset 0 0 0 1px var(--color-brand-400);
 }
 
 .song-section.selectable {

@@ -771,5 +771,17 @@
   "localSongInlined": "Ajouté en chant intégré (depuis une bibliothèque locale)",
   "createInlineSong": "Ajouter un chant intégré",
   "newInlineSongTitle": "Chant intégré sans titre",
-  "crossLibraryRef": "{library}"
+  "crossLibraryRef": "{library}",
+  "menuSongOrList": "Chant / liste",
+  "menuView": "Affichage",
+  "menuAccount": "Compte et appareil",
+  "menuAdmin": "Administration",
+  "fullscreen": "Plein écran",
+  "exitFullscreen": "Quitter le plein écran",
+  "discardChanges": "Abandonner les modifications",
+  "launchFileError": "Le navigateur a bloqué l’accès à ce fichier. Choisissez-le à nouveau avec le sélecteur de fichiers.",
+  "sessionName": "Nom de la session",
+  "createSession": "Créer la session",
+  "disableUser": "Désactiver",
+  "enableUser": "Activer"
 }

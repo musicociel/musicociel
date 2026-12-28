@@ -14,18 +14,30 @@
   } from "#lib/app-header";
   import * as m from "#lib/paraglide/messages.js";
   import { appLinkParams, loadUiConfig } from "#lib/api";
-  import { installLaunchQueueConsumer } from "#lib/file-launch";
+  import {
+    handleLaunchedFiles,
+    installLaunchQueueConsumer,
+    type LaunchNavigationTarget,
+  } from "#lib/file-launch";
+  import { pickLocalFiles } from "@musicociel/repository";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import HeaderStart from "#lib/HeaderStart.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import CurrentSessionToast from "#lib/CurrentSessionToast.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import Alert from "#lib/ui/Alert.svelte";
+  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
+  import Menu from "#lib/ui/Menu.svelte";
+  import PageHeader from "#lib/ui/PageHeader.svelte";
+  import { menuItemClass } from "#lib/ui/menu-classes";
+  import { confirmState } from "#lib/confirm.svelte";
+  import { watchTheme } from "#lib/theme";
 
   let { children } = $props();
   let globalSearchOpen = $state(false);
+  let launchFailed = $state(false);
   let headerTitle = $state<string | undefined>();
   let headerActions = $state<AppHeaderAction[]>([]);
   let headerMenuActions = $state<AppHeaderMenuActions>({});
@@ -86,6 +98,7 @@
       window.location.reload();
     };
     window.addEventListener("vite:preloadError", handlePreloadError);
+    const unwatchTheme = watchTheme();
     if (window.sessionStorage.getItem(preloadReloadKey) === "1")
       window.sessionStorage.removeItem(preloadReloadKey);
     if (
@@ -97,62 +110,80 @@
         .catch((error: unknown) =>
           console.error("Could not register the service worker", error),
         );
-    installLaunchQueueConsumer(
-      async (target) => {
-        if (target.classification.kind === "setlist") {
-          await goto(
-            resolve("/lib/[library]/setlist/[...path]", {
-              library: target.library,
-              path: target.path,
-            }),
-          );
-          return;
-        }
-        if (target.classification.kind === "song") {
-          await goto(
-            resolve("/lib/[library]/song/[...path]", {
-              library: target.library,
-              path: target.path,
-            }),
-          );
-          return;
-        }
-        if (
-          target.classification.kind === "arrangement" &&
-          target.openedInMountedFolder &&
-          target.classification.leadsheet
-        ) {
-          try {
-            const leadsheetPath = resolveReference(
-              target.path,
-              target.classification.leadsheet,
-            );
-            await goto(
-              resolve("/lib/[library]/song/[...path]", {
-                library: target.library,
-                path: leadsheetPath,
-              }),
-            );
-            return;
-          } catch {
-            // Fall through to home when the leadsheet reference cannot be resolved.
-          }
-        }
-        await goto(resolve("/"));
+    installLaunchQueueConsumer(openLaunchTarget, {
+      onError: (error) => {
+        console.error("Could not open the launched file", error);
+        launchFailed = true;
       },
-      {
-        isEnabled: async () => {
-          try {
-            return (await loadUiConfig()).features.localFiles;
-          } catch {
-            return true;
-          }
-        },
+      isEnabled: async () => {
+        try {
+          return (await loadUiConfig()).features.localFiles;
+        } catch {
+          return true;
+        }
       },
-    );
-    return () =>
+    });
+    return () => {
+      unwatchTheme();
       window.removeEventListener("vite:preloadError", handlePreloadError);
+    };
   });
+
+  async function openLaunchTarget(target: LaunchNavigationTarget) {
+    if (target.classification.kind === "setlist") {
+      await goto(
+        resolve("/lib/[library]/setlist/[...path]", {
+          library: target.library,
+          path: target.path,
+        }),
+      );
+      return;
+    }
+    if (target.classification.kind === "song") {
+      await goto(
+        resolve("/lib/[library]/song/[...path]", {
+          library: target.library,
+          path: target.path,
+        }),
+      );
+      return;
+    }
+    if (
+      target.classification.kind === "arrangement" &&
+      target.openedInMountedFolder &&
+      target.classification.leadsheet
+    ) {
+      try {
+        const leadsheetPath = resolveReference(
+          target.path,
+          target.classification.leadsheet,
+        );
+        await goto(
+          resolve("/lib/[library]/song/[...path]", {
+            library: target.library,
+            path: leadsheetPath,
+          }),
+        );
+        return;
+      } catch {
+        // Fall through to home when the leadsheet reference cannot be resolved.
+      }
+    }
+    await goto(resolve("/"));
+  }
+
+  async function pickLaunchedFile() {
+    try {
+      const handles = await pickLocalFiles();
+      if (!handles?.length) return;
+      const target = await handleLaunchedFiles(handles);
+      launchFailed = false;
+      if (target) await openLaunchTarget(target);
+    } catch (error) {
+      console.error("Could not open the picked file", error);
+      launchFailed = true;
+    }
+  }
 </script>
 
 <svelte:head>
@@ -174,10 +205,7 @@
   <div
     class="flex h-dvh flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
   >
-    <header
-      class="z-20 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
-    >
-      <HeaderStart />
+    <PageHeader class="sm:gap-2 sm:px-3">
       <h1
         class="min-w-0 flex-1 truncate text-base font-semibold tracking-tight"
       >
@@ -187,36 +215,25 @@
         <div class="flex shrink-0 items-center gap-1">
           {#each headerActions as action (action.label)}
             {#if action.menuItems?.length && !action.disabled}
-              <details class="relative shrink-0">
-                <summary
-                  class="inline-flex min-h-9 cursor-pointer list-none items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-2 text-sm font-medium text-neutral-900 hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-500 sm:px-3 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
-                  aria-label={action.label}
-                  title={action.title ?? action.label}
-                >
+              <Menu
+                label={action.label}
+                title={action.title ?? action.label}
+                class="inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-2 text-sm font-medium text-neutral-900 hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-500 sm:px-3 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
+              >
+                {#snippet trigger()}
                   <action.icon size={16} aria-hidden="true" />
                   <span class="sr-only sm:not-sr-only">{action.label}</span>
-                </summary>
-                <div
-                  class="absolute right-0 top-full z-30 mt-1 grid min-w-44 gap-1 rounded-lg border border-neutral-200 bg-white p-1 shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
-                >
-                  {#each action.menuItems as item (item.label)}
-                    <button
-                      type="button"
-                      class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      onclick={(event) => {
-                        (
-                          event.currentTarget.closest(
-                            "details",
-                          ) as HTMLDetailsElement | null
-                        )?.removeAttribute("open");
-                        item.onclick();
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  {/each}
-                </div>
-              </details>
+                {/snippet}
+                {#each action.menuItems as item (item.label)}
+                  <button
+                    type="button"
+                    class={menuItemClass}
+                    onclick={item.onclick}
+                  >
+                    {item.label}
+                  </button>
+                {/each}
+              </Menu>
             {:else if action.iconOnly}
               <IconButton
                 icon={action.icon}
@@ -257,7 +274,7 @@
         onCopyToLibrary={headerMenuActions.onCopyToLibrary}
         onDownload={headerMenuActions.onDownload}
       />
-    </header>
+    </PageHeader>
     <main
       id="main"
       class="min-h-0 flex-1 overflow-auto overscroll-contain"
@@ -270,4 +287,35 @@
 
 {#if showLayoutGlobalSearch}
   <GlobalSearch showTrigger={false} bind:open={globalSearchOpen} />
+{/if}
+
+{#if launchFailed}
+  <div class="fixed inset-x-2 bottom-2 z-[60] mx-auto max-w-lg shadow-xl">
+    <Alert class="grid gap-2">
+      <p>{m.launchFileError()}</p>
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          onclick={() => (launchFailed = false)}
+        >
+          {m.close()}
+        </Button>
+        <Button size="sm" onclick={() => void pickLaunchedFile()}>
+          {m.openLocalFile()}
+        </Button>
+      </div>
+    </Alert>
+  </div>
+{/if}
+
+{#if confirmState.pending}
+  <ConfirmDialog
+    title={confirmState.pending.title}
+    message={confirmState.pending.message}
+    confirmLabel={confirmState.pending.confirmLabel}
+    danger={confirmState.pending.danger ?? true}
+    onConfirm={() => confirmState.pending?.settle(true)}
+    onCancel={() => confirmState.pending?.settle(false)}
+  />
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from "#lib/confirm.svelte";
   import { onMount } from "svelte";
   import type { DirectoryEntry } from "@musicociel/auth";
   import { apiErrorMessage } from "../../api-errors.js";
@@ -105,7 +106,12 @@
   async function deleteGroup(group: GroupRow) {
     error = "";
     errorMessage = "";
-    if (!window.confirm(m.confirmDeleteGroup({ name: group.name }))) return;
+    const confirmed = await confirmAction({
+      title: group.name,
+      message: m.confirmDeleteGroup({ name: group.name }),
+      confirmLabel: m.delete(),
+    });
+    if (!confirmed) return;
     const response = await fetch(
       `/api/auth/groups/${encodeURIComponent(group.id)}`,
       { method: "DELETE" },

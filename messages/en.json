@@ -771,5 +771,17 @@
   "localSongInlined": "Added as inline song (from local library)",
   "createInlineSong": "Add inline song",
   "newInlineSongTitle": "Untitled inline song",
-  "crossLibraryRef": "{library}"
+  "crossLibraryRef": "{library}",
+  "menuSongOrList": "Song / list",
+  "menuView": "View",
+  "menuAccount": "Account & device",
+  "menuAdmin": "Administration",
+  "fullscreen": "Full screen",
+  "exitFullscreen": "Exit full screen",
+  "discardChanges": "Discard changes",
+  "launchFileError": "The browser blocked access to this file. Choose it again with the file picker.",
+  "sessionName": "Session name",
+  "createSession": "Create session",
+  "disableUser": "Disable",
+  "enableUser": "Enable"
 }

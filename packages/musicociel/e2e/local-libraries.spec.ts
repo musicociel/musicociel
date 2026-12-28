@@ -14,7 +14,7 @@ test("browser-local library creates, edits, persists, and deletes a song", async
     .filter({ hasText: "Local" })
     .first();
   await expect(localCard).toBeVisible();
-  await localCard.locator("summary").click();
+  await localCard.getByRole("button", { name: /New song/u }).click();
   await localCard.getByRole("link", { name: "New song", exact: true }).click();
 
   await page.getByLabel("Path").fill("local-song.cho");
@@ -97,7 +97,7 @@ test("browser-local library falls back to IndexedDB when OPFS is disabled", asyn
     .filter({ hasText: "Local" })
     .first();
   await expect(localCard).toBeVisible();
-  await localCard.locator("summary").click();
+  await localCard.getByRole("button", { name: /New song/u }).click();
   await localCard.getByRole("link", { name: "New song", exact: true }).click();
 
   await page.getByLabel("Path").fill("idb-fallback.cho");

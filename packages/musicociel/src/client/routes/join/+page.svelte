@@ -4,6 +4,9 @@
 </script>
 
 <script lang="ts">
+  import Card from "#lib/ui/Card.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import { inputClass } from "#lib/ui/field-classes";
   import { safeSameOriginUrl } from "@musicociel/auth";
   import { resolve } from "$app/paths";
   import { getContext, onMount } from "svelte";
@@ -279,28 +282,33 @@
   <title>{m.joinPageTitle()}</title>
 </svelte:head>
 
-<div class="join-page">
+<div class="mx-auto my-8 grid max-w-xl gap-5 px-4">
   {#if status === "loading"}
-    <section class="card">
+    <Card>
       <p>{m.checkingAccessLink()}</p>
-    </section>
+    </Card>
   {:else if status === "error"}
-    <section class="card error">
+    <Card tone="danger">
       <h2>{m.linkUnavailable()}</h2>
       <p>{message}</p>
-      <a class="action-link" href={resolve("/")}>{m.backToHome()}</a>
-    </section>
+      <a
+        class="font-semibold text-brand-700 underline dark:text-brand-300"
+        href={resolve("/")}
+      >
+        {m.backToHome()}
+      </a>
+    </Card>
   {:else if status === "done"}
-    <section class="card success">
+    <Card tone="success">
       <h2>{m.ready()}</h2>
       <p>{message}</p>
       {#if pairedClient}
-        <p class="muted">
+        <p class="text-sm text-neutral-600 dark:text-neutral-400">
           {m.verificationCode()} <strong>{pairedClient.code}</strong>
         </p>
       {/if}
       <a
-        class="action-link"
+        class="font-semibold text-brand-700 underline dark:text-brand-300"
         href={destination === "/"
           ? resolve("/")
           : destination === "/display"
@@ -309,19 +317,21 @@
       >
         {m.continue()}
       </a>
-    </section>
+    </Card>
   {:else if flow === "invite"}
-    <section class="card">
+    <Card>
       <h2>
         {config?.needsBootstrap
           ? m.createAdminAccount()
           : m.acceptAccountInvite()}
       </h2>
       {#if message}
-        <p class="error-text" role="alert">{message}</p>
+        <p class="text-sm text-rose-700 dark:text-rose-300" role="alert">
+          {message}
+        </p>
       {/if}
 
-      <div class="tabs">
+      <div class="flex flex-wrap gap-2">
         <Button
           size="sm"
           variant={mode === "signup" ? "primary" : "ghost"}
@@ -338,29 +348,29 @@
         </Button>
       </div>
 
-      <form class="stack" onsubmit={submitInviteForm}>
-        <label class="field">
-          <span>{m.username()}</span>
+      <form class="grid gap-3" onsubmit={submitInviteForm}>
+        <Field label={m.username()}>
           <input
+            class={inputClass}
             type="text"
             bind:value={username}
             autocomplete="username"
             required
           />
-        </label>
+        </Field>
         {#if mode === "signup"}
-          <label class="field">
-            <span>{m.displayName()}</span>
+          <Field label={m.displayName()}>
             <input
+              class={inputClass}
               type="text"
               bind:value={displayName}
               placeholder={m.optional()}
             />
-          </label>
+          </Field>
         {/if}
-        <label class="field">
-          <span>{m.password()}</span>
+        <Field label={m.password()}>
           <input
+            class={inputClass}
             type="password"
             bind:value={password}
             minlength={mode === "signup" ? 8 : undefined}
@@ -369,7 +379,7 @@
               : "current-password"}
             required
           />
-        </label>
+        </Field>
         <Button type="submit" variant="primary" disabled={submitting}>
           {submitting
             ? m.working()
@@ -383,81 +393,19 @@
 
       {#if config && config.oidcProviders.length > 0}
         <hr />
-        <div class="row">
+        <div class="flex flex-wrap items-center gap-2">
           <!-- eslint-disable svelte/no-navigation-without-resolve -->
           {#each config.oidcProviders as provider (provider.id)}
-            <a class="oidc-link" href={oidcLoginUrl(provider.id, joinReturnTo)}>
+            <a
+              class="inline-flex min-h-10 items-center rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+              href={oidcLoginUrl(provider.id, joinReturnTo)}
+            >
               {m.continueWithProvider({ name: provider.name })}
             </a>
           {/each}
           <!-- eslint-enable svelte/no-navigation-without-resolve -->
         </div>
       {/if}
-    </section>
+    </Card>
   {/if}
 </div>
-
-<style>
-  .join-page {
-    max-width: 34rem;
-    margin: 2rem auto;
-    padding: 0 1rem;
-  }
-  .card {
-    background: var(--surface, #fff);
-    border: 1px solid var(--border, #e2e8f0);
-    border-radius: 0.75rem;
-    padding: 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  .card.error {
-    border-color: #fca5a5;
-  }
-  .card.success {
-    border-color: #86efac;
-  }
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-  .tabs,
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-  input {
-    padding: 0.5rem 0.65rem;
-    border: 1px solid var(--border, #cbd5e1);
-    border-radius: 0.45rem;
-    font: inherit;
-  }
-  .action-link,
-  .oidc-link {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0.55rem 1rem;
-    border-radius: 0.45rem;
-    border: 1px solid var(--border, #cbd5e1);
-    text-decoration: none;
-    color: inherit;
-    font-weight: 500;
-  }
-  .error-text {
-    color: #991b1b;
-    margin: 0;
-  }
-  .muted {
-    color: var(--muted, #64748b);
-    margin: 0;
-  }
-</style>

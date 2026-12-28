@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
+  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
+  import PageHeader from "#lib/ui/PageHeader.svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -31,7 +34,6 @@
     loadUiConfig,
   } from "#lib/api";
   import {
-    chordNameStyleFromStorage,
     clampKeyTranspose,
     defaultSongFontSize,
     notationForChordNameStyle,
@@ -46,7 +48,6 @@
     SongNotFoundError,
   } from "#lib/song-loading";
   import { labelValue } from "#lib/label-value";
-  import HeaderStart from "#lib/HeaderStart.svelte";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
     addToCurrentSetlist,
@@ -91,9 +92,7 @@
   import { downloadLibraryFile } from "#lib/library-transfer";
   import { connectivityState } from "#lib/connectivity.svelte";
   import Badge from "#lib/ui/Badge.svelte";
-  import Button from "#lib/ui/Button.svelte";
   import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
-  import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
@@ -667,7 +666,7 @@
 
   function changeChordNames(value: ChordNameStyle) {
     chordNames = value;
-    localStorage.setItem("musicociel.chordNames", value);
+    storeChordNameStyle(value);
   }
 
   function changeTranspose(value: number) {
@@ -733,9 +732,7 @@
 
   onMount(() => {
     settingsOpen = localStorage.getItem("musicociel.settingsOpen") === "true";
-    chordNames = chordNameStyleFromStorage(
-      localStorage.getItem("musicociel.chordNames"),
-    );
+    chordNames = storedChordNameStyle();
     canRecord =
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -817,10 +814,7 @@
   class="flex h-dvh min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
 >
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
-  <header
-    class="song-topbar z-20 flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-white px-2 dark:border-neutral-800 dark:bg-neutral-900 sm:gap-2 sm:px-3 md:h-12 md:px-4"
-  >
-    <HeaderStart />
+  <PageHeader class="song-topbar sm:gap-2 sm:px-3">
     <div class="min-w-0 flex-1">
       <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
         {songMetadata.title ?? path.split("/").at(-1) ?? path}
@@ -934,7 +928,7 @@
       onRehearsal={toggleRehearsal}
       {rehearsalOpen}
     />
-  </header>
+  </PageHeader>
 
   {#if transferMessage}
     <p
@@ -1044,26 +1038,13 @@
   {/if}
 </div>
 
-<Drawer
-  open={deleteConfirmOpen}
-  title={m.deleteSong()}
-  onClose={() => (deleteConfirmOpen = false)}
->
-  <div class="grid gap-4">
-    <p class="text-sm text-neutral-700 dark:text-neutral-200">
-      {m.confirmDeleteSong()}
-    </p>
-    <div class="flex justify-end gap-2">
-      <Button
-        variant="secondary"
-        disabled={deletingSong}
-        onclick={() => (deleteConfirmOpen = false)}
-      >
-        {m.cancel()}
-      </Button>
-      <Button disabled={deletingSong} onclick={() => void deleteSong()}>
-        {m.delete()}
-      </Button>
-    </div>
-  </div>
-</Drawer>
+{#if deleteConfirmOpen}
+  <ConfirmDialog
+    title={m.deleteSong()}
+    message={m.confirmDeleteSong()}
+    confirmLabel={m.delete()}
+    busy={deletingSong}
+    onConfirm={() => void deleteSong()}
+    onCancel={() => (deleteConfirmOpen = false)}
+  />
+{/if}

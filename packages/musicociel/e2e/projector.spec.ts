@@ -13,6 +13,7 @@ import {
   gotoApp,
   waitForAppUrl,
   waitForServiceWorkerControl,
+  answerConfirmDialog,
 } from "./helpers.js";
 
 test("projector fits, captions comment-only sections, and exits cleanly", async ({
@@ -692,8 +693,8 @@ test("projector handles the host ending a connected session", async ({
     ).not.toBeNull();
 
     await openSessionPanel(leader);
-    leader.once("dialog", (dialog) => void dialog.accept());
     await leader.getByRole("button", { name: "End session" }).click();
+    await answerConfirmDialog(leader, "End session", "End session");
     await expect(
       projector.getByRole("heading", { name: "Session ended", exact: true }),
     ).toBeVisible({ timeout: 15_000 });

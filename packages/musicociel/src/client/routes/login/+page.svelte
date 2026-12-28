@@ -1,4 +1,8 @@
 <script lang="ts">
+  import Alert from "#lib/ui/Alert.svelte";
+  import Card from "#lib/ui/Card.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import { inputClass } from "#lib/ui/field-classes";
   import { safeSameOriginUrl } from "@musicociel/auth";
   import { page } from "$app/state";
   import { getContext, onMount } from "svelte";
@@ -353,62 +357,62 @@
   </title>
 </svelte:head>
 
-<div class="account-page">
+<div class="mx-auto mt-6 flex max-w-2xl flex-col gap-5 px-4 pb-12">
   {#if error}
-    <p class="status error" role="alert">{error}</p>
+    <Alert variant="error">{error}</Alert>
   {/if}
   {#if notice}
-    <p class="status notice" role="status">{notice}</p>
+    <Alert variant="success">{notice}</Alert>
   {/if}
 
   {#if loading}
-    <p class="muted">{m.loading()}…</p>
+    <p class="text-sm text-neutral-600 dark:text-neutral-400">{m.loading()}…</p>
   {:else if recoveryMode === "forgot"}
-    <section class="card">
+    <Card>
       <h2>{m.forgotPasswordTitle()}</h2>
-      <form class="stack" onsubmit={requestPasswordReset}>
-        <label class="field">
-          <span>{m.usernameOrEmail()}</span>
+      <form class="grid gap-3" onsubmit={requestPasswordReset}>
+        <Field label={m.usernameOrEmail()}>
           <input
+            class={inputClass}
             type="text"
             bind:value={recoveryIdentifier}
             autocomplete="username"
             required
           />
-        </label>
+        </Field>
         <Button type="submit" variant="primary">{m.sendResetLink()}</Button>
       </form>
       <Button variant="secondary" onclick={() => (recoveryMode = "login")}>
         {m.backToSignIn()}
       </Button>
-    </section>
+    </Card>
   {:else if recoveryMode === "forgot-sent"}
-    <section class="card">
+    <Card>
       <h2>{m.forgotPasswordTitle()}</h2>
       <p>{m.forgotPasswordConfirmation()}</p>
       <Button variant="secondary" onclick={() => (recoveryMode = "login")}>
         {m.backToSignIn()}
       </Button>
-    </section>
+    </Card>
   {:else if recoveryMode === "reset"}
-    <section class="card">
+    <Card>
       <h2>{m.forgotPasswordTitle()}</h2>
-      <form class="stack" onsubmit={submitPasswordReset}>
-        <label class="field">
-          <span>{m.newPassword()}</span>
+      <form class="grid gap-3" onsubmit={submitPasswordReset}>
+        <Field label={m.newPassword()}>
           <input
+            class={inputClass}
             type="password"
             bind:value={recoveryPassword}
             minlength="8"
             autocomplete="new-password"
             required
           />
-        </label>
+        </Field>
         <Button type="submit" variant="primary">{m.setNewPassword()}</Button>
       </form>
-    </section>
+    </Card>
   {:else if recoveryMode === "verify"}
-    <section class="card">
+    <Card>
       <h2>{m.emailVerified()}</h2>
       <p role={error ? "alert" : "status"}>
         {error || notice || m.emailVerificationFailed()}
@@ -416,29 +420,29 @@
       <Button variant="secondary" onclick={() => (recoveryMode = "login")}>
         {m.backToSignIn()}
       </Button>
-    </section>
+    </Card>
   {:else if !config?.user}
-    <section class="card">
+    <Card>
       <h2>{m.signInWithLocalAccount()}</h2>
-      <form class="stack" onsubmit={signIn}>
-        <label class="field">
-          <span>{m.username()}</span>
+      <form class="grid gap-3" onsubmit={signIn}>
+        <Field label={m.username()}>
           <input
+            class={inputClass}
             type="text"
             bind:value={username}
             autocomplete="username"
             required
           />
-        </label>
-        <label class="field">
-          <span>{m.password()}</span>
+        </Field>
+        <Field label={m.password()}>
           <input
+            class={inputClass}
             type="password"
             bind:value={password}
             autocomplete="current-password"
             required
           />
-        </label>
+        </Field>
         <Button type="submit" variant="primary" disabled={submitting}>
           {submitting ? m.signingIn() : m.signIn()}
         </Button>
@@ -459,11 +463,11 @@
       {#if config && config.oidcProviders.length > 0}
         <hr />
         <h3>{m.orSignInWith()}</h3>
-        <div class="row">
+        <div class="flex flex-wrap items-center gap-2">
           {#each config.oidcProviders as provider (provider.id)}
             <!-- eslint-disable svelte/no-navigation-without-resolve -->
             <a
-              class="oidc-link"
+              class="inline-flex min-h-10 items-center rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
               href={oidcUrl(
                 "/auth/login",
                 provider.id,
@@ -476,13 +480,13 @@
           {/each}
         </div>
       {/if}
-    </section>
+    </Card>
   {:else}
-    <section class="card">
-      <div class="card-head">
+    <Card>
+      <div class="flex items-center justify-between gap-4">
         <div>
           <h2>{config.user.name}</h2>
-          <p class="muted">
+          <p class="text-sm text-neutral-600 dark:text-neutral-400">
             {#if config.user.localUsername}
               {m.localUsernameLabel()} <code>{config.user.localUsername}</code>
             {:else}
@@ -493,19 +497,20 @@
             {/if}
           </p>
         </div>
-        <Button onclick={signOut}>{m.signOut()}</Button>
+        <Button class="shrink-0" onclick={signOut}>{m.signOut()}</Button>
       </div>
-    </section>
+    </Card>
 
-    <section class="card">
+    <Card>
       <h2>{m.emailAddress()}</h2>
       {#if config.user.email}
         <Badge>
           {config.user.emailVerified ? m.emailVerified() : m.emailNotVerified()}
         </Badge>
       {/if}
-      <form class="row" onsubmit={updateEmail}>
+      <form class="flex flex-wrap items-center gap-2" onsubmit={updateEmail}>
         <input
+          class={inputClass}
           type="email"
           autocomplete="email"
           bind:value={accountEmail}
@@ -517,18 +522,22 @@
             : m.saveEmail()}
         </Button>
       </form>
-    </section>
+    </Card>
 
-    <section class="card">
+    <Card>
       <h2>{m.linkedSignInMethods()}</h2>
-      <div class="stack">
+      <div class="grid gap-3">
         {#if config.user.identities.length > 0}
-          <ul class="item-list">
+          <ul
+            class="grid [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:border-t [&>li]:border-neutral-200 [&>li]:py-2 dark:[&>li]:border-neutral-700"
+          >
             {#each config.user.identities as id (`${id.provider}:${id.subject}`)}
               <li>
                 <span>
                   <strong>{id.provider}</strong>
-                  <span class="muted">({id.username || id.subject})</span>
+                  <span class="text-sm text-neutral-600 dark:text-neutral-400">
+                    ({id.username || id.subject})
+                  </span>
                 </span>
                 <Button
                   size="sm"
@@ -542,11 +551,11 @@
         {/if}
 
         {#if config.oidcProviders.length > 0}
-          <div class="row">
+          <div class="flex flex-wrap items-center gap-2">
             {#each config.oidcProviders as provider (provider.id)}
               <!-- eslint-disable svelte/no-navigation-without-resolve -->
               <a
-                class="oidc-link"
+                class="inline-flex min-h-10 items-center rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
                 href={oidcUrl(
                   "/auth/link",
                   provider.id,
@@ -560,20 +569,22 @@
           </div>
         {/if}
 
-        <form class="stack" onsubmit={linkLocal}>
+        <form class="grid gap-3" onsubmit={linkLocal}>
           <h3>
             {config.user.localUsername
               ? m.changeLocalPassword()
               : m.addLocalUsernameAndPassword()}
           </h3>
-          <div class="row">
+          <div class="flex flex-wrap items-center gap-2">
             <input
+              class={inputClass}
               type="text"
               placeholder={m.username()}
               bind:value={localUsername}
               required
             />
             <input
+              class={inputClass}
               type="password"
               placeholder={m.newPasswordPlaceholder()}
               minlength="8"
@@ -584,16 +595,18 @@
           </div>
         </form>
       </div>
-    </section>
+    </Card>
 
-    <section class="card">
+    <Card>
       <h2>{m.personalAccessTokensTitle()}</h2>
-      <p class="muted">
+      <p class="text-sm text-neutral-600 dark:text-neutral-400">
         {m.personalAccessTokensDescription()}
       </p>
 
       {#if createdPatToken}
-        <div class="token-reveal">
+        <div
+          class="token-reveal break-all rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+        >
           <p>
             <strong>{m.copyTokenNow()}</strong>
             {m.tokenNotShownAgain()}
@@ -602,14 +615,15 @@
         </div>
       {/if}
 
-      <form class="row" onsubmit={createPat}>
+      <form class="flex flex-wrap items-center gap-2" onsubmit={createPat}>
         <input
+          class={inputClass}
           type="text"
           placeholder={m.tokenLabelPlaceholder()}
           bind:value={patLabel}
           required
         />
-        <select bind:value={patExpiresDays}>
+        <select class={inputClass} bind:value={patExpiresDays}>
           <option value="30">{m.thirtyDays()}</option>
           <option value="90">{m.ninetyDays()}</option>
           <option value="365">{m.oneYear()}</option>
@@ -619,14 +633,16 @@
       </form>
 
       {#if pats.length > 0}
-        <ul class="item-list">
+        <ul
+          class="grid [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:border-t [&>li]:border-neutral-200 [&>li]:py-2 dark:[&>li]:border-neutral-700"
+        >
           {#each pats as pat (pat.id)}
             <li>
               <div>
                 <strong>{pat.label}</strong>
                 <code>{pat.prefix}…</code>
                 {#if pat.expiresAt}
-                  <span class="muted">
+                  <span class="text-sm text-neutral-600 dark:text-neutral-400">
                     {m.expiresOn({
                       date: formatDate(pat.expiresAt),
                     })}
@@ -644,108 +660,10 @@
           {/each}
         </ul>
       {:else}
-        <p class="muted">{m.noActiveTokens()}</p>
+        <p class="text-sm text-neutral-600 dark:text-neutral-400">
+          {m.noActiveTokens()}
+        </p>
       {/if}
-    </section>
+    </Card>
   {/if}
 </div>
-
-<style>
-  .account-page {
-    max-width: 44rem;
-    margin: 1.5rem auto;
-    padding: 0 1rem 3rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-  }
-  .card {
-    background: var(--surface, #fff);
-    border: 1px solid var(--border, #e2e8f0);
-    border-radius: 0.75rem;
-    padding: 1.25rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.9rem;
-  }
-  .card-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 1rem;
-  }
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-  input,
-  select {
-    padding: 0.5rem 0.65rem;
-    border: 1px solid var(--border, #cbd5e1);
-    border-radius: 0.45rem;
-    font: inherit;
-  }
-  .oidc-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.5rem 0.85rem;
-    border: 1px solid var(--border, #cbd5e1);
-    border-radius: 0.45rem;
-    text-decoration: none;
-    color: inherit;
-    font-weight: 500;
-  }
-  .item-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .item-list li {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.5rem 0;
-    border-top: 1px solid var(--border, #e2e8f0);
-  }
-  .token-reveal {
-    padding: 0.75rem;
-    background: #fef9c3;
-    border: 1px solid #fde047;
-    border-radius: 0.5rem;
-    word-break: break-all;
-  }
-  .status {
-    padding: 0.65rem 0.9rem;
-    border-radius: 0.5rem;
-    margin: 0;
-  }
-  .status.error {
-    background: #fee2e2;
-    color: #991b1b;
-  }
-  .status.notice {
-    background: #dcfce7;
-    color: #166534;
-  }
-  .muted {
-    color: var(--muted, #64748b);
-    font-size: 0.9rem;
-    margin: 0;
-  }
-</style>

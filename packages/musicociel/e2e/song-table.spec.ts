@@ -113,7 +113,7 @@ test("home song table filters, sorts, paginates, persists columns, and fits phon
   await page.getByRole("button", { name: "Artist", exact: true }).click();
   await expect(bodyRows.first()).toContainText("Artist 50");
 
-  await page.locator('summary[aria-label="Columns"]').click();
+  await page.getByRole("button", { name: "Columns" }).click();
   await page.getByRole("checkbox", { name: "Library", exact: true }).uncheck();
   await page.reload();
   await expect(

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from "#lib/confirm.svelte";
   import QRCode from "qrcode";
   import { onMount } from "svelte";
   import type { DirectoryEntry } from "@musicociel/auth";
@@ -74,7 +75,12 @@
   }
 
   async function revoke(invite: InviteRow) {
-    if (!window.confirm(m.confirmRevokeInvite({ name: invite.label }))) return;
+    const confirmed = await confirmAction({
+      title: invite.label,
+      message: m.confirmRevokeInvite({ name: invite.label }),
+      confirmLabel: m.revoke(),
+    });
+    if (!confirmed) return;
     const response = await fetch(
       `/api/auth/invites/${encodeURIComponent(invite.id)}`,
       { method: "DELETE" },

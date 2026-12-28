@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatSongKey } from "#lib/chord-style";
   import {
     CirclePlay,
     FileCode2,
@@ -13,11 +14,7 @@
     Trash2,
   } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
-  import {
-    displayedSongKey as displayedKeyForChords,
-    notationForChordNameStyle,
-    type ChordNameStyle,
-  } from "#lib/song-layout";
+  import { type ChordNameStyle } from "#lib/song-layout";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
@@ -219,13 +216,7 @@
 
           {#if item.key}
             <Badge variant="brand">
-              {displayedKeyForChords(
-                item.key,
-                undefined,
-                0,
-                0,
-                notationForChordNameStyle(chordNames),
-              )}
+              {formatSongKey(item.key, chordNames)}
             </Badge>
           {/if}
           {#if item.capo !== undefined}

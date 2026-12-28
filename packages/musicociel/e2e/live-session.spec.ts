@@ -18,6 +18,7 @@ import {
   waitForCurrentSong,
   gotoApp,
   expectAppUrl,
+  answerConfirmDialog,
 } from "./helpers.js";
 
 test("empty sessions reset key and capo before the first song", async ({
@@ -1622,10 +1623,8 @@ test("the current session button returns to the room and clears when it ends", a
 
   await openSessionPanel(page);
   const panel = page.getByRole("dialog", { name: "Session", exact: true });
-  page.once("dialog", (dialog) => {
-    void dialog.accept();
-  });
   await panel.getByRole("button", { name: "End session" }).click();
+  await answerConfirmDialog(page, "End session", "End session");
   await expect
     .poll(() =>
       page.evaluate(() => localStorage.getItem("musicociel.currentSession")),

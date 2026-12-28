@@ -4,6 +4,7 @@ import {
   gotoApp,
   openSessionPanel,
   startSession,
+  answerConfirmDialog,
 } from "./helpers.js";
 
 test("drives a local projector over BroadcastChannel, persists across operator close, and ends cleanly", async ({
@@ -14,8 +15,11 @@ test("drives a local projector over BroadcastChannel, persists across operator c
   await gotoApp(page, server.localUrl);
 
   // Start a local session from the home page's New session menu.
-  await page.locator('summary[aria-label="New session"]').click();
+  await page.getByRole("button", { name: "New session" }).click();
   await page.getByRole("link", { name: "Local session", exact: true }).click();
+  const nameDialog = page.getByRole("dialog", { name: "New session" });
+  await nameDialog.getByLabel("Session name").fill("Sunday rehearsal");
+  await nameDialog.getByRole("button", { name: "Create session" }).click();
 
   await expect(page).toHaveURL(/\/session\/local(:|%3A)[0-9a-f]+/u);
   const sessionUrl = page.url();
@@ -113,11 +117,11 @@ test("drives a local projector over BroadcastChannel, persists across operator c
   );
 
   // Explicitly end the local session and verify the projector sees it ended.
-  reopened.once("dialog", (dialog) => dialog.accept());
   await openSessionPanel(reopened);
   await reopened
     .getByRole("button", { name: "End session", exact: true })
     .click();
+  await answerConfirmDialog(reopened, "End session", "End session");
   await expect(projector.getByText(/ended/iu)).toBeVisible();
 });
 

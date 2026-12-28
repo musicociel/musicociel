@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from "#lib/confirm.svelte";
   import { onMount } from "svelte";
   import type { DirectoryEntry } from "@musicociel/auth";
   import type { ListedClient } from "@musicociel/auth/server";
@@ -80,9 +81,12 @@
   }
 
   async function deleteDisplayGroup(group: DisplayGroupRow) {
-    if (!window.confirm(m.confirmDeleteGroup({ name: group.name }))) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: group.name,
+      message: m.confirmDeleteGroup({ name: group.name }),
+      confirmLabel: m.delete(),
+    });
+    if (!confirmed) return;
     const response = await fetch(
       `/api/display-groups/${encodeURIComponent(group.id)}`,
       { method: "DELETE" },
@@ -95,7 +99,12 @@
   }
 
   async function revokeClient(client: ListedClient["client"]) {
-    if (!window.confirm(m.confirmRevokeDevice({ name: client.label }))) return;
+    const confirmed = await confirmAction({
+      title: client.label,
+      message: m.confirmRevokeDevice({ name: client.label }),
+      confirmLabel: m.revoke(),
+    });
+    if (!confirmed) return;
     const response = await fetch(
       `/api/auth/clients/${encodeURIComponent(client.id)}`,
       { method: "DELETE" },

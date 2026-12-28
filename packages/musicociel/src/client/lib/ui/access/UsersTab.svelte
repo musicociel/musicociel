@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Menu from "#lib/ui/Menu.svelte";
+  import { confirmAction } from "#lib/confirm.svelte";
   import QRCode from "qrcode";
   import { onMount } from "svelte";
   import { loadApiConfig } from "../../api.js";
@@ -63,7 +65,12 @@
   }
 
   async function setDisabled(user: UserRow) {
-    if (!window.confirm(m.confirmToggleUser({ name: user.name }))) return;
+    const confirmed = await confirmAction({
+      title: user.name,
+      message: m.confirmToggleUser({ name: user.name }),
+      confirmLabel: user.disabled ? m.enableUser() : m.disableUser(),
+    });
+    if (!confirmed) return;
     const response = await fetch(
       `/api/auth/users/${encodeURIComponent(user.id)}`,
       {
@@ -80,7 +87,12 @@
   }
 
   async function deleteUser(user: UserRow) {
-    if (!window.confirm(m.confirmDeleteUser({ name: user.name }))) return;
+    const confirmed = await confirmAction({
+      title: user.name,
+      message: m.confirmDeleteUser({ name: user.name }),
+      confirmLabel: m.delete(),
+    });
+    if (!confirmed) return;
     const response = await fetch(
       `/api/auth/users/${encodeURIComponent(user.id)}`,
       {
@@ -228,40 +240,37 @@
             >
               {m.delete()}
             </Button>
-            <details class="relative">
-              <summary
-                aria-label={m.userActions()}
-                class="min-h-9 min-w-9 cursor-pointer list-none rounded-lg border border-neutral-200 px-3 py-1.5 text-center dark:border-neutral-700"
-              >
+            <Menu
+              label={m.userActions()}
+              class="min-h-9 min-w-9 cursor-pointer rounded-lg border border-neutral-200 px-3 py-1.5 text-center dark:border-neutral-700"
+              panelClass="right-0 min-w-52 gap-1 p-2"
+            >
+              {#snippet trigger()}
                 <span aria-hidden="true">⋯</span>
-              </summary>
-              <div
-                class="absolute right-0 z-10 mt-1 grid min-w-52 gap-1 rounded-lg border border-neutral-200 bg-white p-2 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
-              >
-                {#if user.localUsername}
-                  <button
-                    class="rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    onclick={() => void createPasswordLink(user)}
-                  >
-                    {user.hasPassword === false
-                      ? m.copySetPasswordLink()
-                      : m.copyResetLink()}
-                  </button>
-                {/if}
-                {#if user.email && !user.emailVerified}
-                  <span class="px-2 py-1.5 text-sm text-neutral-500">
-                    {m.emailNotVerified()}
-                  </span>
-                {:else if user.email && user.emailVerified && mailEnabled}
-                  <button
-                    class="rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    onclick={() => void sendResetEmail(user)}
-                  >
-                    {m.sendPasswordResetEmail()}
-                  </button>
-                {/if}
-              </div>
-            </details>
+              {/snippet}
+              {#if user.localUsername}
+                <button
+                  class="rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  onclick={() => void createPasswordLink(user)}
+                >
+                  {user.hasPassword === false
+                    ? m.copySetPasswordLink()
+                    : m.copyResetLink()}
+                </button>
+              {/if}
+              {#if user.email && !user.emailVerified}
+                <span class="px-2 py-1.5 text-sm text-neutral-500">
+                  {m.emailNotVerified()}
+                </span>
+              {:else if user.email && user.emailVerified && mailEnabled}
+                <button
+                  class="rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  onclick={() => void sendResetEmail(user)}
+                >
+                  {m.sendPasswordResetEmail()}
+                </button>
+              {/if}
+            </Menu>
           </div>
         </div>
         {#if expandedUser === user.id}

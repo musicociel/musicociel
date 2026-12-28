@@ -386,10 +386,7 @@ test("named access management, pagination, and device pairing", async ({
     });
     if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
       await librariesButton.click();
-    await ownerPage
-      .locator("summary")
-      .filter({ hasText: "Actions for e2e" })
-      .click();
+    await ownerPage.getByRole("button", { name: "Actions for e2e" }).click();
     await ownerPage
       .getByRole("menuitem", { name: "Access", exact: true })
       .click();

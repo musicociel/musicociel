@@ -214,7 +214,7 @@ export async function signIn(
   if (page.url() !== "about:blank") {
     const moreToggle = page.getByRole("button", { name: "More", exact: true });
     if ((await moreToggle.getAttribute("aria-expanded")) === "true")
-      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await page.keyboard.press("Escape");
   }
   await gotoApp(page, appUrl(baseUrl, "/login"));
   await page.getByLabel("Username").fill(username);
@@ -363,10 +363,7 @@ export async function openLibraryActions(
   });
   if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
     await librariesButton.click();
-  await page
-    .locator("summary")
-    .filter({ hasText: `Actions for ${name}` })
-    .click();
+  await page.getByRole("button", { name: `Actions for ${name}` }).click();
 }
 
 export async function selectSubjectByName(
@@ -580,4 +577,14 @@ export async function expectPageFits(page: Page): Promise<void> {
 
 export async function expectChecked(locator: Locator): Promise<void> {
   await expect(locator).toBeChecked({ timeout: 15_000 });
+}
+
+export async function answerConfirmDialog(
+  page: Page,
+  title: string,
+  button: string,
+): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: title, exact: true });
+  await dialog.getByRole("button", { name: button, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 }

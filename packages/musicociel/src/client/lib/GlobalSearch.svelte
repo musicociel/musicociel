@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatSongKey } from "#lib/chord-style";
   import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { onMount } from "svelte";
@@ -428,7 +429,7 @@
                 >
                   {[
                     song.artist,
-                    song.key,
+                    song.key ? formatSongKey(song.key) : "",
                     `${song.library} · ${song.path}`,
                     globalSearchQueryMatchesLyrics(song, debouncedQuery)
                       ? song.firstLyricLine
