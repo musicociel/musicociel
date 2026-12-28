@@ -4,7 +4,6 @@ import {
   readdir,
   realpath,
   rename,
-  rm,
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -35,58 +34,89 @@ export async function markLibraryFolder(
     await writeFile(markerPath(folder), createdAt, { mode: 0o600 });
 }
 
-/** Moves the LFS files of a library to its new name, or deletes them. */
-export async function moveLfsFolder(
-  dataDir: string,
-  from: string,
-  to?: string,
-): Promise<void> {
-  const source = join(dataDir, "lfs", from);
-  if (!to) return rm(source, { recursive: true, force: true });
-  await rename(source, join(dataDir, "lfs", to)).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    },
-  );
+async function renameIfPresent(from: string, to: string): Promise<void> {
+  await rename(from, to).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
 }
 
-/** Moves a library folder to `libraries-removed`. */
-export async function archiveLibraryFolder(
-  dataDir: string,
-  name: string,
-): Promise<string> {
+async function archivePathFor(dataDir: string, name: string): Promise<string> {
   const archiveRoot = join(dataDir, "libraries-removed");
   await mkdir(archiveRoot, { recursive: true });
   const taken = new Set(await readdir(archiveRoot));
   const base = `${name}-${String(Date.now())}`;
   let target = base;
-  for (let suffix = 1; taken.has(target); suffix += 1)
+  for (
+    let suffix = 1;
+    taken.has(target) || taken.has(`${target}.lfs`);
+    suffix += 1
+  )
     target = `${base}-${String(suffix)}`;
-  const path = join(archiveRoot, target);
-  await rename(join(dataDir, "libraries", name), path);
-  return path;
+  return join(archiveRoot, target);
+}
+
+export interface LibraryFolderOptions {
+  /** Whether the LFS files of that name belong to a `--lib` library. */
+  isCliLibrary?: (name: string) => boolean;
+}
+
+export interface RestoreLibraryFoldersOptions extends LibraryFolderOptions {
+  /** Whether a library of that name was removed, for names no library uses. */
+  wasRemoved?: (name: string) => Promise<boolean>;
+}
+
+/**
+ * Moves a library folder to `libraries-removed`, with its LFS files next to it
+ * in `<folder>.lfs`.
+ */
+export async function archiveLibraryFolder(
+  dataDir: string,
+  name: string,
+  { isCliLibrary = () => false }: LibraryFolderOptions = {},
+): Promise<void> {
+  const folder = join(dataDir, "libraries", name);
+  const lfs = join(dataDir, "lfs", name);
+  const archive = await archivePathFor(dataDir, name);
+  // LFS files first: until the folder moves too, its marker says what to do.
+  if (!isCliLibrary(name)) await renameIfPresent(lfs, `${archive}.lfs`);
+  try {
+    await rename(folder, archive);
+  } catch (error) {
+    await renameIfPresent(`${archive}.lfs`, lfs);
+    throw error;
+  }
+}
+
+/** Moves a library folder and its LFS files to the new name of the library. */
+export async function renameLibraryFolder(
+  dataDir: string,
+  from: string,
+  to: string,
+  { isCliLibrary = () => false }: LibraryFolderOptions = {},
+): Promise<void> {
+  if (!isCliLibrary(from))
+    await renameIfPresent(
+      join(dataDir, "lfs", from),
+      isCliLibrary(to)
+        ? `${await archivePathFor(dataDir, from)}.lfs`
+        : join(dataDir, "lfs", to),
+    );
+  await rename(
+    join(dataDir, "libraries", from),
+    join(dataDir, "libraries", to),
+  );
 }
 
 /**
  * Moves folders that hold another library than the one of their name, as when a
- * stop interrupted the moves after a sync. A folder without a marker, or whose
- * name no library uses, is left as it is. LFS files move first, so that the
- * marker still tells what to do if this is interrupted too.
+ * stop interrupted the moves after a removal or a sync. A folder without a
+ * marker, or whose name no library is known to have used, is left as it is.
  */
 export async function restoreLibraryFolders(
   dataDir: string,
   libraries: readonly { name: string; createdAt: string }[],
-  /** Whether the LFS files of that name belong to a `--lib` library. */
-  isCliLibrary: (name: string) => boolean = () => false,
+  options: RestoreLibraryFoldersOptions = {},
 ): Promise<void> {
-  const moveLfs = async (from: string, to?: string) => {
-    if (!isCliLibrary(from))
-      await moveLfsFolder(
-        dataDir,
-        from,
-        to && !isCliLibrary(to) ? to : undefined,
-      );
-  };
   const root = join(dataDir, "libraries");
   await mkdir(root, { recursive: true });
   // The server refuses libraries outside the data directory: move nothing there.
@@ -99,13 +129,12 @@ export async function restoreLibraryFolders(
     const library = libraries.find((item) => item.createdAt === createdAt);
     if (library?.name === entry.name) continue;
     if (library) renamed.push({ from: entry.name, to: library.name });
-    else if (libraries.some(({ name }) => sameFolder(name, entry.name))) {
-      await moveLfs(entry.name);
-      await archiveLibraryFolder(dataDir, entry.name);
-    }
+    else if (
+      libraries.some(({ name }) => sameFolder(name, entry.name)) ||
+      (await options.wasRemoved?.(entry.name))
+    )
+      await archiveLibraryFolder(dataDir, entry.name, options);
   }
-  for (const { from, to } of renamed) {
-    await moveLfs(from, to);
-    await rename(join(root, from), join(root, to));
-  }
+  for (const { from, to } of renamed)
+    await renameLibraryFolder(dataDir, from, to, options);
 }

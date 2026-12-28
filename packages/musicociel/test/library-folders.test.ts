@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createGitAdminStore } from "../src/server/admin-store.js";
 import {
+  archiveLibraryFolder,
   markLibraryFolder,
   restoreLibraryFolders,
 } from "../src/server/library-folders.js";
@@ -63,17 +64,33 @@ describe("Library folders", () => {
     expect(await list(dataDir, "libraries-removed")).toEqual([]);
   });
 
-  it("deletes the LFS files of a replaced library, but not those of --lib", async () => {
+  it("archives the LFS files of a replaced library, but not those of --lib", async () => {
     const dataDir = await makeDataDir();
     await addFolder(dataDir, "Songs", OLD); // The same folder on some systems.
     await addFolder(dataDir, "cli", OLD);
     await restoreLibraryFolders(
       dataDir,
       ["songs", "cli"].map((name) => ({ name, createdAt: NEW })),
-      (name) => name === "cli",
+      { isCliLibrary: (name) => name === "cli" },
     );
     expect(await list(dataDir, "libraries")).toEqual([]);
     expect(await list(dataDir, "lfs")).toEqual(["cli"]);
+    expect(await list(dataDir, "libraries-removed")).toEqual([
+      expect.stringMatching(/^Songs-\d+$/u),
+      expect.stringMatching(/^Songs-\d+\.lfs$/u),
+      expect.stringMatching(/^cli-\d+$/u),
+    ]);
+  });
+
+  it("keeps the LFS files of an archived library", async () => {
+    const dataDir = await makeDataDir();
+    await addFolder(dataDir, "songs", OLD);
+    await writeFile(join(dataDir, "lfs", "songs", "audio"), "sound");
+    await archiveLibraryFolder(dataDir, "songs");
+    expect(await list(dataDir, "lfs")).toEqual([]);
+    const [folder, lfs] = await list(dataDir, "libraries-removed");
+    expect(lfs).toBe(`${folder!}.lfs`);
+    expect(await list(dataDir, `libraries-removed/${lfs!}`)).toEqual(["audio"]);
   });
 
   it("leaves unmarked folders and names that no library uses", async () => {
@@ -82,6 +99,30 @@ describe("Library folders", () => {
     await addFolder(dataDir, "unused", OLD);
     await restoreLibraryFolders(dataDir, [{ name: "songs", createdAt: NEW }]);
     expect(await list(dataDir, "libraries")).toEqual(["songs", "unused"]);
+  });
+
+  it("finishes an interrupted removal at the next start", async () => {
+    const dataDir = await makeDataDir();
+    const store = await createGitAdminStore(dataDir);
+    const path = "libraries/songs.json";
+    const content = JSON.stringify({
+      name: "songs",
+      public: true,
+      createdAt: OLD,
+    });
+    await store.commit([{ path, content }], "Add library");
+    expect(await store.wasDeleted(path)).toBe(false);
+    await store.commit([{ path, content: null }], "Remove library");
+    await addFolder(dataDir, "songs", OLD);
+    await addFolder(dataDir, "unknown", NEW);
+    const server = await startServer({ dataDir, port: 0, host: "127.0.0.1" });
+    await server.close();
+    expect(await list(dataDir, "libraries")).toEqual(["unknown"]);
+    expect(await list(dataDir, "lfs")).toEqual(["unknown"]);
+    expect(await list(dataDir, "libraries-removed")).toEqual([
+      expect.stringMatching(/^songs-\d+$/u),
+      expect.stringMatching(/^songs-\d+\.lfs$/u),
+    ]);
   });
 
   it("moves nothing when the libraries folder links outside the data directory", async () => {

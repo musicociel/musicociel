@@ -1,11 +1,15 @@
+import { execFile } from "node:child_process";
 import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { mergeAdminFile } from "@musicociel/auth/server";
 import {
   ConflictError,
   NotFoundError,
   openWorkingCopy,
 } from "@musicociel/git-server";
+
+const execFileAsync = promisify(execFile);
 
 const ADMIN_AUTHOR = {
   name: "Musicociel Admin",
@@ -28,6 +32,8 @@ export interface AdminFileStoreLike {
 export interface GitAdminStore extends AdminFileStoreLike {
   readonly dir: string;
   head(): Promise<string>;
+  /** Whether the file existed in the past but no longer does. */
+  wasDeleted(path: string): Promise<boolean>;
   /** Calls `listener` after every commit made through this store. */
   onCommit(listener: () => void): void;
 }
@@ -124,6 +130,16 @@ export async function createGitAdminStore(
     },
 
     read: (path) => readAt(path),
+
+    async wasDeleted(path) {
+      if ((await readAt(path)) !== undefined) return false;
+      const { stdout } = await execFileAsync(
+        "git",
+        ["log", "-1", "--full-history", "--format=%H", "HEAD", "--", path],
+        { cwd: dir, env: { ...process.env, GIT_LITERAL_PATHSPECS: "1" } },
+      );
+      return stdout.trim() !== "";
+    },
 
     onCommit(listener) {
       commitListeners.add(listener);

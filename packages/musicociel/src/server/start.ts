@@ -65,7 +65,7 @@ import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
 import {
   archiveLibraryFolder,
   markLibraryFolder,
-  moveLfsFolder,
+  renameLibraryFolder,
   restoreLibraryFolders,
 } from "./library-folders.js";
 import { appLink } from "../core/app-link.js";
@@ -684,6 +684,11 @@ export async function startServer(
   const hiddenByCliLibrary = (name: string) =>
     (config.peer?.role ?? "standalone") !== "standalone" &&
     cliLibraryNames.has(name.toLowerCase());
+  const libraryFolderOptions = {
+    isCliLibrary: (name: string) => cliLibraryNames.has(name.toLowerCase()),
+    wasRemoved: (name: string) =>
+      adminStore.wasDeleted(`libraries/${name}.json`),
+  };
   const openedManagedLibraries = managedLibraries.filter(
     ({ name }) => !hiddenByCliLibrary(name),
   );
@@ -707,7 +712,7 @@ export async function startServer(
   await restoreLibraryFolders(
     realDataDir,
     managedLibraries,
-    hiddenByCliLibrary,
+    libraryFolderOptions,
   );
   for (const library of libraryConfigs) {
     if (!validLibraryName(library.name))
@@ -1494,19 +1499,17 @@ export async function startServer(
       moved.push({ from: name, ...(current ? { to: current.name } : {}) });
     }
     for (const { from, to } of moved) {
-      if (to) lfsStores.delete(to);
-      await moveLfsFolder(
-        realDataDir,
-        from,
-        to && !hiddenByCliLibrary(to) ? to : undefined,
-      );
-      if (to) await rename(join(librariesRoot, from), join(librariesRoot, to));
-      else await archiveLibraryFolder(realDataDir, from);
+      if (!to) {
+        await archiveLibraryFolder(realDataDir, from);
+        continue;
+      }
+      lfsStores.delete(to);
+      await renameLibraryFolder(realDataDir, from, to, libraryFolderOptions);
     }
     await restoreLibraryFolders(
       realDataDir,
       managedLibraries,
-      hiddenByCliLibrary,
+      libraryFolderOptions,
     );
     for (const { name, public: isPublic, createdAt } of managedLibraries) {
       if (hiddenByCliLibrary(name)) continue;
@@ -2462,15 +2465,13 @@ export async function startServer(
           writeJson(res, 404, { error: "not_found" });
           return;
         }
-        const managedPath = join(realDataDir, "libraries", name);
-        let archivePath: string | undefined;
         const previous = managedLibraries;
         const next = previous.filter((item) => item.name !== name);
         libraries.delete(name);
         libraryMetadata.delete(name);
+        lfsStores.delete(name);
         let persisted = false;
         try {
-          archivePath = await archiveLibraryFolder(realDataDir, name);
           savedManagedLibraries = await saveManagedLibraries(
             adminStore,
             savedManagedLibraries,
@@ -2479,10 +2480,6 @@ export async function startServer(
           managedLibraries = next;
           persisted = true;
           await auth.removeScope(`library:${name}`);
-          stopWatchingLibrary(name);
-          lfsStores.delete(name);
-          await moveLfsFolder(realDataDir, name);
-          res.writeHead(204).end();
         } catch (error) {
           libraries.set(name, library);
           libraryMetadata.set(name, metadata);
@@ -2500,17 +2497,18 @@ export async function startServer(
               return savedManagedLibraries;
             });
           }
-          if (archivePath)
-            await rename(archivePath, managedPath).catch(
-              (rollbackError: unknown) => {
-                console.error(
-                  "Could not restore removed library",
-                  rollbackError,
-                );
-              },
-            );
           throw error;
         }
+        stopWatchingLibrary(name);
+        await archiveLibraryFolder(realDataDir, name).catch(
+          (error: unknown) => {
+            console.error(
+              `Could not archive removed library "${name}"; retrying at the next start`,
+              error,
+            );
+          },
+        );
+        res.writeHead(204).end();
       });
       return;
     }
