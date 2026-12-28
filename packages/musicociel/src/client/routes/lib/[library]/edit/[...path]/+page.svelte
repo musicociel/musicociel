@@ -25,7 +25,8 @@
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
   import * as m from "#lib/paraglide/messages.js";
-  import { ensureChordProExtension, isEditorSaveReady } from "#lib/song-editor";
+  import { convertedPath, ensureSongExtension } from "#lib/song-convert";
+  import { isEditorSaveReady } from "#lib/song-editor";
   import IconButton from "#lib/ui/IconButton.svelte";
   import SongSourceEditor from "../../../../SongSourceEditor.svelte";
 
@@ -45,6 +46,14 @@
   let canEdit = $state(false);
   let dirty = $derived(
     loaded && (source !== baselineSource || path !== baselinePath),
+  );
+  const baselineFormat = $derived(
+    creating
+      ? "chordpro"
+      : (songFormat(baselinePath, baselineSource) ?? "chordpro"),
+  );
+  const converted = $derived(
+    loaded && !creating && (sourceFormat ?? "chordpro") !== baselineFormat,
   );
   let saveNavigation = false;
   let message = $state("");
@@ -129,8 +138,20 @@
     song = parsePreview(path, source);
   }
 
+  function convert(content: string, format: SongFormat) {
+    sourceFormat = format;
+    if (creating) path = convertedPath(path, format);
+    else
+      path =
+        format === baselineFormat
+          ? baselinePath
+          : convertedPath(baselinePath, format);
+    updateSource(content);
+  }
+
   async function reload() {
     try {
+      path = baselinePath;
       await repositories.init();
       const backend = await repositories.get(library);
       if (!backend) throw new Error(m.error());
@@ -158,7 +179,10 @@
       message = m.enterPath();
       return;
     }
-    const savePath = creating ? ensureChordProExtension(path) : path;
+    const newFile = creating || converted;
+    const savePath = newFile
+      ? ensureSongExtension(path, sourceFormat ?? "chordpro")
+      : path;
     path = savePath;
     const sentSource = source;
     const sentPath = savePath;
@@ -170,13 +194,12 @@
           message = m.saveError();
           return;
         }
-        if (creating && (await backend.exists(sentPath))) {
+        if (newFile && (await backend.exists(sentPath))) {
           message = m.fileAlreadyExists();
           return;
         }
         await backend.write([{ path: sentPath, content: sentSource }]);
-        const wasCreating = creating;
-        if (wasCreating) path = sentPath;
+        if (newFile) path = sentPath;
         baselineSource = sentSource;
         baselinePath = sentPath;
         if (
@@ -185,7 +208,7 @@
         ) {
           message = m.savedAsDownload();
         }
-        if (wasCreating && source !== sentSource) {
+        if (newFile && source !== sentSource) {
           saveNavigation = true;
           try {
             await goto(
@@ -218,7 +241,7 @@
         }),
         body: sentSource,
       };
-      if (creating) {
+      if (newFile) {
         const result = await putNewLibraryFile(library, sentPath, init);
         if (result.exists) {
           message = m.fileAlreadyExists();
@@ -254,17 +277,16 @@
       message = m.saveError();
       return;
     }
-    const wasCreating = creating;
     try {
       baseCommit = await commitFromWriteResponse(response);
     } catch {
       message = m.saveError();
       return;
     }
-    if (wasCreating) path = sentPath;
+    if (newFile) path = sentPath;
     baselineSource = sentSource;
     baselinePath = sentPath;
-    if (wasCreating && source !== sentSource) {
+    if (newFile && source !== sentSource) {
       saveNavigation = true;
       try {
         await goto(
@@ -298,6 +320,9 @@
 
 <SongSourceEditor
   {source}
+  format={sourceFormat ?? "chordpro"}
+  onConvert={convert}
+  notice={converted ? m.conversionNewFile() : ""}
   onSourceChange={updateSource}
   {song}
   previewTitle={metadata(song).title ?? path}
@@ -312,10 +337,10 @@
   onSave={save}
   closeHref={creating
     ? resolve("/")
-    : resolve("/lib/[library]/song/[...path]", { library, path })}
+    : resolve("/lib/[library]/song/[...path]", { library, path: routePath })}
 >
   {#snippet heading()}
-    {#if creating}
+    {#if creating || converted}
       <label class="min-w-0 flex-1">
         <span class="sr-only">{m.path()}</span>
         <input

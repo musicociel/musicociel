@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songFormat, type SongFormat } from "../../../core/index.js";
   import {
     copyFileToLibrary,
     extractSetlistReferencedPaths,
@@ -7,8 +8,11 @@
     type WritableLibraryTarget,
   } from "../library-transfer.js";
   import * as m from "../paraglide/messages.js";
+  import { convertedPath, convertSong } from "../song-convert.js";
   import Button from "./Button.svelte";
+  import ConversionWarnings from "./ConversionWarnings.svelte";
   import Drawer from "./Drawer.svelte";
+  import SongFormatSelect from "./SongFormatSelect.svelte";
 
   interface Props {
     open: boolean;
@@ -37,6 +41,24 @@
   let loading = $state(false);
   let busy = $state(false);
   let error = $state("");
+  let text = $state("");
+  let original = $state<SongFormat>();
+  let format = $state<SongFormat>("chordpro");
+
+  const conversion = $derived.by(() => {
+    if (!original || format === original) return undefined;
+    try {
+      return convertSong(text, format);
+    } catch {
+      return null;
+    }
+  });
+
+  function chooseFormat(value: SongFormat) {
+    format = value;
+    targetPath =
+      value === original ? sourcePath : convertedPath(sourcePath, value);
+  }
 
   async function initDialog() {
     loading = true;
@@ -45,6 +67,8 @@
     includeReferences = true;
     referenceCount = 0;
     targetPath = sourcePath;
+    original = undefined;
+    text = "";
     try {
       const list = await listWritableLibraries({
         browserLibraryLabel: m.localLibraryName(),
@@ -64,6 +88,15 @@
         } catch {
           referenceCount = 0;
         }
+      } else {
+        try {
+          const bytes = await readLibraryFileBytes(sourceLibrary, sourcePath);
+          text = new TextDecoder().decode(bytes);
+          original = songFormat(sourcePath, text);
+          if (original) format = original;
+        } catch {
+          original = undefined;
+        }
       }
     } finally {
       loading = false;
@@ -76,7 +109,8 @@
 
   async function submit(event: Event) {
     event.preventDefault();
-    if (busy || !targetLibrary || !targetPath.trim()) return;
+    if (busy || !targetLibrary || !targetPath.trim() || conversion === null)
+      return;
     busy = true;
     error = "";
     try {
@@ -87,6 +121,9 @@
         targetPath: targetPath.trim(),
         overwrite,
         includeReferences: isSetlist && includeReferences,
+        ...(conversion
+          ? { content: new TextEncoder().encode(conversion.content) }
+          : {}),
       });
       if (result.status === "exists") {
         error = m.fileAlreadyExists();
@@ -145,6 +182,16 @@
         />
       </label>
 
+      {#if original}
+        <SongFormatSelect value={format} onChange={chooseFormat} />
+        <ConversionWarnings warnings={conversion?.warnings ?? []} />
+        {#if conversion === null}
+          <p role="alert" class="text-sm text-red-700 dark:text-red-300">
+            {m.conversionFailed()}
+          </p>
+        {/if}
+      {/if}
+
       {#if isSetlist && referenceCount > 0}
         <label class="flex items-center gap-2 text-sm">
           <input type="checkbox" bind:checked={includeReferences} />
@@ -172,7 +219,10 @@
         >
           {m.cancel()}
         </Button>
-        <Button type="submit" disabled={busy || !targetPath.trim()}>
+        <Button
+          type="submit"
+          disabled={busy || !targetPath.trim() || conversion === null}
+        >
           {m.copy()}
         </Button>
       </div>

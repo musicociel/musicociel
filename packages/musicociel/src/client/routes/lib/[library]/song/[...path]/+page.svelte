@@ -49,10 +49,10 @@
   } from "@musicociel/repository";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
-  import { downloadLibraryFile } from "#lib/library-transfer";
   import { connectivityState } from "#lib/connectivity.svelte";
   import Badge from "#lib/ui/Badge.svelte";
   import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
+  import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
@@ -68,16 +68,9 @@
   let deleteConfirmOpen = $state(false);
   let deletingSong = $state(false);
   let copyOpen = $state(false);
+  let downloadOpen = $state(false);
   let transferMessage = $state("");
 
-  async function handleDownloadSong() {
-    transferMessage = "";
-    try {
-      await downloadLibraryFile(library, path);
-    } catch {
-      error = m.error();
-    }
-  }
   let showChords = $state(true);
   let chordNames = $state<ChordNameStyle>("source");
   let semitones = $state(0);
@@ -453,7 +446,7 @@
     <MoreMenu
       fileActionLabel={canEdit ? m.delete() : undefined}
       onFileAction={canEdit ? requestDeleteSong : undefined}
-      onDownload={() => void handleDownloadSong()}
+      onDownload={() => (downloadOpen = true)}
       onCopyToLibrary={() => {
         transferMessage = "";
         copyOpen = true;
@@ -472,6 +465,10 @@
     >
       {transferMessage}
     </p>
+  {/if}
+
+  {#if downloadOpen}
+    <DownloadDialog {library} {path} onClose={() => (downloadOpen = false)} />
   {/if}
 
   <CopyToLibraryDrawer

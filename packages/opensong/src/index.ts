@@ -485,6 +485,8 @@ function chordProSource(song: OpenSongSong): string {
     ["copyright", song.copyright],
     ["ccli", song.ccli],
     ["subtitle", song.aka],
+    ["tempo", song.tempo],
+    ["time", song.timesig],
   ];
   for (const [name, value] of metadataFields) {
     if (value === undefined) continue;
@@ -541,4 +543,265 @@ function chordProSource(song: OpenSongSong): string {
 
 export function toChordPro(song: OpenSongSong): ChordProSong {
   return parseChordPro(chordProSource(song));
+}
+
+export type ConversionWarningCode =
+  | "directive"
+  | "block"
+  | "comment"
+  | "chord"
+  | "characters"
+  | "section"
+  | "field"
+  | "presentation"
+  | "layout";
+
+export interface ConversionWarning {
+  code: ConversionWarningCode;
+  names: string[];
+}
+
+function warningCollector() {
+  const found = new Map<ConversionWarningCode, Set<string>>();
+  return {
+    add(code: ConversionWarningCode, name?: string) {
+      const names = found.get(code) ?? new Set<string>();
+      if (name) names.add(name);
+      found.set(code, names);
+    },
+    list: (): ConversionWarning[] =>
+      [...found].map(([code, names]) => ({ code, names: [...names] })),
+  };
+}
+
+const directiveAliases: Record<string, string> = {
+  t: "title",
+  st: "subtitle",
+  c: "comment",
+  ci: "comment",
+  cb: "comment",
+  comment_italic: "comment",
+  comment_box: "comment",
+  sov: "start_of_verse",
+  soc: "start_of_chorus",
+  sob: "start_of_bridge",
+  sop: "start_of_part",
+  sot: "start_of_tab",
+  sog: "start_of_grid",
+  begin_grid: "start_of_grid",
+  eov: "end_of_verse",
+  eoc: "end_of_chorus",
+  eob: "end_of_bridge",
+  eop: "end_of_part",
+  eot: "end_of_tab",
+  eog: "end_of_grid",
+  end_grid: "end_of_grid",
+};
+
+const metadataElements: Record<string, (typeof simpleElements)[number]> = {
+  title: "title",
+  artist: "author",
+  composer: "author",
+  subtitle: "aka",
+  key: "key",
+  tempo: "tempo",
+  time: "timesig",
+  ccli: "ccli",
+  copyright: "copyright",
+};
+
+const sectionPrefixes: Record<string, string> = {
+  verse: "V",
+  chorus: "C",
+  bridge: "B",
+  part: "P",
+};
+
+const startDirectivePattern = /^(?:start_of|begin_of|begin)_(.+)$/u;
+const endDirectivePattern = /^(?:end_of|end)_(.+)$/u;
+const sectionLabelPattern = /^\s*label\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/u;
+const standardLabelPattern =
+  /^(?:(?:verse|chorus|bridge|part)\s*|[vcbp])(\d*)$/iu;
+
+export function fromChordPro(source: string): {
+  xml: string;
+  warnings: ConversionWarning[];
+} {
+  const warnings = warningCollector();
+  const fields: Partial<Record<(typeof simpleElements)[number], string>> = {};
+  const artists: string[] = [];
+  const composers: string[] = [];
+  const lyrics: OpenSongLyricsLine[] = [];
+  let capo: number | undefined;
+  let environment: string | undefined;
+  let chorus: OpenSongLyricsLine[] = [];
+  let headerCount = 0;
+  let needsHeader = false;
+  let verses = 0;
+
+  const header = (name: string) => {
+    lyrics.push({ type: "[", name });
+    headerCount += 1;
+    needsHeader = false;
+  };
+  const push = (line: OpenSongLyricsLine) => {
+    if (needsHeader && line.type !== "") header("");
+    const previous = lyrics.at(-1);
+    if (
+      line.type === "." &&
+      !line.chords &&
+      previous?.type === "." &&
+      !previous.lyrics?.length
+    )
+      lyrics.push({ type: "" });
+    lyrics.push(line);
+    if (environment === "chorus") chorus.push(line);
+  };
+  const clean = (text: string) => {
+    if (/[_|]/u.test(text)) warnings.add("characters");
+    return removeControlChars(text);
+  };
+  const addMetadata = (name: string, value: string) => {
+    if (!value) return;
+    if (name === "capo" && Number.isFinite(Number(value))) {
+      capo = Number(value);
+      return;
+    }
+    const element = metadataElements[name];
+    if (name === "artist") artists.push(value);
+    else if (name === "composer") composers.push(value);
+    else if (element && fields[element] === undefined) fields[element] = value;
+    else warnings.add("field", name);
+  };
+
+  for (const line of parseChordPro(source.replace(/^\uFEFF/u, "")).lines) {
+    if (line.type === "empty") {
+      if (lyrics.length && lyrics.at(-1)!.type !== "") push({ type: "" });
+      continue;
+    }
+    if (line.type === "comment") {
+      warnings.add("comment");
+      continue;
+    }
+    if (line.type === "raw") {
+      push({ type: ";", content: line.raw.trimEnd() });
+      continue;
+    }
+    if (line.type === "directive") {
+      const written = line.name ?? "";
+      const name = directiveAliases[written] ?? written;
+      const args = (line.args ?? "").trim();
+      const start = startDirectivePattern.exec(name)?.[1];
+      const end = endDirectivePattern.exec(name)?.[1];
+      if (start) {
+        environment = start;
+        const labelMatch = sectionLabelPattern.exec(args);
+        const label = (
+          labelMatch ? (labelMatch[1] ?? labelMatch[2] ?? labelMatch[3]!) : args
+        ).replace(/[[\]]/gu, "");
+        const prefix = sectionPrefixes[start];
+        if (!prefix) {
+          warnings.add("block", start);
+          if (label) push({ type: ";", content: label });
+          continue;
+        }
+        const standard = standardLabelPattern.exec(label.trim());
+        let sectionName = label.trim();
+        if (!sectionName || standard) {
+          let number = standard?.[1] ?? "";
+          if (start === "verse") {
+            verses = number ? Number(number) : verses + 1;
+            number = String(verses);
+          }
+          sectionName = `${prefix}${number}`;
+        } else if (sectionType(sectionName) !== start) {
+          warnings.add("section", sectionName);
+        }
+        if (start === "chorus") chorus = [];
+        header(sectionName);
+      } else if (end) {
+        environment = undefined;
+        if (sectionPrefixes[end]) needsHeader = headerCount > 0;
+      } else if (name === "comment") {
+        push({ type: ";", content: args });
+      } else if (name === "chorus" && chorus.length) {
+        header("C");
+        lyrics.push(...chorus);
+        needsHeader = true;
+      } else if (name === "meta") {
+        const meta = /^([^\s:]+)(?:\s*:\s*|\s+)([\s\S]*)$/u.exec(args);
+        if (meta) {
+          const key = meta[1]!.toLowerCase();
+          addMetadata(directiveAliases[key] ?? key, meta[2]!.trim());
+        } else warnings.add("directive", written);
+      } else if (
+        name in metadataElements ||
+        name === "capo" ||
+        ["album", "year", "lyricist", "duration", "arranger"].includes(name)
+      ) {
+        addMetadata(name, args);
+      } else {
+        warnings.add("directive", written);
+      }
+      continue;
+    }
+    if (environment && !sectionPrefixes[environment]) {
+      push({ type: ";", content: line.raw.trimEnd() });
+      continue;
+    }
+    const segments = line.segments ?? [];
+    const chords: OpenSongChord[] = segments.map(({ chord }) => {
+      if (!chord) return {};
+      if (!/[\s|]/u.test(chord)) return { chord };
+      warnings.add("chord", chord);
+      return { chord: chord.trim().replace(/[\s|]+/gu, "_") };
+    });
+    const parts = segments.map((segment) => clean(segment.lyrics));
+    const hasChords = chords.some(({ chord }) => chord);
+    const hasLyrics = parts.some((part) => part.trim());
+    if (!hasChords && !hasLyrics) continue;
+    push({
+      type: ".",
+      ...(hasChords ? { chords } : {}),
+      lyrics: hasLyrics
+        ? [{ parts: hasChords ? parts : [parts.join("")] }]
+        : [],
+    });
+  }
+  while (lyrics.at(-1)?.type === "") lyrics.pop();
+
+  if (artists.length) {
+    fields.author = artists.join(", ");
+    if (composers.length) warnings.add("field", "composer");
+  } else if (composers.length) {
+    fields.author = composers.join(", ");
+  }
+  return {
+    xml: format({
+      ...fields,
+      ...(capo === undefined ? {} : { capo }),
+      lyrics,
+    }),
+    warnings: warnings.list(),
+  };
+}
+
+export function chordProFromOpenSong(xml: string): {
+  source: string;
+  warnings: ConversionWarning[];
+} {
+  const song = parse(xml);
+  const warnings = warningCollector();
+  for (const element of [
+    "hymn_number",
+    "user1",
+    "user2",
+    "user3",
+    "key_line",
+  ] as const)
+    if (song[element]) warnings.add("field", element);
+  if (song.presentation) warnings.add("presentation");
+  if (song.lyrics.some(({ type }) => type === "---" || type === "-!!"))
+    warnings.add("layout");
+  return { source: chordProSource(song), warnings: warnings.list() };
 }

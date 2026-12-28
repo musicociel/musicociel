@@ -64,6 +64,11 @@
 
 <SongSourceEditor
   source={content}
+  format={type}
+  onConvert={(value, format) => {
+    content = value;
+    type = format;
+  }}
   onSourceChange={(value) => (content = value)}
   song={parsed.song}
   error={parsed.error}
@@ -86,19 +91,5 @@
         class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-sm shadow-sm focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 sm:px-3"
       />
     </label>
-  {/snippet}
-  {#snippet fields()}
-    <div class="flex shrink-0 items-center gap-2 px-3 pt-2 md:px-4">
-      <label class="flex items-center gap-2 text-xs font-medium">
-        {m.inlineSongFormat()}
-        <select
-          bind:value={type}
-          class="min-h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-        >
-          <option value="chordpro">{m.formatChordPro()}</option>
-          <option value="opensong">{m.formatOpenSong()}</option>
-        </select>
-      </label>
-    </div>
   {/snippet}
 </SongSourceEditor>

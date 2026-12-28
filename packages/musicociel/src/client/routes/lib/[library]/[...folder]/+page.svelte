@@ -38,6 +38,7 @@
     writeLibraryBytes,
   } from "#lib/library-files";
   import { downloadLibraryFile } from "#lib/library-transfer";
+  import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import * as m from "#lib/paraglide/messages.js";
   import Alert from "#lib/ui/Alert.svelte";
@@ -354,8 +355,14 @@
     );
   }
 
+  let downloadPath = $state("");
+
   function download(path: string) {
     error = "";
+    if (fileKind(path) !== "other") {
+      downloadPath = path;
+      return;
+    }
     void downloadLibraryFile(library, path).catch((cause: unknown) => {
       console.error(`Could not download "${path}"`, cause);
       error = m.fileActionFailed({ name: fileName(path) });
@@ -613,4 +620,12 @@
       </div>
     </form>
   </Modal>
+{/if}
+
+{#if downloadPath}
+  <DownloadDialog
+    {library}
+    path={downloadPath}
+    onClose={() => (downloadPath = "")}
+  />
 {/if}
