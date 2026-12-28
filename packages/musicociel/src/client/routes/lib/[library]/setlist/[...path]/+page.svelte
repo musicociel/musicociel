@@ -28,10 +28,16 @@
     scanRepository,
     syncLibraryPublication,
   } from "#lib/library";
-  import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+  import {
+    OPENED_FILES_LIBRARY_ID,
+    isLocalLibraryId,
+    localRepositories,
+    supportsDirectoryPicker,
+  } from "#lib/local-repositories";
   import {
     ArrowDown,
     ArrowUp,
+    FolderOpen,
     MessageSquare,
     Play,
     Plus,
@@ -615,6 +621,54 @@
   }
 
   let copyOpen = $state(false);
+  let linkFolderInput: HTMLInputElement | undefined = $state();
+  const hasUnresolvedLocalLinks = $derived(
+    !loading &&
+      !creating &&
+      library === OPENED_FILES_LIBRARY_ID &&
+      setlistRows.some((row) => !row.song),
+  );
+
+  async function navigateToSetlistInFolder(folderId: string) {
+    const backend = localRepositories.get(folderId);
+    if (!backend) return;
+    const entries = await backend.list();
+    const fileName = path.split("/").pop() ?? path;
+    const match =
+      entries.find((entry) => entry.path === path) ??
+      entries.find(
+        (entry) =>
+          entry.path === fileName || entry.path.endsWith(`/${fileName}`),
+      );
+    if (match) {
+      await goto(
+        resolve("/lib/[library]/setlist/[...path]", {
+          library: folderId,
+          path: match.path,
+        }),
+      );
+    } else {
+      await goto(resolve("/"));
+    }
+  }
+
+  async function openFolderForLinkedFiles() {
+    if (supportsDirectoryPicker()) {
+      const opened = await localRepositories.pickAndOpenFolder();
+      if (opened) await navigateToSetlistInFolder(opened.id);
+      return;
+    }
+    linkFolderInput?.click();
+  }
+
+  async function handleLinkFolderInput(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = input.files;
+    if (!files || files.length === 0) return;
+    const opened = await localRepositories.openFolderSnapshot(files);
+    input.value = "";
+    if (opened) await navigateToSetlistInFolder(opened.id);
+  }
 
   async function handleDownloadSetlist() {
     if (!path || creating) return;
@@ -713,6 +767,28 @@
         {baseCommit}
         kind="setlist"
         onMessage={(value) => (message = value)}
+      />
+    </div>
+  {/if}
+  {#if hasUnresolvedLocalLinks}
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-100"
+    >
+      <p class="min-w-0 flex-1">{m.linkedFilesMissingHint()}</p>
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={FolderOpen}
+        onclick={openFolderForLinkedFiles}
+      >
+        {m.openFolderForLinkedFiles()}
+      </Button>
+      <input
+        bind:this={linkFolderInput}
+        type="file"
+        webkitdirectory
+        class="hidden"
+        onchange={handleLinkFolderInput}
       />
     </div>
   {/if}

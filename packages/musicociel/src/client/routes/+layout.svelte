@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { beforeNavigate } from "$app/navigation";
+  import { beforeNavigate, goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { page, updated } from "$app/state";
   import { onMount, setContext } from "svelte";
+  import { resolveReference } from "@musicociel/format";
   import "../lib/app.css";
   import {
     APP_HEADER_CONTEXT,
@@ -11,7 +13,8 @@
     type AppHeaderMenuActions,
   } from "#lib/app-header";
   import * as m from "#lib/paraglide/messages.js";
-  import { appLinkParams } from "#lib/api";
+  import { appLinkParams, loadUiConfig } from "#lib/api";
+  import { installLaunchQueueConsumer } from "#lib/file-launch";
   import { connectivityState } from "#lib/connectivity.svelte";
   import HeaderStart from "#lib/HeaderStart.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
@@ -92,6 +95,59 @@
         .catch((error: unknown) =>
           console.error("Could not register the service worker", error),
         );
+    installLaunchQueueConsumer(
+      async (target) => {
+        if (target.classification.kind === "setlist") {
+          await goto(
+            resolve("/lib/[library]/setlist/[...path]", {
+              library: target.library,
+              path: target.path,
+            }),
+          );
+          return;
+        }
+        if (target.classification.kind === "song") {
+          await goto(
+            resolve("/lib/[library]/song/[...path]", {
+              library: target.library,
+              path: target.path,
+            }),
+          );
+          return;
+        }
+        if (
+          target.classification.kind === "arrangement" &&
+          target.openedInMountedFolder &&
+          target.classification.leadsheet
+        ) {
+          try {
+            const leadsheetPath = resolveReference(
+              target.path,
+              target.classification.leadsheet,
+            );
+            await goto(
+              resolve("/lib/[library]/song/[...path]", {
+                library: target.library,
+                path: leadsheetPath,
+              }),
+            );
+            return;
+          } catch {
+            // Fall through to home when the leadsheet reference cannot be resolved.
+          }
+        }
+        await goto(resolve("/"));
+      },
+      {
+        isEnabled: async () => {
+          try {
+            return (await loadUiConfig()).features.localFiles;
+          } catch {
+            return true;
+          }
+        },
+      },
+    );
     return () =>
       window.removeEventListener("vite:preloadError", handlePreloadError);
   });

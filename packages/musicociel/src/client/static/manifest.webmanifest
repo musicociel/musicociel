@@ -2,25 +2,45 @@
   "name": "Musicociel",
   "short_name": "Musicociel",
   "description": "Song lyrics, chords, setlists, and live sessions.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#faf9fc",
   "theme_color": "#7e22ce",
   "icons": [
     {
-      "src": "/android-chrome-192x192.png",
+      "src": "./android-chrome-192x192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/android-chrome-512x512.png",
+      "src": "./android-chrome-512x512.png",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "/favicon.svg",
+      "src": "./favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "text/plain": [".cho", ".chordpro", ".chopro", ".crd", ".pro"]
+      }
+    },
+    {
+      "action": "./",
+      "accept": {
+        "application/x-opensong": [".opensong"]
+      }
+    },
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.musicociel+yaml": [".musicociel"]
+      }
     }
   ]
 }

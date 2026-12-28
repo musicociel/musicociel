@@ -747,5 +747,7 @@
   "importFiles": "Import files",
   "importedFilesCount": "Imported {count} file(s).",
   "localSession": "Local session",
-  "localSessionBadge": "Local"
+  "localSessionBadge": "Local",
+  "openFolderForLinkedFiles": "Open folder to load linked files",
+  "linkedFilesMissingHint": "Some linked files are outside this single opened file."
 }
