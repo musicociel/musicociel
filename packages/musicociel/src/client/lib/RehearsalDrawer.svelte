@@ -14,6 +14,7 @@
     Play,
     Repeat,
     RotateCcw,
+    Save,
     Scissors,
     Settings2,
     SkipBack,
@@ -71,6 +72,12 @@
     markMode: boolean;
     loopDraftStart: number | null;
     sections: SectionItem[];
+    canSaveToLibrary?: boolean;
+    hasUnsavedChanges?: boolean;
+    saving?: boolean;
+    uploadPercent?: number | null;
+    saveNotice?: string;
+    sharedTrackIds?: Readonly<Record<string, boolean>>;
     getWaveformEnvelope: (
       trackId: string,
       trimStartSec: number,
@@ -99,6 +106,8 @@
     onSetSectionMarkerNow: (section: number) => void;
     onClearSectionMarker: (section: number) => void;
     onJumpToMarker: (time: number) => void;
+    onSaveToLibrary?: () => void;
+    onDiscardChanges?: () => void;
   }
 
   let {
@@ -114,6 +123,12 @@
     markMode,
     loopDraftStart,
     sections,
+    canSaveToLibrary = false,
+    hasUnsavedChanges = false,
+    saving = false,
+    uploadPercent = null,
+    saveNotice = "",
+    sharedTrackIds,
     getWaveformEnvelope,
     onClose,
     onPlayPause,
@@ -134,7 +149,44 @@
     onSetSectionMarkerNow,
     onClearSectionMarker,
     onJumpToMarker,
+    onSaveToLibrary,
+    onDiscardChanges,
   }: Props = $props();
+
+  let dragActive = $state(false);
+
+  interface StudioDragEvent extends Event {
+    dataTransfer: { types: readonly string[]; files: FileList } | null;
+    relatedTarget: unknown;
+    currentTarget: HTMLElement;
+  }
+
+  function handleDragOver(event: StudioDragEvent) {
+    if (mt.recording || mt.countingIn) return;
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    dragActive = true;
+  }
+
+  function handleDragLeave(event: StudioDragEvent) {
+    const related = event.relatedTarget;
+    if (
+      related instanceof HTMLElement &&
+      event.currentTarget.contains(related)
+    ) {
+      return;
+    }
+    dragActive = false;
+  }
+
+  function handleDrop(event: StudioDragEvent) {
+    dragActive = false;
+    if (mt.recording || mt.countingIn) return;
+    const files = event.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    event.preventDefault();
+    onImportFiles(files);
+  }
 
   const TRACK_PALETTE = [
     {
@@ -578,11 +630,26 @@
   <div
     id="rehearsal-drawer"
     role="dialog"
+    tabindex="-1"
     aria-modal="true"
     aria-label={m.mixer()}
     class="fixed inset-0 z-40 flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
     data-rehearsal-studio
+    ondragover={handleDragOver}
+    ondragleave={handleDragLeave}
+    ondrop={handleDrop}
   >
+    {#if dragActive}
+      <div
+        class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-brand-600/15 backdrop-blur-[1px]"
+      >
+        <div
+          class="rounded-2xl border-2 border-dashed border-brand-500 bg-white/95 px-6 py-4 text-sm font-semibold text-brand-700 shadow-lg dark:bg-neutral-900/95 dark:text-brand-300"
+        >
+          {m.dropAudioFilesHere()}
+        </div>
+      </div>
+    {/if}
     <!-- Top DAW transport & toolbar -->
     <header
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900 sm:px-4"
@@ -764,7 +831,7 @@
           size="sm"
           variant="secondary"
           icon={Upload}
-          disabled={mt.recording || mt.countingIn}
+          disabled={mt.recording || mt.countingIn || saving}
           onclick={() => fileInput?.click()}
         >
           {m.importAudio()}
@@ -777,6 +844,41 @@
           class="hidden"
           onchange={handleFileChange}
         />
+
+        {#if canSaveToLibrary && onSaveToLibrary}
+          {#if hasUnsavedChanges && !saving && onDiscardChanges}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={mt.recording || mt.countingIn}
+              onclick={onDiscardChanges}
+            >
+              {m.discardTrackChanges()}
+            </Button>
+          {/if}
+          <span class="inline-flex" data-save-arrangement>
+            <Button
+              size="sm"
+              variant={hasUnsavedChanges ? "primary" : "secondary"}
+              icon={Save}
+              disabled={!hasUnsavedChanges ||
+                saving ||
+                mt.recording ||
+                mt.countingIn}
+              onclick={onSaveToLibrary}
+            >
+              {#if saving}
+                {uploadPercent !== null
+                  ? m.uploadingAudioProgress({ percent: uploadPercent })
+                  : m.savingToLibrary()}
+              {:else if saveNotice && !hasUnsavedChanges}
+                {saveNotice}
+              {:else}
+                {m.saveToLibrary()}
+              {/if}
+            </Button>
+          </span>
+        {/if}
 
         <IconButton
           icon={Settings2}
@@ -1124,6 +1226,14 @@
                           name: (event.currentTarget as HTMLInputElement).value,
                         })}
                     />
+                    {#if canSaveToLibrary && sharedTrackIds && !sharedTrackIds[track.id]}
+                      <span
+                        class="shrink-0 rounded-sm bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
+                        data-track-draft-badge
+                      >
+                        {m.trackLocalDraft()}
+                      </span>
+                    {/if}
                     <button
                       type="button"
                       aria-label={`${m.mute()} ${track.name}`}

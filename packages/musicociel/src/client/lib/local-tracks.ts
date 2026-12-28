@@ -309,6 +309,28 @@ export class LocalTrackStore {
     );
   }
 
+  async clearSongDraft(library: string, path: string): Promise<void> {
+    const database = await this.databasePromise;
+    const existing = await this.getSongRecord(database, library, path);
+    const tx = database.transaction(["songs", "blobs"], "readwrite");
+    for (const track of existing.tracks) {
+      tx.objectStore("blobs").delete(blobKey(library, path, track.id));
+    }
+    const next: StoredSongMultitrack = {
+      key: existing.key,
+      library,
+      path,
+      tracks: [],
+      markers: [],
+      updatedAt: Date.now(),
+      ...(existing.latencyMs !== undefined
+        ? { latencyMs: existing.latencyMs }
+        : {}),
+      ...(existing.spatialMode ? { spatialMode: existing.spatialMode } : {}),
+    };
+    await transactionResult(tx, tx.objectStore("songs").put(next));
+  }
+
   async clearSong(library: string, path: string): Promise<void> {
     const database = await this.databasePromise;
     const existing = await this.getSongRecord(database, library, path);

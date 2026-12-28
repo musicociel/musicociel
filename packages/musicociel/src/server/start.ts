@@ -53,7 +53,12 @@ import {
 } from "@musicociel/git-server";
 import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
 import {
+  ensureGitattributesLfs,
+  formatLfsPointer,
   handleLfsHttp,
+  isLfsOid,
+  LfsIntegrityError,
+  LfsObjectTooLargeError,
   openLfsStore,
   parseLfsPointer,
   type LfsStore,
@@ -2519,6 +2524,247 @@ export async function startServer(
       const library = libraries.get(name);
       if (!library) {
         writeJson(res, 404, { error: "not_found" });
+        return;
+      }
+      if (parts[3] === "lfs") {
+        if (parts.length === 4 && req.method === "POST") {
+          const principal = await resolveRequestPrincipal(req);
+          if (!libraryRightsFor(principal, name).editor) {
+            writeJson(res, 403, { error: "forbidden" });
+            return;
+          }
+          const expectedOidHeader = req.headers["x-expected-oid"];
+          const expectedSizeHeader = req.headers["x-expected-size"];
+          const expectedOid =
+            typeof expectedOidHeader === "string" && expectedOidHeader.trim()
+              ? expectedOidHeader.trim().toLowerCase()
+              : undefined;
+          const expectedSize =
+            typeof expectedSizeHeader === "string" &&
+            /^\d+$/.test(expectedSizeHeader.trim())
+              ? Number(expectedSizeHeader.trim())
+              : undefined;
+          try {
+            const store = await lfsStoreFor(name);
+            const stored = await store.writeStream(req, {
+              ...(expectedOid ? { expectedOid } : {}),
+              ...(expectedSize !== undefined ? { expectedSize } : {}),
+            });
+            writeJson(res, 200, stored);
+          } catch (error) {
+            if (error instanceof LfsObjectTooLargeError) {
+              writeJson(res, 413, {
+                error: "too_large",
+                maxBytes: error.maxBytes,
+              });
+            } else if (error instanceof LfsIntegrityError) {
+              writeJson(res, 422, {
+                error: "integrity",
+                message: error.message,
+              });
+            } else {
+              throw error;
+            }
+          }
+          return;
+        }
+        if (parts.length === 5 && req.method === "HEAD") {
+          const principal = await resolveRequestPrincipal(req);
+          const rights = libraryRightsFor(principal, name);
+          if (!rights.viewer && !rights.editor) {
+            res.writeHead(404).end();
+            return;
+          }
+          const oid = parts[4]!.toLowerCase();
+          if (!isLfsOid(oid)) {
+            res.writeHead(400).end();
+            return;
+          }
+          const info = await (await lfsStoreFor(name)).stat(oid);
+          if (!info) {
+            res.writeHead(404).end();
+            return;
+          }
+          res.writeHead(200, { "Content-Length": String(info.size) }).end();
+          return;
+        }
+      }
+      if (
+        parts[3] === "commit" &&
+        parts.length === 4 &&
+        req.method === "POST"
+      ) {
+        const principal = await resolveRequestPrincipal(req);
+        if (!libraryRightsFor(principal, name).editor) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
+        let rawBody: unknown;
+        try {
+          const bytes = await bodyBytes(req, 1024 * 1024);
+          rawBody = JSON.parse(bytes.toString("utf8"));
+        } catch {
+          writeJson(res, 400, { error: "invalid_json" });
+          return;
+        }
+        const body = rawBody as {
+          message?: unknown;
+          baseCommit?: unknown;
+          files?: unknown;
+          ensureLfsAttributes?: unknown;
+        };
+        if (
+          !body ||
+          typeof body !== "object" ||
+          !Array.isArray(body.files) ||
+          body.files.length === 0
+        ) {
+          writeJson(res, 400, { error: "invalid_files" });
+          return;
+        }
+        if (
+          body.baseCommit !== undefined &&
+          (typeof body.baseCommit !== "string" ||
+            !isGitObjectId(body.baseCommit))
+        ) {
+          writeJson(res, 400, { error: "invalid_base_commit" });
+          return;
+        }
+        const message =
+          typeof body.message === "string" && body.message.trim()
+            ? body.message.trim().slice(0, 200)
+            : "Update arrangement";
+        const store = await lfsStoreFor(name);
+        const changes: Array<{ path: string; content: string | null }> = [];
+        for (const entry of body.files) {
+          if (
+            !entry ||
+            typeof entry !== "object" ||
+            typeof (entry as { path?: unknown }).path !== "string"
+          ) {
+            writeJson(res, 400, { error: "invalid_files" });
+            return;
+          }
+          const item = entry as {
+            path: string;
+            content?: unknown;
+            lfs?: unknown;
+          };
+          if (!validRepositoryPath(item.path)) {
+            writeJson(res, 400, { error: "invalid_path" });
+            return;
+          }
+          if (item.lfs !== undefined) {
+            const lfs = item.lfs as { oid?: unknown; size?: unknown };
+            if (
+              !lfs ||
+              typeof lfs !== "object" ||
+              typeof lfs.oid !== "string" ||
+              !isLfsOid(lfs.oid) ||
+              typeof lfs.size !== "number" ||
+              !Number.isSafeInteger(lfs.size) ||
+              lfs.size < 0
+            ) {
+              writeJson(res, 400, { error: "invalid_lfs_pointer" });
+              return;
+            }
+            const stored = await store.stat(lfs.oid);
+            if (!stored || stored.size !== lfs.size) {
+              writeJson(res, 422, {
+                error: "missing_lfs_object",
+                oid: lfs.oid,
+              });
+              return;
+            }
+            changes.push({
+              path: item.path,
+              content: formatLfsPointer(stored),
+            });
+          } else if (
+            item.content === null ||
+            typeof item.content === "string"
+          ) {
+            changes.push({ path: item.path, content: item.content });
+          } else {
+            writeJson(res, 400, { error: "invalid_files" });
+            return;
+          }
+        }
+        if (
+          Array.isArray(body.ensureLfsAttributes) &&
+          body.ensureLfsAttributes.length > 0 &&
+          !changes.some((c) => c.path === ".gitattributes")
+        ) {
+          const patterns = body.ensureLfsAttributes.filter(
+            (p): p is string => typeof p === "string" && p.trim().length > 0,
+          );
+          if (patterns.length > 0) {
+            let existingAttr: string | undefined;
+            try {
+              existingAttr = new TextDecoder().decode(
+                await library.readFile(".gitattributes"),
+              );
+            } catch {
+              existingAttr = undefined;
+            }
+            const nextAttr = ensureGitattributesLfs(existingAttr, patterns);
+            if (nextAttr.changed) {
+              changes.push({
+                path: ".gitattributes",
+                content: nextAttr.content,
+              });
+            }
+          }
+        }
+        try {
+          const currentPrincipal = await resolveRequestPrincipal(req);
+          if (!libraryRightsFor(currentPrincipal, name).editor) {
+            writeJson(res, 403, { error: "forbidden" });
+            return;
+          }
+          const commit = await library.commitChanges(
+            changes,
+            {
+              message,
+              author: apiCommitAuthor(currentPrincipal),
+            },
+            {
+              ...(typeof body.baseCommit === "string"
+                ? { baseCommit: body.baseCommit }
+                : {}),
+              beforeCommit: async () => {
+                const commitPrincipal = await resolveRequestPrincipal(req);
+                if (!libraryRightsFor(commitPrincipal, name).editor)
+                  throw Object.assign(new Error("forbidden"), {
+                    statusCode: 403,
+                  });
+              },
+            },
+          );
+          void scheduleLibraryRefresh(name, commit).catch((cause: unknown) => {
+            console.error(
+              `Could not refresh live sessions after committing "${name}"`,
+              cause,
+            );
+          });
+          writeJson(res, 200, { commit });
+        } catch (error) {
+          if (error instanceof ConflictError) {
+            writeJson(res, 409, { error: "conflict", head: error.head });
+          } else if (error instanceof ProtectedPathError) {
+            writeJson(res, 403, { error: "protected" });
+          } else if (error instanceof IgnoredPathError) {
+            writeJson(res, 409, { error: "ignored" });
+          } else if (error instanceof IsDirectoryError) {
+            writeJson(res, 409, { error: "is_directory" });
+          } else if (error instanceof DirtyError) {
+            writeJson(res, 409, { error: "dirty" });
+          } else if (error instanceof NotFoundError) {
+            writeJson(res, 404, { error: "not_found" });
+          } else {
+            throw error;
+          }
+        }
         return;
       }
       if (parts[3] === "files") {

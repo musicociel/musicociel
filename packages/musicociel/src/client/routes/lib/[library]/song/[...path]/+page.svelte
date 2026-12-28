@@ -69,7 +69,12 @@
   import SongText from "#lib/SongText.svelte";
   import RehearsalBar from "#lib/RehearsalBar.svelte";
   import type { SectionItem } from "#lib/RehearsalDrawer.svelte";
+  import { LfsBlobCache } from "@musicociel/git-lfs/client";
   import { LocalTrackStore } from "#lib/local-tracks";
+  import {
+    fetchSharedTrackBlob,
+    loadSharedArrangement,
+  } from "#lib/shared-tracks";
   import { sectionLabel } from "#lib/section-label";
   import { IndexedDbPublicationStore } from "#lib/storage";
   import { connectivityState } from "#lib/connectivity.svelte";
@@ -104,6 +109,7 @@
 
   const engine = new MultitrackEngine();
   let trackStore: LocalTrackStore | undefined;
+  let lfsCache: LfsBlobCache | undefined;
   let mtState = $state<MultitrackState>(engine.getState());
   let rehearsalOpen = $state(false);
   let followPlayback = $state(true);
@@ -258,6 +264,12 @@
     return trackStore;
   }
 
+  function getLfsCache(): LfsBlobCache | undefined {
+    if (typeof indexedDB === "undefined") return undefined;
+    lfsCache ??= new LfsBlobCache();
+    return lfsCache;
+  }
+
   async function loadLocalTracks(
     requestedLibrary: string,
     requestedPath: string,
@@ -274,22 +286,59 @@
     latencyMs = undefined;
     lastFollowedSection = undefined;
 
+    let loadedLocal:
+      Awaited<ReturnType<LocalTrackStore["loadSong"]>> | undefined;
     try {
-      const loaded = await getTrackStore().loadSong(
+      loadedLocal = await getTrackStore().loadSong(
         requestedLibrary,
         requestedPath,
       );
       if (generation !== tracksLoadGeneration) return;
-      latencyMs = loaded.latencyMs;
-      engine.setSpatialMode(loaded.spatialMode);
-      engine.setMarkers(loaded.markers);
-      if (loaded.tracks.length > 0) rehearsalOpen = true;
-      for (const item of loaded.tracks) {
+      latencyMs = loadedLocal.latencyMs;
+      engine.setSpatialMode(loadedLocal.spatialMode);
+    } catch {
+      // Local tracks are optional; keep song view working even if IDB fails
+    }
+
+    if (
+      loadedLocal &&
+      (loadedLocal.tracks.length > 0 || loadedLocal.markers.length > 0)
+    ) {
+      engine.setMarkers(loadedLocal.markers);
+      if (loadedLocal.tracks.length > 0) rehearsalOpen = true;
+      for (const item of loadedLocal.tracks) {
         if (generation !== tracksLoadGeneration) return;
         await engine.loadTrack(item.config, item.blob);
       }
+      return;
+    }
+
+    try {
+      const shared = await loadSharedArrangement(
+        requestedLibrary,
+        requestedPath,
+      );
+      if (generation !== tracksLoadGeneration || !shared) return;
+      engine.setMarkers(shared.markers);
+      if (shared.tracks.length > 0) rehearsalOpen = true;
+      const cache = getLfsCache();
+      for (const item of shared.tracks) {
+        if (generation !== tracksLoadGeneration) return;
+        try {
+          const blob = await fetchSharedTrackBlob(
+            requestedLibrary,
+            item.repoPath,
+            item.oid,
+            cache,
+          );
+          if (generation !== tracksLoadGeneration) return;
+          await engine.loadTrack(item.config, blob);
+        } catch {
+          // Skip audio tracks that cannot be fetched offline
+        }
+      }
     } catch {
-      // Local tracks are optional; keep song view working even if IDB fails
+      // Shared tracks are optional; keep song view working offline
     }
   }
 
@@ -619,6 +668,7 @@
   onDestroy(() => {
     engine.dispose();
     void trackStore?.close().catch(() => undefined);
+    void lfsCache?.close().catch(() => undefined);
   });
 
   $effect(() => {

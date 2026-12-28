@@ -15,8 +15,20 @@
     type SpatialMode,
     type TrackConfig,
   } from "@musicociel/multitrack";
+  import { LfsBlobCache } from "@musicociel/git-lfs/client";
   import { parseSong } from "../../../../../../core/index.js";
-  import { libraryFileUrl, loadUiConfig } from "#lib/api";
+  import {
+    hasLibraryRight,
+    libraryFileUrl,
+    loadApiConfig,
+    loadUiConfig,
+  } from "#lib/api";
+  import {
+    fetchSharedTrackBlob,
+    loadSharedArrangement,
+    saveArrangementToLibrary,
+    type LoadedSharedArrangement,
+  } from "#lib/shared-tracks";
   import {
     cacheOnlineSongContent,
     resolveSongContent,
@@ -37,7 +49,20 @@
 
   const engine = new MultitrackEngine();
   let trackStore: LocalTrackStore | undefined;
+  let lfsCache: LfsBlobCache | undefined;
   let trackBlobs: Record<string, Blob> = {};
+  let trackFileNames: Record<string, string> = {};
+  let sharedArrangement = $state<LoadedSharedArrangement | null>(null);
+  let sharedTrackRefs: Record<
+    string,
+    { repoPath: string; oid?: string; size?: number }
+  > = {};
+  let sharedTrackIds = $state<Record<string, boolean>>({});
+  let canEdit = $state(false);
+  let hasUnsavedChanges = $state(false);
+  let saving = $state(false);
+  let uploadPercent = $state<number | null>(null);
+  let saveNotice = $state("");
   let mtState = $state<MultitrackState>(engine.getState());
   let loopDraftStart = $state<number | null>(null);
   let rehearsalError = $state("");
@@ -60,6 +85,41 @@
   function getTrackStore(): LocalTrackStore {
     if (!trackStore) trackStore = new LocalTrackStore();
     return trackStore;
+  }
+
+  function getLfsCache(): LfsBlobCache | undefined {
+    if (typeof indexedDB === "undefined") return undefined;
+    if (!lfsCache) lfsCache = new LfsBlobCache();
+    return lfsCache;
+  }
+
+  async function syncDraftToLocalStore() {
+    const store = getTrackStore();
+    await store.clearSongDraft(library, path).catch(() => undefined);
+    for (const track of mtState.tracks) {
+      const blob = trackBlobs[track.id];
+      if (!blob) continue;
+      await store
+        .addTrack(
+          library,
+          path,
+          {
+            id: track.id,
+            name: track.name,
+            gain: track.gain,
+            pan: track.pan,
+            mute: track.mute,
+            solo: track.solo,
+            offset: track.offset,
+            ...(track.clips.length > 0 ? { clips: track.clips } : {}),
+          },
+          blob,
+        )
+        .catch(() => undefined);
+    }
+    await store
+      .saveMarkers(library, path, mtState.markers)
+      .catch(() => undefined);
   }
 
   async function refreshAudioInputs() {
@@ -135,21 +195,97 @@
     latencyMs = undefined;
 
     try {
-      const loaded = await getTrackStore().loadSong(
+      const apiConfig = await loadApiConfig().catch(() => undefined);
+      if (generation !== loadGeneration) return;
+      canEdit = apiConfig
+        ? hasLibraryRight(
+            apiConfig.rights.libraries,
+            requestedLibrary,
+            "editor",
+          )
+        : false;
+    } catch {
+      canEdit = false;
+    }
+
+    let localLoaded:
+      Awaited<ReturnType<LocalTrackStore["loadSong"]>> | undefined;
+    try {
+      localLoaded = await getTrackStore().loadSong(
         requestedLibrary,
         requestedPath,
       );
       if (generation !== loadGeneration) return;
-      latencyMs = loaded.latencyMs;
-      engine.setSpatialMode(loaded.spatialMode);
-      engine.setMarkers(loaded.markers);
-      for (const item of loaded.tracks) {
+      latencyMs = localLoaded.latencyMs;
+      engine.setSpatialMode(localLoaded.spatialMode);
+    } catch {
+      // Local tracks are optional; keep DAW view usable even if IDB fails
+    }
+
+    sharedArrangement = null;
+    sharedTrackRefs = {};
+    sharedTrackIds = {};
+    trackFileNames = {};
+    hasUnsavedChanges = false;
+    saveNotice = "";
+
+    let shared: LoadedSharedArrangement | null = null;
+    try {
+      shared = await loadSharedArrangement(requestedLibrary, requestedPath);
+      if (generation !== loadGeneration) return;
+      sharedArrangement = shared;
+      if (shared) {
+        const nextRefs: typeof sharedTrackRefs = {};
+        const nextIds: Record<string, boolean> = {};
+        for (const item of shared.tracks) {
+          nextRefs[item.config.id] = {
+            repoPath: item.repoPath,
+            ...(item.oid ? { oid: item.oid } : {}),
+            ...(item.size !== undefined ? { size: item.size } : {}),
+          };
+          nextIds[item.config.id] = true;
+        }
+        sharedTrackRefs = nextRefs;
+        sharedTrackIds = nextIds;
+      }
+    } catch {
+      // Offline or unavailable: fall back to local drafts
+    }
+
+    const hasLocalDraft = Boolean(
+      localLoaded &&
+      (localLoaded.tracks.length > 0 || localLoaded.markers.length > 0),
+    );
+    if (hasLocalDraft && localLoaded) {
+      hasUnsavedChanges = true;
+      engine.setMarkers(localLoaded.markers);
+      for (const item of localLoaded.tracks) {
         if (generation !== loadGeneration) return;
         trackBlobs[item.config.id] = item.blob;
         await engine.loadTrack(item.config, item.blob);
       }
-    } catch {
-      // Local tracks are optional; keep DAW view usable even if IDB fails
+      return;
+    }
+
+    if (shared) {
+      engine.setMarkers(shared.markers);
+      const cache = getLfsCache();
+      for (const item of shared.tracks) {
+        if (generation !== loadGeneration) return;
+        try {
+          const blob = await fetchSharedTrackBlob(
+            requestedLibrary,
+            item.repoPath,
+            item.oid,
+            cache,
+          );
+          if (generation !== loadGeneration) return;
+          trackBlobs[item.config.id] = blob;
+          await engine.loadTrack(item.config, blob);
+        } catch {
+          rehearsalError = m.audioDecodeError();
+        }
+      }
     }
   }
 
@@ -223,14 +359,15 @@
       delete trackBlobs[config.id];
       return;
     }
-    await getTrackStore()
-      .addTrack(library, path, config, take.blob)
-      .catch(() => undefined);
+    hasUnsavedChanges = true;
+    saveNotice = "";
+    await syncDraftToLocalStore();
   }
 
   async function handleImportFiles(files: FileList) {
     rehearsalError = "";
     let count = mtState.tracks.length;
+    let addedAny = false;
     for (const file of Array.from(files)) {
       count += 1;
       const baseName = file.name.replace(/\.[^.]+$/, "");
@@ -247,16 +384,21 @@
         offset: 0,
       };
       trackBlobs[config.id] = file;
+      trackFileNames[config.id] = file.name;
       const loaded = await engine.loadTrack(config, file);
       if (loaded.error) {
         rehearsalError = m.audioDecodeError();
         engine.removeTrack(config.id);
         delete trackBlobs[config.id];
+        delete trackFileNames[config.id];
         continue;
       }
-      await getTrackStore()
-        .addTrack(library, path, config, file)
-        .catch(() => undefined);
+      addedAny = true;
+    }
+    if (addedAny) {
+      hasUnsavedChanges = true;
+      saveNotice = "";
+      await syncDraftToLocalStore();
     }
   }
 
@@ -275,17 +417,122 @@
           }
         : patch;
     engine.setTrackConfig(id, normalizedPatch);
-    void getTrackStore()
-      .updateTrack(library, path, id, normalizedPatch)
-      .catch(() => undefined);
+    const affectsShared =
+      "name" in normalizedPatch ||
+      "gain" in normalizedPatch ||
+      "pan" in normalizedPatch ||
+      "offset" in normalizedPatch ||
+      "clips" in normalizedPatch;
+    if (affectsShared) {
+      hasUnsavedChanges = true;
+      saveNotice = "";
+      void syncDraftToLocalStore();
+    } else {
+      void getTrackStore()
+        .updateTrack(library, path, id, normalizedPatch)
+        .catch(() => undefined);
+    }
   }
 
   function handleDeleteTrack(id: string) {
     engine.removeTrack(id);
     delete trackBlobs[id];
-    void getTrackStore()
-      .deleteTrack(library, path, id)
+    delete trackFileNames[id];
+    hasUnsavedChanges = true;
+    saveNotice = "";
+    void syncDraftToLocalStore();
+  }
+
+  async function handleSaveToLibrary() {
+    if (!canEdit || saving) return;
+    saving = true;
+    uploadPercent = null;
+    rehearsalError = "";
+    saveNotice = "";
+    try {
+      const tracksToSave = mtState.tracks
+        .map((track) => {
+          const blob = trackBlobs[track.id];
+          if (!blob) return undefined;
+          const ref = sharedTrackRefs[track.id];
+          return {
+            config: {
+              id: track.id,
+              name: track.name,
+              gain: track.gain,
+              pan: track.pan,
+              mute: track.mute,
+              solo: track.solo,
+              offset: track.offset,
+              ...(track.clips.length > 0 ? { clips: track.clips } : {}),
+            } satisfies TrackConfig,
+            blob,
+            ...(trackFileNames[track.id]
+              ? { fileName: trackFileNames[track.id] }
+              : {}),
+            ...(ref
+              ? {
+                  existingRepoPath: ref.repoPath,
+                  ...(ref.oid ? { existingOid: ref.oid } : {}),
+                  ...(ref.size !== undefined ? { existingSize: ref.size } : {}),
+                }
+              : {}),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+      const result = await saveArrangementToLibrary({
+        library,
+        songPath: path,
+        existing: sharedArrangement,
+        tracks: tracksToSave,
+        markers: mtState.markers,
+        cache: getLfsCache(),
+        onProgress: (progress) => {
+          if (progress.totalBytes > 0) {
+            uploadPercent = Math.min(
+              100,
+              Math.round((progress.loadedBytes / progress.totalBytes) * 100),
+            );
+          }
+        },
+      });
+      sharedArrangement = result.arrangement;
+      const nextRefs: typeof sharedTrackRefs = {};
+      const nextIds: Record<string, boolean> = {};
+      for (const item of result.arrangement.tracks) {
+        nextRefs[item.config.id] = {
+          repoPath: item.repoPath,
+          ...(item.oid ? { oid: item.oid } : {}),
+          ...(item.size !== undefined ? { size: item.size } : {}),
+        };
+        nextIds[item.config.id] = true;
+      }
+      sharedTrackRefs = nextRefs;
+      sharedTrackIds = nextIds;
+      await getTrackStore()
+        .clearSongDraft(library, path)
+        .catch(() => undefined);
+      hasUnsavedChanges = false;
+      saveNotice = m.savedToLibrary();
+    } catch (error) {
+      rehearsalError =
+        error instanceof Error && error.message
+          ? error.message
+          : m.saveArrangementError();
+    } finally {
+      saving = false;
+      uploadPercent = null;
+    }
+  }
+
+  async function handleDiscardChanges() {
+    if (saving) return;
+    await getTrackStore()
+      .clearSongDraft(library, path)
       .catch(() => undefined);
+    const generation = ++loadGeneration;
+    await loadLocalTracks(library, path, generation);
   }
 
   function handleDownloadTrack(id: string) {
@@ -340,17 +587,17 @@
       mtState.currentTime,
     );
     engine.setMarkers(updated);
-    void getTrackStore()
-      .saveMarkers(library, path, updated)
-      .catch(() => undefined);
+    hasUnsavedChanges = true;
+    saveNotice = "";
+    void syncDraftToLocalStore();
   }
 
   function handleClearSectionMarker(section: number) {
     const updated = removeSectionMarker(mtState.markers, section);
     engine.setMarkers(updated);
-    void getTrackStore()
-      .saveMarkers(library, path, updated)
-      .catch(() => undefined);
+    hasUnsavedChanges = true;
+    saveNotice = "";
+    void syncDraftToLocalStore();
   }
 
   const unsubscribeEngine = engine.subscribe((next) => {
@@ -369,6 +616,7 @@
     unsubscribeEngine();
     engine.dispose();
     void trackStore?.close();
+    void lfsCache?.close();
   });
 
   $effect(() => {
@@ -399,6 +647,12 @@
   markMode={false}
   {loopDraftStart}
   sections={songSectionItems}
+  canSaveToLibrary={canEdit}
+  {hasUnsavedChanges}
+  {saving}
+  {uploadPercent}
+  {saveNotice}
+  {sharedTrackIds}
   getWaveformEnvelope={(id, trimStartSec, durationSec, columnCount) =>
     engine.getTrackWaveformEnvelope(id, trimStartSec, durationSec, columnCount)}
   onClose={() =>
@@ -426,4 +680,6 @@
   onJumpToMarker={(time) => {
     engine.seek(time);
   }}
+  onSaveToLibrary={() => void handleSaveToLibrary()}
+  onDiscardChanges={() => void handleDiscardChanges()}
 />

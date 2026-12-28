@@ -1,4 +1,9 @@
-import { appUrl, gotoApp, expectAppUrl } from "./helpers.js";
+import {
+  appUrl,
+  authenticateAsAdmin,
+  gotoApp,
+  expectAppUrl,
+} from "./helpers.js";
 import { expect, test } from "./fixtures.js";
 
 function createWavBuffer(durationSec: number, frequencyHz: number): Buffer {
@@ -374,5 +379,77 @@ test.describe("local multitrack rehearsal", () => {
       .boundingBox();
     expect(clipBox).not.toBeNull();
     expect(clipBox!.x + clipBox!.width).toBeLessThanOrEqual(1024);
+  });
+
+  test("editor uploads multi-track audio to library and another viewer loads shared tracks", async ({
+    browser,
+    server,
+  }) => {
+    const editorContext = await browser.newContext();
+    const editorPage = await editorContext.newPage();
+
+    try {
+      await authenticateAsAdmin(editorPage, server);
+      await gotoApp(
+        editorPage,
+        appUrl(server.localUrl, "/lib/e2e/daw/amazing-grace.cho"),
+      );
+      const drawer = editorPage.locator("#rehearsal-drawer");
+      await expect(drawer).toBeVisible();
+
+      await drawer.locator('input[type="file"]').setInputFiles([
+        {
+          name: "piano-stem.wav",
+          mimeType: "audio/wav",
+          buffer: createWavBuffer(1.5, 261.63),
+        },
+        {
+          name: "vocal-stem.wav",
+          mimeType: "audio/wav",
+          buffer: createWavBuffer(1.8, 329.63),
+        },
+      ]);
+
+      await expect(drawer.locator("[data-track-row]")).toHaveCount(2);
+      const saveButton = drawer.locator("[data-save-arrangement] button");
+      await expect(saveButton).toBeEnabled();
+      await saveButton.click();
+      await expect(saveButton).toContainText("Saved");
+      await expect(drawer.locator("[data-track-draft-badge]")).toHaveCount(0);
+    } finally {
+      await editorContext.close();
+    }
+
+    // Fresh browser context with empty IndexedDB verifies shared tracks load from the library
+    const viewerContext = await browser.newContext();
+    const viewerPage = await viewerContext.newPage();
+
+    try {
+      await gotoApp(
+        viewerPage,
+        appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+      );
+      await expect(viewerPage.locator("[data-rehearsal-bar]")).toBeVisible();
+
+      await viewerPage
+        .getByRole("button", { name: "Mixer & tracks", exact: true })
+        .click();
+      const viewerDrawer = viewerPage.locator("#rehearsal-drawer");
+      await expect(viewerDrawer.locator("[data-track-row]")).toHaveCount(2);
+      await expect(
+        viewerDrawer
+          .locator("[data-track-row]")
+          .nth(0)
+          .getByLabel("Track name"),
+      ).toHaveValue("piano-stem");
+      await expect(
+        viewerDrawer
+          .locator("[data-track-row]")
+          .nth(1)
+          .getByLabel("Track name"),
+      ).toHaveValue("vocal-stem");
+    } finally {
+      await viewerContext.close();
+    }
   });
 });

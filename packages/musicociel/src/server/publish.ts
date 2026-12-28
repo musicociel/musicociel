@@ -12,6 +12,8 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parseArrangement, resolveReference } from "@musicociel/format";
+import { parseLfsPointer } from "@musicociel/git-lfs";
 import { stringify as stringifyYaml } from "@musicociel/plain-yaml";
 import { buildPublication } from "@musicociel/publication/build";
 import { scanLibrary } from "../core/index.js";
@@ -32,6 +34,8 @@ export interface PublishOptions {
   outDir: string;
   clientDir?: string;
   uiFile?: string;
+  includeAudio?: boolean;
+  lfsDir?: string;
 }
 
 export interface PublishedLibrary {
@@ -187,16 +191,65 @@ export async function publishSite(
       ...scan.songs.map((song) => song.path),
       ...scan.setlists,
     ]);
-    const selectedFiles: Array<{ path: string; content: Uint8Array }> = [];
+    const audioPaths = new Set<string>();
+    if (options.includeAudio) {
+      for (const song of scan.songs) {
+        if (!song.arrangementPath) continue;
+        selectedPaths.add(song.arrangementPath);
+        const arrBytes = rawByPath.get(song.arrangementPath);
+        if (!arrBytes) continue;
+        try {
+          const arrangement = parseArrangement(
+            new TextDecoder().decode(arrBytes),
+          );
+          for (const track of arrangement.tracks ?? []) {
+            const resolved = resolveReference(song.arrangementPath, track.file);
+            audioPaths.add(resolved);
+            selectedPaths.add(resolved);
+          }
+        } catch {
+          // Ignore malformed arrangement files
+        }
+      }
+    }
+    const selectedFiles: Array<{
+      path: string;
+      content: Uint8Array;
+      lfs?: boolean;
+    }> = [];
     for (const relPath of [...selectedPaths].sort((a, b) =>
       a.localeCompare(b),
     )) {
       const entry = discovered.find((item) => item.path === relPath);
       if (!entry) continue;
-      const content =
+      let content =
         rawByPath.get(relPath) ??
         new Uint8Array(await readFile(entry.fullPath));
-      selectedFiles.push({ path: relPath, content });
+      const pointer = parseLfsPointer(content);
+      if (pointer) {
+        if (!options.includeAudio) continue;
+        let resolvedBytes: Uint8Array | undefined;
+        if (options.lfsDir) {
+          for (const candidate of [
+            join(options.lfsDir, name, pointer.oid),
+            join(options.lfsDir, pointer.oid),
+          ]) {
+            try {
+              resolvedBytes = new Uint8Array(await readFile(candidate));
+              break;
+            } catch {
+              // Try next candidate
+            }
+          }
+        }
+        if (!resolvedBytes) continue;
+        content = resolvedBytes;
+      }
+      selectedFiles.push({
+        path: relPath,
+        content,
+        ...(pointer || audioPaths.has(relPath) ? { lfs: true } : {}),
+      });
     }
 
     const version = await resolveVersion(sourceDir, selectedFiles);
@@ -252,6 +305,7 @@ export function publishUsageText(): string {
     "Options:",
     "  -o, --out <dir>       Output directory for the static site (required)",
     "  --name <library>      Library name (can be repeated once per <source>)",
+    "  --include-audio       Include arrangement audio tracks in the static site",
     "  --ui <file>           Override static library URLs",
     "  -h, --help            Show this help message",
   ].join("\n");
@@ -276,6 +330,7 @@ export async function runPublishCli(
   const names: string[] = [];
   let outDir = "";
   let uiFile: string | undefined;
+  let includeAudio = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -306,6 +361,8 @@ export async function runPublishCli(
       names.push(value);
     } else if (arg.startsWith("--name=")) {
       names.push(arg.slice("--name=".length));
+    } else if (arg === "--include-audio") {
+      includeAudio = true;
     } else if (arg.startsWith("-")) {
       stderr(`Unknown option: ${arg}`);
       return 1;
@@ -335,6 +392,7 @@ export async function runPublishCli(
         ...(names[index] ? { name: names[index] } : {}),
       })),
       ...(uiFile ? { uiFile } : {}),
+      ...(includeAudio ? { includeAudio: true } : {}),
     });
     for (const lib of result.libraries) {
       stdout(
