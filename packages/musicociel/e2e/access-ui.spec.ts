@@ -381,12 +381,6 @@ test("named access management, pagination, and device pairing", async ({
       subject: expect.any(String),
     });
     expect(directory.items[0]).not.toHaveProperty("details");
-    const librariesButton = ownerPage.getByRole("button", {
-      name: "Libraries",
-      exact: true,
-    });
-    if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
-      await librariesButton.click();
     await ownerPage.getByRole("button", { name: "Actions for e2e" }).click();
     await ownerPage
       .getByRole("menuitem", { name: "Access", exact: true })

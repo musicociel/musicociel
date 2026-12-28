@@ -24,9 +24,14 @@
     globalSearchResultPage,
     GLOBAL_SEARCH_PAGE_SIZE,
     nextGlobalSearchResultLimit,
+    searchGlobalSetlists,
     searchGlobalSongs,
   } from "#lib/global-search";
   import { sessionSongActions } from "#lib/session-state";
+  import { loadApiConfig, type ApiConfig } from "#lib/api";
+  import type { NewSessionRequest } from "#lib/session-links";
+  import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
+  import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
   import type { SessionPlanEntry } from "../../protocol/index.js";
   import { globalSearchQuery } from "#lib/global-search-state";
   import {
@@ -74,7 +79,22 @@
   }: Props = $props();
   afterNavigate(() => {
     open = false;
+    sessionRequest = undefined;
   });
+  let kind = $state<"songs" | "setlists">("songs");
+  let sessionRequest = $state<NewSessionRequest>();
+  let apiConfig = $state<ApiConfig>();
+  const canStartRemoteSession = $derived(
+    Boolean(
+      apiConfig?.features.sessions &&
+      (apiConfig.superuser ||
+        apiConfig.rights.server.includes("createSessions")) &&
+      connectivityState.server !== "offline",
+    ),
+  );
+  const canStartLocalSession = $derived(
+    apiConfig?.features.localSessions ?? true,
+  );
   const loading = $derived(globalSearchIndex.loading);
   const error = $derived(
     globalSearchIndex.cacheUnavailable ? m.searchCacheUnavailable() : "",
@@ -97,6 +117,21 @@
   let sessionPlanGeneration = 0;
   const results = $derived(searchGlobalSongs(songs, debouncedQuery));
   const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
+  const setlistResults = $derived(
+    searchGlobalSetlists(globalSearchIndex.setlists, debouncedQuery),
+  );
+  const visibleSetlists = $derived(
+    globalSearchResultPage(setlistResults, resultLimit),
+  );
+  const resultCount = $derived(
+    kind === "songs" ? results.length : setlistResults.length,
+  );
+  const shownCount = $derived(
+    kind === "songs" ? visibleResults.length : visibleSetlists.length,
+  );
+  const searchLabel = $derived(
+    kind === "songs" ? m.searchPlaceholder() : m.searchSetlistsPlaceholder(),
+  );
   const actionPlan = $derived(onAddToPlan ? (plan ?? []) : currentSessionPlan);
   const actionLiveEntryId = $derived(
     onAddToPlan ? liveEntryId : currentSessionLiveEntryId,
@@ -164,8 +199,25 @@
   });
 
   $effect(() => {
-    if (open) void refreshGlobalSearchIndex();
+    if (!open) {
+      kind = "songs";
+      sessionRequest = undefined;
+      return;
+    }
+    void refreshGlobalSearchIndex();
+    void loadApiConfig()
+      .then((config) => (apiConfig = config))
+      .catch(() => {});
   });
+
+  function startSession(library: string, path: string, title: string) {
+    sessionRequest = {
+      local: isLocalLibraryId(library) || !canStartRemoteSession,
+      library,
+      setlist: path,
+      title,
+    };
+  }
 
   $effect(() => {
     const session = currentSession;
@@ -289,7 +341,7 @@
   let returnFocusTarget: HTMLElement | undefined;
 
   function trapFocus(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !dialogElement) return;
+    if (event.key !== "Tab" || !dialogElement || sessionRequest) return;
     const focusable = Array.from(
       dialogElement.querySelectorAll<HTMLElement>(
         'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -322,6 +374,7 @@
     const openFromHeader = () => (open = true);
     window.addEventListener(GLOBAL_SEARCH_OPEN_EVENT, openFromHeader);
     function handleShortcut(event: KeyboardEvent) {
+      if (sessionRequest) return;
       const target = event.target;
       const editing =
         target instanceof HTMLElement &&
@@ -394,9 +447,22 @@
         bind:value={$globalSearchQuery}
         class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 dark:border-neutral-700 dark:bg-neutral-900"
         type="search"
-        placeholder={m.searchPlaceholder()}
-        aria-label={m.searchPlaceholder()}
+        placeholder={searchLabel}
+        aria-label={searchLabel}
         autocomplete="off"
+      />
+      <SegmentedControl
+        ariaLabel={m.searchKind()}
+        compactOnSmallScreen
+        options={[
+          { value: "songs", label: m.songs() },
+          { value: "setlists", label: m.setlists() },
+        ]}
+        value={kind}
+        onChange={(value) => {
+          kind = value as "songs" | "setlists";
+          resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
+        }}
       />
     </header>
     <div class="relative min-h-0 flex-1">
@@ -405,13 +471,43 @@
         class="h-full min-h-0 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
         onscroll={() => searchInput?.blur()}
       >
-        {#if globalSearchIndex.ready && !loading && $globalSearchQuery.trim() && results.length === 0}
+        {#if globalSearchIndex.ready && !loading && $globalSearchQuery.trim() && resultCount === 0}
           <p class="px-2 py-6 text-center text-sm text-neutral-500">
-            {m.noSongsFound()}
+            {kind === "songs" ? m.noSongsFound() : m.noSetlistsFound()}
           </p>
         {/if}
         <ul class="divide-y divide-neutral-200 py-1 dark:divide-neutral-800">
-          {#each visibleResults as song (`${song.library}\0${song.path}`)}
+          {#each kind === "setlists" ? visibleSetlists : [] as setlist (`${setlist.library}\0${setlist.path}`)}
+            <li class="flex min-w-0 items-center gap-2 py-1.5">
+              <a
+                class="min-w-0 flex-1"
+                href={resolve("/lib/[library]/setlist/[...path]", {
+                  library: setlist.library,
+                  path: setlist.path,
+                })}
+                onclick={() => (open = false)}
+              >
+                <span class="block truncate text-base font-semibold leading-5">
+                  {setlist.title}
+                </span>
+                <span
+                  class="block truncate text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
+                >
+                  {setlist.library} · {setlist.path}
+                </span>
+              </a>
+              {#if canStartLocalSession || (canStartRemoteSession && !isLocalLibraryId(setlist.library))}
+                <IconButton
+                  icon={CirclePlay}
+                  label={m.startSession()}
+                  class="h-8 min-h-8 w-8 min-w-8"
+                  onclick={() =>
+                    startSession(setlist.library, setlist.path, setlist.title)}
+                />
+              {/if}
+            </li>
+          {/each}
+          {#each kind === "songs" ? visibleResults : [] as song (`${song.library}\0${song.path}`)}
             <li class="flex min-w-0 items-center gap-2 py-1.5">
               <a
                 class="min-w-0 flex-1"
@@ -498,7 +594,7 @@
             </li>
           {/each}
         </ul>
-        {#if results.length > visibleResults.length}
+        {#if resultCount > shownCount}
           <Button
             size="sm"
             variant="secondary"
@@ -512,4 +608,11 @@
       </div>
     </div>
   </div>
+{/if}
+
+{#if open && sessionRequest}
+  <NewSessionDialog
+    request={sessionRequest}
+    onClose={() => (sessionRequest = undefined)}
+  />
 {/if}

@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.js";
-import { gotoApp } from "./helpers.js";
+import { appUrl, gotoApp } from "./helpers.js";
 
 test("copies a song from server library to browser-local library and downloads it", async ({
   page,
@@ -13,7 +13,11 @@ test("copies a song from server library to browser-local library and downloads i
   });
   await gotoApp(page, server.localUrl);
 
-  const firstSongLink = page.locator("tbody a").first();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const firstSongLink = page
+    .getByRole("dialog", { name: "Search" })
+    .locator('a[href*="/song/"]')
+    .first();
   const songTitle = (await firstSongLink.textContent())?.trim() ?? "";
   expect(songTitle.length).toBeGreaterThan(0);
   await firstSongLink.click();
@@ -50,9 +54,8 @@ test("copies an opened local file into a writable server library", async ({
   });
   await gotoApp(page, server.localUrl);
 
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Libraries" });
-  await drawer
+  const libraries = page.getByRole("region", { name: "Libraries" });
+  await libraries
     .locator('input[type="file"][aria-label="Open file"]')
     .setInputFiles({
       name: "upload-me.cho",
@@ -76,8 +79,6 @@ test("copies an opened local file into a writable server library", async ({
   await dialog.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(page.getByText(/Copied to /u)).toBeVisible();
 
-  await gotoApp(page, server.localUrl);
-  await expect(
-    page.getByRole("link", { name: "Uploaded From Local" }).first(),
-  ).toBeVisible();
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e"));
+  await expect(page.getByRole("link", { name: "upload-me.cho" })).toBeVisible();
 });

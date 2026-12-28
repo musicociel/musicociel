@@ -1,26 +1,23 @@
 <script lang="ts">
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
   import type { NewSessionRequest } from "#lib/session-links";
-  import { formatSongKey } from "#lib/chord-style";
   import Menu from "#lib/ui/Menu.svelte";
+  import { menuItemClass } from "#lib/ui/menu-classes";
   import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
   import { resolve } from "$app/paths";
   import { goto } from "$app/navigation";
-  import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
-    ChevronLeft,
-    ChevronRight,
-    Columns3,
     EllipsisVertical,
+    FilePlus,
     FileUp,
     FolderOpen,
-    Library,
+    ListPlus,
     Lock,
     Play,
     Plus,
     RefreshCw,
-    Search,
   } from "@lucide/svelte";
   import {
     authHeaders,
@@ -32,40 +29,20 @@
     type ApiConfig,
     type LibraryHead,
   } from "#lib/api";
-  import {
-    cachedLibraryFor,
-    readLibraryCache,
-    scanRepository,
-    syncLibraryPublication,
-    type CachedLibrary,
-  } from "#lib/library";
+  import { syncLibraryPublication } from "#lib/library";
   import {
     LOCAL_FILE_ACCEPT,
     localRepositories,
     supportsDirectoryPicker,
-    isLocalLibraryId,
     supportsOpenFilePicker,
     type LocalLibraryDescriptor,
     type OpenedLocalFile,
   } from "#lib/local-repositories";
-  import { importFilesIntoLibrary } from "#lib/library-transfer";
   import {
     listLocalSessions,
     LOCAL_SESSIONS_STORAGE_KEY,
     type PersistedLocalSession,
   } from "#lib/local-sessions";
-  import {
-    DEFAULT_SONG_TABLE_SETTINGS,
-    parseSongTableSettings,
-    songTablePage,
-    songTableRows,
-    songTableValue,
-    type SongTableRow,
-    SONG_TABLE_PAGE_SIZE,
-    type SongTableColumn,
-    type SongTableKind,
-    type SongTableSettings,
-  } from "#lib/song-table";
   import { BrowserPublicationStore } from "#lib/storage";
   import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
@@ -75,18 +52,12 @@
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
-  import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
-  import GlobalSearch from "#lib/GlobalSearch.svelte";
 
   let libraries = $state<LibraryHead[]>([]);
   let localLibraries = $state<LocalLibraryDescriptor[]>([]);
   let fileInput = $state<HTMLInputElement>();
   let folderInput = $state<HTMLInputElement>();
-  let importInput = $state<HTMLInputElement>();
-  let importTargetLibrary = $state("");
-  let importStatus = $state("");
-  const contents = new SvelteMap<string, CachedLibrary>();
-  let query = $state("");
+  const filledLocalLibraries = new SvelteSet<string>();
   let loading = $state(true);
   let error = $state("");
   let offline = $derived(connectivityState.server === "offline");
@@ -98,7 +69,6 @@
   let libraryActionBusy = $state(false);
   let libraryActionError = $state("");
   let libraryToRemove = $state<LibraryHead>();
-  let globalSearchOpen = $state(false);
   let activeSessions = $state<
     Array<{
       id: string;
@@ -109,16 +79,9 @@
       rights: string[];
     }>
   >([]);
-  let searchInput = $state<HTMLInputElement>();
-  let tableSettings = $state<SongTableSettings>({
-    ...DEFAULT_SONG_TABLE_SETTINGS,
-    columns: [...DEFAULT_SONG_TABLE_SETTINGS.columns],
-    sort: { ...DEFAULT_SONG_TABLE_SETTINGS.sort },
-  });
-  let tableSettingsLoaded = $state(false);
-  let tablePageNumber = $state(0);
-  let librariesOpen = $state(false);
   let sessionRequest = $state<NewSessionRequest>();
+  const actionClass =
+    "inline-flex min-h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 font-medium shadow-sm hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:bg-neutral-800";
   const stores = new SvelteMap<string, BrowserPublicationStore>();
   const canCreateSession = $derived(
     Boolean(
@@ -159,10 +122,6 @@
       stores.set(name, store);
     }
     return store;
-  }
-
-  function contentFor(name: string): CachedLibrary {
-    return cachedLibraryFor(contents, name);
   }
 
   const canUseLocalFiles = $derived(apiConfig?.features.localFiles ?? true);
@@ -220,11 +179,6 @@
     );
   });
 
-  function libraryDisplayName(id: string): string {
-    const local = localLibraries.find((item) => item.id === id);
-    return local ? local.name : id;
-  }
-
   function localLibraryBadge(descriptor: LocalLibraryDescriptor): string {
     if (descriptor.kind === "indexeddb" || descriptor.kind === "opfs")
       return m.browserLibraryBadge();
@@ -244,18 +198,16 @@
     });
     localLibraries = descriptors;
     for (const descriptor of descriptors) {
-      if (descriptor.permissionNeeded) {
-        contents.set(descriptor.id, { songs: [], setlists: [] });
-        continue;
-      }
+      if (descriptor.permissionNeeded) continue;
       try {
-        contents.set(descriptor.id, await scanRepository(descriptor.backend));
+        if ((await descriptor.backend.list()).length)
+          filledLocalLibraries.add(descriptor.id);
+        else filledLocalLibraries.delete(descriptor.id);
       } catch (cause) {
         console.error(
           `Could not scan local library "${descriptor.name}"`,
           cause,
         );
-        contents.set(descriptor.id, { songs: [], setlists: [] });
       }
     }
   }
@@ -263,7 +215,6 @@
   async function openOpenedFilesResult(opened: OpenedLocalFile[]) {
     if (opened.length === 0) return;
     await refreshLocalLibraries();
-    librariesOpen = false;
     if (opened.length === 1) {
       const target = opened[0]!;
       if (target.path.toLowerCase().endsWith(".musicociel")) {
@@ -348,64 +299,14 @@
 
   async function unmountLocalFolder(id: string) {
     await localRepositories.unmountFolder(id);
-    contents.delete(id);
     await refreshLocalLibraries();
-  }
-
-  function triggerImportIntoLibrary(targetLibrary: string) {
-    importTargetLibrary = targetLibrary;
-    importStatus = "";
-    importInput?.click();
-  }
-
-  async function handleImportInputChange(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const files = input.files;
-    const target = importTargetLibrary;
-    if (!files?.length || !target) return;
-    libraryActionError = "";
-    try {
-      const result = await importFilesIntoLibrary(target, files);
-      if (result.imported > 0) {
-        importStatus = m.importedFilesCount({ count: result.imported });
-        await refresh();
-      }
-      if (result.failed > 0) {
-        libraryActionError = m.saveError();
-      }
-    } finally {
-      input.value = "";
-      importTargetLibrary = "";
-    }
   }
 
   async function closeOpenedFiles() {
     localRepositories.clearOpenedFiles();
-    contents.delete("local:files");
     await refreshLocalLibraries();
   }
 
-  const tableRows = $derived(
-    songTableRows([
-      ...libraries.map((library) => ({
-        name: library.name,
-        content: contentFor(library.name),
-      })),
-      ...localLibraries.map((library) => ({
-        name: library.id,
-        content: contentFor(library.id),
-      })),
-    ]),
-  );
-  const tablePage = $derived(
-    songTablePage(tableRows, {
-      query,
-      kind: tableSettings.kind,
-      sort: tableSettings.sort,
-      page: tablePageNumber,
-      pageSize: SONG_TABLE_PAGE_SIZE,
-    }),
-  );
   const editableServerLibraries = $derived(
     libraries
       .filter((library) => canEditLibrary(library.name))
@@ -419,36 +320,12 @@
         if (
           (library.kind === "indexeddb" || library.kind === "opfs") &&
           editableServerLibraries.length > 0
-        ) {
-          const cached = contentFor(library.id);
-          return cached.songs.length > 0 || cached.setlists.length > 0;
-        }
+        )
+          return filledLocalLibraries.has(library.id);
         return true;
       })
       .map((library) => ({ id: library.id, label: library.name })),
   ]);
-  const tableColumns = $derived(
-    tableSettings.columns.filter(
-      (column) =>
-        tableSettings.kind !== "setlist" ||
-        (column !== "artist" && column !== "key"),
-    ),
-  );
-  const columnOptions = $derived(
-    tableSettings.kind === "setlist"
-      ? (["library", "folder", "file"] as SongTableColumn[])
-      : (["artist", "key", "library", "folder", "file"] as SongTableColumn[]),
-  );
-  function tableColumnWidth(
-    column: SongTableColumn | "actions",
-  ): string | undefined {
-    if (column === "key") return "3.5em";
-    if (column === "actions") return "3rem";
-
-    const flexibleColumns = tableColumns.filter((item) => item !== "key");
-    if (column !== "title" || flexibleColumns.length === 1) return undefined;
-    return `${flexibleColumns.length === 2 ? 60 : 50}%`;
-  }
   let visibleLibraries = $derived(
     libraries.map((library) => {
       return {
@@ -459,52 +336,10 @@
     }),
   );
 
-  function showTablePage(page: number) {
-    tablePageNumber = page;
-    document.getElementById("main")?.scrollTo({ top: 0 });
-  }
-
-  function setTableKind(value: string) {
-    if (value !== "song" && value !== "setlist") return;
-    tableSettings = { ...tableSettings, kind: value as SongTableKind };
-    tablePageNumber = 0;
-  }
-
-  function sortBy(column: SongTableColumn) {
-    tableSettings = {
-      ...tableSettings,
-      sort: {
-        column,
-        descending:
-          tableSettings.sort.column === column
-            ? !tableSettings.sort.descending
-            : false,
-      },
-    };
-    tablePageNumber = 0;
-  }
-
-  function toggleColumn(column: SongTableColumn) {
-    if (column === "title") return;
-    const columns = tableSettings.columns.includes(column)
-      ? tableSettings.columns.filter((item) => item !== column)
-      : [...tableSettings.columns, column];
-    tableSettings = { ...tableSettings, columns };
-  }
-
-  $effect(() => {
-    if (tableSettingsLoaded)
-      localStorage.setItem(
-        "musicociel.songTable",
-        JSON.stringify(tableSettings),
-      );
-  });
-
   async function refresh() {
     loading = true;
     error = "";
     const syncErrors: string[] = [];
-    const cacheErrors: string[] = [];
     let accountError = "";
     try {
       apiConfig = await loadApiConfig();
@@ -571,18 +406,6 @@
           );
         }
       }
-      try {
-        contents.set(library.name, await readLibraryCache(store));
-      } catch (cause) {
-        console.error(`Could not read cached library "${library.name}"`, cause);
-        cacheErrors.push(
-          labelValue(
-            library.name,
-            cause instanceof Error ? cause.message : String(cause),
-          ),
-        );
-        contents.set(library.name, { songs: [], setlists: [] });
-      }
     }
     if (syncErrors.length) {
       const reachability = await checkServerReachability();
@@ -595,29 +418,16 @@
       if (reachability.reachable)
         error = m.syncFailed({ message: syncErrors[0]! });
     }
-    if (cacheErrors.length)
-      error = m.errorDetails({ message: cacheErrors[0]! });
-    else if (accountError && !syncErrors.length)
+    if (accountError && !syncErrors.length)
       error = m.errorDetails({ message: accountError });
     syncing = "";
     loading = false;
-  }
-
-  function canStartRemoteForSetlist(library: string): boolean {
-    return canCreateRemoteSession && !isLocalLibraryId(library);
   }
 
   function askSessionName(event: MouseEvent, local: boolean) {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     sessionRequest = { local };
-  }
-
-  function startFromSetlist(
-    { library, path, title }: SongTableRow,
-    local = false,
-  ) {
-    sessionRequest = { local, library, setlist: path, title };
   }
 
   async function createLibrary(event: Event) {
@@ -735,12 +545,6 @@
   }
 
   onMount(() => {
-    tableSettings = parseSongTableSettings(
-      localStorage.getItem("musicociel.songTable"),
-    );
-    tableSettingsLoaded = true;
-    if (window.matchMedia("(min-width: 768px)").matches)
-      requestAnimationFrame(() => searchInput?.focus());
     const syncLocalSessions = (event: Event) => {
       const key = (event as Event & { key?: string | null }).key;
       if (key === LOCAL_SESSIONS_STORAGE_KEY || key === null) {
@@ -763,138 +567,32 @@
 <div
   class="flex min-h-full flex-col gap-3 px-3 py-3 max-sm:px-1.5 md:gap-4 md:px-4 md:py-4"
 >
-  <div
-    data-song-table-toolbar
-    class="flex min-w-0 items-center gap-1 max-sm:gap-px max-[420px]:flex-wrap max-[420px]:gap-x-px max-[420px]:gap-y-1"
-  >
-    <label
-      class="relative min-w-0 flex-1 max-[420px]:basis-full max-[420px]:flex-none"
-    >
-      <span class="sr-only">{m.search()}</span>
-      <Search
-        size={16}
-        class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
-        aria-hidden="true"
-      />
-      <input
-        bind:this={searchInput}
-        bind:value={query}
-        oninput={() => (tablePageNumber = 0)}
-        aria-label={m.search()}
-        placeholder={m.searchSongsShort()}
-        class="min-h-10 min-w-0 w-full rounded-lg border border-neutral-200 bg-white pl-9 pr-2 text-sm shadow-sm placeholder:text-neutral-500 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:pl-8 max-sm:pr-1 max-sm:text-xs dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-400"
-      />
-    </label>
-    <SegmentedControl
-      ariaLabel={m.songs()}
-      compactOnSmallScreen
-      options={[
-        { value: "song", label: m.songs() },
-        { value: "setlist", label: m.setlists() },
-      ]}
-      value={tableSettings.kind}
-      onChange={setTableKind}
-    />
-    <Menu
-      label={m.columns()}
-      class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
-      panelClass="left-0 min-w-44 sm:right-0 sm:left-auto gap-2 p-3"
-    >
-      {#snippet trigger()}
-        <Columns3 size={19} aria-hidden="true" />
-      {/snippet}
-
-      {#each columnOptions as column (column)}
-        <label class="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={tableSettings.columns.includes(column)}
-            onchange={() => toggleColumn(column)}
-          />
-          {column === "artist"
-            ? m.artist()
-            : column === "key"
-              ? m.key()
-              : column === "library"
-                ? m.library()
-                : column === "folder"
-                  ? m.folder()
-                  : m.fileName()}
-        </label>
-      {/each}
-    </Menu>
-    <IconButton
-      icon={Library}
-      label={m.libraries()}
-      pressed={librariesOpen}
-      expanded={librariesOpen}
-      controls="libraries-panel"
-      class="max-sm:min-h-8 max-sm:min-w-8"
-      onclick={() => (librariesOpen = true)}
-    />
-    {#if canCreateRemoteSession && canUseLocalSessions}
-      <Menu
-        label={m.newSession()}
-        class="flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
-        panelClass="right-0 min-w-44 gap-1 p-1"
-      >
-        {#snippet trigger()}
-          <Play size={18} fill="currentColor" aria-hidden="true" />
-        {/snippet}
-
-        <a
-          class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          href={resolve("/session/[room]", { room: "new" })}
-          onclick={(event) => askSessionName(event, false)}
-        >
-          {m.remoteSession()}
-        </a>
-        <a
-          class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          href={resolve("/session/[room]", { room: "local:new" })}
-          onclick={(event) => askSessionName(event, true)}
-        >
-          {m.localSession()}
-        </a>
-      </Menu>
-    {:else if canStartAnySession}
-      <a
-        href={resolve("/session/[room]", {
-          room: canCreateRemoteSession ? "new" : "local:new",
-        })}
-        onclick={(event) => askSessionName(event, !canCreateRemoteSession)}
-        aria-label={m.newSession()}
-        title={m.newSession()}
-        class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
-      >
-        <Play size={18} fill="currentColor" aria-hidden="true" />
-      </a>
-    {/if}
+  <div class="flex min-w-0 flex-wrap items-center gap-2">
     {#if editableLibraries.length === 1}
       <a
+        class={actionClass}
         href={resolve("/lib/[library]/edit/[...path]", {
           library: editableLibraries[0]!.id,
           path: "new",
         })}
-        aria-label={m.newSong()}
-        title={m.newSong()}
-        class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
       >
-        <Plus size={20} aria-hidden="true" />
+        <FilePlus size={18} aria-hidden="true" />
+        {m.newSong()}
       </a>
     {:else if editableLibraries.length > 1}
       <Menu
         label={m.newSong()}
-        class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
-        panelClass="right-0 min-w-40 gap-1 p-1"
+        class={actionClass}
+        panelClass="left-0 min-w-44 gap-1 p-1"
       >
         {#snippet trigger()}
-          <Plus size={20} aria-hidden="true" />
+          <FilePlus size={18} aria-hidden="true" />
+          {m.newSong()}
         {/snippet}
 
         {#each editableLibraries as library (library.id)}
           <a
-            class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            class={menuItemClass}
             href={resolve("/lib/[library]/edit/[...path]", {
               library: library.id,
               path: "new",
@@ -904,6 +602,79 @@
           </a>
         {/each}
       </Menu>
+    {/if}
+    {#if editableLibraries.length === 1}
+      <a
+        class={actionClass}
+        href={resolve("/lib/[library]/setlist/[...path]", {
+          library: editableLibraries[0]!.id,
+          path: "new",
+        })}
+      >
+        <ListPlus size={18} aria-hidden="true" />
+        {m.newSetlist()}
+      </a>
+    {:else if editableLibraries.length > 1}
+      <Menu
+        label={m.newSetlist()}
+        class={actionClass}
+        panelClass="left-0 min-w-44 gap-1 p-1"
+      >
+        {#snippet trigger()}
+          <ListPlus size={18} aria-hidden="true" />
+          {m.newSetlist()}
+        {/snippet}
+
+        {#each editableLibraries as library (library.id)}
+          <a
+            class={menuItemClass}
+            href={resolve("/lib/[library]/setlist/[...path]", {
+              library: library.id,
+              path: "new",
+            })}
+          >
+            {library.label}
+          </a>
+        {/each}
+      </Menu>
+    {/if}
+    {#if canCreateRemoteSession && canUseLocalSessions}
+      <Menu
+        label={m.newSession()}
+        class={actionClass}
+        panelClass="left-0 min-w-44 gap-1 p-1"
+      >
+        {#snippet trigger()}
+          <Play size={16} fill="currentColor" aria-hidden="true" />
+          {m.newSession()}
+        {/snippet}
+
+        <a
+          class={menuItemClass}
+          href={resolve("/session/[room]", { room: "new" })}
+          onclick={(event) => askSessionName(event, false)}
+        >
+          {m.remoteSession()}
+        </a>
+        <a
+          class={menuItemClass}
+          href={resolve("/session/[room]", { room: "local:new" })}
+          onclick={(event) => askSessionName(event, true)}
+        >
+          {m.localSession()}
+        </a>
+      </Menu>
+    {:else if canStartAnySession}
+      <a
+        class={actionClass}
+        href={resolve("/session/[room]", {
+          room: canCreateRemoteSession ? "new" : "local:new",
+        })}
+        onclick={(event) => askSessionName(event, !canCreateRemoteSession)}
+      >
+        <Play size={16} fill="currentColor" aria-hidden="true" />
+        {m.newSession()}
+      </a>
     {/if}
   </div>
 
@@ -986,190 +757,10 @@
     </section>
   {/if}
 
-  {#if tablePage.total === 0}
-    <p
-      class="rounded-lg border border-dashed border-neutral-300 p-4 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
-    >
-      {libraries.length === 0
-        ? offline
-          ? m.offlineSaved()
-          : m.noLibraries()
-        : query
-          ? tableSettings.kind === "setlist"
-            ? m.emptySetlistSearch()
-            : m.emptySearch()
-          : tableSettings.kind === "setlist"
-            ? m.emptySetlists()
-            : m.noSongs()}
-    </p>
-  {:else}
-    <div
-      class="rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
-    >
-      <table class="w-full table-fixed text-left text-sm">
-        <colgroup>
-          {#each tableColumns as column (column)}
-            <col style:width={tableColumnWidth(column)} />
-          {/each}
-          {#if tableSettings.kind === "setlist" && canStartAnySession}
-            <col style:width={tableColumnWidth("actions")} />
-          {/if}
-        </colgroup>
-        <thead
-          class="border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-800/60"
-        >
-          <tr>
-            {#each tableColumns as column (column)}
-              <th
-                scope="col"
-                aria-sort={tableSettings.sort.column === column
-                  ? tableSettings.sort.descending
-                    ? "descending"
-                    : "ascending"
-                  : "none"}
-                class="px-2 py-2 text-xs font-semibold text-neutral-600 dark:text-neutral-300"
-              >
-                <button
-                  type="button"
-                  class="max-w-full truncate text-left hover:text-brand-800 dark:hover:text-brand-200"
-                  onclick={() => sortBy(column)}
-                >
-                  {column === "title"
-                    ? m.title()
-                    : column === "artist"
-                      ? m.artist()
-                      : column === "key"
-                        ? m.key()
-                        : column === "library"
-                          ? m.library()
-                          : column === "folder"
-                            ? m.folder()
-                            : m.fileName()}
-                </button>
-              </th>
-            {/each}
-            {#if tableSettings.kind === "setlist" && canStartAnySession}
-              <th aria-label={m.actions()}></th>
-            {/if}
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800">
-          {#each tablePage.rows as row (`${row.library}/${row.path}`)}
-            <tr>
-              {#each tableColumns as column (column)}
-                <td class="min-w-0 px-2 py-2 align-middle">
-                  {#if column === "title"}
-                    <a
-                      href={row.kind === "song"
-                        ? resolve("/lib/[library]/song/[...path]", {
-                            library: row.library,
-                            path: row.path,
-                          })
-                        : resolve("/lib/[library]/setlist/[...path]", {
-                            library: row.library,
-                            path: row.path,
-                          })}
-                      class="line-clamp-2 break-normal font-medium leading-5 hover:text-brand-800 dark:hover:text-brand-200"
-                    >
-                      {row.title}
-                    </a>
-                  {:else}
-                    <span
-                      class="block truncate whitespace-nowrap text-neutral-600 dark:text-neutral-300"
-                    >
-                      {column === "library"
-                        ? libraryDisplayName(row.library)
-                        : column === "key" && row.key
-                          ? formatSongKey(row.key)
-                          : songTableValue(row, column)}
-                    </span>
-                  {/if}
-                </td>
-              {/each}
-              {#if row.kind === "setlist" && canStartAnySession}
-                <td class="px-1">
-                  {#if canStartRemoteForSetlist(row.library) && canUseLocalSessions}
-                    <Menu
-                      label={m.startFromSetlist()}
-                      class="flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-lg text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-                      panelClass="right-0 min-w-44 gap-1 p-1"
-                    >
-                      {#snippet trigger()}
-                        <Play
-                          size={16}
-                          fill="currentColor"
-                          aria-hidden="true"
-                        />
-                      {/snippet}
-
-                      <button
-                        type="button"
-                        class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                        onclick={() => startFromSetlist(row, false)}
-                      >
-                        {m.remoteSession()}
-                      </button>
-                      <button
-                        type="button"
-                        class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                        onclick={() => startFromSetlist(row, true)}
-                      >
-                        {m.localSession()}
-                      </button>
-                    </Menu>
-                  {:else if canStartRemoteForSetlist(row.library) || canUseLocalSessions}
-                    <button
-                      type="button"
-                      aria-label={m.startFromSetlist()}
-                      title={m.startFromSetlist()}
-                      class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-brand-800 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-neutral-800"
-                      onclick={() =>
-                        startFromSetlist(
-                          row,
-                          !canStartRemoteForSetlist(row.library),
-                        )}
-                    >
-                      <Play size={16} fill="currentColor" aria-hidden="true" />
-                    </button>
-                  {/if}
-                </td>
-              {/if}
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
-    {#if tablePage.pageCount > 1}
-      <nav
-        class="flex items-center justify-center gap-3"
-        aria-label={m.pages()}
-      >
-        <IconButton
-          icon={ChevronLeft}
-          label={m.previousPage()}
-          disabled={tablePage.page === 0}
-          onclick={() => showTablePage(tablePage.page - 1)}
-        />
-        <span class="text-sm tabular-nums">
-          {tablePage.page + 1} / {tablePage.pageCount}
-        </span>
-        <IconButton
-          icon={ChevronRight}
-          label={m.nextPage()}
-          disabled={tablePage.page >= tablePage.pageCount - 1}
-          onclick={() => showTablePage(tablePage.page + 1)}
-        />
-      </nav>
-    {/if}
-  {/if}
-
-  <Drawer
-    id="libraries-panel"
-    open={librariesOpen}
-    title={m.libraries()}
-    fullScreen
-    onClose={() => (librariesOpen = false)}
-  >
+  <section class="min-w-0" aria-labelledby="libraries-heading">
+    <h2 id="libraries-heading" class="mb-2 text-base font-semibold">
+      {m.libraries()}
+    </h2>
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-2">
         <IconButton
@@ -1213,15 +804,6 @@
             onchange={(event) => void handleFolderInputChange(event)}
           />
         {/if}
-        <input
-          bind:this={importInput}
-          type="file"
-          multiple
-          accept={LOCAL_FILE_ACCEPT}
-          class="sr-only"
-          aria-label={m.importFiles()}
-          onchange={(event) => void handleImportInputChange(event)}
-        />
       </div>
       {#if canManageLibraries}
         <Button
@@ -1239,201 +821,134 @@
         </Button>
       {/if}
     </div>
-    {#if importStatus}
-      <p
-        class="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-        role="status"
-      >
-        {importStatus}
-      </p>
-    {/if}
     <div class="grid gap-3">
-      {#if visibleLibraries.length || localLibraries.length}
-        {#each localLibraries as local (local.id)}
-          <section
-            class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
-          >
-            <header class="flex items-center justify-between gap-3">
-              <div class="flex min-w-0 items-center gap-2">
-                <h2 class="truncate text-base font-semibold tracking-tight">
+      {#each localLibraries as local (local.id)}
+        <section
+          class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
+        >
+          <header class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-2">
+              <h3 class="truncate text-base font-semibold tracking-tight">
+                <a
+                  class="hover:underline"
+                  href={resolve("/lib/[library]/[...folder]", {
+                    library: local.id,
+                    folder: "",
+                  })}
+                >
                   {local.name}
-                </h2>
-                <Badge>{localLibraryBadge(local)}</Badge>
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
-                {#if local.permissionNeeded}
-                  <Button
-                    variant="secondary"
-                    onclick={() => void reconnectLocalFolder(local.id)}
-                  >
-                    {m.reconnectFolder()}
-                  </Button>
-                {/if}
-                {#if local.canEdit && local.kind !== "local-files"}
-                  <Menu
-                    label={`${m.newSong()}, ${m.newSetlist()}`}
-                    class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                    panelClass="right-0 min-w-40 gap-1 p-1"
-                  >
-                    {#snippet trigger()}
-                      <Plus size={20} aria-hidden="true" />
-                    {/snippet}
-
-                    <a
-                      class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      href={resolve("/lib/[library]/edit/[...path]", {
-                        library: local.id,
-                        path: "new",
-                      })}
-                    >
-                      {m.newSong()}
-                    </a>
-                    <a
-                      class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      href={resolve("/lib/[library]/setlist/[...path]", {
-                        library: local.id,
-                        path: "new",
-                      })}
-                    >
-                      {m.newSetlist()}
-                    </a>
-                    <button
-                      type="button"
-                      class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      onclick={() => triggerImportIntoLibrary(local.id)}
-                    >
-                      {m.importFiles()}
-                    </button>
-                  </Menu>
-                {/if}
-                {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
-                  <Button
-                    variant="secondary"
-                    onclick={() => void unmountLocalFolder(local.id)}
-                  >
-                    {m.unmountFolder()}
-                  </Button>
-                {:else if local.kind === "local-files"}
-                  <Button
-                    variant="secondary"
-                    onclick={() => void closeOpenedFiles()}
-                  >
-                    {m.clearOpenedFiles()}
-                  </Button>
-                {/if}
-              </div>
-            </header>
-          </section>
-        {/each}
-        {#each visibleLibraries as library (library.name)}
-          <section
-            class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
-          >
-            <header class="mb-2 flex items-center justify-between gap-3">
-              <div class="flex min-w-0 items-center gap-2">
-                <h2 class="truncate text-base font-semibold tracking-tight">
+                </a>
+              </h3>
+              <Badge>{localLibraryBadge(local)}</Badge>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              {#if local.permissionNeeded}
+                <Button
+                  variant="secondary"
+                  onclick={() => void reconnectLocalFolder(local.id)}
+                >
+                  {m.reconnectFolder()}
+                </Button>
+              {/if}
+              {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
+                <Button
+                  variant="secondary"
+                  onclick={() => void unmountLocalFolder(local.id)}
+                >
+                  {m.unmountFolder()}
+                </Button>
+              {:else if local.kind === "local-files"}
+                <Button
+                  variant="secondary"
+                  onclick={() => void closeOpenedFiles()}
+                >
+                  {m.clearOpenedFiles()}
+                </Button>
+              {/if}
+            </div>
+          </header>
+        </section>
+      {/each}
+      {#each visibleLibraries as library (library.name)}
+        <section
+          class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
+        >
+          <header class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-2">
+              <h3 class="truncate text-base font-semibold tracking-tight">
+                <a
+                  class="hover:underline"
+                  href={resolve("/lib/[library]/[...folder]", {
+                    library: library.name,
+                    folder: "",
+                  })}
+                >
                   {library.name}
-                </h2>
-                {#if !library.public}
-                  <Lock
-                    size={15}
-                    class="shrink-0 text-neutral-500"
-                    aria-hidden="true"
-                  />
-                  <span class="sr-only">{m.privateLibrary()}</span>
-                {/if}
-                {#if syncing === library.name}
-                  <span class="text-xs text-neutral-500">{m.syncing()}</span>
-                {/if}
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
-                {#if library.canEdit}
-                  <Menu
-                    label={`${m.newSong()}, ${m.newSetlist()}`}
-                    class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                    panelClass="right-0 min-w-40 gap-1 p-1"
-                  >
-                    {#snippet trigger()}
-                      <Plus size={20} aria-hidden="true" />
-                    {/snippet}
+                </a>
+              </h3>
+              {#if !library.public}
+                <Lock
+                  size={15}
+                  class="shrink-0 text-neutral-500"
+                  aria-hidden="true"
+                />
+                <span class="sr-only">{m.privateLibrary()}</span>
+              {/if}
+              {#if syncing === library.name}
+                <span class="text-xs text-neutral-500">{m.syncing()}</span>
+              {/if}
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              {#if library.canManage}
+                <Menu
+                  label={m.libraryActions({ name: library.name })}
+                  class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
+                  panelRole="menu"
+                >
+                  {#snippet trigger()}
+                    <EllipsisVertical size={19} aria-hidden="true" />
+                  {/snippet}
 
-                    <a
-                      class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      href={resolve("/lib/[library]/edit/[...path]", {
-                        library: library.name,
-                        path: "new",
-                      })}
-                    >
-                      {m.newSong()}
-                    </a>
-                    <a
-                      class="flex min-h-10 items-center rounded-md px-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      href={resolve("/lib/[library]/setlist/[...path]", {
-                        library: library.name,
-                        path: "new",
-                      })}
-                    >
-                      {m.newSetlist()}
-                    </a>
-                    <button
-                      type="button"
-                      class="flex min-h-10 items-center rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      onclick={() => triggerImportIntoLibrary(library.name)}
-                    >
-                      {m.importFiles()}
-                    </button>
-                  </Menu>
-                {/if}
-                {#if library.canManage}
-                  <Menu
-                    label={m.libraryActions({ name: library.name })}
-                    class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                    panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
-                    panelRole="menu"
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                    onclick={() => openLibraryAccess(library)}
                   >
-                    {#snippet trigger()}
-                      <EllipsisVertical size={19} aria-hidden="true" />
-                    {/snippet}
-
+                    {m.access()}
+                  </button>
+                  {#if library.source === "managed" && canManageLibraries}
                     <button
                       type="button"
                       role="menuitem"
-                      class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      onclick={() => openLibraryAccess(library)}
+                      disabled={libraryActionBusy}
+                      class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+                      onclick={() => void changeLibraryVisibility(library)}
                     >
-                      {m.access()}
+                      {library.public ? m.makePrivate() : m.makePublic()}
                     </button>
-                    {#if library.source === "managed" && canManageLibraries}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={libraryActionBusy}
-                        class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-                        onclick={() => void changeLibraryVisibility(library)}
-                      >
-                        {library.public ? m.makePrivate() : m.makePublic()}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={libraryActionBusy}
-                        class="min-h-10 rounded-md px-3 text-left text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950"
-                        onclick={() => requestRemoveLibrary(library)}
-                      >
-                        {m.removeLibrary()}
-                      </button>
-                    {:else if library.source === "cli"}
-                      <p class="px-3 py-2 text-xs text-neutral-500">
-                        {m.configuredOnCommandLine()}
-                      </p>
-                    {/if}
-                  </Menu>
-                {/if}
-              </div>
-            </header>
-          </section>
-        {/each}
-      {:else if !loading}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={libraryActionBusy}
+                      class="min-h-10 rounded-md px-3 text-left text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950"
+                      onclick={() => requestRemoveLibrary(library)}
+                    >
+                      {m.removeLibrary()}
+                    </button>
+                  {:else if library.source === "cli"}
+                    <p class="px-3 py-2 text-xs text-neutral-500">
+                      {m.configuredOnCommandLine()}
+                    </p>
+                  {/if}
+                </Menu>
+              {/if}
+            </div>
+          </header>
+        </section>
+      {/each}
+      {#if !loading && !libraries.length}
         <p
           class="rounded-lg border border-dashed border-neutral-300 p-4 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
         >
@@ -1441,10 +956,8 @@
         </p>
       {/if}
     </div>
-  </Drawer>
+  </section>
 </div>
-
-<GlobalSearch showTrigger={false} bind:open={globalSearchOpen} />
 
 <Drawer
   open={addLibraryOpen}

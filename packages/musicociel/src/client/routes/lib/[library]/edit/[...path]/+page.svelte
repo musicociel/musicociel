@@ -20,6 +20,7 @@
     putNewLibraryFile,
     readLibraryFileAtHead,
     type LibraryHead,
+    appLinkParams,
   } from "#lib/api";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
@@ -31,7 +32,8 @@
   const library = $derived(page.params.library ?? "");
   const routePath = $derived(page.params.path ?? "new");
   const creating = $derived(routePath === "new");
-  let path = $state("");
+  const startFolder = appLinkParams(page.url.hash).get("folder");
+  let path = $state(startFolder ? `${startFolder}/` : "");
   const initialSource = `{title: ${m.newSong()}}\n\n`;
   let source = $state(initialSource);
   let baselineSource = $state(initialSource);
@@ -152,7 +154,7 @@
   async function save() {
     if (!isEditorSaveReady(loading, loaded)) return;
     message = "";
-    if (!path.trim()) {
+    if (!path.trim() || path.endsWith("/")) {
       message = m.enterPath();
       return;
     }

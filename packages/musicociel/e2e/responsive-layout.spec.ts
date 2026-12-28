@@ -40,8 +40,9 @@ test("phone home and Guest QR fit a 390px viewport", async ({
     },
   );
   expect(serverRoles.status()).toBe(200);
-  await page.getByRole("button", { name: "Setlists", exact: true }).click();
-  await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "e2e", exact: true }),
+  ).toBeVisible();
   await expectPageFits(page);
 
   await page.setViewportSize(desktopViewport);
@@ -156,8 +157,9 @@ test("small-phone routes fit at 320px and 360px", async ({
   );
   expect(serverRoles.status()).toBe(200);
   await page.reload();
-  await page.getByRole("button", { name: "Setlists", exact: true }).click();
-  await expect(page.getByText("E2E setlist", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "e2e", exact: true }),
+  ).toBeVisible();
   await expect(
     page.locator("header").getByRole("button", { name: "Search", exact: true }),
   ).toBeVisible();
@@ -165,7 +167,6 @@ test("small-phone routes fit at 320px and 360px", async ({
     page.locator("main").getByRole("button", { name: "Search", exact: true }),
   ).toHaveCount(0);
   await capture("home-libraries");
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await page.getByRole("button", { name: "Add a library" }).click();
   await capture("library-add");
   await page.keyboard.press("Escape");
@@ -175,7 +176,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await addLibraryDialog
     .getByRole("button", { name: "Create library" })
     .click();
-  const libraryCard = page.locator("section").filter({
+  const libraryCard = page.locator("section section").filter({
     has: page.getByRole("heading", { name: "small-phone", exact: true }),
   });
   await expect(libraryCard).toBeVisible();
@@ -186,7 +187,6 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(page).toHaveURL(/\/lib\/small-phone\/access/u);
   await capture("library-access");
   await page.goBack();
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await libraryCard
     .getByRole("button", { name: "Actions for small-phone" })
     .click();

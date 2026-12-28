@@ -8,6 +8,7 @@ import {
 import { connectivityState } from "#lib/connectivity.svelte";
 import {
   extractGlobalSearchSong,
+  type GlobalSearchSetlist,
   type GlobalSearchSong,
 } from "#lib/global-search";
 import {
@@ -24,11 +25,13 @@ import { BrowserPublicationStore } from "#lib/storage";
 interface IndexedLibrary {
   syncedHead?: string;
   songs: GlobalSearchSong[];
+  setlists: GlobalSearchSetlist[];
   complete: boolean;
 }
 
 let libraries: Record<string, IndexedLibrary> = {};
 let songs = $state.raw<GlobalSearchSong[]>([]);
+let setlists = $state.raw<GlobalSearchSetlist[]>([]);
 let ready = $state(false);
 let loading = $state(false);
 let cacheUnavailable = $state(false);
@@ -38,6 +41,9 @@ let refreshAgain = false;
 export const globalSearchIndex = {
   get songs() {
     return songs;
+  },
+  get setlists() {
+    return setlists;
   },
   get ready() {
     return ready;
@@ -113,10 +119,18 @@ async function indexLibrary(
     return {
       ...(synced ? { syncedHead: library.head } : {}),
       songs: extracted.flat(),
+      setlists: cached.setlists.map((setlist) => ({
+        library: library.name,
+        ...setlist,
+      })),
       complete,
     };
   } catch {
-    return { songs: previous?.songs ?? [], complete: false };
+    return {
+      songs: previous?.songs ?? [],
+      setlists: previous?.setlists ?? [],
+      complete: false,
+    };
   } finally {
     await store.close().catch(() => {});
   }
@@ -125,7 +139,8 @@ async function indexLibrary(
 async function indexLocalLibrary(
   descriptor: LocalLibraryDescriptor,
 ): Promise<IndexedLibrary> {
-  if (descriptor.permissionNeeded) return { songs: [], complete: true };
+  if (descriptor.permissionNeeded)
+    return { songs: [], setlists: [], complete: true };
   try {
     const scanned = await scanRepository(descriptor.backend);
     const extracted = await Promise.all(
@@ -148,9 +163,16 @@ async function indexLocalLibrary(
         }
       }),
     );
-    return { songs: extracted.flat(), complete: true };
+    return {
+      songs: extracted.flat(),
+      setlists: scanned.setlists.map((setlist) => ({
+        library: descriptor.id,
+        ...setlist,
+      })),
+      complete: true,
+    };
   } catch {
-    return { songs: [], complete: false };
+    return { songs: [], setlists: [], complete: false };
   }
 }
 
@@ -190,7 +212,10 @@ async function indexLibraries(
         !Object.hasOwn(libraries, name) || libraries[name] !== library,
     );
   libraries = Object.fromEntries(indexed);
-  if (changed) songs = indexed.flatMap(([, library]) => library.songs);
+  if (changed) {
+    songs = indexed.flatMap(([, library]) => library.songs);
+    setlists = indexed.flatMap(([, library]) => library.setlists);
+  }
   if (sync)
     cacheUnavailable = serverIndexed.some(([, library]) => !library.complete);
   ready = true;

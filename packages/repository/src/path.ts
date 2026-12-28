@@ -24,7 +24,7 @@ export function isIgnoredDirectoryName(name: string): boolean {
 }
 
 export function isIgnoredFileName(name: string): boolean {
-  return name.startsWith(".") || name === "Thumbs.db";
+  return name !== ".gitkeep" && (name.startsWith(".") || name === "Thumbs.db");
 }
 
 export function disambiguateFileName(

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
   appUrl,
@@ -15,19 +15,6 @@ import {
   waitForAppUrl,
 } from "./helpers.js";
 
-async function openNewFileMenu(page: Page): Promise<void> {
-  const librariesButton = page.getByRole("button", {
-    name: "Libraries",
-    exact: true,
-  });
-  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
-    await librariesButton.click();
-  await page
-    .getByRole("button", { name: "New song, New setlist" })
-    .last()
-    .click();
-}
-
 test("private library links, song and setlist deletion, author, and removal", async ({
   browser,
   emptyServer,
@@ -40,7 +27,6 @@ test("private library links, song and setlist deletion, author, and removal", as
   await page.getByRole("button", { name: /^Your name/u }).click();
   await setPseudo(page, "E2E Library Author");
 
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Add a library", exact: true }),
   ).toBeVisible();
@@ -57,11 +43,8 @@ test("private library links, song and setlist deletion, author, and removal", as
     page.getByRole("heading", { name: "private", exact: true }),
   ).toBeVisible();
 
-  await openNewFileMenu(page);
-  await page
-    .getByRole("dialog", { name: "Libraries" })
-    .getByRole("link", { name: "New song", exact: true })
-    .click();
+  await page.getByRole("link", { name: "private", exact: true }).click();
+  await page.getByRole("button", { name: "New song", exact: true }).click();
   await page.getByLabel("File path", { exact: true }).fill("songs/private.cho");
   await page
     .getByRole("textbox", { name: "Source", exact: true })
@@ -112,7 +95,6 @@ test("private library links, song and setlist deletion, author, and removal", as
   const fileUrl = `${restrictedBaseUrl}/api/libraries/private/files/songs/private.cho`;
   expect((await guest.request.get(fileUrl)).status()).toBe(404);
   await redeemGuestPass(guest, emptyServer, readPass.secret, restrictedBaseUrl);
-  await guest.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     guest.getByRole("heading", { name: "private", exact: true }),
   ).toBeVisible();
@@ -137,15 +119,16 @@ test("private library links, song and setlist deletion, author, and removal", as
     .getByRole("button", { name: "Delete", exact: true })
     .click();
   await waitForAppUrl(page, (url) => url.pathname === "/");
-  await expect(page.getByText("No songs yet.", { exact: true })).toBeVisible();
+  const privateFiles = appUrl(emptyServer.localUrl, "/lib/private");
+  await gotoApp(page, privateFiles);
+  await expect(page.getByText("This folder is empty.")).toBeVisible();
   const authorAfterDelete = execFileSync("git", ["log", "-1", "--format=%an"], {
     cwd: libraryPath,
     encoding: "utf8",
   }).trim();
   expect(authorAfterDelete).toBe("E2E Library Author");
 
-  await openNewFileMenu(page);
-  await page.getByRole("link", { name: "New setlist", exact: true }).click();
+  await page.getByRole("button", { name: "New setlist", exact: true }).click();
   await page
     .getByLabel("File path", { exact: true })
     .fill("setlists/private.musicociel");
@@ -209,7 +192,6 @@ test("captures empty library-management screens", async ({
   ] as const) {
     await page.setViewportSize(size);
     await gotoApp(page, emptyServer.localUrl);
-    await page.getByRole("button", { name: "Libraries", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Add a library", exact: true }),
     ).toBeVisible();
@@ -241,7 +223,6 @@ test("captures library-management sheets and the private plus CLI home", async (
   );
   await page.setViewportSize(phoneViewport);
   await gotoApp(page, server.localUrl);
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "e2e", exact: true }),
   ).toBeVisible();

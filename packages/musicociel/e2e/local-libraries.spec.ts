@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.js";
-import { gotoApp } from "./helpers.js";
+import { appUrl, gotoApp } from "./helpers.js";
 
 test("browser-local library creates, edits, persists, and deletes a song", async ({
   page,
@@ -7,15 +7,14 @@ test("browser-local library creates, edits, persists, and deletes a song", async
 }) => {
   await gotoApp(page, server.localUrl);
 
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Libraries" });
-  const localCard = drawer
+  const libraries = page.getByRole("region", { name: "Libraries" });
+  const localCard = libraries
     .locator("section")
     .filter({ hasText: "Local" })
     .first();
   await expect(localCard).toBeVisible();
-  await localCard.getByRole("button", { name: /New song/u }).click();
-  await localCard.getByRole("link", { name: "New song", exact: true }).click();
+  await localCard.getByRole("link", { name: "Local" }).click();
+  await page.getByRole("button", { name: "New song", exact: true }).click();
 
   await page.getByLabel("Path").fill("local-song.cho");
   await page
@@ -30,13 +29,14 @@ test("browser-local library creates, edits, persists, and deletes a song", async
   ).toBeVisible();
   await expect(page.getByText("Hello local world")).toBeVisible();
 
-  await gotoApp(page, server.localUrl);
-  await expect(page.getByRole("link", { name: "My Local Song" })).toBeVisible();
+  const localBrowser = appUrl(server.localUrl, "/lib/local:library");
+  await gotoApp(page, localBrowser);
+  await expect(
+    page.getByRole("link", { name: "local-song.cho" }),
+  ).toBeVisible();
 
   await page.reload();
-  await expect(page.getByRole("link", { name: "My Local Song" })).toBeVisible();
-
-  await page.getByRole("link", { name: "My Local Song" }).click();
+  await page.getByRole("link", { name: "local-song.cho" }).click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page
@@ -44,9 +44,8 @@ test("browser-local library creates, edits, persists, and deletes a song", async
     .getByRole("button", { name: "Delete", exact: true })
     .click();
 
-  await expect(page.getByRole("link", { name: "My Local Song" })).toHaveCount(
-    0,
-  );
+  await gotoApp(page, localBrowser);
+  await expect(page.getByText("This folder is empty.")).toBeVisible();
 });
 
 test("opening local files via fallback input displays ChordPro songs", async ({
@@ -61,9 +60,8 @@ test("opening local files via fallback input displays ChordPro songs", async ({
   });
   await gotoApp(page, server.localUrl);
 
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Libraries" });
-  await drawer
+  const libraries = page.getByRole("region", { name: "Libraries" });
+  await libraries
     .locator('input[type="file"][aria-label="Open file"]')
     .setInputFiles({
       name: "fallback-opened.cho",
@@ -90,15 +88,14 @@ test("browser-local library falls back to IndexedDB when OPFS is disabled", asyn
   });
   await gotoApp(page, server.localUrl);
 
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Libraries" });
-  const localCard = drawer
+  const libraries = page.getByRole("region", { name: "Libraries" });
+  const localCard = libraries
     .locator("section")
     .filter({ hasText: "Local" })
     .first();
   await expect(localCard).toBeVisible();
-  await localCard.getByRole("button", { name: /New song/u }).click();
-  await localCard.getByRole("link", { name: "New song", exact: true }).click();
+  await localCard.getByRole("link", { name: "Local" }).click();
+  await page.getByRole("button", { name: "New song", exact: true }).click();
 
   await page.getByLabel("Path").fill("idb-fallback.cho");
   await page
@@ -109,9 +106,9 @@ test("browser-local library falls back to IndexedDB when OPFS is disabled", asyn
   await expect(
     page.getByRole("heading", { name: "IndexedDB Fallback Song" }),
   ).toBeVisible();
-  await gotoApp(page, server.localUrl);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library"));
   await page.reload();
   await expect(
-    page.getByRole("link", { name: "IndexedDB Fallback Song" }),
+    page.getByRole("link", { name: "idb-fallback.cho" }),
   ).toBeVisible();
 });

@@ -117,3 +117,20 @@ export function searchGlobalSongs(
     .sort((left, right) => left.score - right.score || left.index - right.index)
     .map(({ song }) => song);
 }
+
+export interface GlobalSearchSetlist {
+  library: string;
+  path: string;
+  title: string;
+}
+
+export function searchGlobalSetlists(
+  setlists: GlobalSearchSetlist[],
+  query: string,
+): GlobalSearchSetlist[] {
+  const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
+  return setlists.filter((setlist) => {
+    const haystack = normalizeSearch(`${setlist.title} ${setlist.path}`);
+    return terms.every((term) => haystack.includes(term));
+  });
+}
