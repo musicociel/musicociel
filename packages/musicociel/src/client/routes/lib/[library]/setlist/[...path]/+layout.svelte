@@ -64,7 +64,6 @@
     localRepositories,
     supportsDirectoryPicker,
   } from "#lib/local-repositories";
-  import { downloadLibraryFile } from "#lib/library-transfer";
   import * as m from "#lib/paraglide/messages.js";
   import { repositories } from "#lib/repositories";
   import {
@@ -108,6 +107,7 @@
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
+  import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -141,6 +141,7 @@
   let deleteConfirmOpen = $state(false);
   let deleting = $state(false);
   let copyOpen = $state(false);
+  let downloadOpen = $state(false);
   let globalSearchOpen = $state(false);
 
   // Title editing
@@ -863,15 +864,6 @@
     }
   }
 
-  async function handleDownloadSetlist() {
-    if (isNew) return;
-    try {
-      await downloadLibraryFile(library, routePath);
-    } catch {
-      message = m.error();
-    }
-  }
-
   function handleKeydown(event: KeyboardEvent) {
     if (onEntryRoute) return;
     if (viewMode !== "song") return;
@@ -1126,7 +1118,7 @@
         onFileAction={canEdit && !isNew
           ? () => (deleteConfirmOpen = true)
           : undefined}
-        onDownload={!isNew ? () => void handleDownloadSetlist() : undefined}
+        onDownload={!isNew ? () => (downloadOpen = true) : undefined}
         onCopyToLibrary={!isNew ? () => (copyOpen = true) : undefined}
       />
     </PageHeader>
@@ -1254,6 +1246,14 @@
     <NewSessionDialog
       request={sessionRequest}
       onClose={() => (sessionRequest = undefined)}
+    />
+  {/if}
+
+  {#if downloadOpen}
+    <DownloadDialog
+      {library}
+      path={routePath}
+      onClose={() => (downloadOpen = false)}
     />
   {/if}
 

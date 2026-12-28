@@ -1,4 +1,9 @@
-import { parseSetlist, resolveReference } from "@musicociel/format";
+import {
+  parseSetlist,
+  resolveReference,
+  resolveSetlistReference,
+  updateEntry,
+} from "@musicociel/format";
 import {
   normalizeRepositoryPath,
   saveFileToDisk,
@@ -11,6 +16,7 @@ import {
   loadLibraries,
   putNewLibraryFile,
 } from "./api.js";
+import { buildInlineSessionEntry } from "./current-list.js";
 import { isLocalLibraryId, localRepositories } from "./local-repositories.js";
 import { repositories } from "./repositories.js";
 
@@ -175,14 +181,18 @@ export async function copyFileToLibrary(options: {
   targetPath: string;
   overwrite?: boolean;
   includeReferences?: boolean;
+  /** Written to the target instead of the source file's content. */
+  content?: Uint8Array;
   fetcher?: typeof fetch;
 }): Promise<CopyFileResult> {
   const fetcher = options.fetcher ?? fetch;
-  const bytes = await readLibraryFileBytes(
-    options.sourceLibrary,
-    options.sourcePath,
-    fetcher,
-  );
+  const bytes =
+    options.content ??
+    (await readLibraryFileBytes(
+      options.sourceLibrary,
+      options.sourcePath,
+      fetcher,
+    ));
   const status = await writeLibraryFileBytes(
     options.targetLibrary,
     options.targetPath,
@@ -218,6 +228,42 @@ export async function copyFileToLibrary(options: {
     }
   }
   return { status: "copied", copiedReferences };
+}
+
+export async function inlineSetlistSongs(
+  library: string,
+  path: string,
+  text: string,
+  read: (library: string, path: string) => Promise<string> = async (
+    source,
+    file,
+  ) => new TextDecoder().decode(await readLibraryFileBytes(source, file)),
+): Promise<{ text: string; missing: number }> {
+  let result = text;
+  let missing = 0;
+  for (const entry of parseSetlist(text).entries) {
+    if (!entry.extends) continue;
+    if (entry.leadsheet) {
+      result = updateEntry(result, entry.id, { extends: undefined });
+      continue;
+    }
+    try {
+      const target = resolveSetlistReference(library, path, entry.extends);
+      const inline = await buildInlineSessionEntry(
+        entry.id,
+        { ...target, title: entry.title },
+        read,
+      );
+      result = updateEntry(result, entry.id, {
+        extends: undefined,
+        leadsheet: inline.leadsheet,
+        ...(inline.title ? { title: inline.title } : {}),
+      });
+    } catch {
+      missing += 1;
+    }
+  }
+  return { text: result, missing };
 }
 
 export async function downloadLibraryFile(

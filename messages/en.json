@@ -807,5 +807,19 @@
   "nameTaken": "A file or folder with this name already exists.",
   "fileActionFailed": "Could not complete the action on {name}.",
   "uploadSkipped": "Hidden files were not uploaded: {names}",
-  "libraryNotFound": "Library not available."
+  "libraryNotFound": "Library not available.",
+  "conversionLossy": "Some content can't be converted exactly:",
+  "conversionDirective": "Dropped directives: {names}",
+  "conversionBlock": "Kept as comments only: {names} blocks",
+  "conversionComment": "Source comment lines (#) are dropped",
+  "conversionChord": "Spaces in chords become underscores: {names}",
+  "conversionCharacters": "The characters _ and | are removed from lyrics",
+  "conversionSection": "The section type changes: {names}",
+  "conversionField": "Dropped fields: {names}",
+  "conversionPresentation": "The presentation order is applied and unused sections are dropped",
+  "conversionLayout": "Page and column breaks become blank lines",
+  "conversionFailed": "This song could not be converted",
+  "conversionNewFile": "Saving creates a new file; the original is kept.",
+  "includeSongsInline": "Include songs (inline)",
+  "inlineSongsMissing": "Songs that could not be read stay as references: {count}"
 }

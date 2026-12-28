@@ -3,6 +3,11 @@
   import { Save, X } from "@lucide/svelte";
   import { metadata, type ChordProSong } from "@musicociel/chordpro";
   import { storedChordNameStyle } from "#lib/chord-style";
+  import {
+    contentFormat,
+    convertSong,
+    type Conversion,
+  } from "#lib/song-convert";
   import * as m from "#lib/paraglide/messages.js";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
@@ -10,15 +15,22 @@
     type ChordNameStyle,
   } from "#lib/song-layout";
   import SongText from "#lib/SongText.svelte";
+  import Alert from "#lib/ui/Alert.svelte";
   import Button from "#lib/ui/Button.svelte";
+  import ConversionWarnings from "#lib/ui/ConversionWarnings.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
+  import SongFormatSelect from "#lib/ui/SongFormatSelect.svelte";
   import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import type { SongFormat } from "../../core/index.js";
   import { installUnsavedGuard } from "./unsaved-guard.js";
 
   interface Props {
     source: string;
+    format: SongFormat;
+    onConvert: (content: string, format: SongFormat) => void;
+    notice?: string;
     onSourceChange: (source: string) => void;
     song: ChordProSong;
     previewTitle: string;
@@ -33,11 +45,13 @@
     onClose?: () => void;
     heading: Snippet;
     actions?: Snippet;
-    fields?: Snippet;
   }
 
   let {
     source,
+    format,
+    onConvert,
+    notice = "",
     onSourceChange,
     song,
     previewTitle,
@@ -52,7 +66,6 @@
     onClose,
     heading,
     actions,
-    fields,
   }: Props = $props();
 
   let editorView = $state("source");
@@ -61,6 +74,30 @@
     { value: "source", label: m.source() },
     { value: "preview", label: m.preview() },
   ];
+
+  let conversion = $state.raw<Conversion & { previous: string }>();
+  let conversionError = $state("");
+
+  function convert(target: SongFormat) {
+    conversionError = "";
+    // Converting back an untouched result restores the text without any loss.
+    if (
+      conversion &&
+      source === conversion.content &&
+      target === contentFormat(conversion.previous)
+    ) {
+      onConvert(conversion.previous, target);
+      conversion = undefined;
+      return;
+    }
+    try {
+      const result = convertSong(source, target);
+      conversion = { ...result, previous: source };
+      onConvert(result.content, target);
+    } catch {
+      conversionError = m.conversionFailed();
+    }
+  }
 
   installUnsavedGuard(
     () => dirty,
@@ -116,7 +153,22 @@
   </PageHeader>
 
   {#if canEdit}
-    {@render fields?.()}
+    <div class="grid shrink-0 gap-2 px-3 pt-2 md:px-4">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <SongFormatSelect
+          value={format}
+          onChange={convert}
+          disabled={loading}
+        />
+        {#if notice}
+          <p class="text-xs text-neutral-500" role="status">{notice}</p>
+        {/if}
+      </div>
+      <ConversionWarnings warnings={conversion?.warnings ?? []} />
+      {#if conversionError}
+        <Alert>{conversionError}</Alert>
+      {/if}
+    </div>
     <div
       class="flex shrink-0 justify-center px-3 py-1 md:hidden"
       data-editor-tabs

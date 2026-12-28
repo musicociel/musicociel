@@ -807,5 +807,19 @@
   "nameTaken": "Un fichier ou dossier porte déjà ce nom.",
   "fileActionFailed": "Impossible d’effectuer l’action sur {name}.",
   "uploadSkipped": "Les fichiers cachés n’ont pas été importés : {names}",
-  "libraryNotFound": "Bibliothèque indisponible."
+  "libraryNotFound": "Bibliothèque indisponible.",
+  "conversionLossy": "Certains contenus ne peuvent pas être convertis exactement :",
+  "conversionDirective": "Directives supprimées : {names}",
+  "conversionBlock": "Conservés uniquement en commentaires : blocs {names}",
+  "conversionComment": "Les lignes de commentaire du source (#) sont supprimées",
+  "conversionChord": "Les espaces des accords deviennent des tirets bas : {names}",
+  "conversionCharacters": "Les caractères _ et | sont retirés des paroles",
+  "conversionSection": "Le type de section change : {names}",
+  "conversionField": "Champs supprimés : {names}",
+  "conversionPresentation": "L'ordre de présentation est appliqué et les sections inutilisées sont supprimées",
+  "conversionLayout": "Les sauts de page et de colonne deviennent des lignes vides",
+  "conversionFailed": "Ce chant n'a pas pu être converti",
+  "conversionNewFile": "L'enregistrement crée un nouveau fichier ; l'original est conservé.",
+  "includeSongsInline": "Inclure les chants (dans le fichier)",
+  "inlineSongsMissing": "Chants illisibles, conservés en référence : {count}"
 }

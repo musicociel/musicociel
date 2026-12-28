@@ -38,6 +38,10 @@ test("copies a song from server library to browser-local library and downloads i
   await page.getByRole("button", { name: "More", exact: true }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Download" })
+    .getByRole("button", { name: "Download", exact: true })
+    .click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.(cho|opensong|xml|txt)$/iu);
 });
