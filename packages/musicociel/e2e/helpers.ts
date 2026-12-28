@@ -377,12 +377,6 @@ export async function openLibraryActions(
   page: Page,
   name: string,
 ): Promise<void> {
-  const librariesButton = page.getByRole("button", {
-    name: "Libraries",
-    exact: true,
-  });
-  if ((await librariesButton.getAttribute("aria-expanded")) !== "true")
-    await librariesButton.click();
   await page.getByRole("button", { name: `Actions for ${name}` }).click();
 }
 

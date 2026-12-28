@@ -91,10 +91,10 @@ test("published static site works under a subpath with hash routing and no serve
   try {
     await gotoApp(page, `http://127.0.0.1:${port}/musicociel/`);
     await expect(page.locator("header h1")).toHaveText("Libraries");
-    await expect(page.getByText("Amazing Grace")).toBeVisible();
+    await page.getByRole("link", { name: "demo", exact: true }).click();
 
     await page
-      .getByRole("link", { name: /Amazing Grace/i })
+      .getByRole("link", { name: /amazing-grace\.cho/i })
       .first()
       .click();
     await expectAppUrl(page, /#\/lib\/demo\/song\/amazing-grace\.cho$/);
@@ -116,7 +116,9 @@ test("published static site works under a subpath with hash routing and no serve
 
     await rm(join(outDir, "ui.yml"), { force: true });
     await gotoApp(page, `http://127.0.0.1:${port}/musicociel/`);
-    await expect(page.getByText("Amazing Grace")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "demo", exact: true }),
+    ).toBeVisible();
     expect(uiResponses).toContain(404);
     expect(uiResponses.some((status) => status === 200)).toBe(true);
     expect(apiRequests).toEqual([]);

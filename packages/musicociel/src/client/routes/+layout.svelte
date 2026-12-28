@@ -73,12 +73,13 @@
       return m.libraryAccess({ name: page.params.library ?? "" });
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
     if (routeId === "/lib/[library]/setlist/[...path]") return m.setlist();
+    if (routeId === "/lib/[library]/[...folder]")
+      return page.params.library ?? "";
     return m.appName();
   });
   const pageTitle = $derived(headerTitle ?? routeTitle);
   const ownsGlobalSearch = $derived(
-    isHome ||
-      routeId === "/session/[room]" ||
+    routeId === "/session/[room]" ||
       routeId === "/lib/[library]/song/[...path]" ||
       routeId === "/lib/[library]/setlist/[...path]",
   );

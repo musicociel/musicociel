@@ -44,6 +44,7 @@
     hasLibraryRight,
     principalKey,
     type ApiConfig,
+    appLinkParams,
   } from "#lib/api";
   import { capoFromInput } from "#lib/capo";
   import {
@@ -509,11 +510,13 @@
         const files = await backend.list().catch(() => []);
         const paths = files.map((f) => f.path);
         const today = new Date().toISOString().slice(0, 10);
+        const folder = appLinkParams(page.url.hash).get("folder") ?? "setlists";
+        const prefix = folder ? `${folder}/` : "";
         let counter = 1;
-        let candidate = `setlists/${today}-${counter}.musicociel`;
+        let candidate = `${prefix}${today}-${counter}.musicociel`;
         while (paths.includes(candidate)) {
           counter += 1;
-          candidate = `setlists/${today}-${counter}.musicociel`;
+          candidate = `${prefix}${today}-${counter}.musicociel`;
         }
         pathInput = candidate;
         savedSource = "";

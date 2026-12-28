@@ -42,7 +42,6 @@ async function createGroup(page: Page, server: E2EServer): Promise<void> {
 }
 
 async function createLibrary(page: Page, name: string): Promise<void> {
-  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await page
     .getByRole("button", { name: "Add a library", exact: true })
     .click();
@@ -147,8 +146,11 @@ async function openBandSong(
   library: string,
   expectedLyrics = "Band lyrics",
 ): Promise<void> {
-  await gotoApp(page, server.localUrl);
-  const songLink = page.getByRole("link", { name: "Band Hymn", exact: true });
+  await gotoApp(page, appUrl(server.localUrl, `/lib/${library}/songs`));
+  const songLink = page.getByRole("link", {
+    name: "band-hymn.cho",
+    exact: true,
+  });
   await expect(songLink).toBeVisible();
   await expect(songLink).toHaveAttribute(
     "href",
@@ -848,8 +850,9 @@ test("a paired device with cast access can operate a live session but not manage
       library: "e2e",
       castGroup: "Booth Stage",
     });
+    await gotoApp(device.page, appUrl(server.localUrl, "/lib/e2e"));
     const librarySong = device.page.getByRole("link", {
-      name: "Amazing Grace",
+      name: "amazing-grace.cho",
       exact: true,
     });
     await expect(librarySong).toBeVisible();
@@ -857,7 +860,8 @@ test("a paired device with cast access can operate a live session but not manage
 
     const roomId = await startSession(page, server, "Booth operator session");
     await castDisplayGroup(page, "Booth Stage", true);
-    await device.page.reload();
+    await gotoApp(device.page, server.localUrl);
+
     const sessionLink = device.page.getByRole("link", {
       name: /Amazing Grace.*Join session/u,
     });
