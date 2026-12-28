@@ -786,5 +786,6 @@
   "enableUser": "Enable",
   "sessionManage": "People & sharing",
   "closeSessionManage": "Close people and sharing",
+  "dragToReorder": "Drag to reorder",
   "convertToInline": "Convert to inline song"
 }
