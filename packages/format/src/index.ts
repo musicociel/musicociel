@@ -144,7 +144,6 @@ function assertArrangement(value: unknown): asserts value is Arrangement {
             typeof clip.id !== "string" ||
             !clip.id.trim() ||
             !isFiniteNumber(clip.start) ||
-            clip.start < 0 ||
             !isFiniteNumber(clip.trimStart) ||
             clip.trimStart < 0 ||
             !isFiniteNumber(clip.duration) ||

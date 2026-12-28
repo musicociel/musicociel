@@ -455,6 +455,15 @@
           const blob = trackBlobs[track.id];
           if (!blob) return undefined;
           const ref = sharedTrackRefs[track.id];
+          const hasCustomClips =
+            track.clips.length > 0 &&
+            !(
+              track.clips.length === 1 &&
+              track.clips[0]!.trimStart === 0 &&
+              Math.abs(track.clips[0]!.start - track.offset) < 0.001 &&
+              track.duration > 0 &&
+              Math.abs(track.clips[0]!.duration - track.duration) < 0.002
+            );
           return {
             config: {
               id: track.id,
@@ -464,7 +473,7 @@
               mute: track.mute,
               solo: track.solo,
               offset: track.offset,
-              ...(track.clips.length > 0 ? { clips: track.clips } : {}),
+              ...(hasCustomClips ? { clips: track.clips } : {}),
             } satisfies TrackConfig,
             blob,
             ...(trackFileNames[track.id]

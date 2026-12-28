@@ -76,6 +76,41 @@ describe("arrangement .musicociel format", () => {
         "format: musicociel/1\nmarkers:\n  - time: -1\n    position:\n      section: 0\n",
       ),
     ).toThrow("marker");
+    expect(() =>
+      parseArrangement(
+        "format: musicociel/1\ntracks:\n  - id: a\n    name: A\n    file: x.opus\n    clips:\n      - id: c1\n        start: 0\n        trimStart: -0.1\n        duration: 1\n",
+      ),
+    ).toThrow("Invalid arrangement track clip");
+    expect(() =>
+      parseArrangement(
+        "format: musicociel/1\ntracks:\n  - id: a\n    name: A\n    file: x.opus\n    clips:\n      - id: c1\n        start: 0\n        trimStart: 0\n        duration: 0\n",
+      ),
+    ).toThrow("Invalid arrangement track clip");
+  });
+
+  it("allows negative clip start offsets for latency-compensated tracks", () => {
+    const yaml = createArrangement({
+      leadsheet: "amazing-grace.cho",
+      tracks: [
+        {
+          id: "trk_rec",
+          name: "Take 1",
+          file: "audio/amazing-grace-trk_rec.opus",
+          offset: -0.08,
+          clips: [
+            {
+              id: "trk_rec",
+              start: -0.08,
+              trimStart: 0,
+              duration: 12.5,
+            },
+          ],
+        },
+      ],
+    });
+    const parsed = parseArrangement(yaml);
+    expect(parsed.tracks?.[0]?.offset).toBe(-0.08);
+    expect(parsed.tracks?.[0]?.clips?.[0]?.start).toBe(-0.08);
   });
 
   it("preserves YAML comments and formatting when updating arrangements", () => {
