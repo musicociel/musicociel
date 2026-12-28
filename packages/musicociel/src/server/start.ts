@@ -1873,6 +1873,7 @@ export async function startServer(
             sessions: { urls: advertisedUrls(host, serverPort) },
             localFiles: true,
             browserLibraries: true,
+            localSessions: true,
           },
         },
         config.uiOverride ?? {},

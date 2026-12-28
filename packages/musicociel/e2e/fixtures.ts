@@ -303,7 +303,7 @@ export const test = base.extend<{
       testInfo.workerIndex * 3 + 1,
       false,
       undefined,
-      "features:\n  sessions: false\n",
+      "features:\n  sessions: false\n  localSessions: false\n",
     );
     try {
       await server.start();

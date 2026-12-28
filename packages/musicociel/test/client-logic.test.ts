@@ -474,6 +474,7 @@ describe("client helpers", () => {
           sessions: false,
           localFiles: true,
           browserLibraries: true,
+          localSessions: true,
         },
       });
       await expect(

@@ -745,5 +745,7 @@
   "copiedToLibrary": "Copié dans {library}.",
   "noWritableLibraries": "Aucune bibliothèque modifiable disponible.",
   "importFiles": "Importer des fichiers",
-  "importedFilesCount": "{count} fichier(s) importé(s)."
+  "importedFilesCount": "{count} fichier(s) importé(s).",
+  "localSession": "Session locale",
+  "localSessionBadge": "Local"
 }

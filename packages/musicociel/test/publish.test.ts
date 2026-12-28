@@ -172,6 +172,7 @@ describe("static site publication", () => {
         sessions: false,
         localFiles: true,
         browserLibraries: true,
+        localSessions: true,
       },
     });
 

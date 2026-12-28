@@ -46,6 +46,10 @@
   } from "#lib/local-repositories";
   import { importFilesIntoLibrary } from "#lib/library-transfer";
   import {
+    listLocalSessions,
+    type PersistedLocalSession,
+  } from "#lib/local-sessions";
+  import {
     DEFAULT_SONG_TABLE_SETTINGS,
     parseSongTableSettings,
     songTablePage,
@@ -169,6 +173,10 @@
   const canUseBrowserLibraries = $derived(
     apiConfig?.features.browserLibraries ?? true,
   );
+  const canUseLocalSessions = $derived(
+    apiConfig?.features.localSessions ?? true,
+  );
+  let activeLocalSessions = $state<PersistedLocalSession[]>([]);
 
   function libraryDisplayName(id: string): string {
     const local = localLibraries.find((item) => item.id === id);
@@ -185,6 +193,7 @@
 
   async function refreshLocalLibraries() {
     await localRepositories.init();
+    activeLocalSessions = canUseLocalSessions ? listLocalSessions() : [];
     const descriptors = localRepositories.listDescriptors({
       browserLibraries: canUseBrowserLibraries,
       localFiles: canUseLocalFiles,
@@ -770,9 +779,11 @@
       class="max-sm:min-h-8 max-sm:min-w-8"
       onclick={() => (librariesOpen = true)}
     />
-    {#if canCreateSession}
+    {#if canCreateSession || canUseLocalSessions}
       <a
-        href={resolve("/session/[room]", { room: "new" })}
+        href={resolve("/session/[room]", {
+          room: canCreateSession && !offline ? "new" : "local:new",
+        })}
         aria-label={m.newSession()}
         title={m.newSession()}
         class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 max-sm:min-h-8 max-sm:min-w-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -1051,6 +1062,15 @@
           class={loading ? "[&_svg]:animate-spin" : ""}
           onclick={refresh}
         />
+        {#if canUseLocalSessions}
+          <a
+            href={resolve("/session/[room]", { room: "local:new" })}
+            class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-900 hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <Play size={16} aria-hidden="true" />
+            {m.localSession()}
+          </a>
+        {/if}
         {#if canUseLocalFiles}
           <Button
             icon={FileUp}
@@ -1118,6 +1138,24 @@
       >
         {importStatus}
       </p>
+    {/if}
+    {#if activeLocalSessions.length > 0}
+      <div class="mb-3 grid gap-2">
+        {#each activeLocalSessions as session (session.id)}
+          <a
+            href={resolve("/session/[room]", { room: session.id })}
+            class="flex items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50/50 px-3 py-2 text-sm font-medium text-brand-900 hover:bg-brand-50 dark:border-brand-900 dark:bg-brand-950/40 dark:text-brand-100 dark:hover:bg-brand-950"
+          >
+            <span class="flex items-center gap-2 truncate">
+              <Play size={14} aria-hidden="true" />
+              <span class="truncate">
+                {session.title || m.localSession()}
+              </span>
+            </span>
+            <Badge variant="brand">{m.localSessionBadge()}</Badge>
+          </a>
+        {/each}
+      </div>
     {/if}
     <div class="grid gap-3">
       {#if visibleLibraries.length || localLibraries.length}

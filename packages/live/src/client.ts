@@ -390,3 +390,68 @@ export class LiveClient {
     socket.addEventListener("error", () => socket.close());
   }
 }
+
+export interface BroadcastChannelLike {
+  postMessage(message: unknown): void;
+  close(): void;
+  addEventListener(
+    type: "message",
+    listener: (event: { data: unknown }) => void,
+  ): void;
+  removeEventListener(
+    type: "message",
+    listener: (event: { data: unknown }) => void,
+  ): void;
+}
+
+export interface BroadcastChannelConstructor {
+  new (name: string): BroadcastChannelLike;
+}
+
+export class BroadcastLiveChannel<TMessage = SocketMessage> {
+  readonly connected = new ObservableValue(true);
+  private listeners = new Set<(message: TMessage) => void>();
+  private channel: BroadcastChannelLike | undefined;
+  private closed = false;
+  private readonly onMessage = (event: { data: unknown }) => {
+    if (this.closed) return;
+    for (const listener of this.listeners) listener(event.data as TMessage);
+  };
+
+  constructor(
+    readonly name: string,
+    ChannelImpl:
+      BroadcastChannelConstructor | undefined = typeof BroadcastChannel ===
+    "function"
+      ? (BroadcastChannel as unknown as BroadcastChannelConstructor)
+      : undefined,
+  ) {
+    if (ChannelImpl) {
+      this.channel = new ChannelImpl(name);
+      this.channel.addEventListener("message", this.onMessage);
+    }
+  }
+
+  subscribe(listener: (message: TMessage) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  send(message: TMessage, options?: { echo?: boolean }): void {
+    if (this.closed) throw new Error("Broadcast channel is closed");
+    this.channel?.postMessage(message);
+    if (options?.echo) {
+      for (const listener of this.listeners) listener(message);
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.channel?.removeEventListener("message", this.onMessage);
+    this.channel?.close();
+    this.channel = undefined;
+    this.connected.set(false);
+    this.listeners.clear();
+  }
+}

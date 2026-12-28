@@ -1401,6 +1401,7 @@ describe("Musicociel server", () => {
         sessions: { urls: [`http://127.0.0.1:${plainServer.port}`] },
         localFiles: true,
         browserLibraries: true,
+        localSessions: true,
       },
     });
     expect(
@@ -1439,6 +1440,7 @@ describe("Musicociel server", () => {
         sessions: false,
         localFiles: true,
         browserLibraries: true,
+        localSessions: true,
       },
     });
   });

@@ -18,7 +18,18 @@ import {
 } from "#lib/session-state";
 import { clearCurrentSession } from "#lib/current-session";
 import { loadPinnedSongSource } from "#lib/session-loading";
+import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+import {
+  getLocalSession,
+  isLocalSessionId,
+  openLocalSessionChannel,
+  openRemoteOfflineMirrorChannel,
+  songTextKey,
+  type LocalSessionBroadcastMessage,
+  type RemoteOfflineMirrorMessage,
+} from "#lib/local-sessions";
 import { BrowserPublicationStore } from "#lib/storage";
+import type { BroadcastLiveChannel } from "@musicociel/live/client";
 
 export function createProjectorSession(initialRoom = "") {
   const state = $state({
@@ -56,6 +67,11 @@ export function createProjectorSession(initialRoom = "") {
   );
 
   let client: LiveClient | undefined;
+  let localChannel:
+    BroadcastLiveChannel<LocalSessionBroadcastMessage> | undefined;
+  let mirrorChannel:
+    BroadcastLiveChannel<RemoteOfflineMirrorMessage> | undefined;
+  let localSongTexts: Record<string, string> = {};
   let loadedSourceKey = "";
   let loadingSourceKey = "";
   let disposed = false;
@@ -64,6 +80,8 @@ export function createProjectorSession(initialRoom = "") {
   let startupRetryTimer: number | undefined;
   let unsubscribeMessages = () => {};
   let unsubscribeConnection = () => {};
+  let unsubscribeLocal = () => {};
+  let unsubscribeMirror = () => {};
 
   function storeFor(library: string) {
     let store = stores.find(([key]) => key === library)?.[1];
@@ -83,13 +101,31 @@ export function createProjectorSession(initialRoom = "") {
     }
     const sourceKey = `${entry.id}\0${entry.library}\0${entry.path}\0${entry.commit}`;
     if (sourceKey === loadedSourceKey || sourceKey === loadingSourceKey) return;
+    const cachedLocalText =
+      localSongTexts[songTextKey(entry.library, entry.path)];
+    if (cachedLocalText !== undefined) {
+      const parsed = parseSongOrEmpty(entry.path, cachedLocalText);
+      if ("error" in parsed)
+        console.warn("Could not parse projector song", parsed.error);
+      songContents[entry.id] = { sourceKey, song: parsed.song };
+      loadedSourceKey = sourceKey;
+      return;
+    }
     loadingSourceKey = sourceKey;
-    void loadPinnedSongSource(
-      entry.library,
-      entry.path,
-      entry.commit,
-      storeFor(entry.library),
-    )
+    const loadPromise = isLocalLibraryId(entry.library)
+      ? localRepositories.init().then(async () => {
+          const backend = localRepositories.get(entry.library);
+          if (!backend)
+            throw new Error(`Local library not found: ${entry.library}`);
+          return await backend.readText(entry.path);
+        })
+      : loadPinnedSongSource(
+          entry.library,
+          entry.path,
+          entry.commit,
+          storeFor(entry.library),
+        );
+    void loadPromise
       .then((text) => {
         if (loadingSourceKey === sourceKey) loadingSourceKey = "";
         const currentEntry = liveEntry;
@@ -235,12 +271,77 @@ export function createProjectorSession(initialRoom = "") {
     loadCurrentSong();
   }
 
+  function closeLocalChannels() {
+    unsubscribeLocal();
+    unsubscribeLocal = () => {};
+    localChannel?.close();
+    localChannel = undefined;
+    unsubscribeMirror();
+    unsubscribeMirror = () => {};
+    mirrorChannel?.close();
+    mirrorChannel = undefined;
+  }
+
+  function startLocalSession(room: string) {
+    closeLocalChannels();
+    const persisted = getLocalSession(room);
+    if (!persisted) {
+      state.sessionEnded = true;
+      state.connected = false;
+      return;
+    }
+    state.connected = true;
+    localSongTexts = { ...persisted.songTexts };
+    state.snapshot = { plan: persisted.plan, state: persisted.state };
+    loadCurrentSong();
+
+    localChannel = openLocalSessionChannel(room);
+    unsubscribeLocal = localChannel.subscribe((msg) => {
+      if (msg.type === "ended" && msg.room === room) {
+        state.sessionEnded = true;
+        clearProjectorSession();
+        return;
+      }
+      if (msg.type === "update" && msg.session.id === room) {
+        localSongTexts = { ...localSongTexts, ...msg.session.songTexts };
+        state.snapshot = {
+          plan: msg.session.plan,
+          state: msg.session.state,
+        };
+        loadCurrentSong();
+      }
+    });
+  }
+
+  function startRemoteMirror(room: string) {
+    mirrorChannel = openRemoteOfflineMirrorChannel(room);
+    unsubscribeMirror = mirrorChannel.subscribe((msg) => {
+      if (
+        msg.type !== "mirror" ||
+        msg.room !== room ||
+        state.connected ||
+        state.accessRevoked ||
+        state.sessionEnded
+      )
+        return;
+      if (msg.songTexts) {
+        localSongTexts = { ...localSongTexts, ...msg.songTexts };
+      }
+      state.snapshot = {
+        plan: msg.plan ?? state.snapshot.plan,
+        state: msg.state ?? state.snapshot.state,
+      };
+      loadCurrentSong();
+    });
+  }
+
   function setRoom(room: string) {
     if (room === state.room) return;
     const oldRoom = state.room;
     clearStartupRetry();
     unsubscribeMessages();
     unsubscribeConnection();
+    closeLocalChannels();
     client?.close();
     client = undefined;
     if (oldRoom) {
@@ -251,15 +352,22 @@ export function createProjectorSession(initialRoom = "") {
     state.connected = false;
     state.accessRevoked = false;
     state.sessionEnded = false;
-    state.snapshot = room
-      ? loadSessionSnapshot(room)
-      : { plan: [], state: null };
+    localSongTexts = {};
+    state.snapshot =
+      room && !isLocalSessionId(room)
+        ? loadSessionSnapshot(room)
+        : { plan: [], state: null };
     songContents = {};
     loadedSourceKey = "";
     loadingSourceKey = "";
     if (room) {
-      loadCurrentSong();
-      void startClient();
+      if (isLocalSessionId(room)) {
+        startLocalSession(room);
+      } else {
+        loadCurrentSong();
+        startRemoteMirror(room);
+        void startClient();
+      }
     }
   }
 
@@ -267,7 +375,7 @@ export function createProjectorSession(initialRoom = "") {
     window.addEventListener("online", retryConnection);
     window.addEventListener("storage", syncSnapshotFromStorage);
     document.addEventListener("visibilitychange", retryWhenVisible);
-    setRoom(initialRoom);
+    if (initialRoom) setRoom(initialRoom);
     return () => {
       disposed = true;
       window.removeEventListener("online", retryConnection);
@@ -276,6 +384,7 @@ export function createProjectorSession(initialRoom = "") {
       clearStartupRetry();
       unsubscribeMessages();
       unsubscribeConnection();
+      closeLocalChannels();
       client?.close();
       client = undefined;
       for (const [, store] of stores) void store.close().catch(() => {});

@@ -10,6 +10,7 @@ export interface UiConfig {
     sessions: false | { urls: string[] };
     localFiles: boolean;
     browserLibraries: boolean;
+    localSessions: boolean;
   };
 }
 
@@ -20,6 +21,7 @@ export interface UiConfigOverride {
     sessions?: false | { urls: string[] };
     localFiles?: boolean;
     browserLibraries?: boolean;
+    localSessions?: boolean;
   };
 }
 
@@ -30,6 +32,7 @@ export const STATIC_UI_CONFIG: UiConfig = {
     sessions: false,
     localFiles: true,
     browserLibraries: true,
+    localSessions: true,
   },
 };
 
@@ -50,7 +53,13 @@ export const UI_CONFIG_SCHEMA = {
     features: {
       type: "object",
       additionalProperties: false,
-      required: ["account", "sessions", "localFiles", "browserLibraries"],
+      required: [
+        "account",
+        "sessions",
+        "localFiles",
+        "browserLibraries",
+        "localSessions",
+      ],
       properties: {
         account: { type: "boolean" },
         sessions: {
@@ -71,6 +80,7 @@ export const UI_CONFIG_SCHEMA = {
         },
         localFiles: { type: "boolean" },
         browserLibraries: { type: "boolean" },
+        localSessions: { type: "boolean" },
       },
     },
   },
@@ -88,6 +98,7 @@ const SERVER_OVERRIDE_SCHEMA = {
         sessions: { const: false },
         localFiles: { const: false },
         browserLibraries: { const: false },
+        localSessions: { const: false },
       },
     },
   },
@@ -114,6 +125,7 @@ const PUBLISH_OVERRIDE_SCHEMA = {
         sessions: { const: false },
         localFiles: { const: false },
         browserLibraries: { const: false },
+        localSessions: { const: false },
       },
     },
   },
@@ -125,6 +137,7 @@ export interface ServerUiOverride {
     sessions?: false;
     localFiles?: false;
     browserLibraries?: false;
+    localSessions?: false;
   };
 }
 
@@ -135,6 +148,7 @@ export interface PublishUiOverride {
     sessions?: false;
     localFiles?: false;
     browserLibraries?: false;
+    localSessions?: false;
   };
 }
 
@@ -187,7 +201,7 @@ export function parseUiConfigLenient(
   );
   const rawFeatures = withoutUnknown(
     root.features,
-    ["account", "sessions", "localFiles", "browserLibraries"],
+    ["account", "sessions", "localFiles", "browserLibraries", "localSessions"],
     "features.",
     warnings,
   );
@@ -236,6 +250,10 @@ export function mergeUiConfig(
         override.features?.browserLibraries === false
           ? false
           : available.features.browserLibraries,
+      localSessions:
+        override.features?.localSessions === false
+          ? false
+          : available.features.localSessions,
     },
   };
 }
@@ -264,6 +282,10 @@ export function mergeStaticUiConfig(override: PublishUiOverride): UiConfig {
         override.features?.browserLibraries === false
           ? false
           : STATIC_UI_CONFIG.features.browserLibraries,
+      localSessions:
+        override.features?.localSessions === false
+          ? false
+          : STATIC_UI_CONFIG.features.localSessions,
     },
   };
 }

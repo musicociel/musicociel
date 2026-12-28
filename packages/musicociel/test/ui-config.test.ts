@@ -17,6 +17,7 @@ const serverConfig: UiConfig = {
     sessions: { urls: ["http://localhost:8080"] },
     localFiles: true,
     browserLibraries: true,
+    localSessions: true,
   },
 };
 
@@ -24,12 +25,12 @@ describe("ui.yml configuration", () => {
   it("validates a full config and both session feature forms", () => {
     expect(
       parseUiConfigStrict(
-        `libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n  localFiles: true\n  browserLibraries: true\n`,
+        `libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n  localFiles: true\n  browserLibraries: true\n  localSessions: true\n`,
       ),
     ).toEqual(STATIC_UI_CONFIG);
     expect(
       parseUiConfigStrict(
-        `libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions:\n    urls: []\n  localFiles: true\n  browserLibraries: true\n`,
+        `libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions:\n    urls: []\n  localFiles: true\n  browserLibraries: true\n  localSessions: true\n`,
       ),
     ).toEqual({
       ...serverConfig,
@@ -38,6 +39,7 @@ describe("ui.yml configuration", () => {
         sessions: { urls: [] },
         localFiles: true,
         browserLibraries: true,
+        localSessions: true,
       },
     });
   });
@@ -53,6 +55,7 @@ describe("ui.yml configuration", () => {
         sessions: false,
         localFiles: true,
         browserLibraries: true,
+        localSessions: true,
       },
     });
     expect(warn).toHaveBeenCalledTimes(2);
@@ -72,6 +75,7 @@ describe("ui.yml configuration", () => {
         sessions: { urls: ["https://musicociel.test"] },
         localFiles: true,
         browserLibraries: true,
+        localSessions: true,
       },
     });
     expect(warn).not.toHaveBeenCalled();
@@ -86,6 +90,7 @@ describe("ui.yml configuration", () => {
           sessions: false,
           localFiles: false,
           browserLibraries: false,
+          localSessions: false,
         },
       }),
     ).toEqual({
@@ -95,6 +100,7 @@ describe("ui.yml configuration", () => {
         sessions: false,
         localFiles: false,
         browserLibraries: false,
+        localSessions: false,
       },
     });
     expect(
@@ -135,6 +141,7 @@ describe("ui.yml configuration", () => {
         sessions: false,
         localFiles: true,
         browserLibraries: false,
+        localSessions: true,
       },
     });
     expect(() =>

@@ -24,9 +24,23 @@
   import { headerComments, metadata, sections } from "@musicociel/chordpro";
   import { parseSong, parseSongOrEmpty } from "../../../../core/index.js";
   import { parseSetlist, resolveReference } from "@musicociel/format";
-  import { LiveClient } from "@musicociel/live/client";
+  import { BroadcastLiveChannel, LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
   import type { LiveParticipant } from "@musicociel/live";
+  import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+  import {
+    createLocalSession,
+    endLocalSession,
+    getLocalSession,
+    isLocalSessionId,
+    openLocalSessionChannel,
+    openRemoteOfflineMirrorChannel,
+    saveLocalSession,
+    songTextKey,
+    type LocalSessionBroadcastMessage,
+    type RemoteOfflineMirrorMessage,
+  } from "#lib/local-sessions";
+  import { openProjectorWindow } from "#lib/projector-window";
   import {
     DEFAULT_MAX_SLIDE_LINES,
     sessionMaxSlideLines,
@@ -187,6 +201,15 @@
   let serverUrls = $state<string[]>([]);
   let selectedServerUrl = $state("");
   let sessionsEnabled = $state(true);
+  let localChannel:
+    BroadcastLiveChannel<LocalSessionBroadcastMessage> | undefined;
+  let mirrorChannel:
+    BroadcastLiveChannel<RemoteOfflineMirrorMessage> | undefined;
+  let unsubscribeLocal = () => {};
+  let localSongTexts: Record<string, string> = {};
+  const isLocalSession = $derived(
+    isLocalSessionId(activeRoom || (page.params.room ?? "")),
+  );
   let preloadCompleted = $state(0);
   let preloadTotal = $state(0);
   let preloadFailed = $state(false);
@@ -321,9 +344,11 @@
     sessionRights.includes("operator") || sessionRights.includes("host"),
   );
   const canEditPlan = $derived(sessionRights.includes("host"));
-  const canListParticipants = $derived(sessionRights.includes("host"));
+  const canListParticipants = $derived(
+    !isLocalSession && sessionRights.includes("host"),
+  );
   const canManageRights = $derived(sessionRights.includes("host"));
-  const canShare = $derived(sessionRights.includes("host"));
+  const canShare = $derived(!isLocalSession && sessionRights.includes("host"));
   const canEditSong = $derived(
     Boolean(
       activeEntry &&
@@ -708,10 +733,13 @@
     if (payload.type === "created") {
       activeRoom = String(payload.room ?? "");
       sessionRights = [...sessionRightNames];
-      if (activeRoom)
+      if (activeRoom) {
+        mirrorChannel?.close();
+        mirrorChannel = openRemoteOfflineMirrorChannel(activeRoom);
         void goto(resolve("/session/[room]", { room: activeRoom }), {
           replaceState: true,
         });
+      }
     } else if (payload.type === "joined") {
       joiningSession = false;
       if (activeRoom)
@@ -911,13 +939,58 @@
     path: string,
     commit: string,
   ): Promise<string> {
-    return loadPinnedSessionSong(
+    const cached = localSongTexts[songTextKey(library, path)];
+    if (cached !== undefined) return cached;
+    if (isLocalLibraryId(library)) {
+      await localRepositories.init();
+      const backend = localRepositories.get(library);
+      if (!backend) throw new Error(`Local library not found: ${library}`);
+      const text = await backend.readText(path);
+      localSongTexts[songTextKey(library, path)] = text;
+      return text;
+    }
+    const text = await loadPinnedSessionSong(
       library,
       path,
       commit,
       storeFor(library),
       browserFetch,
     );
+    localSongTexts[songTextKey(library, path)] = text;
+    return text;
+  }
+
+  function persistAndBroadcastLocalSession() {
+    if (!isLocalSession || !activeRoom || sessionEnded) return;
+    const existing = getLocalSession(activeRoom);
+    const updated = {
+      id: activeRoom,
+      title: existing?.title ?? "",
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      state: $state.snapshot(snapshot.state ?? {}),
+      plan: $state.snapshot(snapshot.plan),
+      planVersion,
+      songTexts: { ...localSongTexts },
+    };
+    saveLocalSession(updated);
+    localChannel?.send({ type: "update", session: updated });
+  }
+
+  function broadcastRemoteOfflineMirror() {
+    if (
+      isLocalSession ||
+      connected ||
+      !activeRoom ||
+      !(canSetSong || canSetSlide || canEditPlan)
+    )
+      return;
+    mirrorChannel?.send({
+      type: "mirror",
+      room: activeRoom,
+      plan: $state.snapshot(snapshot.plan),
+      state: snapshot.state ? $state.snapshot(snapshot.state) : undefined,
+      songTexts: { ...localSongTexts },
+    });
   }
 
   function preloadPlanIfNeeded(retryFailed = false) {
@@ -1137,6 +1210,11 @@
     snapshot = { ...snapshot, state };
     reconcileViewedEntry();
     persistSnapshot();
+    if (isLocalSession) {
+      persistAndBroadcastLocalSession();
+      return;
+    }
+    if (!connected) broadcastRemoteOfflineMirror();
     try {
       client?.send({ type: "patchState", room: activeRoom, patch });
     } catch {
@@ -1330,10 +1408,16 @@
       : { plan: [], state: null };
     reconcileViewedEntry();
     if (!plan.length) songContents.clear();
+    if (isLocalSession) {
+      persistAndBroadcastLocalSession();
+      if (plan.length && !snapshot.state?.entry) ensureCurrentEntry();
+      return;
+    }
     if (activeRoom) {
       savePendingPlanEdit(activeRoom, pending);
       persistSnapshot();
     }
+    if (!connected) broadcastRemoteOfflineMirror();
     if (!pendingPlanEditSent) sendPendingPlanEdit(pending);
   }
 
@@ -1350,15 +1434,19 @@
     );
     if (!actions.addToPlan || (makeCurrentNow && !actions.addAndMakeCurrent))
       return;
-    try {
-      await cachePinnedSongSource(
-        song.path,
-        song.commit,
-        song.bytes,
-        storeFor(song.library),
-      );
-    } catch (cause) {
-      console.warn("Could not cache added session song", cause);
+    localSongTexts[songTextKey(song.library, song.path)] =
+      new TextDecoder().decode(song.bytes);
+    if (!isLocalLibraryId(song.library)) {
+      try {
+        await cachePinnedSongSource(
+          song.path,
+          song.commit,
+          song.bytes,
+          storeFor(song.library),
+        );
+      } catch (cause) {
+        console.warn("Could not cache added session song", cause);
+      }
     }
     const entry = sessionPlanEntryFromSource(
       {
@@ -1520,6 +1608,18 @@
   function endSession() {
     if (sessionEnded || !canManageRights) return;
     if (!window.confirm(m.confirmEndSession())) return;
+    if (isLocalSession) {
+      endLocalSession(activeRoom);
+      localChannel?.send({ type: "ended", room: activeRoom });
+      sessionEnded = true;
+      sessionPanelTab = "songs";
+      snapshot = { plan: [], state: null };
+      viewedEntryId = "";
+      clearSessionSnapshot(activeRoom, localStorage);
+      clearCurrentSession(activeRoom);
+      clearSessionContent();
+      return;
+    }
     try {
       client?.send({ type: "end", room: activeRoom });
     } catch {
@@ -1530,11 +1630,7 @@
   function openProjector() {
     if (sessionEnded) return;
     const base = appBaseUrl();
-    window.open(
-      appLink(base, "/projector", { room: activeRoom }),
-      "_blank",
-      "noopener",
-    );
+    void openProjectorWindow(appLink(base, "/projector", { room: activeRoom }));
   }
 
   function applySettingsFromStorage() {
@@ -1654,6 +1750,56 @@
 
     void (async () => {
       const uiConfig = await loadUiConfig();
+      if (isLocalSessionId(routeRoom)) {
+        if (!uiConfig.features.localSessions) {
+          sessionsEnabled = false;
+          await goto(resolve("/"));
+          return;
+        }
+        let persisted =
+          routeRoom === "local:new"
+            ? createLocalSession()
+            : getLocalSession(routeRoom);
+        if (!persisted) {
+          activeRoom = routeRoom;
+          sessionEnded = true;
+          connected = false;
+          return;
+        }
+        activeRoom = persisted.id;
+        if (routeRoom === "local:new") {
+          const nextUrl = resolve("/session/[room]", { room: persisted.id });
+          await goto(nextUrl, { replaceState: true });
+        }
+        sessionRights = ["host"];
+        connected = true;
+        planVersion = persisted.planVersion;
+        localSongTexts = { ...persisted.songTexts };
+        snapshot = { plan: persisted.plan, state: persisted.state };
+        restoreViewedEntry(activeRoom);
+        reconcileViewedEntry();
+        await loadSessionSong();
+
+        localChannel = openLocalSessionChannel(activeRoom);
+        unsubscribeLocal = localChannel.subscribe((msg) => {
+          if (msg.type === "ended" && msg.room === activeRoom) {
+            sessionEnded = true;
+            sessionPanelTab = "songs";
+            snapshot = { plan: [], state: null };
+            viewedEntryId = "";
+            clearSessionContent();
+            return;
+          }
+          if (msg.type === "update" && msg.session.id === activeRoom) {
+            planVersion = msg.session.planVersion;
+            localSongTexts = { ...localSongTexts, ...msg.session.songTexts };
+            snapshot = { plan: msg.session.plan, state: msg.session.state };
+            reconcileViewedEntry();
+            void loadSessionSong();
+          }
+        });
+        return;
+      }
       if (uiConfig.features.sessions === false) {
         sessionsEnabled = false;
         await goto(resolve("/"));
@@ -1661,6 +1807,7 @@
       }
       if (routeRoom !== "new") {
         activeRoom = routeRoom;
+        mirrorChannel = openRemoteOfflineMirrorChannel(routeRoom);
         snapshot = loadSessionSnapshot(routeRoom);
         const savedVersion = Number(
           localStorage.getItem(`musicociel.sessionVersion.${routeRoom}`),
@@ -1728,6 +1875,9 @@
       document.removeEventListener("visibilitychange", retryWhenVisible);
       unsubscribe();
       unsubscribeConnection();
+      unsubscribeLocal();
+      localChannel?.close();
+      mirrorChannel?.close();
       client?.close();
       for (const store of stores.values()) void store.close();
       window.removeEventListener("keydown", handleKeyboard);
