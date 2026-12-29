@@ -1,0 +1,109 @@
+<script lang="ts">
+  import { inputClass } from "@musicociel/ui/field-classes.js";
+  import { authClient, subjectDisplayName, subjectSearchQuery } from "./api";
+  import type { AuthUiMessages } from "./messages";
+
+  interface DirectoryItem {
+    subject: string;
+    kind: string;
+    name: string;
+  }
+
+  interface Props {
+    label: string;
+    kind?: string;
+    scope?: string;
+    selectedSubject?: string;
+    onSelect: (item: DirectoryItem | undefined) => void;
+    t: (
+      key: keyof AuthUiMessages,
+      params?: Record<string, string | number>,
+    ) => string;
+  }
+
+  let {
+    label,
+    kind,
+    scope,
+    selectedSubject = $bindable(""),
+    onSelect,
+    t,
+  }: Props = $props();
+
+  let query = $state("");
+  let results = $state<DirectoryItem[]>([]);
+  let searching = $state(false);
+  let open = $state(false);
+
+  async function search() {
+    searching = true;
+    try {
+      const result = await authClient.directory({
+        q: subjectSearchQuery(query, t),
+        ...(kind ? { kind } : {}),
+        ...(scope ? { scope } : {}),
+        limit: 8,
+      });
+      results = result.items;
+      open = true;
+    } catch {
+      results = [];
+    } finally {
+      searching = false;
+    }
+  }
+
+  function choose(item: DirectoryItem) {
+    selectedSubject = item.subject;
+    query = subjectDisplayName(item, t);
+    results = [];
+    open = false;
+    onSelect(item);
+  }
+</script>
+
+<div class="relative min-w-0 flex-1">
+  <input
+    class={`${inputClass} w-full`}
+    role="combobox"
+    aria-label={label}
+    aria-expanded={open}
+    aria-controls="subject-picker-listbox"
+    autocomplete="off"
+    placeholder={label}
+    bind:value={query}
+    oninput={() => {
+      selectedSubject = "";
+      onSelect(undefined);
+      void search();
+    }}
+    onfocus={() => void search()}
+  />
+  {#if open && results.length > 0}
+    <div
+      id="subject-picker-listbox"
+      role="listbox"
+      aria-label={label}
+      class="absolute z-20 mt-1 grid max-h-64 w-full overflow-auto rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+    >
+      {#each results as item (item.subject)}
+        <button
+          type="button"
+          role="option"
+          aria-selected={selectedSubject === item.subject}
+          class="rounded-md px-3 py-2 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          onclick={() => choose(item)}
+        >
+          <span class="block truncate">{subjectDisplayName(item, t)}</span>
+          <span class="block text-xs text-neutral-500">{item.kind}</span>
+        </button>
+      {/each}
+    </div>
+  {:else if open && query && !searching}
+    <div
+      class="absolute z-20 mt-1 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+    >
+      {t("noResults")}
+    </div>
+  {/if}
+</div>

@@ -9,7 +9,6 @@ import {
   saveFileToDisk,
 } from "@musicociel/repository";
 import {
-  authHeaders,
   hasLibraryRight,
   libraryFileUrl,
   loadApiConfig,
@@ -144,10 +143,10 @@ export async function writeLibraryFileBytes(
     const baseCommit = await serverLibraryHead(targetLibrary, fetcher);
     const body = new TextDecoder().decode(bytes);
     const init = {
-      headers: authHeaders({
+      headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "X-Base-Commit": baseCommit,
-      }),
+      },
       body,
     };
     let response: Response;

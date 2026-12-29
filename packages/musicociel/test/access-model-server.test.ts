@@ -26,6 +26,92 @@ function cookieFrom(res: Response): string {
 }
 
 describe("musicociel server access model & Display Groups", () => {
+  it("enforces local-password rights for login and password changes", async () => {
+    const dataDir = await makeTempDir();
+    const running = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    servers.push(running);
+    const base = `http://127.0.0.1:${running.port}`;
+    const bootstrapSecret = (await running.getBootstrapUrl())
+      ? (new URL((await running.getBootstrapUrl())!).searchParams.get("i") ??
+        undefined)
+      : undefined;
+    const signupRes = await fetch(`${base}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "auth-rights-admin",
+        password: "admin-password-123",
+        inviteSecret: bootstrapSecret,
+      }),
+    });
+    expect(signupRes.status).toBe(201);
+    const adminCookie = cookieFrom(signupRes);
+
+    const createUser = await fetch(`${base}/api/auth/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        username: "local-user",
+        password: "user-password-123",
+      }),
+    });
+    expect(createUser.status).toBe(201);
+    const created = (await createUser.json()) as { id: string };
+
+    const login = () =>
+      fetch(`${base}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "local-user",
+          password: "user-password-123",
+        }),
+      });
+    const initialLogin = await login();
+    expect(initialLogin.status).toBe(200);
+    const userCookie = cookieFrom(initialLogin);
+
+    const revoke = await fetch(`${base}/api/auth/grants`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        subject: `user:${created.id}`,
+        scope: "auth",
+        roles: [],
+      }),
+    });
+    expect(revoke.status).toBe(200);
+    expect((await login()).status).toBe(403);
+    const change = await fetch(`${base}/api/auth/me/local`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: userCookie },
+      body: JSON.stringify({
+        username: "local-user",
+        password: "new-password-123",
+      }),
+    });
+    expect(change.status).toBe(403);
+    expect(await change.json()).toEqual({
+      error: "local_password_not_allowed",
+    });
+
+    const restore = await fetch(`${base}/api/auth/grants`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        subject: `user:${created.id}`,
+        scope: "auth",
+        roles: ["localPassword"],
+      }),
+    });
+    expect(restore.status).toBe(200);
+    expect((await login()).status).toBe(200);
+  });
+
   it("marks paired client cookies Secure when publicUrl is HTTPS", async () => {
     const dataDir = await makeTempDir();
     const running = await startServer({
@@ -37,7 +123,9 @@ describe("musicociel server access model & Display Groups", () => {
     servers.push(running);
     const base = `http://127.0.0.1:${running.port}`;
     const bootstrapUrl = await running.getBootstrapUrl();
-    const bootstrapSecret = bootstrapUrl?.split("#i=")[1];
+    const bootstrapSecret = bootstrapUrl
+      ? (new URL(bootstrapUrl).searchParams.get("i") ?? undefined)
+      : undefined;
     expect(bootstrapSecret).toBeTruthy();
 
     const signupRes = await fetch(`${base}/api/auth/signup`, {
@@ -53,7 +141,7 @@ describe("musicociel server access model & Display Groups", () => {
     expect(signupRes.status).toBe(201);
     const adminCookie = cookieFrom(signupRes);
 
-    const pairRes = await fetch(`${base}/api/auth/clients/pair`, {
+    const pairRes = await fetch(`${base}/api/auth/devices/pair`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -68,14 +156,14 @@ describe("musicociel server access model & Display Groups", () => {
       pairing: { secret: string };
     };
 
-    const redeemRes = await fetch(`${base}/api/auth/clients/pair/redeem`, {
+    const redeemRes = await fetch(`${base}/api/auth/devices/pair/redeem`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ secret: pairing.secret }),
     });
     expect(redeemRes.status).toBe(200);
     const setCookie = redeemRes.headers.get("set-cookie") ?? "";
-    expect(setCookie).toMatch(/^musicociel_client=/);
+    expect(setCookie).toMatch(/^musicociel_device=/);
     expect(setCookie).toMatch(/;\s*Secure(?:;|$)/i);
   });
 
@@ -92,7 +180,9 @@ describe("musicociel server access model & Display Groups", () => {
     servers.push(running);
     const base = `http://127.0.0.1:${running.port}`;
     const bootstrapUrl = await running.getBootstrapUrl();
-    const bootstrapSecret = bootstrapUrl?.split("#i=")[1];
+    const bootstrapSecret = bootstrapUrl
+      ? (new URL(bootstrapUrl).searchParams.get("i") ?? undefined)
+      : undefined;
     expect(bootstrapSecret).toBeTruthy();
 
     const signupRes = await fetch(`${base}/api/auth/signup`, {
@@ -190,8 +280,8 @@ describe("musicociel server access model & Display Groups", () => {
 
     // 1. Bootstrap invite -> 1-step create admin account (no anonymous admin device)
     const bootstrapUrl = await running.getBootstrapUrl();
-    expect(bootstrapUrl).toContain("/#/join#i=");
-    const bootstrapSecret = bootstrapUrl!.split("#i=")[1]!;
+    expect(bootstrapUrl).toContain("/auth/join?i=");
+    const bootstrapSecret = new URL(bootstrapUrl!).searchParams.get("i")!;
 
     const signupRes = await fetch(`${base}/api/auth/signup`, {
       method: "POST",
@@ -275,7 +365,7 @@ describe("musicociel server access model & Display Groups", () => {
     expect(guestLibs2).toHaveLength(0);
 
     // 4. Pair a Display Client, create a Display Group, grant cast to a booth operator user
-    const pairRes = await fetch(`${base}/api/auth/clients/pair`, {
+    const pairRes = await fetch(`${base}/api/auth/devices/pair`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -289,15 +379,15 @@ describe("musicociel server access model & Display Groups", () => {
     const { pairing } = (await pairRes.json()) as {
       pairing: { secret: string };
     };
-    const pairedRes = await fetch(`${base}/api/auth/clients/pair/redeem`, {
+    const pairedRes = await fetch(`${base}/api/auth/devices/pair/redeem`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ secret: pairing.secret }),
     });
     expect(pairedRes.status).toBe(200);
     const displayCookie = cookieFrom(pairedRes);
-    const { client: displayClient } = (await pairedRes.json()) as {
-      client: { id: string; code: string; label: string };
+    const { device: displayDevice } = (await pairedRes.json()) as {
+      device: { id: string; code: string; label: string };
     };
 
     // Create Display Group containing Front Projector
@@ -309,7 +399,7 @@ describe("musicociel server access model & Display Groups", () => {
       },
       body: JSON.stringify({
         name: "Sanctuary",
-        displayClientIds: [displayClient.id],
+        displayClientIds: [displayDevice.id],
       }),
     });
     expect(dgRes.status).toBe(201);
@@ -489,7 +579,7 @@ describe("musicociel server access model & Display Groups", () => {
           "Content-Type": "application/json",
           Cookie: adminCookie,
         },
-        body: JSON.stringify({ displayClientIds: [displayClient.id] }),
+        body: JSON.stringify({ displayClientIds: [displayDevice.id] }),
       },
     );
     expect(addToOtherGroupRes.status).toBe(200);

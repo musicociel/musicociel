@@ -4,11 +4,11 @@
   import { isLocalLibraryId } from "../local-repositories.js";
   import * as m from "../paraglide/messages.js";
   import { newSessionLink, type NewSessionRequest } from "../session-links.js";
-  import Button from "./Button.svelte";
-  import Field from "./Field.svelte";
-  import { inputClass } from "./field-classes.js";
-  import Modal from "./Modal.svelte";
-  import SegmentedControl from "./SegmentedControl.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Field from "@musicociel/ui/Field.svelte";
+  import { inputClass } from "@musicociel/ui/field-classes.js";
+  import Modal from "@musicociel/ui/Modal.svelte";
+  import SegmentedControl from "@musicociel/ui/SegmentedControl.svelte";
 
   interface Props {
     request: NewSessionRequest;

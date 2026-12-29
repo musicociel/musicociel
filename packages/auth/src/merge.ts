@@ -29,7 +29,7 @@ interface GroupEntity extends JsonObject {
 }
 
 const STICKY_FLAGS = new Set(["disabled", "revoked", "used"]);
-const SUBJECT_DIRS = { users: "user", clients: "client", groups: "group" };
+const SUBJECT_DIRS = { users: "user", devices: "device", groups: "group" };
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -33,8 +33,8 @@ export async function resolveSubjects(
           ? "user"
           : subject.startsWith("group:")
             ? "group"
-            : subject.startsWith("client:")
-              ? "client"
+            : subject.startsWith("device:")
+              ? "device"
               : "anonymous",
         name: subject === "anonymous" ? "Everyone (public)" : "Unknown",
       },

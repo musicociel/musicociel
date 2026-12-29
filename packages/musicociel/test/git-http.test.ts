@@ -75,7 +75,10 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
 
     try {
       // Bootstrap admin via bootstrap invite
-      const bootstrapSecret = (await server.getBootstrapUrl())?.split("#i=")[1];
+      const bootstrapSecret = (await server.getBootstrapUrl())
+        ? (new URL((await server.getBootstrapUrl())!).searchParams.get("i") ??
+          undefined)
+        : undefined;
       if (!bootstrapSecret) throw new Error("Missing bootstrap invite URL");
       const bootstrapRes = await fetch(`${baseUrl}/api/auth/signup`, {
         method: "POST",
@@ -114,12 +117,18 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
       expect(loginAliceRes.status).toBe(200);
       const aliceCookie = cookieFrom(loginAliceRes);
       const alicePat = await createPat(baseUrl, aliceCookie, "Alice git");
-      const alicePullOnlyPat = await createPat(
-        baseUrl,
-        aliceCookie,
-        "Alice pull-only",
-        [{ scope: "library:hymns", rights: ["git_pull"] }],
-      );
+      const prematurePatRes = await fetch(`${baseUrl}/api/auth/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+        body: JSON.stringify({
+          label: "Premature pull-only",
+          scopes: [{ scope: "library:hymns", rights: ["git_pull"] }],
+        }),
+      });
+      expect(prematurePatRes.status).toBe(400);
+      expect(await prematurePatRes.json()).toEqual({
+        error: "invalid_scopes",
+      });
 
       // 1. Unauthenticated request returns 401 + WWW-Authenticate: Basic
       const unauthRes = await fetch(
@@ -179,6 +188,12 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         }),
       });
       expect(ownerGrantPullRes.status).toBe(200);
+      const alicePullOnlyPat = await createPat(
+        baseUrl,
+        aliceCookie,
+        "Alice pull-only",
+        [{ scope: "library:hymns", rights: ["git_pull"] }],
+      );
 
       // 3. With git_pull: git clone succeeds with Basic auth AND .git suffix; push fails with 403
       const cloneDir = join(await tempDir("musicociel-clone-"), "hymns");

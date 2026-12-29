@@ -1,7 +1,7 @@
 <script lang="ts">
   import * as m from "../paraglide/messages.js";
   import type { ConversionWarning } from "../song-convert.js";
-  import Alert from "./Alert.svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
 
   let { warnings }: { warnings: ConversionWarning[] } = $props();
 

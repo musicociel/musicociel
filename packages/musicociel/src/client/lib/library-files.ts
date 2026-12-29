@@ -2,7 +2,7 @@ import {
   normalizeRepositoryPath,
   type RepositoryBackend,
 } from "@musicociel/repository";
-import { authHeaders, libraryBaseUrl } from "./api.js";
+import { libraryBaseUrl } from "./api.js";
 import { isLocalLibraryId } from "./local-repositories.js";
 import { repositories } from "./repositories.js";
 import { uploadLfsBlob } from "./shared-tracks.js";
@@ -142,7 +142,7 @@ async function writeLargeRemoteFile(
     `/api/libraries/${encodeURIComponent(library)}/commit`,
     {
       method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: `Update ${path}`,
         files: [{ path, lfs }],

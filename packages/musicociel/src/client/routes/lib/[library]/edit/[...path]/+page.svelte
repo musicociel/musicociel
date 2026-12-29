@@ -12,7 +12,6 @@
     type SongFormat,
   } from "../../../../../../core/index.js";
   import {
-    authHeaders,
     commitFromWriteResponse,
     hasLibraryRight,
     libraryFileUrl,
@@ -27,7 +26,7 @@
   import * as m from "#lib/paraglide/messages.js";
   import { convertedPath, ensureSongExtension } from "#lib/song-convert";
   import { isEditorSaveReady } from "#lib/song-editor";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
   import SongSourceEditor from "../../../../SongSourceEditor.svelte";
 
   const library = $derived(page.params.library ?? "");
@@ -244,10 +243,10 @@
     let response: Response;
     try {
       const init = {
-        headers: authHeaders({
+        headers: {
           "Content-Type": "text/plain; charset=utf-8",
           "X-Base-Commit": baseCommit,
-        }),
+        },
         body: sentSource,
       };
       if (newFile) {

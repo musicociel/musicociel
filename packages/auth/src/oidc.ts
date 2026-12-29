@@ -65,6 +65,7 @@ interface SignedPendingState {
   redirectUri: string;
   returnTo: string;
   linkUserId?: string;
+  inviteSecret?: string;
   expiresAt: number;
 }
 
@@ -128,6 +129,7 @@ export interface OidcManager {
     redirectUri: string;
     returnTo?: string;
     linkUserId?: string;
+    inviteSecret?: string;
     secureCookie?: boolean;
   }): Promise<{ authorizationUrl: string; stateCookie: string }>;
   handleCallback(options: {
@@ -140,6 +142,7 @@ export interface OidcManager {
     providerId: string;
     returnTo: string;
     linkUserId?: string;
+    inviteSecret?: string;
     clearStateCookie: string;
   }>;
 }
@@ -398,6 +401,7 @@ export function createOidcManager(
       redirectUri,
       returnTo,
       linkUserId,
+      inviteSecret,
       secureCookie,
     }) {
       const config = providers.get(providerId);
@@ -415,6 +419,7 @@ export function createOidcManager(
         redirectUri,
         returnTo: safeReturnTo,
         ...(linkUserId ? { linkUserId } : {}),
+        ...(inviteSecret ? { inviteSecret } : {}),
         expiresAt: now() + STATE_TTL_MS,
       };
       const signedCookie = signer.signJson(
@@ -555,6 +560,7 @@ export function createOidcManager(
         providerId: config.id,
         returnTo: safeSameOriginUrl(entry.returnTo) ?? "/",
         ...(entry.linkUserId ? { linkUserId: entry.linkUserId } : {}),
+        ...(entry.inviteSecret ? { inviteSecret: entry.inviteSecret } : {}),
         clearStateCookie: clearStateCookie(secureCookie),
       };
     },

@@ -2,7 +2,7 @@
   import { Search } from "@lucide/svelte";
   import * as m from "./paraglide/messages.js";
   import { GLOBAL_SEARCH_OPEN_EVENT } from "./header-search.js";
-  import IconButton from "./ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   function openGlobalSearch() {
     window.dispatchEvent(new Event(GLOBAL_SEARCH_OPEN_EVENT));

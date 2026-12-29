@@ -15,7 +15,7 @@
   } from "#lib/projector-options";
   import { syncLibraryPublication } from "#lib/library";
   import * as m from "#lib/paraglide/messages.js";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
 
   interface Props {
     open: boolean;
@@ -212,7 +212,7 @@
       </button>
     </div>
     <div class="relative grid gap-3 pt-5">
-      <StatusOverlay {loading} {error} />
+      <StatusOverlay loadingText={m.loading()} {loading} {error} />
       <label class="flex min-h-9 items-center gap-2 text-xs">
         <input
           type="checkbox"

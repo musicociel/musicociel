@@ -11,6 +11,7 @@ import {
   gotoApp,
   openSessionShare,
   closeSessionPanel,
+  createGuestPassFromUi,
 } from "./helpers.js";
 
 test("phone home and Guest QR fit a 390px viewport", async ({
@@ -49,10 +50,11 @@ test("phone home and Guest QR fit a 390px viewport", async ({
   await startSession(page, server, "Phone layout leader", server.localUrl);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectPageFits(page);
-  await openSessionShare(page);
-  const panel = page.getByRole("main");
-  await panel.getByRole("button", { name: "Create Guest QR" }).click();
-  const qr = panel.getByRole("img", { name: "Guest pass QR code" });
+  await createGuestPassFromUi(page, {
+    label: "Phone guest",
+    role: "follower",
+  });
+  const qr = page.getByRole("img", { name: "QR code", exact: true });
   await expect(qr).toBeVisible();
   await expectPageFits(page);
   const fits = await qr.evaluate((element) => {
@@ -184,7 +186,9 @@ test("small-phone routes fit at 320px and 360px", async ({
     .getByRole("button", { name: "Actions for small-phone" })
     .click();
   await libraryCard.getByRole("menuitem", { name: "Access" }).click();
-  await expect(page).toHaveURL(/\/lib\/small-phone\/access/u);
+  await expect(
+    page.getByRole("heading", { name: "Access management", exact: true }),
+  ).toBeVisible();
   await capture("library-access");
   await page.goBack();
   await libraryCard
@@ -434,19 +438,15 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.keyboard.press("Escape");
   await openSessionShare(page);
   await capture("session-share");
-  const shareDialog = page.getByRole("main");
-  await shareDialog.getByLabel("Guest role").selectOption("follower");
-  await shareDialog
-    .getByRole("button", {
-      name: "Create Guest QR",
-      exact: true,
-    })
-    .click();
+  await createGuestPassFromUi(page, {
+    label: "Small phone guest",
+    role: "follower",
+  });
   await expect(
-    shareDialog.getByRole("img", { name: "Guest pass QR code" }),
+    page.getByRole("img", { name: "QR code", exact: true }),
   ).toBeVisible();
   await capture("session-share-dialog");
-  await page.keyboard.press("Escape");
+  await gotoApp(page, appUrl(server.localUrl, `/session/${activeRoom}/manage`));
   await page.getByRole("tab", { name: "People", exact: true }).click();
   await capture("session-people");
   await closeSessionPanel(page);
@@ -572,7 +572,7 @@ test("shared headers keep their order and settings close buttons stay on the fir
     "header.session-topbar",
     true,
   );
-  await checkHeader(appUrl(server.localUrl, "/devices"), "header");
+  await checkHeader(appUrl(server.localUrl, "/lib/e2e"), "header");
   await gotoApp(page, server.localUrl);
   await page
     .locator("header")

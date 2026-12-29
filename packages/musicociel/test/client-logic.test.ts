@@ -813,7 +813,7 @@ describe("client helpers", () => {
         "localhost",
         "http://192.168.1.12:8080",
       ),
-    ).toBe("http://192.168.1.12:8080/#/join#p=secret");
+    ).toBe("http://192.168.1.12:8080/auth/join?p=secret");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -821,7 +821,7 @@ describe("client helpers", () => {
         "musicociel.example",
         "http://192.168.1.12:8080",
       ),
-    ).toBe("https://musicociel.example/#/join#p=secret");
+    ).toBe("https://musicociel.example/auth/join?p=secret");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -830,7 +830,7 @@ describe("client helpers", () => {
         undefined,
         "projector",
       ),
-    ).toBe("https://musicociel.example/#/join#p=secret&display=projector");
+    ).toBe("https://musicociel.example/auth/join?p=secret&display=projector");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -839,7 +839,7 @@ describe("client helpers", () => {
         undefined,
         "obs",
       ),
-    ).toBe("https://musicociel.example/#/join#p=secret&display=obs");
+    ).toBe("https://musicociel.example/auth/join?p=secret&display=obs");
     expect(
       buildAccessLinkUrl(
         "secret",
@@ -847,7 +847,7 @@ describe("client helpers", () => {
         "[::1]",
         "http://192.168.1.12:8080",
       ),
-    ).toBe("http://192.168.1.12:8080/#/join#p=secret");
+    ).toBe("http://192.168.1.12:8080/auth/join?p=secret");
   });
 
   it("uses cached song content offline but evicts it after an online 404", async () => {

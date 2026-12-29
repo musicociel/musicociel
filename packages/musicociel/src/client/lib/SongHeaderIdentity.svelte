@@ -4,7 +4,7 @@
   import { labelValue } from "./label-value.js";
   import * as m from "./paraglide/messages.js";
   import SongHeaderSubline from "./SongHeaderSubline.svelte";
-  import Badge from "./ui/Badge.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
 
   interface Props {
     title: string;

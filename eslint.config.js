@@ -121,7 +121,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/*/src/client/**/*.{ts,js,svelte}"],
+    files: [
+      "packages/*/src/client/**/*.{ts,js,svelte}",
+      "packages/auth-ui/src/browser/**/*.{ts,js,svelte}",
+      "packages/ui/src/**/*.{ts,js,svelte}",
+    ],
     rules: {
       "no-restricted-properties": [
         "error",
@@ -173,6 +177,37 @@ export default tseslint.config(
             "@sveltejs/*",
             "$app/*",
           ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["packages/ui/**/*.{ts,js,svelte}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            "@musicociel/auth",
+            "@musicociel/auth/*",
+            "@musicociel/chords",
+            "@musicociel/chordpro",
+            "@musicociel/format",
+            "musicociel",
+            "@sveltejs/*",
+            "$app/*",
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["packages/auth-ui/src/**/*.{ts,js,svelte}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: ["musicociel", "musicociel/*", "@sveltejs/*", "$app/*"],
         },
       ],
     },

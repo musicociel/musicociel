@@ -14,7 +14,7 @@ import {
   type RepositoryWriteResult,
 } from "@musicociel/repository";
 import { sha256 } from "@musicociel/publication/client";
-import { authHeaders, libraryFileUrl, librarySnapshotUrl } from "./api.js";
+import { libraryFileUrl, librarySnapshotUrl } from "./api.js";
 import { syncLibraryPublication } from "./library.js";
 import {
   isLocalLibraryId,
@@ -224,9 +224,9 @@ export class RemoteRepository implements RepositoryBackend {
     let currentHead = opts.expectedHead;
     for (const change of changes) {
       const path = normalizeRepositoryPath(change.path);
-      const headers = authHeaders(
-        currentHead ? { "X-Base-Commit": currentHead } : {},
-      );
+      const headers: Record<string, string> = currentHead
+        ? { "X-Base-Commit": currentHead }
+        : {};
       if ("delete" in change) {
         const response = await this.fetcher(libraryFileUrl(this.id, path), {
           method: "DELETE",

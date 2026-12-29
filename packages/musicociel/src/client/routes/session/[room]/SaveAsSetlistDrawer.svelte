@@ -14,8 +14,8 @@
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
   import { newSetlistPath, setlistFromSessionPlan } from "#lib/setlist";
-  import Button from "#lib/ui/Button.svelte";
-  import Drawer from "#lib/ui/Drawer.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Drawer from "@musicociel/ui/Drawer.svelte";
   import {
     isLibraryPlanEntry,
     type SessionPlanEntry,
@@ -128,6 +128,7 @@
 </script>
 
 <Drawer
+  closeLabel={m.close()}
   open={isOpen}
   title={m.saveAsSetlistTitle()}
   onClose={() => (isOpen = false)}

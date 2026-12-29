@@ -8,7 +8,6 @@ import {
   isLibraryPlanEntry,
   sessionMaxSlideLines,
 } from "../../protocol/index.js";
-import { deviceToken, ensureDevice } from "#lib/api";
 import {
   applySessionMessage,
   clampSlideSection,
@@ -242,14 +241,12 @@ export function createProjectorSession(initialRoom = "") {
       return;
     starting = true;
     try {
-      await ensureDevice();
       if (disposed || client) return;
       clearStartupRetry();
       startupRetryDelay = 250;
       const nextClient = new LiveClient({
         url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
         WebSocket: WebSocket as unknown as SocketConstructor,
-        token: deviceToken,
       });
       client = nextClient;
       unsubscribeMessages = nextClient.subscribe(applyMessage);

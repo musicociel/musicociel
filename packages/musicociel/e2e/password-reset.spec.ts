@@ -42,7 +42,9 @@ function mailToken(raw: string, purpose: "verify" | "reset"): string {
               String.fromCharCode(Number.parseInt(hex, 16)),
             )
         : encodedBody;
-  const match = text.match(new RegExp(`#${purpose}=([A-Za-z0-9_-]{43})`, "u"));
+  const match = text.match(
+    new RegExp(`[?&]${purpose}=([A-Za-z0-9_-]{43})`, "u"),
+  );
   if (!match?.[1]) throw new Error(`No ${purpose} token in captured e-mail`);
   return match[1];
 }
@@ -58,14 +60,16 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
   const apiConfig = await page.request.get(`${server.localUrl}/api/config`);
   expect((await apiConfig.json()).mail, server.output()).toBe(true);
   await page.getByRole("button", { name: "Users", exact: true }).click();
-  await page.getByRole("button", { name: "Add user", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Add a user" });
-  await drawer.getByLabel("Username").fill("reset-member");
-  await drawer.getByLabel("Display name").fill("Reset Member");
-  await drawer.getByLabel("E-mail address").fill("reset-member@example.test");
+  await page.getByLabel("Username", { exact: true }).fill("reset-member");
+  await page.getByLabel("Display name", { exact: true }).fill("Reset Member");
+  await page
+    .getByLabel("E-mail", { exact: true })
+    .fill("reset-member@example.test");
   await capture(page, "add-user-without-password.png");
-  await drawer.getByRole("button", { name: "Add user", exact: true }).click();
-  await expect(drawer).toHaveCount(0);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Reset Member" }),
+  ).toBeVisible();
 
   await expect
     .poll(() => smtpCapture.messages.length, { timeout: 10_000 })
@@ -76,24 +80,22 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
   const memberPage = await memberContext.newPage();
   try {
     const memberRow = page
-      .locator("article")
+      .getByRole("listitem")
       .filter({ hasText: "Reset Member" });
-    await memberRow.getByRole("button", { name: "More user actions" }).click();
     await memberRow
-      .getByRole("button", { name: "Create set-password link" })
+      .getByRole("button", { name: "Create password link", exact: true })
       .click();
-    const linkDialog = page.getByRole("dialog", {
-      name: "Set or reset password",
-    });
-    await expect(linkDialog).toBeVisible();
+    await expect(memberRow.locator("input[readonly]")).toBeVisible();
     await capture(page, "set-password-link-dialog.png");
-    const setPasswordLink = await linkDialog.locator("code").innerText();
-    await gotoApp(memberPage, setPasswordLink);
+    const setPasswordLink = await memberRow
+      .locator("input[readonly]")
+      .inputValue();
+    await memberPage.goto(setPasswordLink);
     await expect(
-      memberPage.getByLabel("New password (at least 8 characters)"),
+      memberPage.getByLabel("New password", { exact: true }),
     ).toBeVisible();
     await memberPage
-      .getByLabel("New password (at least 8 characters)")
+      .getByLabel("New password", { exact: true })
       .fill("initial-reset-password");
     await memberPage
       .getByRole("button", { name: "Set new password", exact: true })
@@ -104,24 +106,21 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       }),
     ).toBeVisible();
 
-    await gotoApp(memberPage, appUrl(server.localUrl, "/login"));
+    await memberPage.goto(`${server.localUrl}/auth/login`);
     await memberPage.getByLabel("Username").fill("reset-member");
     await memberPage.getByLabel("Password").fill("initial-reset-password");
     await memberPage
       .getByRole("button", { name: "Sign in", exact: true })
       .click();
     await expect(
-      memberPage.getByRole("button", { name: "Sign out", exact: true }),
+      memberPage.getByRole("button", { name: "More", exact: true }),
     ).toBeVisible();
     await page.reload();
     await expect(
       memberRow.getByText("E-mail not verified", { exact: true }).first(),
     ).toBeVisible();
 
-    await gotoApp(
-      memberPage,
-      appUrl(server.localUrl, "/login", { manage: "1" }),
-    );
+    await memberPage.goto(`${server.localUrl}/auth/account`);
     const resendVerification = memberPage.getByRole("button", {
       name: "Resend verification e-mail",
       exact: true,
@@ -133,19 +132,15 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       .toBe(2);
     const verifyToken = mailToken(smtpCapture.messages[1]!, "verify");
     const verificationPage = await memberContext.newPage();
-    await gotoApp(
-      verificationPage,
-      appUrl(server.localUrl, "/login", { verify: verifyToken }),
+    await verificationPage.goto(
+      `${server.localUrl}/auth/login?verify=${encodeURIComponent(verifyToken)}`,
     );
-    await expect(
-      verificationPage.locator("section").getByRole("status"),
-    ).toHaveText("Your e-mail address is verified.");
+    await expect(verificationPage.getByRole("status").first()).toHaveText(
+      "Your e-mail address is verified.",
+    );
     await verificationPage.close();
 
-    await gotoApp(
-      memberPage,
-      appUrl(server.localUrl, "/login", { manage: "1" }),
-    );
+    await memberPage.goto(`${server.localUrl}/auth/account`);
     await memberPage
       .getByRole("button", { name: "Sign out", exact: true })
       .click();
@@ -159,13 +154,15 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       .getByRole("button", { name: "Forgot password?", exact: true })
       .click();
     await capture(memberPage, "forgot-password-form.png");
-    await memberPage.getByLabel("Username or e-mail").fill("reset-member");
+    await memberPage
+      .getByLabel(/Username/, { exact: false })
+      .fill("reset-member");
     await memberPage
       .getByRole("button", { name: "Send reset link", exact: true })
       .click();
     await expect(
       memberPage.getByText(
-        "If an eligible account exists, we’ll send a password reset link.",
+        "If this account exists, a reset link has been sent.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -173,16 +170,15 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       .poll(() => smtpCapture.messages.length, { timeout: 10_000 })
       .toBe(3);
     const resetToken = mailToken(smtpCapture.messages[2]!, "reset");
-    await gotoApp(
-      memberPage,
-      appUrl(server.localUrl, "/login", { reset: resetToken }),
+    await memberPage.goto(
+      `${server.localUrl}/auth/login?reset=${encodeURIComponent(resetToken)}`,
     );
     await expect(
-      memberPage.getByLabel("New password (at least 8 characters)"),
+      memberPage.getByLabel("New password", { exact: true }),
     ).toBeVisible();
     await capture(memberPage, "password-reset-form.png");
     await memberPage
-      .getByLabel("New password (at least 8 characters)")
+      .getByLabel("New password", { exact: true })
       .fill("recovered-password");
     await memberPage
       .getByRole("button", { name: "Set new password", exact: true })

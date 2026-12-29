@@ -186,6 +186,14 @@ try {
       (await librariesResponse.json()).some(({ name }) => name === "smoke"),
       true,
     );
+    const loginPage = await fetch(`${baseUrl}/auth/login`);
+    assert.equal(loginPage.status, 200);
+    assert.match(await loginPage.text(), /auth-ui\.js/u);
+    for (const asset of ["auth-ui.js", "auth-ui.css"]) {
+      const response = await fetch(`${baseUrl}/auth/assets/${asset}`);
+      assert.equal(response.status, 200, `${asset} missing from package`);
+      assert.ok((await response.text()).length > 1000);
+    }
   } finally {
     child.kill("SIGTERM");
     await Promise.race([

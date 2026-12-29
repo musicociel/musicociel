@@ -9,10 +9,10 @@
   } from "../library-transfer.js";
   import * as m from "../paraglide/messages.js";
   import { convertedPath, convertSong } from "../song-convert.js";
-  import Alert from "./Alert.svelte";
-  import Button from "./Button.svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
   import ConversionWarnings from "./ConversionWarnings.svelte";
-  import Modal from "./Modal.svelte";
+  import Modal from "@musicociel/ui/Modal.svelte";
   import SongFormatSelect from "./SongFormatSelect.svelte";
 
   interface Props {

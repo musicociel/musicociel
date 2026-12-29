@@ -25,7 +25,12 @@ function appUrlForTarget(
     !url.hash &&
     ["/", "/musicociel", "/musicociel/"].includes(url.pathname);
 
-  if (isHashRoute || (isBasePath && (isAbsolute || target.startsWith("/"))))
+  const isAuthPath = url.pathname.startsWith("/auth/");
+  if (
+    isHashRoute ||
+    (isBasePath && (isAbsolute || target.startsWith("/"))) ||
+    (isAuthPath && (isAbsolute || target.startsWith("/")))
+  )
     return url.href;
 
   throw new Error(
@@ -55,6 +60,18 @@ export function appUrl(
   route: string,
   params?: Record<string, string>,
 ): string {
+  if (route === "/login" || route === "/join" || route.startsWith("/auth/")) {
+    const authRoute =
+      route === "/login"
+        ? "/auth/login"
+        : route === "/join"
+          ? "/auth/join"
+          : route;
+    const url = new URL(`${base.replace(/\/+$/u, "")}${authRoute}`);
+    for (const [key, value] of Object.entries(params ?? {}))
+      url.searchParams.set(key, value);
+    return url.href;
+  }
   return appLink(base, route, params);
 }
 
@@ -77,6 +94,7 @@ export async function gotoApp(
     await page.goto(appUrl, options);
     return;
   }
+  if (page.url() === appUrl) return;
   const linkId = `__e2e_navigation_${Date.now()}_${Math.random().toString(36).slice(2)}`;
   await page.evaluate(
     ({ href, id }) => {
@@ -118,7 +136,11 @@ export async function expectAppUrl(
   await expect(page).toHaveURL((url) => {
     if (expected instanceof RegExp)
       return expected.test(url.href) || expected.test(logicalAppUrl(url).href);
-    return url.href === appUrlForTarget(expected, url.href);
+    const expectedUrl = appUrlForTarget(expected, url.href);
+    return (
+      url.href === expectedUrl ||
+      logicalAppUrl(url).href === logicalAppUrl(new URL(expectedUrl)).href
+    );
   }, options);
 }
 
@@ -134,7 +156,11 @@ export async function waitForAppUrl(
     if (typeof expected === "function") return expected(logicalAppUrl(url));
     if (expected instanceof RegExp)
       return expected.test(url.href) || expected.test(logicalAppUrl(url).href);
-    return url.href === appUrlForTarget(expected, url.href);
+    const expectedUrl = appUrlForTarget(expected, url.href);
+    return (
+      url.href === expectedUrl ||
+      logicalAppUrl(url).href === logicalAppUrl(new URL(expectedUrl)).href
+    );
   }, options);
 }
 
@@ -161,10 +187,10 @@ export function guestPassUrl(
     base.pathname === "/"
       ? base.origin
       : `${base.origin}${base.pathname.replace(/\/+$/u, "")}`;
-  return appLink(basePath, "/join", {
-    p: secret,
-    ...(display ? { display: "projector" } : {}),
-  });
+  const url = new URL(`${basePath}/auth/join`);
+  url.searchParams.set("p", secret);
+  if (display) url.searchParams.set("display", "projector");
+  return url.href;
 }
 
 export async function authenticateAsAdmin(
@@ -192,17 +218,29 @@ export async function createAdminViaBootstrap(
   await page.getByLabel("Display name").fill(name);
   await page.getByLabel("Password").fill(password);
   await page
-    .getByRole("button", { name: "Create admin account", exact: true })
+    .getByRole("button", { name: "Create an account", exact: true })
     .click();
   await expect(
-    page.getByText("Account created and access granted.", { exact: true }),
+    page.getByText("Access granted.", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   const origin = new URL(bootstrapUrl).origin;
   await waitForAppUrl(
     page,
     (url) => url.origin === origin && url.pathname === "/",
   );
+}
+
+export async function submitSignIn(
+  page: Page,
+  baseUrl: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  await page.goto(`${baseUrl}/auth/login`);
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 export async function signIn(
@@ -211,15 +249,10 @@ export async function signIn(
   username: string,
   password: string,
 ): Promise<void> {
-  if (page.url() !== "about:blank") {
-    const moreToggle = page.getByRole("button", { name: "More", exact: true });
-    if ((await moreToggle.getAttribute("aria-expanded")) === "true")
-      await page.keyboard.press("Escape");
-  }
-  await gotoApp(page, appUrl(baseUrl, "/login"));
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page, baseUrl, username, password);
+  await waitForAppUrl(page, (url) => url.pathname === "/", {
+    timeout: 15_000,
+  });
 }
 
 export async function openMoreMenu(page: Page): Promise<Locator> {
@@ -239,15 +272,16 @@ export async function addUserViaAccess(
     name,
     password,
   }: { username: string; name: string; password: string },
-): Promise<void> {
-  await openAccessPage(page, server);
-  await page.getByRole("button", { name: "Add user", exact: true }).click();
-  const drawer = page.getByRole("dialog", { name: "Add a user" });
-  await drawer.getByLabel("Username").fill(username);
-  await drawer.getByLabel("Display name").fill(name);
-  await drawer.getByLabel("Password (optional)").fill(password);
-  await drawer.getByRole("button", { name: "Add user", exact: true }).click();
-  await expect(drawer).toHaveCount(0);
+): Promise<string> {
+  await server.authenticateContext(page.context());
+  const response = await page
+    .context()
+    .request.post(`${server.localUrl}/api/auth/users`, {
+      data: { username, name, password },
+    });
+  expect(response.ok(), `create user ${username}`).toBe(true);
+  const body = (await response.json()) as { id: string };
+  return body.id;
 }
 
 export async function redeemGuestPass(
@@ -257,12 +291,12 @@ export async function redeemGuestPass(
   baseUrl = server.localUrl,
 ): Promise<void> {
   await gotoApp(page, guestPassUrl(server, secret, false, baseUrl));
-  const continueLink = page.getByRole("link", {
+  const continueButton = page.getByRole("button", {
     name: "Continue",
     exact: true,
   });
-  await expect(continueLink).toBeVisible({ timeout: 15_000 });
-  await continueLink.click();
+  await expect(continueButton).toBeVisible({ timeout: 15_000 });
+  await continueButton.click();
   await waitForAppUrl(page, (url) => url.pathname === "/", { timeout: 15_000 });
 }
 
@@ -365,9 +399,9 @@ export async function openAccessPage(
   page: Page,
   server: E2EServer,
 ): Promise<void> {
-  await gotoApp(page, server.localUrl);
-  const menu = await openMoreMenu(page);
-  await menu.getByRole("link", { name: "Access", exact: true }).click();
+  await server.authenticateContext(page.context());
+  const origin = new URL(server.localUrl).origin;
+  await page.goto(`${origin}/auth/access`, { waitUntil: "domcontentloaded" });
   await expect(
     page.getByRole("button", { name: "Users", exact: true }),
   ).toBeVisible();
@@ -462,21 +496,44 @@ export async function createGuestPass(
   };
 }
 
+export async function openAuthAccessPage(
+  page: Page,
+  scope: string,
+): Promise<void> {
+  const origin = new URL(page.url()).origin;
+  await page.goto(`${origin}/auth/access?scope=${encodeURIComponent(scope)}`, {
+    waitUntil: "domcontentloaded",
+  });
+  await expect(
+    page.getByRole("heading", { name: "Access management", exact: true }),
+  ).toBeVisible();
+}
+
 export async function createGuestPassFromUi(
   page: Page,
   { label, role }: { label: string; role: string },
 ): Promise<CreatedGuestPassFromUi> {
-  await openSessionShare(page);
+  const current = page.url();
+  const currentUrl = new URL(current);
+  const sessionMatch = /\/session\/([^/]+)(?:\/manage)?(?:$|[?#])/u.exec(
+    currentUrl.pathname + currentUrl.hash,
+  );
+  const scope = sessionMatch
+    ? `session:${decodeURIComponent(sessionMatch[1]!)}`
+    : (currentUrl.searchParams.get("scope") ?? "");
+  if (!scope.startsWith("session:"))
+    throw new Error(`Not on a session or session access page: ${current}`);
+  await openAuthAccessPage(page, scope);
   const share = page.getByRole("main");
-  await share.getByPlaceholder("Label (optional)").fill(label);
-  await share.getByLabel("Guest role").selectOption(role);
   const createdResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/api/auth/passes" &&
       response.request().method() === "POST",
   );
+  await share.getByLabel("Guest pass label", { exact: true }).fill(label);
+  await share.locator("select").first().selectOption(role);
   await share
-    .getByRole("button", { name: "Create Guest QR", exact: true })
+    .getByRole("button", { name: "Create guest pass", exact: true })
     .click();
   const response = await createdResponse;
   expect(response.status()).toBe(201);
@@ -487,15 +544,15 @@ export async function createGuestPassFromUi(
       grants: Array<{ scope: string; roles: string[] }>;
     };
   };
-  await expect(
-    share.getByRole("img", { name: "Guest pass QR code" }),
-  ).toBeVisible();
+  await expect(share.locator('img[src^="data:"]')).toBeVisible();
+  const link = await share.locator("input[readonly]").first().inputValue();
+  const secret = new URL(link).searchParams.get("p") ?? data.pass.secret;
   return {
     pass: {
       id: data.pass.id,
       label,
       grants: data.pass.grants,
-      secret: data.pass.secret,
+      secret,
     },
     share,
   };
@@ -513,12 +570,12 @@ export async function joinSession(
     page,
     guestPassUrl(server, secret, options.display, options.baseUrl),
   );
-  const continueLink = page.getByRole("link", {
+  const continueButton = page.getByRole("button", {
     name: "Continue",
     exact: true,
   });
-  await expect(continueLink).toBeVisible({ timeout: 15_000 });
-  await continueLink.click();
+  await expect(continueButton).toBeVisible({ timeout: 15_000 });
+  await continueButton.click();
   if (options.display) {
     await waitForAppUrl(page, (url) => url.pathname === "/projector", {
       timeout: 15_000,

@@ -26,8 +26,14 @@ import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
 import { stringify as stringifyYaml } from "@musicociel/plain-yaml";
-import { clientSubject, userSubject, type Principal } from "@musicociel/auth";
 import {
+  oidcSignInScope,
+  deviceSubject,
+  userSubject,
+  type Principal,
+} from "@musicociel/auth";
+import {
+  createAccountRouteHandler,
   createAccountStore,
   createAuth,
   createOidcManager,
@@ -39,6 +45,8 @@ import {
   type AdminFileStore,
   type AuthEngine,
 } from "@musicociel/auth/server";
+import { createAuthUiHandler } from "@musicociel/auth-ui/server";
+import { authUiAssets } from "./auth-ui-assets.js";
 import {
   ConflictError,
   createReadApi,
@@ -73,7 +81,6 @@ import {
   renameLibraryFolder,
   restoreLibraryFolders,
 } from "./library-folders.js";
-import { appLink } from "../core/app-link.js";
 import {
   mergeUiConfig,
   parseServerUiOverride,
@@ -97,9 +104,9 @@ import {
   libraryScope,
   sessionScope,
 } from "../protocol/rights.js";
+import { serverRightLabel, serverScopeLabel } from "./auth-ui-labels.js";
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
-import { createAccountRouteHandler } from "./account-routes.js";
 import { createGitAdminStore } from "./admin-store.js";
 import {
   loadServerConfig,
@@ -129,6 +136,18 @@ import {
 } from "./peer-live.js";
 
 export { runUsersCli } from "./users-cli.js";
+
+function musicocielScopeLabel(
+  scope: string,
+  fallback: string,
+  locale: string,
+): string {
+  return serverScopeLabel(scope, fallback, locale);
+}
+
+function musicocielRoleLabel(role: string, locale: string): string {
+  return serverRightLabel(role, "", locale);
+}
 
 export interface LibraryConfig {
   name: string;
@@ -833,6 +852,7 @@ export async function startServer(
       ? { cookieSecretFile: config.cookieSecretFile }
       : {}),
     store: adminStore,
+    oidcProviders: (config.oidc ?? []).map((provider) => provider.id),
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
       isGitAccessAllowed: () => serverSettings.allowGitAccess,
@@ -878,29 +898,35 @@ export async function startServer(
       return accounts.resolveSession(token);
     },
     onAccessChanged: (subject, scope) => {
-      if (subject === "anonymous" && scope.startsWith("library:")) {
-        const libName = scope.slice("library:".length);
+      const syncPublicLibrary = (libraryScopeName: string) => {
+        const libName = libraryScopeName.slice("library:".length);
         const meta = libraryMetadata.get(libName);
-        if (meta && meta.source === "managed") {
-          const isPublic = auth.can({}, scope, "viewer");
-          if (meta.public !== isPublic) {
-            libraryMetadata.set(libName, { ...meta, public: isPublic });
-            managedLibraries = managedLibraries.map((lib) =>
-              lib.name === libName ? { ...lib, public: isPublic } : lib,
-            );
-            void withLibraryMutationLock(async () => {
-              savedManagedLibraries = await saveManagedLibraries(
-                adminStore,
-                savedManagedLibraries,
-                managedLibraries,
-              );
-            }).catch(() => undefined);
-          }
+        if (!meta || meta.source !== "managed") return;
+        const isPublic = auth.can({}, libraryScopeName, "viewer");
+        if (meta.public === isPublic) return;
+        libraryMetadata.set(libName, { ...meta, public: isPublic });
+        managedLibraries = managedLibraries.map((lib) =>
+          lib.name === libName ? { ...lib, public: isPublic } : lib,
+        );
+        void withLibraryMutationLock(async () => {
+          savedManagedLibraries = await saveManagedLibraries(
+            adminStore,
+            savedManagedLibraries,
+            managedLibraries,
+          );
+        }).catch(() => undefined);
+      };
+      if (subject === "anonymous" && scope.startsWith("library:")) {
+        syncPublicLibrary(scope);
+      }
+      if (subject === "*" && scope === "*") {
+        for (const name of libraryMetadata.keys()) {
+          syncPublicLibrary(libraryScope(name));
         }
       }
-      if (subject.startsWith("client:") && scope.startsWith("display:")) {
-        const clientId = subject.slice("client:".length);
-        if (!auth.can({ client: auth.getClient(clientId)! }, scope, "output")) {
+      if (subject.startsWith("device:") && scope.startsWith("display:")) {
+        const clientId = subject.slice("device:".length);
+        if (!auth.can({ device: auth.getDevice(clientId)! }, scope, "output")) {
           void displayGroups.removeDisplay(clientId).catch(() => undefined);
         }
       }
@@ -912,7 +938,7 @@ export async function startServer(
         void liveServerRef.current?.refreshAccess();
       }
     },
-    onClientChanged: (client) => {
+    onDeviceChanged: (client) => {
       void liveServerRef.current?.renameParticipant(client.id, client.label);
     },
     validatePairingExtra: (extra) => {
@@ -924,13 +950,16 @@ export async function startServer(
         throw Object.assign(new Error("not_found"), { status: 404 });
       }
     },
-    onClientPaired: async (client, extra) => {
+    onDevicePaired: async (client, extra) => {
       const displayGroupId = pairingDisplayGroupId(extra);
       if (!displayGroupId) return;
       if (!displayGroups.get(displayGroupId)) {
         throw Object.assign(new Error("not_found"), { status: 404 });
       }
       await displayGroups.assignDisplay(displayGroupId, client.id);
+      await auth.grantSystem(`device:${client.id}`, displayScope(client.id), [
+        "output",
+      ]);
     },
   });
   authRef.current = auth;
@@ -989,20 +1018,111 @@ export async function startServer(
     }
     return req.socket.remoteAddress ?? "unknown";
   }
+  function resolveMusicocielJoinRedirect(input: {
+    kind: "invite" | "pass" | "device";
+    grants?: Array<{ scope: string; roles: string[] }>;
+    deviceId?: string;
+    params?: Record<string, string>;
+  }): string {
+    if (
+      input.kind === "device" &&
+      input.deviceId &&
+      displayGroups
+        .list()
+        .some((group) => group.displayClientIds.includes(input.deviceId!))
+    ) {
+      return "/#/display";
+    }
+    const sessionGrant = input.grants?.find((grant) =>
+      grant.scope.startsWith("session:"),
+    );
+    if (sessionGrant) {
+      const target = `/#/session/${encodeURIComponent(sessionGrant.scope.slice("session:".length))}`;
+      const display = input.params?.display;
+      return display
+        ? `${target}#display=${encodeURIComponent(display)}`
+        : target;
+    }
+    return "/";
+  }
+
   const handleAccountRoutes = createAccountRouteHandler({
     auth,
     accounts,
     oidc,
+    appName: "Musicociel",
     ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
     ...(mailer ? { mailer } : {}),
     ...(authNow ? { now: authNow } : {}),
     clientAddress,
+    resolveJoinRedirect: resolveMusicocielJoinRedirect,
     onSessionChange: () => {
       void liveServerRef.current?.refreshAccess();
     },
     baseUrlOf,
     isSecureRequest: isSecureReq,
     writeJson,
+  });
+
+  const handleAuthUi = createAuthUiHandler({
+    auth,
+    oidc,
+    branding: {
+      name: "Musicociel",
+      homeUrl: "/",
+      themeStorageKey: "musicociel.theme",
+      localeStorageKey: "PARAGLIDE_LOCALE",
+    },
+    passwordResetAvailable: Boolean(mailer),
+    locales: ["en", "fr"],
+    defaultLocale: "en",
+    assets: authUiAssets(),
+    scopeCatalog: (_principal, locale) => [
+      { scope: "server", label: musicocielScopeLabel("server", "", locale) },
+      { scope: "auth", label: musicocielScopeLabel("auth", "", locale) },
+      ...oidc.listProviders().map((provider) => ({
+        scope: oidcSignInScope(provider.id),
+        label: musicocielScopeLabel(
+          oidcSignInScope(provider.id),
+          provider.name,
+          locale,
+        ),
+      })),
+      ...[...libraries.keys()].map((name) => ({
+        scope: libraryScope(name),
+        label: musicocielScopeLabel(libraryScope(name), name, locale),
+      })),
+      ...live
+        .listRooms(() => true)
+        .map((room) => ({
+          scope: sessionScope(room.id),
+          label: musicocielScopeLabel(
+            sessionScope(room.id),
+            room.title ?? room.id,
+            locale,
+          ),
+        })),
+      ...displayGroups.list().map((group) => ({
+        scope: displayGroupScope(group.id),
+        label: musicocielScopeLabel(
+          displayGroupScope(group.id),
+          group.name,
+          locale,
+        ),
+      })),
+      ...auth.listDevicesAsSystem().map((device) => ({
+        scope: displayScope(device.id),
+        label: musicocielScopeLabel(
+          displayScope(device.id),
+          device.label,
+          locale,
+        ),
+      })),
+    ],
+    formatScope: (scope, locale) =>
+      musicocielScopeLabel(scope, scope.split(":").slice(1).join(":"), locale),
+    formatRole: (_scope, role, locale) => musicocielRoleLabel(role, locale),
+    resolveJoinRedirect: resolveMusicocielJoinRedirect,
   });
 
   function libraryRightsFor(
@@ -1032,7 +1152,9 @@ export async function startServer(
       };
     }
     const scope = libraryScope(name);
-    const viewer = metadata.public || auth.can(principal, scope, "viewer");
+    const viewer =
+      (metadata.source === "cli" && metadata.public) ||
+      auth.can(principal, scope, "viewer");
     const editor = auth.can(principal, scope, "editor");
     const owner = auth.can(principal, scope, "owner");
     const git_pull = auth.can(principal, scope, "git_pull");
@@ -1063,11 +1185,11 @@ export async function startServer(
           : undefined) || `${principal.user.id}@musicociel.invalid`;
       return { name, email };
     }
-    if (principal.client) {
+    if (principal.device) {
       const name =
-        principal.client.label.replace(/[<>\p{Cc}]/gu, "").trim() ||
-        `Client ${principal.client.code}`;
-      return { name, email: `${principal.client.id}@musicociel.invalid` };
+        principal.device.label.replace(/[<>\p{Cc}]/gu, "").trim() ||
+        `Client ${principal.device.code}`;
+      return { name, email: `${principal.device.id}@musicociel.invalid` };
     }
     return { name: "Musicociel", email: "musicociel@musicociel.invalid" };
   }
@@ -1222,9 +1344,9 @@ export async function startServer(
           name: principal.user.name,
         };
       }
-      if (principal.client) {
-        const c = auth.getClient(principal.client.id) ?? principal.client;
-        return { id: clientSubject(c.id), name: c.label };
+      if (principal.device) {
+        const c = auth.getDevice(principal.device.id) ?? principal.device;
+        return { id: deviceSubject(c.id), name: c.label };
       }
       return { id: "guest", name: "Guest" };
     },
@@ -1232,8 +1354,8 @@ export async function startServer(
       const principal = principalValue as Principal;
       const subject = principal.user
         ? userSubject(principal.user.id)
-        : principal.client
-          ? clientSubject(principal.client.id)
+        : principal.device
+          ? deviceSubject(principal.device.id)
           : undefined;
       if (subject) {
         await auth.grantSystem(subject, sessionScope(roomId), ["host"]);
@@ -1859,10 +1981,7 @@ export async function startServer(
     }
     if (
       url.pathname.startsWith("/api/auth/") ||
-      (req.method === "GET" &&
-        (url.pathname === "/auth/login" ||
-          url.pathname === "/auth/link" ||
-          url.pathname === "/auth/callback"))
+      url.pathname.startsWith("/auth/")
     ) {
       const principal = await resolveRequestPrincipal(req);
       if (url.pathname === "/api/auth/settings" && req.method === "GET") {
@@ -1894,8 +2013,11 @@ export async function startServer(
         writeJson(res, 200, serverSettings);
         return;
       }
+      if (await handleAuthUi(req, res, url, principal)) return;
       if (await handleAccountRoutes(req, res, url, principal)) return;
       if (await auth.handle(req, res, principal)) return;
+      writeJson(res, 404, { error: "not_found" });
+      return;
     }
     if (url.pathname === "/ui.yml" && req.method === "GET") {
       const uiConfig = mergeUiConfig(
@@ -1963,7 +2085,7 @@ export async function startServer(
         : undefined;
       writeJson(res, 200, {
         ...(publicUser ? { user: publicUser } : {}),
-        ...(principal.client ? { client: principal.client } : {}),
+        ...(principal.device ? { device: principal.device } : {}),
         ...(principal.passes ? { passes: principal.passes } : {}),
         hasLocalUsers: accounts.hasLocalUsers(),
         mail: mailEnabled,
@@ -2022,7 +2144,7 @@ export async function startServer(
           const roomId = displayGroups.getCastRoom(g.id);
           const room = roomId ? rooms.get(roomId) : undefined;
           const memberDisplays = g.displayClientIds
-            .map((cid) => auth.getClient(cid))
+            .map((cid) => auth.getDevice(cid))
             .filter((c): c is NonNullable<typeof c> => Boolean(c))
             .map((c) => ({
               id: c.id,
@@ -2180,8 +2302,8 @@ export async function startServer(
     }
     if (url.pathname === "/api/displays/me" && req.method === "GET") {
       const principal = await resolveRequestPrincipal(req);
-      const client = principal.client
-        ? (auth.getClient(principal.client.id) ?? principal.client)
+      const client = principal.device
+        ? (auth.getDevice(principal.device.id) ?? principal.device)
         : undefined;
       const isDisplay = Boolean(
         client && auth.can(principal, displayScope(client.id), "output"),
@@ -2206,7 +2328,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/displays/me" && req.method === "PATCH") {
       const principal = await resolveRequestPrincipal(req);
-      const client = principal.client;
+      const client = principal.device;
       if (!client) {
         writeJson(res, 401, { error: "unauthorized" });
         return;
@@ -3042,22 +3164,24 @@ export async function startServer(
         throw new Error("Access link rights must be server roles");
       const bootstrap = await auth.ensureBootstrapInvite();
       if (bootstrap && uniqueRights.includes("admin")) {
-        return appLink(publicBaseUrl(), "/join", { i: bootstrap.secret });
+        return `${publicBaseUrl()}/auth/join?i=${encodeURIComponent(bootstrap.secret)}`;
       }
       const created = await auth.createSystemInvite({
         label: "Server invite",
-        grants: [{ scope: "server", roles: uniqueRights }],
-        allowLocalSignup: true,
+        grants: [
+          { scope: "server", roles: uniqueRights },
+          { scope: "auth", roles: ["localPassword"] },
+        ],
         maxUses: 1,
         expiresInMinutes: 15,
       });
-      return appLink(publicBaseUrl(), "/join", { i: created.secret });
+      return `${publicBaseUrl()}/auth/join?i=${encodeURIComponent(created.secret)}`;
     },
     async getBootstrapUrl() {
       if (isLocalPeer) return undefined;
       const invite = await auth.ensureBootstrapInvite();
       if (!invite) return undefined;
-      return appLink(publicBaseUrl(), "/join", { i: invite.secret });
+      return `${publicBaseUrl()}/auth/join?i=${encodeURIComponent(invite.secret)}`;
     },
     ...(peerSync ? { syncPeerNow: () => peerSync!.syncNow() } : {}),
     async close() {

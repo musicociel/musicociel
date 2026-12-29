@@ -13,7 +13,6 @@ export function appBaseUrl(): string {
     : new URL(".", window.location.href).href;
 }
 
-export const deviceTokenKey = "musicociel.deviceToken";
 export const deviceNameKey = "musicociel.deviceName";
 export const AUTH_CHANGED_EVENT = "musicociel:auth-changed";
 
@@ -97,7 +96,7 @@ export interface AuthUserSummary {
   identities: Array<{ provider: string; subject: string; username?: string }>;
 }
 
-export interface AuthClientSummary {
+export interface AuthDeviceSummary {
   id: string;
   code: string;
   label: string;
@@ -125,7 +124,7 @@ export interface DisplayGroupSummary {
 export interface ApiConfig {
   features: UiConfig["features"];
   user?: AuthUserSummary;
-  client?: AuthClientSummary;
+  device?: AuthDeviceSummary;
   pass?: AuthPassSummary;
   isAdmin: boolean;
   needsBootstrap: boolean;
@@ -153,48 +152,59 @@ export interface DeviceIdentity {
   name: string;
 }
 
-export function ensureDevice(): Promise<DeviceIdentity | undefined> {
-  return Promise.resolve(undefined);
-}
-
-export function deviceIdentity(): DeviceIdentity | undefined {
-  return undefined;
-}
-
-export async function renameDevice(name: string): Promise<DeviceIdentity> {
+export async function renameDevice(
+  name: string,
+  prefer: "device" | "user" = "device",
+): Promise<DeviceIdentity> {
   const trimmed = name.trim() || defaultGuestName();
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(deviceNameKey, trimmed);
   }
   if (typeof fetch !== "undefined") {
-    try {
+    const renamePairedDevice = async () => {
+      const deviceResponse = await fetch("/api/auth/device", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: trimmed }),
+      });
+      if (!deviceResponse.ok) return undefined;
+      const data = (await deviceResponse.json()) as {
+        device?: { id?: string; label?: string };
+      };
+      return {
+        id: data.device?.id ?? "",
+        name: data.device?.label ?? trimmed,
+      };
+    };
+    const renameUser = async () => {
       const res = await fetch("/api/auth/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          user?: { id?: string; name?: string };
-        };
-        return {
-          id: data.user?.id ?? "",
-          name: data.user?.name ?? trimmed,
-        };
+      if (!res.ok) return undefined;
+      const data = (await res.json()) as {
+        user?: { id?: string; name?: string };
+      };
+      return {
+        id: data.user?.id ?? "",
+        name: data.user?.name ?? trimmed,
+      };
+    };
+    try {
+      const attempts =
+        prefer === "user"
+          ? [renameUser, renamePairedDevice]
+          : [renamePairedDevice, renameUser];
+      for (const attempt of attempts) {
+        const result = await attempt();
+        if (result) return result;
       }
     } catch {
       // Offline or unauthenticated guest pass — keep localStorage name.
     }
   }
   return { id: "", name: trimmed };
-}
-
-export function deviceToken(): string | undefined {
-  return undefined;
-}
-
-export function authHeaders(headers: HeadersInit = {}): Headers {
-  return new Headers(headers);
 }
 
 export function hasLibraryRight(
@@ -255,7 +265,7 @@ export async function loadApiConfig(
   return {
     features: uiConfig.features,
     ...(raw.user ? { user: raw.user } : {}),
-    ...(raw.client ? { client: raw.client } : {}),
+    ...(raw.device ? { device: raw.device } : {}),
     ...(pass ? { pass } : {}),
     isAdmin,
     needsBootstrap: Boolean(raw.needsBootstrap),
@@ -282,7 +292,7 @@ export async function loadApiConfig(
 export function principalKey(config: ApiConfig | undefined): string {
   if (!config) return "anonymous";
   if (config.user) return `user:${config.user.id}`;
-  if (config.client) return `client:${config.client.id}`;
+  if (config.device) return `device:${config.device.id}`;
   if (config.pass) return `pass:${config.pass.passId}`;
   return "anonymous";
 }

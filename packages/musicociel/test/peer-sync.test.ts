@@ -259,6 +259,8 @@ describe("Two-way peer sync", () => {
       policy: createMusicocielAuthPolicy(),
     });
     await auth.grantSystem(`user:${admin.id}`, "server", ["admin"]);
+    await auth.grantSystem(`user:${admin.id}`, "auth", ["localPassword"]);
+    await auth.grantSystem(`user:${member.id}`, "auth", ["localPassword"]);
     await auth.flush();
 
     const primary = await startServer({
@@ -609,6 +611,7 @@ describe("Two-way peer sync", () => {
       policy: createMusicocielAuthPolicy(),
     });
     await auth.grantSystem(`user:${admin.id}`, "server", ["admin"]);
+    await auth.grantSystem(`user:${admin.id}`, "auth", ["localPassword"]);
     await auth.flush();
     const server = await startServer({ dataDir, port: 0, host: "127.0.0.1" });
     try {
@@ -633,7 +636,7 @@ describe("Two-way peer sync", () => {
         body: JSON.stringify({ name: "songs", public: false }),
       });
       expect(created.status).toBe(409);
-      expect(await store.list("grants")).toHaveLength(1);
+      expect(await store.list("grants")).toHaveLength(2);
     } finally {
       await server.close();
     }

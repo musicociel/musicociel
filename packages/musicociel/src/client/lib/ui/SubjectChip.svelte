@@ -26,7 +26,7 @@
       ? m.subjectKindUser()
       : entry.kind === "group"
         ? m.subjectKindGroup()
-        : entry.kind === "client"
+        : entry.kind === "device"
           ? m.subjectKindDevice()
           : m.subjectKindPublic(),
   );
@@ -35,7 +35,7 @@
       ? User
       : entry.kind === "group"
         ? Users
-        : entry.kind === "client"
+        : entry.kind === "device"
           ? MonitorSmartphone
           : Globe,
   );

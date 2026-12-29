@@ -4,7 +4,7 @@
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import { paginate, type Pagination } from "@musicociel/paginate";
   import * as m from "./paraglide/messages.js";
-  import IconButton from "./ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     page?: number;

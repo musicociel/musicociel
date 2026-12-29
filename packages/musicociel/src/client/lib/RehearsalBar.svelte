@@ -16,8 +16,8 @@
     type MultitrackState,
   } from "@musicociel/multitrack";
   import * as m from "./paraglide/messages.js";
-  import Button from "./ui/Button.svelte";
-  import IconButton from "./ui/IconButton.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     state: MultitrackState;

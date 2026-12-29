@@ -1,9 +1,8 @@
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
-  appUrl,
   authenticateAsAdmin,
-  openAccessPage,
+  openAuthAccessPage,
   startSession,
   gotoApp,
 } from "./helpers.js";
@@ -16,7 +15,7 @@ test("paired device receives scoped roles and admins manage library access", asy
   await authenticateAsAdmin(page, server);
   const roomId = await startSession(page, server, "Paired device scope");
   const pairingResponse = await page.request.post(
-    `${server.localUrl}/api/auth/clients/pair`,
+    `${server.localUrl}/api/auth/devices/pair`,
     {
       data: {
         label: "E2E scoped device",
@@ -38,14 +37,14 @@ test("paired device receives scoped roles and admins manage library access", asy
     const device = await deviceContext.newPage();
     const redeemedResponse = device.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
+        new URL(response.url()).pathname === "/api/auth/devices/pair/redeem" &&
         response.request().method() === "POST",
     );
     await gotoApp(
       device,
-      appUrl(server.localUrl, "/join", { c: pairing.secret }),
+      `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
-    const continueLink = device.getByRole("link", {
+    const continueLink = device.getByRole("button", {
       name: "Continue",
       exact: true,
     });
@@ -53,12 +52,19 @@ test("paired device receives scoped roles and admins manage library access", asy
     await continueLink.click();
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
-    const { client } = (await redeemed.json()) as {
-      client: { id: string };
+    const devicesResponse = await page.request.get(
+      `${server.localUrl}/api/auth/devices`,
+    );
+    const devicesPayload = (await devicesResponse.json()) as {
+      items: Array<{ device: { id: string; label: string } }>;
     };
+    const pairedDevice = devicesPayload.items.find(
+      (row) => row.device.label === "E2E scoped device",
+    )?.device;
+    if (!pairedDevice) throw new Error("Paired device not found");
 
     const grantsResponse = await page.request.get(
-      `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`client:${client.id}`)}`,
+      `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`device:${pairedDevice.id}`)}`,
     );
     expect(grantsResponse.status()).toBe(200);
     const { grants } = (await grantsResponse.json()) as {
@@ -66,8 +72,11 @@ test("paired device receives scoped roles and admins manage library access", asy
     };
     expect(grants).toEqual(
       expect.arrayContaining([
-        { scope: "library:e2e", roles: ["viewer"] },
-        { scope: `session:${roomId}`, roles: ["follower"] },
+        expect.objectContaining({ scope: "library:e2e", roles: ["viewer"] }),
+        expect.objectContaining({
+          scope: `session:${roomId}`,
+          roles: ["follower"],
+        }),
       ]),
     );
 
@@ -86,29 +95,18 @@ test("paired device receives scoped roles and admins manage library access", asy
     expect(sessionRoles).toContain("follower");
     expect(sessionRoles).not.toContain("host");
 
-    await openAccessPage(page, server);
-    const devicesButton = page.getByRole("button", {
-      name: "Devices",
-      exact: true,
-    });
-    await devicesButton.click();
+    await openAuthAccessPage(page, "library:e2e");
     const deviceCard = page
-      .getByRole("listitem")
+      .locator("article")
       .filter({ hasText: "E2E scoped device" });
-    await deviceCard
-      .getByRole("button", { name: "Access", exact: true })
-      .click();
-    const viewer = deviceCard.getByRole("checkbox", { name: "Viewer" });
-    const editor = deviceCard.getByRole("checkbox", { name: "Editor" });
+    const viewer = deviceCard.getByRole("radio", { name: "Viewer" });
+    const editor = deviceCard.getByRole("radio", { name: "Editor" });
     await expect(viewer).toBeChecked();
     await expect(editor).not.toBeChecked();
-    await editor.check();
-    await editor
-      .locator("xpath=ancestor::li[1]")
-      .getByRole("button", { name: "Save", exact: true })
-      .click();
+    await deviceCard.getByText("Editor", { exact: true }).click();
+    await deviceCard.getByRole("button", { name: "Save", exact: true }).click();
     const updatedGrants = await page.request.get(
-      `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`client:${client.id}`)}`,
+      `${server.localUrl}/api/auth/grants?subject=${encodeURIComponent(`device:${pairedDevice.id}`)}`,
     );
     const updated = (await updatedGrants.json()) as {
       grants: Array<{ scope: string; roles: string[] }>;
@@ -117,9 +115,12 @@ test("paired device receives scoped roles and admins manage library access", asy
       expect.arrayContaining([
         expect.objectContaining({
           scope: "library:e2e",
-          roles: expect.arrayContaining(["viewer", "editor"]),
+          roles: ["editor"],
         }),
-        { scope: `session:${roomId}`, roles: ["follower"] },
+        expect.objectContaining({
+          scope: `session:${roomId}`,
+          roles: ["follower"],
+        }),
       ]),
     );
   } finally {
@@ -143,16 +144,19 @@ test("user access management shows named scope and role labels", async ({
   const user = payload.items[0];
   if (!user) throw new Error("Admin fixture did not create a user");
 
-  await openAccessPage(page, server);
-  const card = page
-    .getByRole("listitem")
-    .filter({ hasText: user.name })
-    .first();
-  await card.getByRole("button", { name: "Access", exact: true }).click();
-  await expect(page).toHaveURL(/\/devices\/users\/[^/]+/u);
+  await openAuthAccessPage(page, "server");
   const userPage = page.getByRole("main");
-  await expect(userPage.getByText("Server", { exact: true })).toBeVisible();
   await expect(
-    userPage.getByText("Administer server", { exact: true }),
+    userPage.getByRole("heading", { name: "Server", exact: true }),
+  ).toBeVisible();
+  const firstGrant = userPage.locator("article").first();
+  await firstGrant
+    .getByText("Show advanced permissions", { exact: true })
+    .click();
+  await expect(
+    firstGrant.getByText("Administer server", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    userPage.getByText(user.name, { exact: true }).first(),
   ).toBeVisible();
 });

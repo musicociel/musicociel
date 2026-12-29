@@ -125,7 +125,7 @@ describe("users CLI password setup", () => {
       ),
     ).toBe(0);
     expect(output[0]).toMatch(
-      /^https:\/\/music\.example\.test\/base\/#\/login#reset=[A-Za-z0-9_-]{43}$/u,
+      /^https:\/\/music\.example\.test\/base\/auth\/login\?reset=[A-Za-z0-9_-]{43}$/u,
     );
     const tokens = await readFile(
       join(dataDir, "auth", "user-tokens.json"),

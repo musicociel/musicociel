@@ -9,8 +9,8 @@
   } from "#lib/song-layout";
   import CapoControl from "#lib/CapoControl.svelte";
   import KeyTransposeControl from "#lib/KeyTransposeControl.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import Drawer from "#lib/ui/Drawer.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Drawer from "@musicociel/ui/Drawer.svelte";
 
   interface Props {
     open: boolean;
@@ -86,6 +86,7 @@
 </script>
 
 <Drawer
+  closeLabel={m.close()}
   {open}
   title={entryTitle ? `${m.entryOptions()} — ${entryTitle}` : m.entryOptions()}
   {onClose}

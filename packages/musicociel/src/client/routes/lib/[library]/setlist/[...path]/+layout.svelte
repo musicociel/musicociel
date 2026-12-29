@@ -10,7 +10,7 @@
     canStartLocalSessions,
     canStartRemoteSessions,
   } from "#lib/session-availability";
-  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
+  import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
@@ -108,13 +108,13 @@
   import SongListEditor, {
     type SongListItem,
   } from "#lib/SongListEditor.svelte";
-  import Badge from "#lib/ui/Badge.svelte";
-  import Button from "#lib/ui/Button.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
   import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
   import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import { useReturnToParent } from "../../../../return-to-parent.js";
   import {
     libraryFileParentHref,
@@ -1138,7 +1138,7 @@
     {/if}
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
-      <StatusOverlay {loading} />
+      <StatusOverlay loadingText={m.loading()} {loading} />
       {#if !loading && loadError}
         <div class="grid place-items-center gap-3 p-6 text-center" role="alert">
           <p class="text-sm text-red-700 dark:text-red-300">{loadError}</p>
@@ -1254,6 +1254,7 @@
 
   {#if deleteConfirmOpen}
     <ConfirmDialog
+      cancelLabel={m.cancel()}
       title={m.deleteSetlist()}
       message={`${m.delete()} — ${setlist.title || routePath}`}
       confirmLabel={m.delete()}

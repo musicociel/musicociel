@@ -9,8 +9,8 @@
   import CapoControl from "./CapoControl.svelte";
   import KeyTransposeControl from "./KeyTransposeControl.svelte";
   import * as m from "./paraglide/messages.js";
-  import SegmentedControl from "./ui/SegmentedControl.svelte";
-  import Stepper from "./ui/Stepper.svelte";
+  import SegmentedControl from "@musicociel/ui/SegmentedControl.svelte";
+  import Stepper from "@musicociel/ui/Stepper.svelte";
 
   interface Props {
     showChords: boolean;

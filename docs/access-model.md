@@ -1,8 +1,8 @@
 # Access Model
 
-Musicociel uses a unified, provider-agnostic access model built on **`@musicociel/auth`** (which has zero Musicociel-specific knowledge) configured with an application-level **`AuthPolicy`** (`packages/musicociel/src/protocol/rights.ts`).
+Musicociel uses a unified, provider-agnostic access model built on **`@musicociel/auth`** (which has zero Musicociel-specific knowledge) configured with an application-level **`AuthPolicy`** (`packages/musicociel/src/protocol/rights.ts`). The browser-facing authentication and access-management UI is provided by **`@musicociel/auth-ui`** and served by the Node server under `/auth/*`.
 
-Local accounts, OIDC providers (e.g. Authelia), temporary Guest Passes, and paired devices are all active simultaneously — there are no mutually exclusive auth modes.
+Local accounts, OIDC providers, temporary Guest Passes, and paired devices are all active simultaneously — there are no mutually exclusive auth modes.
 
 Set `trustProxy: true` in `config.yml`, pass `--trust-proxy`, or set
 `MUSICOCIEL_TRUST_PROXY=1` when the server is behind a trusted reverse proxy.
@@ -31,10 +31,12 @@ auth:
 ```
 
 - Each file contains exactly the secret: spaces and newlines count, including a
-  newline at the end. Write it with `printf %s` or pipe it through `tr -d '\n'`,
+  newline at the end. Write it with `printf %s` or pipe it through `tr -d '
+'`,
   as `echo` and most editors add one. Make it readable only by the server's user.
 - A missing or empty file stops the server at startup.
-- `cookieSecretFile` holds at least 64 hex characters (`openssl rand -hex 32 | tr -d '\n'`).
+- `cookieSecretFile` holds at least 64 hex characters (`openssl rand -hex 32 | tr -d '
+'`).
   Without it, the server creates `auth/cookie-secret` in its data directory.
 - The server needs the actual value of these three secrets, so a hash can't
   replace them.
@@ -65,88 +67,153 @@ smtp:
 STARTTLS only for a trusted local plaintext relay. If SMTP or `publicUrl` is
 missing, mail actions stay disabled. Use `musicociel users reset-link
 <username>` to generate a 24-hour set-password link for an account without a
-password. See
-[`config.example.yml`](./config.example.yml) for a complete example.
+password. See [`config.example.yml`](./config.example.yml) for a complete example.
 
-## 1. Three Generic Actors
+---
 
-| Actor      | Subject format              | Lifetime                         | Admin?    | Groups?         | Use case                                                                                                                                                                 |
-| ---------- | --------------------------- | -------------------------------- | --------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **User**   | `user:<id>`                 | Permanent                        | Yes       | Yes             | People signing in with local password (`scrypt`) and/or linked OIDC identities (`oidc:<provider>:<sub>`). Can mint data-only PATs.                                       |
-| **Client** | `client:<id>`               | Long-lived (admin-paired)        | **Never** | Yes (non-admin) | Shared devices with an admin label and verification code (`A3F9-2C`), including screens when granted output access. Supports 1-use pairing and Reconnect token rotation. |
-| **Pass**   | Ephemeral cookie (`passId`) | Temporary (`24h` / `7d` / `30d`) | **Never** | **Never**       | Guests scanning a temporary QR code for a Library or Live Session. Pausing, expiring, or deleting the Pass Link revokes every Pass issued by it in **O(1)**.             |
+## 1. Actors and composite principals
 
-All authentication cookies (`musicociel_session`, `musicociel_client`, `musicociel_pass`, `musicociel_oidc_state`) are **`HttpOnly`**, **`SameSite=Lax`**, and **HMAC-SHA256 signed**; forged values are rejected immediately before any lookup. Ordinary first browser visits never create a Client or cookie.
+| Actor      | Subject format                            | Lifetime                      | Admin?    | Groups?                              | Use case                                                                                                       |
+| ---------- | ----------------------------------------- | ----------------------------- | --------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| **User**   | `user:<id>`                               | Permanent                     | Yes       | Yes                                  | People signing in with a local password (`scrypt`) and/or linked OIDC identities. Can mint constrained PATs.   |
+| **Device** | `device:<id>`                             | Long-lived, explicitly paired | **Never** | Yes, within device-compatible rights | Shared devices such as displays and band tablets. Supports one-use pairing and reconnect token rotation.       |
+| **Pass**   | Ephemeral cookie containing pass-link IDs | Temporary and always finite   | **Never** | **Never**                            | Guests using temporary QR/share links. Pausing, expiring, or deleting the pass link revokes every use in O(1). |
+
+Additional wildcard grant subjects are:
+
+- `anonymous` — public access, including unauthenticated visitors;
+- `user` — any active signed-in user;
+- `device` — any active paired device.
+
+A browser request can represent a **composite principal**: user session + paired-device credential + temporary passes + the public baseline. Effective rights are additive across those independent channels. Signing out removes the user session and local temporary passes, but never removes the paired-device credential. “Forget temporary access” clears local passes; “Forget this device” self-revokes the device credential.
+
+All authentication cookies (`musicociel_session`, `musicociel_device`, `musicociel_pass`, `musicociel_oidc_state`) are **`HttpOnly`**, **`SameSite=Lax`**, and **HMAC-SHA256 signed**; forged values are rejected before lookup. Ordinary first browser visits never create a device or cookie.
 
 `localhost` receives **no implicit privileges**.
 
 ---
 
-## 2. Musicociel Role Policy
+## 2. Musicociel role policy
 
 - **`server`** (flat capabilities):
-  - `admin` — full server administration (users, groups, invites, clients, Display Groups, settings). Does **not** automatically make a browser a Display (`display:<id>:output`).
+  - `admin` — full server administration (users, groups, invites, devices, Display Groups, settings). Does **not** automatically make a browser a display (`display:<id>:output`).
   - `createLibraries` — create managed libraries (auto-grants `owner` on the created library).
   - `createSessions` — create live sessions (auto-grants `host` on the created session).
+- **`auth`**:
+  - `localPassword` — use, set, change, and reset a local password.
+- **`auth:oidc:<provider>`**:
+  - `signIn` — use that configured OIDC provider for sign-in, invite-based signup, and account linking.
 - **`library:<name>`** (ordered tiers: `viewer < editor < owner`):
-  - `viewer` — browse and view songs & setlists.
-  - `editor` — edit songs & setlists (implies `viewer`).
-  - `owner` — manage library access, Guest QRs, and library lifecycle (implies `editor`). Making a library public (`anonymous:viewer`) requires `server:admin`, or `owner` when `allowPublicLibraries` is enabled by an admin.
+  - `viewer` — browse and view songs and setlists.
+  - `editor` — edit songs and setlists (implies `viewer`).
+  - `owner` — manage library access, guest links, and library lifecycle (implies `editor`). Making a library public (`anonymous:viewer`) requires `server:admin`, or `owner` when `allowPublicLibraries` is enabled by an admin.
+  - `git_pull` / `git_push` — flat Git capabilities; `git_push` implies `git_pull`.
 - **`session:<room>`** (ordered tiers: `follower < operator < host`):
-  - `follower` — follow the live song & slide.
-  - `operator` — advance slides & switch songs (implies `follower`; cannot edit setlist, cast, manage access, or end the session).
-  - `host` — full session control: manage access & Guest QRs, edit the setlist, cast to Display Groups, end the session (implies `operator`).
+  - `follower` — follow the live song and slide.
+  - `operator` — advance slides and switch songs (implies `follower`; cannot edit the setlist, cast, manage access, or end the session).
+  - `host` — full session control: manage access and guest links, edit the setlist, cast to Display Groups, end the session (implies `operator`).
 - **`display:<id>`**:
-  - `output` — allows a paired `client:<id>` to show sessions on a screen (not implied by `server:admin`).
+  - `output` — allows a paired `device:<id>` to show sessions on a screen (not implied by `server:admin`).
 - **`displayGroup:<id>`**:
   - `cast` — cast sessions to all displays in the group and blank/uncast them (implied by `server:admin`).
 
-### Policy Predicates
+### Policy predicates
 
-- **`passAllowed`**: only `library:<name>:viewer`, `session:<room>:follower`, and `session:<room>:operator`.
-- **`clientAllowed`**: never `server:admin`, never `server:createLibraries`, never `library:<name>:owner`.
+- **`passAllowed`**: only the roles that are safe for bearer guest links, currently library viewing and session follower/operator access.
+- **`deviceAllowed`**: excludes server administration, server creation capabilities, library ownership, and authentication-method rights.
+- **`patAllowed`**: the scopes and roles an application intentionally exposes to Personal Access Tokens. In Musicociel these are data/API capabilities such as library and Git access, not auth administration.
 
 ---
 
-## 3. Display Groups & Booth Operator Rule
+## 3. Grant levels and access locks
 
-Any paired device with `display:<id>:output` may belong to a **Display Group** (e.g. _Sanctuary_: Front Projector + Confidence Monitor + OBS).
+Every persistent grant is either:
+
+- **admin-level** — always evaluated and editable only by server administrators;
+- **ordinary** — normally editable by authorized scope managers, but ignored when blocked by a matching access lock.
+
+Invites, guest passes, and device pairings also carry a level. They default to `ordinary`; only server administrators can create `admin` templates, and rights produced by those templates inherit that level.
+
+An access lock is a wildcard-capable filter:
+
+```ts
+interface AccessLock {
+  scope?: string; // exact scope, family such as "library:", or omitted for any scope
+  role?: string; // omitted for any role
+  subject?: string; // omitted for any principal
+}
+```
+
+For matching principals and permissions, ordinary rights are ignored and only admin-level rights are evaluated. Locks never grant access by themselves and never delete existing ordinary grants; removing a lock reactivates them. A completely empty lock is global lockdown.
+
+Lock subjects are principal selectors:
+
+- `anonymous` matches the public access channel;
+- `user` / `user:<id>` match any or one user identity channel;
+- `device` / `device:<id>` match any or one paired-device identity channel;
+- `group:<id>` matches identity channels whose user or device belongs to that group;
+- omitting the subject matches every principal.
+
+Consequently, a user-specific lock cannot be bypassed through group membership or the wildcard `user` subject. The same ordinary group grant can be inactive for a locked member while remaining active for other members. Independent bearer passes and paired-device channels are not treated as that user's own channel; controlling them requires a device/pass-appropriate broader lock.
+
+Role implications are considered when matching locks. For example, locking `editor` also prevents ordinary `owner` grants from bypassing it, because `owner` implies `editor`.
+
+---
+
+## 4. Display Groups and booth operator rule
+
+Any paired device with `display:<id>:output` may belong to a **Display Group** (for example _Sanctuary_: Front Projector + Confidence Monitor + OBS).
 
 - Casting a session to a Display Group requires `session:<room>:host` and `displayGroup:<id>:cast`, and switches every screen in the group to that session while each display keeps its own independent layout/view options.
-- **Booth operator rule:** Any actor holding `displayGroup:<id>:cast` automatically receives temporary **`operator`** (never `host`) on whichever session is currently cast to that Display Group, plus the ability to blank/uncast the group. The moment the session is uncast, that operator control ends immediately.
+- **Booth operator rule:** any actor holding `displayGroup:<id>:cast` automatically receives temporary **`operator`** (never `host`) on whichever session is currently cast to that Display Group, plus the ability to blank/uncast the group. The moment the session is uncast, that operator control ends immediately.
+
+Display Groups are managed in the application at `/#/display-groups`; their access is managed through the canonical `/auth/access?scope=displayGroup:<id>` page.
 
 ---
 
-## 4. Four Onboarding Flows
+## 5. Onboarding flows
 
-1. **Bootstrap invite (`/join#i=<secret>`):** auto-generated when zero admin Users exist (1-use, 15 minutes). Creates the first admin account (1-step local signup or OIDC sign-in).
-2. **User invite (`/join#i=<secret>`):** admin-only, optional local signup, attaches the signed-in `User` to selected Groups/Roles.
-3. **Pass Link (`/join#p=<secret>`):** temporary Guest QR created inline on a Library or Live Session (`24h` / `7d` / `30d`), constrained by `passAllowed`, revocable in O(1).
-4. **Client pairing / Reconnect (`/join#c=<secret>`):** admin-only, 1-use, 10 minutes. Pairs a new device (`client:<id>`) or rotates an existing Client's token via Reconnect.
+Canonical join links are server URLs, not application hash routes:
 
----
-
-## 5. Personal Access Tokens (PATs)
-
-Users can mint Personal Access Tokens on their Personal Account page (`/login?manage=1`) for Git HTTP (`push`/`pull`) and library data APIs. PATs are strictly **data-only** and can never mutate auth state, accounts, groups, invites, Pass Links, Clients, or Display Group assignments.
+1. **Bootstrap invite (`/auth/join?i=<secret>`):** generated when zero admin users exist. Creates the first admin account through local signup or an allowed OIDC provider.
+2. **User invite (`/auth/join?i=<secret>`):** created by server administrators. It can grant scopes and group memberships, and offers local signup only when the rights it confers include `auth:localPassword`; provider signup/linking is controlled by the corresponding `auth:oidc:<provider>:signIn` right.
+3. **Guest pass (`/auth/join?p=<secret>`):** a finite temporary bearer link constrained by `passAllowed`. It can be paused or deleted centrally, and forgotten locally.
+4. **Device pairing / reconnect (`/auth/join?c=<secret>`):** a one-use, short-lived link created by administrators. It either pairs a new device or rotates the credential of an existing device while preserving its identity and grants.
 
 ---
 
-## 6. Six Security Invariants
+## 6. Personal Access Tokens
 
-1. Passes are always temporary, never admin, never in Groups, and O(1)-revoked when their Pass Link is paused, expired, or deleted.
-2. Clients are never `server:admin` and are constrained by `clientAllowed`.
-3. Only `server:admin` (or a library `owner` when `allowPublicLibraries` is enabled) can grant `anonymous` access.
-4. PATs can never mutate auth, accounts, groups, invites, Pass Links, Clients, or Display Group assignments.
-5. The last active `server:admin` `User` cannot be removed, disabled, or demoted.
+Users can mint PATs from `/auth/account` only when they effectively hold at least one `patAllowed` scope/role. If no PAT-eligible right is available, the PAT section is hidden.
+
+A PAT can be unrestricted within the user's PAT-eligible effective rights or narrowed to selected scopes/roles. PATs are strictly data/API credentials: they can never mutate auth state, accounts, groups, invites, pass links, devices, locks, or Display Group assignments, and every authorization check additionally requires `patAllowed(scope, role)`.
+
+---
+
+## 7. Security invariants
+
+1. Passes are always temporary, never admin, never in groups, and O(1)-revoked when their pass link is paused, expired, or deleted.
+2. Devices are never `server:admin` and are constrained by `deviceAllowed`.
+3. Only `server:admin` (or a library `owner` when `allowPublicLibraries` is enabled) can grant `anonymous` library access.
+4. PATs can never mutate auth, accounts, groups, invites, pass links, devices, locks, or Display Group assignments.
+5. The last active `server:admin` user cannot be removed, disabled, or demoted.
 6. `displayGroup:<id>:cast` grants temporary `operator` (never `host`) only while a session is cast to that Display Group.
+7. Local-password and provider-specific OIDC authentication are rights-controlled; revoking a right makes that authentication method unusable without erasing the stored password hash or identity link.
 
-## 7. Access management UI
+---
 
-The server-admin Access page has four sections: Users, Groups, Invites, and Devices. The user, group, invite, and client lists share server-side filtering and pagination, with one client-side paged-list implementation. Permission forms select named subjects from the directory rather than asking people to enter subject IDs.
+## 8. Access management UI
 
-The directory resolves users, groups, clients, and `anonymous`. Non-admin permission managers see names and subject kinds only; server admins may also see account and device details. Disabled users are omitted from search results but remain resolvable in existing grants.
+Canonical server-served pages are:
 
-Pairing offers one shared-device flow. Library viewer/editor access, session creation, Display Group casting, group membership, and the optional Display Group used to show sessions on the device are selected explicitly before pairing. A device never becomes an administrator. Pairing status is checked until redemption or expiry; the selected Display Group is applied after the device redeems its code.
+- `/auth/login` — sign-in, email verification, password reset;
+- `/auth/join` — invite, guest-pass, and device-pairing redemption;
+- `/auth/account` — profile, authentication methods, linked identities, PATs, temporary passes, and self-service device rename/forget;
+- `/auth/access` — scope access, users, groups, invites, guest passes, devices, and access locks;
+- `/auth/access?scope=<encoded>` — direct access management for one scope.
 
-Library and session sharing reuse the same named-subject access list. Session roles are presented as follower, operator, and host; library roles as viewer, editor, and owner.
+There are no compatibility application routes for `/login` or `/join`.
+
+The server-admin access page has Users, Groups, Invites, Guest Passes, and Devices sections. Lists use server-side filtering and pagination. Permission forms select named users, groups, devices, and wildcard subjects through autocomplete rather than raw subject IDs. Non-admin scope managers can discover minimal directory entries needed for assignment, but subjects hidden by applicable locks are not offered for ordinary assignments.
+
+The scoped access UI presents ordered roles as simple access levels and places flat capabilities behind advanced permissions. Inactive and partially inactive ordinary grants caused by locks are visually distinguished. Admin-level grants are read-only for non-admin scope managers.

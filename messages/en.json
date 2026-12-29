@@ -108,7 +108,7 @@
   "copyLinkManually": "Copy this link manually",
   "openProjector": "Open projector window",
   "projector": "Projector",
-  "exitProjector": "Exit projector",
+  "exitProjector": "Exit projector display",
   "projectorSettings": "Projector settings",
   "projectorShowTitle": "Show title",
   "projectorBackground": "Library background",
@@ -183,7 +183,6 @@
   "newSongPath": "songs/new-song.cho",
   "setlistPath": "setlists/new.musicociel",
   "newLinkShort": "New link",
-  "exitProjector": "Exit projector display",
   "sessionEnded": "Session ended",
   "more": "More",
   "theme": "Theme",
@@ -738,7 +737,6 @@
   "savedAsDownload": "Downloaded updated file.",
   "download": "Download",
   "copyToLibrary": "Copy to library",
-  "copy": "Copy",
   "targetLibrary": "Target library",
   "overwriteExisting": "Overwrite if file already exists",
   "alsoCopyReferencedFiles": "Also copy referenced files ({count})",
@@ -823,5 +821,11 @@
   "conversionFailed": "This song could not be converted",
   "conversionNewFile": "Saving creates a new file; the original is kept.",
   "includeSongsInline": "Include songs (inline)",
-  "inlineSongsMissing": "Songs that could not be read stay as references: {count}"
+  "inlineSongsMissing": "Songs that could not be read stay as references: {count}",
+  "manageAccess": "Manage access",
+  "localPasswordNotAllowed": "This account is not allowed to use a local password.",
+  "rightLocalPassword": "Local password",
+  "rightOidcSignIn": "Sign in with {provider}",
+  "scopeAuthentication": "Authentication",
+  "scopeOidcProviderName": "OIDC provider “{name}”"
 }

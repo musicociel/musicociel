@@ -12,7 +12,7 @@
   } from "./current-list.js";
   import { validateCurrentSession } from "./current-session.js";
   import * as m from "./paraglide/messages.js";
-  import IconButton from "./ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     sessionPage?: boolean;

@@ -1,0 +1,453 @@
+<script lang="ts">
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Card from "@musicociel/ui/Card.svelte";
+  import Field from "@musicociel/ui/Field.svelte";
+  import { inputClass } from "@musicociel/ui/field-classes.js";
+  import { authClient, formatAuthUiDate, type UiConfig } from "./api";
+  import DeviceCard from "./DeviceCard.svelte";
+  import PassList from "./PassList.svelte";
+  import type { PatInfo } from "@musicociel/auth/client";
+  import type { AuthUiMessages } from "./messages";
+
+  interface Props {
+    config: UiConfig;
+    t: (
+      key: keyof AuthUiMessages,
+      params?: Record<string, string | number>,
+    ) => string;
+    locale: string;
+    onChanged: () => Promise<void> | void;
+  }
+
+  let { config, t, locale, onChanged }: Props = $props();
+
+  const initialName = () => config.user?.name ?? "";
+  const initialEmail = () => config.user?.email ?? "";
+  const initialUsername = () => config.user?.localUsername ?? "";
+  let name = $state(initialName());
+  let email = $state(initialEmail());
+  let username = $state(initialUsername());
+  let password = $state("");
+  let tokens = $state<PatInfo[]>([]);
+  let tokenLabel = $state("");
+  let expiresDays = $state("90");
+  let unrestricted = $state(true);
+  let selectedRights = $state<Record<string, boolean>>({});
+  let createdToken = $state("");
+  let busy = $state(false);
+  let error = $state("");
+  let notice = $state("");
+
+  const user = $derived(config.user);
+  const showPats = $derived((config.patScopes?.length ?? 0) > 0);
+
+  function errorText(cause: unknown): string {
+    const code = cause instanceof Error ? cause.message : "";
+    if (code === "forbidden" || code === "pat_forbidden") return t("forbidden");
+    if (code === "local_password_not_allowed")
+      return t("localPasswordNotAllowed");
+    return code ? `${t("requestFailed")} (${code})` : t("requestFailed");
+  }
+
+  async function refreshTokens() {
+    if (!user) return;
+    try {
+      tokens = await authClient.listTokens();
+    } catch {
+      tokens = [];
+    }
+  }
+
+  async function saveProfile(event: Event) {
+    event.preventDefault();
+    busy = true;
+    error = "";
+    try {
+      await authClient.updateProfile({ name: name.trim() });
+      if (email.trim() !== (user?.email ?? ""))
+        await authClient.updateEmail(email.trim());
+      notice = t("accessGranted");
+      await onChanged();
+    } catch (cause) {
+      error = errorText(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function resendVerification() {
+    if (!user?.email) return;
+    busy = true;
+    error = "";
+    try {
+      await authClient.updateEmail(user.email);
+      notice = t("verificationSent");
+    } catch (cause) {
+      error = errorText(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function saveLocal(event: Event) {
+    event.preventDefault();
+    busy = true;
+    error = "";
+    try {
+      await authClient.setLocalCredentials({
+        username: username.trim(),
+        password,
+      });
+      password = "";
+      notice = t("accessGranted");
+      await onChanged();
+    } catch (cause) {
+      error = errorText(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function selectedScopes() {
+    if (unrestricted) return [];
+    const scopes: Array<{ scope: string; rights: string[] }> = [];
+    for (const scope of config.patScopes) {
+      const rights = scope.roles
+        .filter((role) => selectedRights[`${scope.scope}\0${role.role}`])
+        .map((role) => role.role);
+      if (rights.length) scopes.push({ scope: scope.scope, rights });
+    }
+    return scopes;
+  }
+
+  async function createToken(event: Event) {
+    event.preventDefault();
+    busy = true;
+    error = "";
+    createdToken = "";
+    try {
+      const days = Number(expiresDays);
+      const created = await authClient.createToken({
+        label: tokenLabel.trim(),
+        ...(Number.isFinite(days) && days > 0 ? { expiresInDays: days } : {}),
+        ...(unrestricted ? {} : { scopes: selectedScopes() }),
+      });
+      createdToken = created.token;
+      tokenLabel = "";
+      await refreshTokens();
+    } catch (cause) {
+      error = errorText(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function deleteToken(id: string) {
+    error = "";
+    try {
+      await authClient.deleteToken(id);
+      await refreshTokens();
+    } catch (cause) {
+      error = errorText(cause);
+    }
+  }
+
+  function linkUrl(provider: string): string {
+    const url = new URL("/auth/oidc/link", window.location.origin);
+    url.searchParams.set("provider", provider);
+    url.searchParams.set("returnTo", "/auth/account");
+    return url.href;
+  }
+
+  async function unlink(provider: string, subject: string) {
+    error = "";
+    try {
+      await authClient.unlinkIdentity(provider, subject);
+      await onChanged();
+    } catch (cause) {
+      error = errorText(cause);
+    }
+  }
+
+  async function forgetPass() {
+    error = "";
+    try {
+      await authClient.forgetPass();
+      notice = t("temporaryAccessForgotten");
+      await onChanged();
+    } catch (cause) {
+      error = errorText(cause);
+    }
+  }
+
+  async function logout() {
+    await authClient.logout().catch(() => undefined);
+    window.location.assign("/auth/login");
+  }
+
+  $effect(() => {
+    if (user) void refreshTokens();
+  });
+</script>
+
+{#if !user}
+  <div class="grid gap-5">
+    <Card>
+      <div class="grid gap-3">
+        <p>{t("notSignedIn")}</p>
+        <Button
+          variant="primary"
+          onclick={() =>
+            window.location.assign("/auth/login?returnTo=%2Fauth%2Faccount")}
+        >
+          {t("signIn")}
+        </Button>
+      </div>
+    </Card>
+    {#if config.passes.length > 0}
+      <PassList passes={config.passes} {locale} {t} onForget={forgetPass} />
+    {/if}
+    {#if config.device}
+      <DeviceCard device={config.device} {t} {onChanged} />
+    {/if}
+  </div>
+{:else}
+  <div class="grid gap-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-semibold">{t("accountTitle")}</h1>
+        <p class="text-sm text-neutral-600 dark:text-neutral-300">
+          {t("signedInAs", { name: user.name })}
+        </p>
+      </div>
+      <Button variant="secondary" onclick={logout}>{t("signOut")}</Button>
+    </div>
+
+    {#if error}<Alert variant="error">{error}</Alert>{/if}
+    {#if notice}<Alert variant="success">{notice}</Alert>{/if}
+
+    {#if config.device}
+      <DeviceCard device={config.device} {t} {onChanged} />
+    {/if}
+
+    {#if config.passes.length > 0}
+      <PassList passes={config.passes} {locale} {t} onForget={forgetPass} />
+    {/if}
+
+    <Card>
+      <form class="grid gap-4" onsubmit={saveProfile}>
+        <h2 class="text-lg font-semibold">{t("profile")}</h2>
+        <Field label={t("displayName")}>
+          <input class={inputClass} bind:value={name} required />
+        </Field>
+        <Field label={t("email")}>
+          <input class={inputClass} type="email" bind:value={email} />
+        </Field>
+        <div class="flex items-center gap-2">
+          <Button variant="primary" type="submit" disabled={busy}>
+            {t("save")}
+          </Button>
+          {#if user.emailVerified}
+            <Badge>{t("active")}</Badge>
+          {:else if user.email}
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              disabled={busy}
+              onclick={() => void resendVerification()}
+            >
+              {t("resendVerification")}
+            </Button>
+          {/if}
+        </div>
+      </form>
+    </Card>
+
+    <Card>
+      <div class="grid gap-4">
+        <h2 class="text-lg font-semibold">{t("authenticationMethods")}</h2>
+        {#if config.canUseLocalPassword !== false}
+          <form
+            class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            onsubmit={saveLocal}
+          >
+            <h3 class="font-medium">
+              {user.localUsername
+                ? t("changeLocalPassword")
+                : t("setLocalPassword")}
+            </h3>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <Field label={t("username")}>
+                <input
+                  class={inputClass}
+                  bind:value={username}
+                  autocomplete="username"
+                  required
+                />
+              </Field>
+              <Field label={t("newPassword")}>
+                <input
+                  class={inputClass}
+                  type="password"
+                  bind:value={password}
+                  autocomplete="new-password"
+                  minlength="8"
+                  required
+                />
+              </Field>
+            </div>
+            <div>
+              <Button variant="secondary" type="submit" disabled={busy}>
+                {t("savePassword")}
+              </Button>
+            </div>
+          </form>
+        {/if}
+        <section class="grid gap-2">
+          <h3 class="font-medium">{t("linkedIdentities")}</h3>
+          {#if user.identities.length === 0}
+            <p class="text-sm text-neutral-500">{t("noLinkedIdentities")}</p>
+          {:else}
+            <ul class="grid gap-2">
+              {#each user.identities as identity (`${identity.provider}:${identity.subject}`)}
+                <li
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+                >
+                  <span class="min-w-0 truncate text-sm">
+                    <strong>{identity.provider}</strong> · {identity.username ??
+                      identity.email ??
+                      identity.subject}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onclick={() =>
+                      void unlink(identity.provider, identity.subject)}
+                  >
+                    {t("unlink")}
+                  </Button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <div class="flex flex-wrap gap-2">
+            {#each config.providers.filter((provider) => provider.signInAllowed !== false) as provider (provider.id)}
+              <a
+                class="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium dark:border-neutral-700"
+                href={linkUrl(provider.id)}
+              >
+                {t("link")}
+                {provider.name}
+              </a>
+            {/each}
+          </div>
+        </section>
+      </div>
+    </Card>
+
+    {#if showPats}
+      <Card>
+        <div class="grid gap-4">
+          <h2 class="text-lg font-semibold">{t("personalAccessTokens")}</h2>
+          {#if createdToken}
+            <Alert variant="success">
+              <div class="grid gap-2">
+                <strong>{t("tokenCreated")}</strong>
+                <span>{t("copyTokenWarning")}</span>
+                <input
+                  class={inputClass}
+                  readonly
+                  value={createdToken}
+                  onclick={(event) => event.currentTarget.select()}
+                />
+              </div>
+            </Alert>
+          {/if}
+          <form
+            class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            onsubmit={createToken}
+          >
+            <div class="grid gap-3 sm:grid-cols-2">
+              <Field label={t("tokenLabel")}>
+                <input class={inputClass} bind:value={tokenLabel} required />
+              </Field>
+              <Field label={t("expirationDays")}>
+                <input
+                  class={inputClass}
+                  type="number"
+                  min="1"
+                  max="3650"
+                  bind:value={expiresDays}
+                />
+              </Field>
+            </div>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="checkbox" bind:checked={unrestricted} />
+              {t("allPatEligibleRights")}
+            </label>
+            {#if !unrestricted}
+              <div class="grid gap-3">
+                {#each config.patScopes as scope (scope.scope)}
+                  <fieldset
+                    class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+                  >
+                    <legend class="px-1 text-sm font-medium">
+                      {scope.label}
+                    </legend>
+                    {#each scope.roles as role (role.role)}
+                      <label class="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          bind:checked={
+                            selectedRights[`${scope.scope}\0${role.role}`]
+                          }
+                        />
+                        {role.label}
+                      </label>
+                    {/each}
+                  </fieldset>
+                {/each}
+              </div>
+            {/if}
+            <div>
+              <Button variant="primary" type="submit" disabled={busy}>
+                {t("createToken")}
+              </Button>
+            </div>
+          </form>
+          {#if tokens.length === 0}
+            <p class="text-sm text-neutral-500">{t("noTokens")}</p>
+          {:else}
+            <ul class="grid gap-2">
+              {#each tokens as token (token.id)}
+                <li
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+                >
+                  <div class="min-w-0">
+                    <p class="truncate font-medium">{token.label}</p>
+                    <p class="text-xs text-neutral-500">
+                      {token.prefix}… · {t("created")}
+                      {formatAuthUiDate(token.created, locale)}{token.expiresAt
+                        ? ` · ${t("expires")} ${formatAuthUiDate(token.expiresAt, locale)}`
+                        : ""}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onclick={() => void deleteToken(token.id)}
+                  >
+                    {t("revoke")}
+                  </Button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      </Card>
+    {/if}
+  </div>
+{/if}

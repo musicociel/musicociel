@@ -23,15 +23,15 @@
   import { connectivityState } from "#lib/connectivity.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import CurrentSessionToast from "#lib/CurrentSessionToast.svelte";
-  import Badge from "#lib/ui/Badge.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import Alert from "#lib/ui/Alert.svelte";
-  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
-  import Menu from "#lib/ui/Menu.svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
+  import Menu from "@musicociel/ui/Menu.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
-  import { menuItemClass } from "#lib/ui/menu-classes";
+  import { menuItemClass } from "@musicociel/ui/menu-classes.js";
   import { confirmState } from "#lib/confirm.svelte";
   import { watchTheme } from "#lib/theme";
 
@@ -65,14 +65,9 @@
   const isHome = $derived(routeId === "/");
   const routeTitle = $derived.by(() => {
     if (isHome) return m.home();
-    if (routeId === "/login") return m.signIn();
-    if (routeId === "/join") return m.joinSession();
-    if (routeId === "/devices" || routeId === "/devices/users/[id]")
-      return m.access();
-    if (routeId === "/lib/[library]/access")
-      return m.libraryAccess({ name: page.params.library ?? "" });
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
     if (routeId === "/lib/[library]/setlist/[...path]") return m.setlist();
+    if (routeId === "/display-groups") return m.displayGroupsTitle();
     if (routeId === "/lib/[library]/[...folder]")
       return page.params.library ?? "";
     return m.appName();
@@ -315,6 +310,7 @@
 
 {#if confirmState.pending}
   <ConfirmDialog
+    cancelLabel={m.cancel()}
     title={confirmState.pending.title}
     message={confirmState.pending.message}
     confirmLabel={confirmState.pending.confirmLabel}

@@ -17,12 +17,7 @@ import {
   type SectionMarker,
   type TrackConfig,
 } from "@musicociel/multitrack";
-import {
-  authHeaders,
-  libraryBaseUrl,
-  libraryFileUrl,
-  loadUiConfig,
-} from "./api.js";
+import { libraryBaseUrl, libraryFileUrl, loadUiConfig } from "./api.js";
 import { isLocalLibraryId } from "./local-repositories.js";
 import { repositories } from "./repositories.js";
 
@@ -111,7 +106,7 @@ export async function loadSharedArrangement(
     const pubUrl = `${libraryBaseUrl(library)}/publication.json`;
     const pubRes = await fetcher(pubUrl, {
       cache: "no-store",
-      headers: authHeaders(),
+      headers: {},
     });
     if (!pubRes.ok) return null;
     const manifest = (await pubRes.json()) as PublicationManifest;
@@ -124,7 +119,7 @@ export async function loadSharedArrangement(
     readText = async (path) => {
       const res = await fetcher(libraryFileUrl(library, path), {
         cache: "no-store",
-        headers: authHeaders(),
+        headers: {},
       });
       return res.ok ? await res.text() : undefined;
     };
@@ -249,7 +244,7 @@ export async function fetchSharedTrackBlob(
   }
   const response = await fetcher(libraryFileUrl(library, repoPath), {
     cache: "no-store",
-    headers: authHeaders(),
+    headers: {},
   });
   if (!response.ok) {
     throw new Error(`Could not load audio track: HTTP ${response.status}`);
@@ -272,9 +267,9 @@ export async function uploadLfsBlob(
     return new Promise((resolveUpload, rejectUpload) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url);
-      const headers = authHeaders({
+      const headers = {
         "Content-Type": blob.type || "application/octet-stream",
-      });
+      };
       for (const [key, value] of Object.entries(headers)) {
         xhr.setRequestHeader(key, value);
       }
@@ -322,9 +317,9 @@ export async function uploadLfsBlob(
 
   const res = await fetcher(url, {
     method: "POST",
-    headers: authHeaders({
+    headers: {
       "Content-Type": blob.type || "application/octet-stream",
-    }),
+    },
     body: blob,
   });
   const data = (await res.json().catch(() => ({}))) as {
@@ -560,7 +555,7 @@ export async function saveArrangementToLibrary(
     `/api/libraries/${encodeURIComponent(options.library)}/commit`,
     {
       method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: `Update audio tracks for ${options.songPath}`,
         ...(options.existing?.baseCommit

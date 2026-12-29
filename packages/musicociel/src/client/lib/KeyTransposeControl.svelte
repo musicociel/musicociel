@@ -5,7 +5,7 @@
     keyTransposeOptionLabel,
     keyTransposeOptions,
   } from "./song-layout.js";
-  import StepperControl from "./ui/StepperControl.svelte";
+  import StepperControl from "@musicociel/ui/StepperControl.svelte";
 
   interface Props {
     label: string;

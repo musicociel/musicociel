@@ -4,10 +4,11 @@
   import * as m from "../paraglide/messages.js";
   import { PagedList } from "../paged-list.svelte.js";
   import { formatDirectoryDetails } from "../directory-details.js";
-  import Button from "./Button.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
 
   interface Props {
     kinds: readonly DirectoryKind[];
+    scope?: string;
     exclude?: readonly string[];
     placeholder: string;
     onPick: (entry: DirectoryEntry) => void;
@@ -16,13 +17,15 @@
 
   let {
     kinds,
+    scope,
     exclude = [],
     placeholder,
     onPick,
     disabledReason,
   }: Props = $props();
   const list = new PagedList<DirectoryEntry>(
-    () => `/api/auth/directory?kind=${encodeURIComponent(kinds.join(","))}`,
+    () =>
+      `/api/auth/directory?kind=${encodeURIComponent(kinds.join(","))}${scope ? `&scope=${encodeURIComponent(scope)}` : ""}`,
     { limit: 10 },
   );
   let open = $state(false);

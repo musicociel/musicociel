@@ -11,16 +11,18 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 ## Package Architecture (enforced by `eslint.config.js`)
 
 - **Generic packages** (`@musicociel/plain-yaml`, `@musicociel/git-server`, `@musicociel/publication`, `@musicociel/auth`, `@musicociel/live`, `@musicociel/repository`): must remain framework-agnostic with zero Musicociel domain knowledge. Do not import `@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/format`, `musicociel`, `svelte`, `@sveltejs/*`, or `$app/*`.
+- **Shared UI package** (`@musicociel/ui`): generic Svelte primitives and theme tokens with zero auth or Musicociel domain knowledge and no built-in user-facing messages.
+- **Auth UI package** (`@musicociel/auth-ui`): generic server-served authentication and access-management UI; no Musicociel application or SvelteKit dependencies.
 - **Domain packages** (`@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/opensong`, `@musicociel/format`, `@musicociel/paginate`, `@musicociel/multitrack`): pure TypeScript libraries reusable outside the app.
 - **Browser-safe app logic** (`packages/musicociel/src/core/`, `src/protocol/`, `src/client/lib/`): no `node:*`, no server packages (`@musicociel/git-server`, `@musicociel/auth/server`, `@musicociel/live/server`), and no `svelte` / `@sveltejs/*` / `$app/*` imports. Only Svelte components and routes depend on SvelteKit.
 - **Server & CLI** (`packages/musicociel/src/server/`, `packages/musicociel/bin/musicociel.js`): composes the generic and domain packages.
 
 ## Access Model & Security
 
-- Auth is built on `@musicociel/auth` + Musicociel's `AuthPolicy` (`packages/musicociel/src/protocol/rights.ts`). Local accounts, OIDC providers, temporary Guest Passes, and paired Clients coexist simultaneously (no mutually exclusive auth modes).
+- Auth is built on `@musicociel/auth` + Musicociel's `AuthPolicy` (`packages/musicociel/src/protocol/rights.ts`). Local accounts, OIDC providers, temporary Guest Passes, and paired Devices coexist simultaneously (no mutually exclusive auth modes).
 - `localhost` has **no implicit privileges**. Normal startup never prints access links or QR codes (use `--pair` for a one-use server access link).
 - `server:admin` does **not** imply `display:<id>:output`; screen output requires `display:<id>:output` (and Display Group membership for casting).
-- Clients (`client:<id>`) can never hold `server:admin`, `server:createLibraries`, or `library:<name>:owner`; Passes are restricted by `passAllowed`.
+- Devices (`device:<id>`) can never hold `server:admin`, `server:createLibraries`, or `library:<name>:owner`; Passes are restricted by `passAllowed`.
 - **Library paths**: the UI/API never registers arbitrary filesystem paths. Managed libraries live under the server data directory; external paths are CLI-only (`--lib name=path`).
 - **Git smart-HTTP** (`/git/<library>`): enforces `git_pull`/`git_push` rights and blocks working-tree hooks / `refs/replace` bypasses.
 - **Secrets**: read only from files whose paths are configurable (`cookieSecretFile`, `smtp.passwordFile`, OIDC `clientSecretFile`, `peer.tokenFile`, `peer.peers[].tokenHashFile`), or from stdin (CLI passwords); never from environment variables, command-line arguments, or inline values. Store only a hash when the clear-text value is not needed.

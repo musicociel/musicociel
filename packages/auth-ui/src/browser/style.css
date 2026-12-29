@@ -1,0 +1,69 @@
+@import "@musicociel/ui/theme.css";
+@source "../../../ui/src";
+@source ".";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100dvh;
+  background: #faf9fc;
+  color: #211c29;
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+  font-synthesis: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #100d16;
+    color: #f5f1fa;
+  }
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:not(:disabled),
+a[href],
+summary,
+label[for],
+select:not(:disabled),
+input[type="checkbox"]:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+p,
+h1,
+h2,
+h3 {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.18em;
+}
+
+.auth-ui-loading {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  color: #71717a;
+}

@@ -40,14 +40,17 @@
   import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import * as m from "#lib/paraglide/messages.js";
-  import Alert from "#lib/ui/Alert.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import Card from "#lib/ui/Card.svelte";
-  import Field from "#lib/ui/Field.svelte";
-  import { inputClass } from "#lib/ui/field-classes";
-  import Menu from "#lib/ui/Menu.svelte";
-  import { menuDangerItemClass, menuItemClass } from "#lib/ui/menu-classes";
-  import Modal from "#lib/ui/Modal.svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Card from "@musicociel/ui/Card.svelte";
+  import Field from "@musicociel/ui/Field.svelte";
+  import { inputClass } from "@musicociel/ui/field-classes.js";
+  import Menu from "@musicociel/ui/Menu.svelte";
+  import {
+    menuDangerItemClass,
+    menuItemClass,
+  } from "@musicociel/ui/menu-classes.js";
+  import Modal from "@musicociel/ui/Modal.svelte";
   import {
     libraryFolderHref,
     librarySetlistHref,

@@ -14,7 +14,6 @@ import {
   startServer,
   type RunningServer,
 } from "../src/server/start.js";
-import { appLinkParams } from "../src/core/app-link.js";
 import { loadServerConfig } from "../src/server/config.js";
 import type { MailMessage, Mailer } from "../src/server/mailer.js";
 
@@ -34,7 +33,7 @@ function tokenFromMail(
   purpose: "reset" | "verify",
 ): string {
   const token = message.text.match(
-    new RegExp(`#${purpose}=([^\\s]+)`, "u"),
+    new RegExp(`[?&]${purpose}=([^\\s&]+)`, "u"),
   )?.[1];
   if (!token) throw new Error(`Missing ${purpose} token in test mail`);
   return decodeURIComponent(token);
@@ -56,7 +55,9 @@ async function bootstrapAdmin(
   baseUrl: string,
 ): Promise<{ cookie: string }> {
   const url = await server.getBootstrapUrl();
-  const secret = url?.split("#i=")[1];
+  const secret = url
+    ? (new URL(url).searchParams.get("i") ?? undefined)
+    : undefined;
   if (!secret) throw new Error("Missing bootstrap invite URL");
   const res = await fetch(`${baseUrl}/api/auth/signup`, {
     method: "POST",
@@ -177,28 +178,30 @@ describe("Musicociel server", () => {
       });
       runningServers.push(server);
       const base = `http://127.0.0.1:${server.port}`;
-      const login = await fetch(`${base}/auth/login?provider=authelia`, {
+      const login = await fetch(`${base}/auth/oidc/start?provider=authelia`, {
         redirect: "manual",
       });
       expect(login.status).toBe(302);
       const location = new URL(login.headers.get("location") ?? "");
       expect(location.origin).toBe(issuer);
       expect(location.searchParams.get("redirect_uri")).toBe(
-        `${publicUrl}/auth/callback`,
+        `${publicUrl}/auth/oidc/callback`,
       );
       expect(location.searchParams.get("code_challenge_method")).toBe("S256");
 
-      const link = await fetch(`${base}/auth/link`, { redirect: "manual" });
+      const link = await fetch(`${base}/auth/oidc/link`, {
+        redirect: "manual",
+      });
       expect(link.status).toBe(302);
       expect(link.headers.get("location")).toContain("error=sign_in_required");
 
-      const callback = await fetch(`${base}/auth/callback`, {
+      const callback = await fetch(`${base}/auth/oidc/callback`, {
         redirect: "manual",
       });
       expect(callback.status).toBe(302);
       expect(callback.headers.get("location")).toContain("error=oidc_failed");
 
-      const unknown = await fetch(`${base}/auth/login?provider=unknown`, {
+      const unknown = await fetch(`${base}/auth/oidc/start?provider=unknown`, {
         redirect: "manual",
       });
       expect(unknown.status).toBe(404);
@@ -334,7 +337,7 @@ describe("Musicociel server", () => {
       {
         subject: "anonymous",
         kind: "anonymous",
-        name: "Everyone (public)",
+        name: "anonymous",
       },
       { subject: "user:missing", kind: "user", name: "Unknown" },
     ]);
@@ -399,7 +402,7 @@ describe("Musicociel server", () => {
       body: JSON.stringify({
         label: "Throttle test",
         groups: [],
-        allowLocalSignup: true,
+        grants: [{ scope: "auth", roles: ["localPassword"] }],
         expiresInMinutes: 24 * 60,
       }),
     });
@@ -981,12 +984,12 @@ describe("Musicociel server", () => {
       expiresAt: string;
     };
     expect(linkData.url).toContain(
-      "https://musicociel.example/base/#/login#reset=",
+      "https://musicociel.example/base/auth/login?reset=",
     );
     expect(
       Date.parse(linkData.expiresAt) - Date.parse("2026-01-01T00:00:00Z"),
     ).toBe(24 * 60 * 60 * 1000);
-    const setupToken = appLinkParams(new URL(linkData.url).hash).get("reset");
+    const setupToken = new URL(linkData.url).searchParams.get("reset");
     expect(setupToken).toBeTruthy();
     const setup = await fetch(`${baseUrl}/api/auth/password/reset`, {
       method: "POST",
@@ -1242,6 +1245,46 @@ describe("Musicociel server", () => {
     }).then((r) => r.json())) as Array<{ name: string }>;
     expect(adminList.map((l) => l.name).sort()).toEqual(["choir", "worship"]);
 
+    const anonymousViewer = await fetch(`${baseUrl}/api/auth/grants`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        subject: "anonymous",
+        scope: "library:worship",
+        roles: ["viewer"],
+      }),
+    });
+    expect(anonymousViewer.status).toBe(200);
+    const publicList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
+      r.json(),
+    )) as Array<{ name: string }>;
+    expect(publicList.map((l) => l.name).sort()).toEqual(["choir", "worship"]);
+
+    const lockResponse = await fetch(`${baseUrl}/api/auth/locks`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ scope: "library:worship", subject: "anonymous" }),
+    });
+    expect(lockResponse.status).toBe(201);
+    const { lock } = (await lockResponse.json()) as { lock: { id: string } };
+    const lockedList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
+      r.json(),
+    )) as Array<{ name: string }>;
+    expect(lockedList.map((l) => l.name)).toEqual(["choir"]);
+
+    const unlockResponse = await fetch(
+      `${baseUrl}/api/auth/locks/${encodeURIComponent(lock.id)}`,
+      { method: "DELETE", headers: { Cookie: cookie } },
+    );
+    expect(unlockResponse.status).toBe(204);
+    const unlockedList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
+      r.json(),
+    )) as Array<{ name: string }>;
+    expect(unlockedList.map((l) => l.name).sort()).toEqual([
+      "choir",
+      "worship",
+    ]);
+
     // Delete & archive
     const delRes = await fetch(`${baseUrl}/api/libraries/worship`, {
       method: "DELETE",
@@ -1387,6 +1430,45 @@ describe("Musicociel server", () => {
       "/join",
       "/lib/x/song/y",
     ]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      expect(response.status).toBe(404);
+    }
+  });
+
+  it("serves canonical auth pages and no legacy login or join routes", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-ui-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    for (const path of [
+      "/auth/login",
+      "/auth/join",
+      "/auth/account",
+      "/auth/access",
+    ]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(await response.text()).toContain("auth-ui-bootstrap");
+    }
+    for (const path of [
+      "/auth/assets/auth-ui.js",
+      "/auth/assets/auth-ui.css",
+    ]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      expect(response.status).toBe(200);
+      expect((await response.text()).length).toBeGreaterThan(100);
+    }
+    const config = await fetch(`${baseUrl}/api/auth/ui/config`);
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ isAdmin: false, scopes: [] });
+    for (const path of ["/login", "/join", "/auth/missing"]) {
       const response = await fetch(`${baseUrl}${path}`);
       expect(response.status).toBe(404);
     }

@@ -373,6 +373,10 @@ export interface AccountStore {
     token: string,
     purpose: UserTokenPurpose,
   ): Promise<AccountUserInfo | undefined>;
+  peekUserToken(
+    token: string,
+    purpose: UserTokenPurpose,
+  ): AccountUserInfo | undefined;
   resetPassword(
     token: string,
     password: string,
@@ -734,6 +738,11 @@ export async function createAccountStore(
         await saveUserTokens();
         return publicUser(found.owner);
       });
+    },
+
+    peekUserToken(rawToken, purpose) {
+      const found = findValidUserToken(rawToken, purpose);
+      return found ? publicUser(found.owner) : undefined;
     },
 
     async resetPassword(rawToken, password) {

@@ -18,9 +18,9 @@
   } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
   import { type ChordNameStyle } from "#lib/song-layout";
-  import Badge from "#lib/ui/Badge.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   export interface SongListItem {
     id: string;

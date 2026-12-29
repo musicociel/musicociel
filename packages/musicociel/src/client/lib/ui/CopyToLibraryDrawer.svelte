@@ -9,9 +9,9 @@
   } from "../library-transfer.js";
   import * as m from "../paraglide/messages.js";
   import { convertedPath, convertSong } from "../song-convert.js";
-  import Button from "./Button.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
   import ConversionWarnings from "./ConversionWarnings.svelte";
-  import Drawer from "./Drawer.svelte";
+  import Drawer from "@musicociel/ui/Drawer.svelte";
   import SongFormatSelect from "./SongFormatSelect.svelte";
 
   interface Props {
@@ -150,7 +150,7 @@
   }
 </script>
 
-<Drawer {open} title={m.copyToLibrary()} {onClose}>
+<Drawer closeLabel={m.close()} {open} title={m.copyToLibrary()} {onClose}>
   {#if loading}
     <p class="text-sm text-neutral-500">{m.loading()}</p>
   {:else if targets.length === 0}

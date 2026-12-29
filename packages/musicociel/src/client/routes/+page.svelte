@@ -1,9 +1,9 @@
 <script lang="ts">
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
   import type { NewSessionRequest } from "#lib/session-links";
-  import Menu from "#lib/ui/Menu.svelte";
-  import { menuItemClass } from "#lib/ui/menu-classes";
-  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
+  import Menu from "@musicociel/ui/Menu.svelte";
+  import { menuItemClass } from "@musicociel/ui/menu-classes.js";
+  import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import { resolve } from "$app/paths";
   import { goto } from "$app/navigation";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -20,7 +20,6 @@
     RefreshCw,
   } from "@lucide/svelte";
   import {
-    authHeaders,
     browserFetch,
     checkServerReachability,
     hasLibraryRight,
@@ -52,10 +51,10 @@
     canStartLocalSessions,
     canStartRemoteSessions,
   } from "#lib/session-availability";
-  import Badge from "#lib/ui/Badge.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import Drawer from "#lib/ui/Drawer.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Drawer from "@musicociel/ui/Drawer.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   let libraries = $state<LibraryHead[]>([]);
   let localLibraries = $state<LocalLibraryDescriptor[]>([]);
@@ -435,7 +434,7 @@
     try {
       const response = await fetch("/api/libraries", {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: newLibraryName.trim(),
           public: newLibraryPublic,
@@ -479,7 +478,7 @@
         `/api/libraries/${encodeURIComponent(library.name)}`,
         {
           method: "PATCH",
-          headers: authHeaders({ "Content-Type": "application/json" }),
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ public: !library.public }),
         },
       );
@@ -511,7 +510,7 @@
     try {
       const response = await fetch(
         `/api/libraries/${encodeURIComponent(library.name)}`,
-        { method: "DELETE", headers: authHeaders() },
+        { method: "DELETE", headers: {} },
       );
       if (!response.ok) throw new Error("Could not remove library");
       const store = stores.get(library.name);
@@ -538,7 +537,9 @@
   }
 
   function openLibraryAccess(library: LibraryHead) {
-    void goto(resolve("/lib/[library]/access", { library: library.name }));
+    window.location.assign(
+      `/auth/access?scope=${encodeURIComponent(`library:${library.name}`)}`,
+    );
   }
 
   onMount(() => {
@@ -957,6 +958,7 @@
 </div>
 
 <Drawer
+  closeLabel={m.close()}
   open={addLibraryOpen}
   title={m.addLibrary()}
   onClose={() => (addLibraryOpen = false)}
@@ -1006,6 +1008,7 @@
 
 {#if libraryToRemove}
   <ConfirmDialog
+    cancelLabel={m.cancel()}
     title={m.removeLibrary()}
     message={m.confirmRemoveLibrary({ name: libraryToRemove.name })}
     confirmLabel={m.removeLibrary()}

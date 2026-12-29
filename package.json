@@ -14,16 +14,18 @@
     "build:ts": "npm run paraglide:compile && npm run sync && tsc -b --pretty false",
     "build:package": "npm --workspace musicociel run build:package",
     "build:client": "npm --workspace musicociel run build:client",
-    "build": "npm run build:ts && npm run build:package && npm run build:client",
+    "build": "npm run build:ts && npm run build:auth-ui && npm run build:package && npm run build:client",
     "test:package": "node packages/musicociel/test/package-smoke.mjs",
     "test:e2e": "playwright test --config packages/musicociel/playwright.config.ts",
     "test": "vitest run",
     "lint": "eslint .",
     "typecheck:e2e": "tsc -p packages/musicociel/tsconfig.e2e.json --pretty false",
     "typecheck:client": "npm --workspace musicociel run typecheck:client",
-    "typecheck": "npm run typecheck:e2e && npm run typecheck:client",
+    "typecheck": "npm run typecheck:e2e && npm run typecheck:client && npm run typecheck:auth-ui",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "build:auth-ui": "npm --workspace @musicociel/auth-ui run build:browser",
+    "typecheck:auth-ui": "npm --workspace @musicociel/auth-ui run typecheck"
   },
   "devDependencies": {
     "@eslint/js": "^9.21.0",

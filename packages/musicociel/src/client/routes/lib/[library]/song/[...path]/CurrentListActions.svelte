@@ -24,7 +24,7 @@
     sessionSongActions,
   } from "#lib/session-state";
   import * as m from "#lib/paraglide/messages.js";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     library: string;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import * as m from "#lib/paraglide/messages.js";
-  import Button from "#lib/ui/Button.svelte";
-  import { dismissDialogOnEscape } from "#lib/ui/dialog-escape.js";
+  import Button from "@musicociel/ui/Button.svelte";
+  import { dismissDialogOnEscape } from "@musicociel/ui/dialog-escape.js";
 
   interface Props {
     name: string;

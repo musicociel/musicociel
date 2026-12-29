@@ -65,14 +65,11 @@
     SessionState,
   } from "../../../../protocol/index.js";
   import {
-    authHeaders,
     appBaseUrl,
     appLink,
     appLinkParams,
     browserFetch,
-    deviceIdentity,
     defaultGuestName,
-    ensureDevice,
     getLibraries,
     hasLibraryRight,
     isDefaultGuestName,
@@ -157,11 +154,11 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import SongControls from "#lib/SongControls.svelte";
   import SongText from "#lib/SongText.svelte";
-  import StepperControl from "#lib/ui/StepperControl.svelte";
+  import StepperControl from "@musicociel/ui/StepperControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import { librarySongHref } from "../../library-routes.js";
 
   let { children }: { children: Snippet } = $props();
@@ -549,15 +546,8 @@
   async function refreshApiConfig(): Promise<ApiConfig> {
     apiConfig = await loadApiConfig();
     currentDeviceId =
-      apiConfig.user?.id ??
-      apiConfig.client?.id ??
-      deviceIdentity()?.id ??
-      currentDeviceId;
-    deviceName =
-      apiConfig.user?.name ??
-      apiConfig.client?.label ??
-      deviceIdentity()?.name ??
-      deviceName;
+      apiConfig.user?.id ?? apiConfig.device?.id ?? currentDeviceId;
+    deviceName = apiConfig.user?.name ?? apiConfig.device?.label ?? deviceName;
     return apiConfig;
   }
 
@@ -567,7 +557,7 @@
     if (!sessionsEnabled) return false;
     try {
       const response = await fetch("/api/sessions", {
-        headers: authHeaders(),
+        headers: {},
         cache: "no-store",
       });
       if (response.status === 401 || response.status === 403) return false;
@@ -1111,14 +1101,9 @@
   async function startOrJoin() {
     try {
       await refreshApiConfig();
-      const device = await ensureDevice();
       deviceName =
-        apiConfig?.user?.name ??
-        apiConfig?.client?.label ??
-        device?.name ??
-        defaultGuestName();
-      currentDeviceId =
-        apiConfig?.user?.id ?? apiConfig?.client?.id ?? device?.id ?? "";
+        apiConfig?.user?.name ?? apiConfig?.device?.label ?? defaultGuestName();
+      currentDeviceId = apiConfig?.user?.id ?? apiConfig?.device?.id ?? "";
     } catch (cause) {
       console.error("Could not load device identity", cause);
       message = m.error();
@@ -1140,6 +1125,7 @@
       try {
         const device = await renameDevice(
           pseudoDraft.trim() || defaultGuestName(),
+          "user",
         );
         deviceName = device.name;
         currentDeviceId = device.id;
@@ -1969,25 +1955,14 @@
         reconcileViewedEntry();
         await loadSessionSong();
       }
-      let device: Awaited<ReturnType<typeof ensureDevice>> | undefined;
-      try {
-        device = await ensureDevice();
-      } catch {
-        connectivityState.server = "offline";
-      }
       if (disposed) return;
-      currentDeviceId = device?.id ?? deviceIdentity()?.id ?? "";
+      currentDeviceId = "";
       deviceName =
-        device?.name ??
-        deviceIdentity()?.name ??
-        localStorage.getItem("musicociel.deviceName") ??
-        defaultGuestName();
+        localStorage.getItem("musicociel.deviceName") ?? defaultGuestName();
       const socketUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
       client = new LiveClient({
         url: socketUrl,
         WebSocket: WebSocket as unknown as SocketConstructor,
-        token: () =>
-          localStorage.getItem("musicociel.deviceToken") ?? undefined,
       });
       unsubscribe = client.subscribe(applyMessage);
       unsubscribeConnection = client.connected.subscribe((value) => {
@@ -2285,6 +2260,7 @@
         </div>
       {/if}
       <StatusOverlay
+        loadingText={m.loading()}
         error={!sessionPanelOpen ? message : ""}
         status={preloadTotal &&
         (preloadCompleted < preloadTotal || preloadFailed)

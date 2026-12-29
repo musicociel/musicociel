@@ -36,15 +36,11 @@ test("projector options and paired displays follow live sessions", async ({
       "e2e.setlist.musicociel",
     );
     const backgroundUpload = await page.evaluate(async (contents) => {
-      const token = localStorage.getItem("musicociel.deviceToken");
       const response = await fetch(
         "/api/libraries/e2e/files/phase3-background.svg",
         {
           method: "PUT",
-          headers: {
-            Authorization: `Bearer ${token ?? ""}`,
-            "Content-Type": "image/svg+xml",
-          },
+          headers: { "Content-Type": "image/svg+xml" },
           body: contents,
         },
       );
@@ -94,7 +90,7 @@ test("projector options and paired displays follow live sessions", async ({
       displayGroup: { id: string };
     };
     const pairingResponse = await page.request.post(
-      `${server.localUrl}/api/auth/clients/pair`,
+      `${server.localUrl}/api/auth/devices/pair`,
       {
         data: {
           extra: { displayGroupId: displayGroup.id },
@@ -118,15 +114,15 @@ test("projector options and paired displays follow live sessions", async ({
     const display = await displayContext.newPage();
     const redeemedResponse = display.waitForResponse(
       (response) =>
-        new URL(response.url()).pathname === "/api/auth/clients/pair/redeem" &&
+        new URL(response.url()).pathname === "/api/auth/devices/pair/redeem" &&
         response.request().method() === "POST",
     );
     await display.setViewportSize({ width: 1280, height: 720 });
     await gotoApp(
       display,
-      appUrl(server.localUrl, "/join", { c: pairing.secret }),
+      `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
-    const continueLink = display.getByRole("link", {
+    const continueLink = display.getByRole("button", {
       name: "Continue",
       exact: true,
     });

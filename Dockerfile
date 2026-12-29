@@ -6,6 +6,7 @@ WORKDIR /src
 # Copy manifests first for dependency layer caching
 COPY package.json package-lock.json ./
 COPY packages/auth/package.json packages/auth/
+COPY packages/auth-ui/package.json packages/auth-ui/
 COPY packages/chordpro/package.json packages/chordpro/
 COPY packages/chords/package.json packages/chords/
 COPY packages/format/package.json packages/format/
@@ -19,6 +20,7 @@ COPY packages/paginate/package.json packages/paginate/
 COPY packages/plain-yaml/package.json packages/plain-yaml/
 COPY packages/publication/package.json packages/publication/
 COPY packages/repository/package.json packages/repository/
+COPY packages/ui/package.json packages/ui/
 
 RUN npm ci
 

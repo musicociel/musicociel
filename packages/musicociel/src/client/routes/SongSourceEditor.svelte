@@ -15,14 +15,14 @@
     type ChordNameStyle,
   } from "#lib/song-layout";
   import SongText from "#lib/SongText.svelte";
-  import Alert from "#lib/ui/Alert.svelte";
-  import Button from "#lib/ui/Button.svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
   import ConversionWarnings from "#lib/ui/ConversionWarnings.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
-  import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
+  import SegmentedControl from "@musicociel/ui/SegmentedControl.svelte";
   import SongFormatSelect from "#lib/ui/SongFormatSelect.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import type { SongFormat } from "../../core/index.js";
   import { installUnsavedGuard } from "./unsaved-guard.js";
 
@@ -182,7 +182,7 @@
     </div>
   {/if}
   <div class="relative min-h-0 flex-1">
-    <StatusOverlay {loading} {error} />
+    <StatusOverlay loadingText={m.loading()} {loading} {error} />
     {#if canEdit}
       <div
         class="grid h-full min-h-0 gap-3 overflow-hidden p-3 md:grid-cols-2 md:p-4"

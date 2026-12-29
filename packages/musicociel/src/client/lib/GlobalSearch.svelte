@@ -35,7 +35,7 @@
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import type { NewSessionRequest } from "#lib/session-links";
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
-  import SegmentedControl from "#lib/ui/SegmentedControl.svelte";
+  import SegmentedControl from "@musicociel/ui/SegmentedControl.svelte";
   import type { SessionPlanEntry } from "../../protocol/index.js";
   import { globalSearchQuery } from "#lib/global-search-state";
   import {
@@ -44,9 +44,9 @@
   } from "#lib/global-search-index.svelte";
   import { GLOBAL_SEARCH_OPEN_EVENT } from "#lib/header-search";
   import * as m from "#lib/paraglide/messages.js";
-  import Button from "#lib/ui/Button.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import type { GlobalSearchSong } from "#lib/global-search";
 
   interface Props {
@@ -463,7 +463,7 @@
       />
     </header>
     <div class="relative min-h-0 flex-1">
-      <StatusOverlay {loading} {error} />
+      <StatusOverlay loadingText={m.loading()} {loading} {error} />
       <div
         class="h-full min-h-0 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
         onscroll={() => searchInput?.blur()}

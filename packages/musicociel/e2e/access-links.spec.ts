@@ -60,8 +60,6 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
       .click();
     expect((await pauseResponse).status()).toBe(200);
     await expect(passCard().getByText("Paused", { exact: true })).toBeVisible();
-    await expect(share.locator('img[src^="data:"]')).toHaveCount(0);
-    await expect(share.locator("input[readonly]")).toHaveCount(0);
     await expect.poll(canSeeSession).toBe(false);
 
     const deleteResponse = page.waitForResponse(
@@ -70,7 +68,7 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
         response.request().method() === "DELETE",
     );
     await passCard()
-      .getByRole("button", { name: "Delete", exact: true })
+      .getByRole("button", { name: "Revoke", exact: true })
       .click();
     expect((await deleteResponse).status()).toBe(204);
     await expect(passCard()).toHaveCount(0);
@@ -93,11 +91,9 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
         response.request().method() === "DELETE",
     );
     await deletedPassCard()
-      .getByRole("button", { name: "Delete", exact: true })
+      .getByRole("button", { name: "Revoke", exact: true })
       .click();
     expect((await removeCreatedPass).status()).toBe(204);
-    await expect(deletedShare.locator('img[src^="data:"]')).toHaveCount(0);
-    await expect(deletedShare.locator("input[readonly]")).toHaveCount(0);
   } finally {
     await guestContext?.close();
   }

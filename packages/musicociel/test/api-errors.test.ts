@@ -53,7 +53,7 @@ describe("API error messages", () => {
     const roleText = formatBlockedRoles(roles);
     const fallback = () => "Fallback message";
     const membership = apiErrorMessage(
-      "group_not_allowed_for_client",
+      "group_not_allowed_for_device",
       fallback,
       { blockedRoles: roles },
     );
@@ -62,7 +62,7 @@ describe("API error messages", () => {
       devices: [{ id: "client-1", label: "Booth device" }],
     });
     const directGrant = apiErrorMessage(
-      "role_not_allowed_for_client",
+      "role_not_allowed_for_device",
       fallback,
       { blockedRoles: roles },
     );

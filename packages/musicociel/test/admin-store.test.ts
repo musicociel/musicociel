@@ -52,13 +52,13 @@ describe("Git-backed admin store", () => {
       password: "password123",
     });
     await auth.grantSystem(`user:${user.id}`, "server", ["admin"]);
-    const { client } = await auth.createClientAsSystem("Projector", "display");
-    const group = await displaysA.create("Sanctuary", [client.id]);
+    const { device } = await auth.createDeviceAsSystem("Projector");
+    const group = await displaysA.create("Sanctuary", [device.id]);
     await auth.flush();
 
     const files = await adminStore.list("");
     expect(files).toContain(`users/${user.id}.json`);
-    expect(files).toContain(`clients/${client.id}.json`);
+    expect(files).toContain(`devices/${device.id}.json`);
     expect(files).toContain(`display-groups/${group.id}.json`);
     expect(files.some((f) => f.startsWith("grants/"))).toBe(true);
     expect(files).not.toContain("cookie-secret");

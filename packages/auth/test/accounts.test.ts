@@ -490,6 +490,7 @@ describe("local accounts, sessions, and PATs", () => {
   it("intersects scoped PAT rights with the user's effective rights", async () => {
     const dir = await makeTempDir();
     const accounts = await createAccountStore(dir);
+    let patEditorAllowed = true;
     const auth = await createAuth({
       dataDir: dir,
       policy: {
@@ -499,7 +500,10 @@ describe("local accounts, sessions, and PATs", () => {
         },
         admin: { scope: "server", role: "admin" },
         passAllowed: () => false,
-        clientAllowed: () => false,
+        deviceAllowed: () => false,
+        patAllowed: (scope, role) =>
+          scope.startsWith("library:") &&
+          (role === "viewer" || (patEditorAllowed && role === "editor")),
       },
     });
     const alice = await accounts.createUser({
@@ -532,6 +536,29 @@ describe("local accounts, sessions, and PATs", () => {
     expect(auth.can(patPrincipal, "library:hymns", "owner")).toBe(false);
     expect(auth.can(patPrincipal, "library:other", "viewer")).toBe(false);
     expect(auth.can(patPrincipal, "server", "admin")).toBe(false);
+
+    const { token: unscopedToken } = await accounts.createPat({
+      user: {
+        id: alice.id,
+        name: alice.name,
+        localUsername: alice.localUsername,
+        identities: alice.identities,
+        groups: [],
+      },
+      label: "Unscoped automation",
+    });
+    const unscoped = await accounts.resolvePat(unscopedToken);
+    const unscopedPrincipal = {
+      user: unscoped!.user,
+      patId: unscoped!.pat.id,
+    };
+    expect(auth.can(unscopedPrincipal, "library:hymns", "editor")).toBe(true);
+    expect(auth.can(unscopedPrincipal, "server", "admin")).toBe(false);
+
+    patEditorAllowed = false;
+    expect(auth.can(patPrincipal, "library:hymns", "editor")).toBe(false);
+    expect(auth.can(patPrincipal, "library:hymns", "viewer")).toBe(true);
+    expect(auth.can(unscopedPrincipal, "library:hymns", "editor")).toBe(false);
     // PATs cannot grant rights or mutate auth state even if unscoped.
     await expect(
       auth.createGroup(

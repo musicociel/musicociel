@@ -1,6 +1,6 @@
 import * as m from "#lib/paraglide/messages.js";
 
-export function rightLabel(role: string, _scope = ""): string {
+export function rightLabel(role: string, scope = ""): string {
   switch (role) {
     case "admin":
       return m.rightAdmin();
@@ -28,6 +28,14 @@ export function rightLabel(role: string, _scope = ""): string {
       return m.rightDisplayOutput();
     case "cast":
       return m.rightCast();
+    case "localPassword":
+      return m.rightLocalPassword();
+    case "signIn":
+      return m.rightOidcSignIn({
+        provider: scope.startsWith("auth:oidc:")
+          ? scope.slice("auth:oidc:".length)
+          : "",
+      });
     default:
       return role;
   }
@@ -39,6 +47,11 @@ export function includedIn(role: string, scope = ""): string {
 
 export function scopeLabel(scope: string, name = ""): string {
   if (scope === "server") return m.scopeServer();
+  if (scope === "auth") return m.scopeAuthentication();
+  if (scope.startsWith("auth:oidc:"))
+    return m.scopeOidcProviderName({
+      name: name || scope.slice("auth:oidc:".length),
+    });
   if (scope.startsWith("library:"))
     return m.scopeLibraryName({ name: name || scope.slice("library:".length) });
   if (scope.startsWith("session:"))

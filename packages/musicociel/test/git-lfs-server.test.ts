@@ -90,7 +90,10 @@ describe("Server Git LFS endpoints and transparent read-API resolution", () => {
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
     try {
-      const bootstrapSecret = (await server.getBootstrapUrl())?.split("#i=")[1];
+      const bootstrapSecret = (await server.getBootstrapUrl())
+        ? (new URL((await server.getBootstrapUrl())!).searchParams.get("i") ??
+          undefined)
+        : undefined;
       if (!bootstrapSecret) throw new Error("Missing bootstrap invite URL");
       const signup = await fetch(`${baseUrl}/api/auth/signup`, {
         method: "POST",
@@ -294,7 +297,10 @@ describe("Server Git LFS endpoints and transparent read-API resolution", () => {
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
     try {
-      const bootstrapSecret = (await server.getBootstrapUrl())?.split("#i=")[1];
+      const bootstrapSecret = (await server.getBootstrapUrl())
+        ? (new URL((await server.getBootstrapUrl())!).searchParams.get("i") ??
+          undefined)
+        : undefined;
       if (!bootstrapSecret) throw new Error("Missing bootstrap invite URL");
       const signup = await fetch(`${baseUrl}/api/auth/signup`, {
         method: "POST",
@@ -378,7 +384,10 @@ describe("Server Git LFS endpoints and transparent read-API resolution", () => {
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
     try {
-      const bootstrapSecret = (await server.getBootstrapUrl())?.split("#i=")[1];
+      const bootstrapSecret = (await server.getBootstrapUrl())
+        ? (new URL((await server.getBootstrapUrl())!).searchParams.get("i") ??
+          undefined)
+        : undefined;
       if (!bootstrapSecret) throw new Error("Missing bootstrap invite URL");
       const signup = await fetch(`${baseUrl}/api/auth/signup`, {
         method: "POST",

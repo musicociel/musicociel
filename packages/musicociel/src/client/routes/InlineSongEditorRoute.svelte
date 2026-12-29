@@ -3,7 +3,7 @@
   import { page } from "$app/state";
   import * as m from "#lib/paraglide/messages.js";
   import HeaderStart from "#lib/HeaderStart.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import InlineSongEditor from "./InlineSongEditor.svelte";
   import {
     INLINE_EDITING,
@@ -51,6 +51,7 @@
     </header>
     <div class="relative min-h-0 flex-1">
       <StatusOverlay
+        loadingText={m.loading()}
         loading={!editing.ready}
         error={editing.ready ? m.error() : ""}
       />

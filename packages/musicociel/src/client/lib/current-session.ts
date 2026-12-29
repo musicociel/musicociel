@@ -3,7 +3,6 @@ import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
 import type { SessionPlanEntry } from "../../protocol/index.js";
 import { apiErrorMessage } from "./api-errors.js";
 import * as m from "./paraglide/messages.js";
-import { authHeaders } from "./api.js";
 import {
   applySessionMessage,
   appendPlanEntryOnce,
@@ -246,7 +245,7 @@ export async function validateCurrentSession(): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
   try {
     const response = await fetch("/api/sessions", {
-      headers: authHeaders(),
+      headers: {},
       cache: "no-store",
     });
     if (response.status === 401 || response.status === 403) {
@@ -345,7 +344,6 @@ function withJoinedSession<T>(
     const client = new LiveClient({
       url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
       WebSocket: WebSocket as unknown as SocketConstructor,
-      token: () => localStorage.getItem("musicociel.deviceToken") ?? undefined,
     });
     let settled = false;
     let messageHandler: ((message: SocketMessage) => void) | undefined;

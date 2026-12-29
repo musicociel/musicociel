@@ -7,6 +7,7 @@ import {
   addSongToSessionPlan,
   closeSessionPanel,
   createGuestPass,
+  createGuestPassFromUi,
   desktopViewport,
   expectPageFits,
   joinSession,
@@ -1356,17 +1357,18 @@ test("inline Guest QR and plan menus stay within the session panel", async ({
   server,
 }) => {
   await authenticateAsAdmin(page, server);
-  await startSession(page, server, "Nested dialog Escape");
+  const roomId = await startSession(page, server, "Nested dialog Escape");
+  await createGuestPassFromUi(page, {
+    label: "Nested guest",
+    role: "follower",
+  });
+  await expect(
+    page.getByRole("img", { name: "QR code", exact: true }),
+  ).toBeVisible();
+  await gotoApp(page, appUrl(server.localUrl, `/session/${roomId}`));
   await openSessionPanel(page);
 
   const panel = page.getByRole("dialog", { name: "Session", exact: true });
-  await openSessionShare(page);
-  const share = page.getByRole("main");
-  await share.getByRole("button", { name: "Create Guest QR" }).click();
-  await expect(
-    share.getByRole("img", { name: "Guest pass QR code" }),
-  ).toBeVisible();
-  await openSessionPanel(page);
 
   await page.setViewportSize({ width: 320, height: 640 });
   const planActions = page
@@ -1382,12 +1384,12 @@ test("inline Guest QR and plan menus stay within the session panel", async ({
   await expect(planActions).toBeFocused();
 });
 
-test("session access section stays stable while grants load", async ({
+test("canonical session access layout stays stable while grants load", async ({
   page,
   server,
 }) => {
   await authenticateAsAdmin(page, server);
-  const roomId = await startSession(page, server, "Stable people controls");
+  const roomId = await startSession(page, server, "Stable access controls");
 
   let releaseLoad = () => {};
   let markLoadStarted = () => {};
@@ -1414,54 +1416,30 @@ test("session access section stays stable while grants load", async ({
   });
 
   try {
-    await openSessionShare(page);
-    const panel = page.getByRole("main");
-    const peopleTab = panel.getByRole("tab", {
-      name: "People",
+    await page.goto(
+      `${server.localUrl}/auth/access?scope=${encodeURIComponent(`session:${roomId}`)}`,
+    );
+    const heading = page.getByRole("heading", {
+      name: "Who has access?",
       exact: true,
     });
-    const beforeTab = await peopleTab.boundingBox();
-    expect(beforeTab).not.toBeNull();
-    await peopleTab.click();
+    await expect(heading).toBeVisible();
     await loadStarted;
-
-    const duringTab = await peopleTab.boundingBox();
-    expect(duringTab).not.toBeNull();
-    expect(duringTab!.x).toBeCloseTo(beforeTab!.x, 1);
-    expect(duringTab!.y).toBeCloseTo(beforeTab!.y, 1);
-    expect(duringTab!.width).toBeCloseTo(beforeTab!.width, 1);
-    expect(duringTab!.height).toBeCloseTo(beforeTab!.height, 1);
-
-    const people = panel.locator("#session-people-tab");
-    const rolesHeading = people.getByRole("heading", {
-      name: "Session roles",
-      exact: true,
-    });
-    const subjectPicker = people.getByRole("combobox", {
-      name: "Find a person, group, or device",
-      exact: true,
-    });
-    await expect(rolesHeading).toBeVisible();
-    await expect(subjectPicker).toBeVisible();
-    const during = await rolesHeading.boundingBox();
+    const during = await heading.boundingBox();
     expect(during).not.toBeNull();
 
     releaseLoad();
-    await expect(peopleTab).toBeEnabled();
-    await expect(subjectPicker).toBeEnabled();
-    const after = await rolesHeading.boundingBox();
+    await expect(
+      page.getByText("Some access may be inherited or dynamic.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const after = await heading.boundingBox();
     expect(after).not.toBeNull();
     expect(after!.x).toBeCloseTo(during!.x, 1);
     expect(after!.y).toBeCloseTo(during!.y, 1);
     expect(after!.width).toBeCloseTo(during!.width, 1);
     expect(after!.height).toBeCloseTo(during!.height, 1);
-
-    const afterTab = await peopleTab.boundingBox();
-    expect(afterTab).not.toBeNull();
-    expect(afterTab!.x).toBeCloseTo(beforeTab!.x, 1);
-    expect(afterTab!.y).toBeCloseTo(beforeTab!.y, 1);
-    expect(afterTab!.width).toBeCloseTo(beforeTab!.width, 1);
-    expect(afterTab!.height).toBeCloseTo(beforeTab!.height, 1);
   } finally {
     releaseLoad();
     if (heldLoad) await loadContinued;

@@ -77,7 +77,7 @@ function createServer(
       })
       .toBeTruthy();
     const url = extractBootstrapUrl();
-    const secret = url?.split("#i=")[1];
+    const secret = url ? new URL(url).searchParams.get("i") : null;
     if (!secret) throw new Error("Bootstrap URL not found in server output");
     const res = await fetch(`${localUrl}/api/auth/signup`, {
       method: "POST",

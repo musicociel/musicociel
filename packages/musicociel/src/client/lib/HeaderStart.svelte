@@ -4,7 +4,7 @@
   import CurrentSessionButton from "./CurrentSessionButton.svelte";
   import HeaderSearchButton from "./HeaderSearchButton.svelte";
   import * as m from "./paraglide/messages.js";
-  import IconButton from "./ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     sessionPage?: boolean;

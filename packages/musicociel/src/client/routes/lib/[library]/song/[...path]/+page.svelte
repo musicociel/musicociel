@@ -1,6 +1,6 @@
 <script lang="ts">
   import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
-  import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
+  import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -49,13 +49,13 @@
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import Badge from "#lib/ui/Badge.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
   import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
   import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import { createRehearsal } from "./rehearsal.svelte";
   import CurrentListActions from "./CurrentListActions.svelte";
   import { useReturnToParent } from "../../../../return-to-parent.js";
@@ -528,7 +528,7 @@
     class="relative min-h-0 flex-1 overflow-auto overscroll-contain"
     tabindex="-1"
   >
-    <StatusOverlay {loading} {error} />
+    <StatusOverlay loadingText={m.loading()} {loading} {error} />
     {#if source}
       <SongText
         song={source}
@@ -576,6 +576,7 @@
 
 {#if deleteConfirmOpen}
   <ConfirmDialog
+    cancelLabel={m.cancel()}
     title={m.deleteSong()}
     message={m.confirmDeleteSong()}
     confirmLabel={m.delete()}

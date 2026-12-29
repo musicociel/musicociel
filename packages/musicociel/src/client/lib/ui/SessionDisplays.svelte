@@ -2,8 +2,8 @@
   import { onMount } from "svelte";
   import { apiErrorMessage } from "../api-errors.js";
   import * as m from "../paraglide/messages.js";
-  import Badge from "./Badge.svelte";
-  import Button from "./Button.svelte";
+  import Badge from "@musicociel/ui/Badge.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
 
   interface DisplayGroupRow {
     id: string;

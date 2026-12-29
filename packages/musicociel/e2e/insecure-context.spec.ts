@@ -3,7 +3,6 @@ import {
   authenticateAsAdmin,
   openAccessPage,
   openLibraryActions,
-  selectSubjectByName,
   gotoApp,
 } from "./helpers.js";
 
@@ -35,48 +34,54 @@ test("access pickers work without secure-context-only browser APIs", async ({
   await openAccessPage(page, server);
   await page.getByRole("button", { name: "Groups", exact: true }).click();
   await page.getByPlaceholder("Group name", { exact: true }).fill(groupName);
-  await page.getByRole("button", { name: "Create group", exact: true }).click();
-  await expect(page.getByText(groupName, { exact: true })).toBeVisible();
-
-  await page.getByRole("button", { name: "Invites", exact: true }).click();
-  await page.getByRole("button", { name: "New invite", exact: true }).click();
-  await expectNoPageErrors();
-  const inviteDrawer = page.getByRole("dialog", { name: "New invite" });
-  await inviteDrawer.getByLabel("Invite label").fill("Picker regression");
-  await selectSubjectByName(page, "Find a group", groupName);
-  await expectNoPageErrors();
-  await inviteDrawer
-    .getByRole("button", { name: "Create invite", exact: true })
-    .click();
-  await expect(inviteDrawer.locator("code")).toBeVisible();
-  await expectNoPageErrors();
-
-  await openAccessPage(page, server);
-  await page.getByRole("button", { name: "Groups", exact: true }).click();
-  const group = page.locator("article").filter({ hasText: groupName });
-  await group.getByRole("button", { name: "Members", exact: true }).click();
-  await group
-    .getByPlaceholder("Add a person or device", { exact: true })
-    .click();
+  await page.getByRole("button", { name: "New group", exact: true }).click();
   await expect(
-    group.getByRole("listbox", { name: "Add a person or device" }),
+    page.locator("article").filter({ hasText: groupName }),
   ).toBeVisible();
   await expectNoPageErrors();
 
-  await openAccessPage(page, server);
+  await page.getByRole("button", { name: "Invites", exact: true }).click();
+  await page
+    .getByLabel("Invite label", { exact: true })
+    .fill("Picker regression");
+  await page.getByRole("checkbox", { name: groupName, exact: true }).check();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.locator('img[src^="data:"]')).toBeVisible();
+  await expect(page.locator("input[readonly]").first()).toBeVisible();
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
+  await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+  await expectNoPageErrors();
+
+  await page.getByRole("button", { name: "Groups", exact: true }).click();
+  const group = page.locator("article").filter({ hasText: groupName });
+  await group.getByRole("combobox", { name: "Add member" }).click();
+  await expect(
+    group.getByRole("listbox", { name: "Add member" }),
+  ).toBeVisible();
+  await expectNoPageErrors();
+
   await page.getByRole("button", { name: "Devices", exact: true }).click();
+  await page
+    .getByLabel("Device label", { exact: true })
+    .fill("Insecure device");
+  await page.getByRole("checkbox", { name: groupName, exact: true }).check();
   await page.getByRole("button", { name: "Pair device", exact: true }).click();
-  await selectSubjectByName(page, "Find a group", groupName);
+  await expect(page.locator('img[src^="data:"]')).toBeVisible();
   await expectNoPageErrors();
 
   await gotoApp(page, server.localUrl);
   await openLibraryActions(page, "e2e");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  await expect(page).toHaveURL(/\/lib\/e2e\/access/u);
-  const accessDrawer = page.getByRole("main");
-  await selectSubjectByName(page, "Find a person, group, or device", groupName);
   await expect(
-    accessDrawer.getByRole("button", { name: "Grant access", exact: true }),
+    page.getByRole("heading", { name: "Access management", exact: true }),
+  ).toBeVisible();
+  const picker = page.getByPlaceholder("Search users, groups or devices", {
+    exact: true,
+  });
+  await picker.fill(groupName);
+  await page.getByRole("option", { name: new RegExp(groupName, "u") }).click();
+  await expect(
+    page.getByRole("radio", { name: "Viewer", exact: true }),
   ).toBeVisible();
   await expectNoPageErrors();
 });

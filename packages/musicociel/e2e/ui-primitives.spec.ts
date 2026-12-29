@@ -31,13 +31,14 @@ test("header menu closes on Escape and outside click, and keeps a dark theme on 
 
   await openMoreMenu(page);
   await menu.getByRole("combobox", { name: "Theme" }).selectOption("dark");
-  await gotoApp(page, appUrl(server.localUrl, "/login"));
+  await page.goto(`${server.localUrl}/auth/login`);
   await expect(page.locator("html")).toHaveClass(/dark/u);
   const card = page.locator("section").first();
   await expect(card).toBeVisible();
   await expect(card).not.toHaveCSS("background-color", "rgb(255, 255, 255)");
 
   await gotoApp(page, appUrl(server.localUrl, "/projector"));
+  await page.locator(".projector-screen").waitFor();
   await page.mouse.move(100, 100);
   await page.getByRole("button", { name: "Full screen", exact: true }).click();
   await page.mouse.move(200, 200);

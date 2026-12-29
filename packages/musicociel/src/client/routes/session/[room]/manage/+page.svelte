@@ -7,12 +7,11 @@
     isLoopbackHostname,
     onlyLoopbackServerUrls,
   } from "#lib/session-links";
-  import AccessLinks from "#lib/ui/AccessLinks.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import SessionDisplays from "#lib/ui/SessionDisplays.svelte";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import { useReturnToParent } from "../../../return-to-parent.js";
   import { SESSION_MANAGE, type SessionManage } from "../context.js";
 
@@ -72,7 +71,7 @@
     <div class="mx-auto grid w-full max-w-2xl min-w-0 gap-5 p-4">
       {#if session.message}
         <div class="relative h-0">
-          <StatusOverlay error={session.message} />
+          <StatusOverlay loadingText={m.loading()} error={session.message} />
         </div>
       {/if}
       {#if tab}
@@ -131,13 +130,15 @@
               </select>
             </label>
           {/if}
-          <AccessLinks
-            serverBaseUrl={session.selectedServerUrl}
-            scope={session.scope}
-            active
-            ended={session.ended}
-            refreshVersion={session.linksRevision}
-          />
+          <!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
+          <!-- eslint-disable svelte/no-navigation-without-resolve -->
+          <a
+            class="inline-flex min-h-10 items-center justify-center rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"
+            href={`/auth/access?scope=${encodeURIComponent(session.scope)}`}
+          >
+            {m.manageAccess()}
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
           <SessionDisplays room={session.room} active />
         </div>
       {:else if tab === "people"}
@@ -155,13 +156,12 @@
             canManageRights={session.canManageRights}
             active
             ended={session.ended}
-            refreshVersion={session.peopleRevision}
           />
         </div>
       {:else}
         <p class="relative min-h-10 text-sm">
           {#if !session.ready}
-            <StatusOverlay loading />
+            <StatusOverlay loadingText={m.loading()} loading />
           {:else if session.ended}
             {m.sessionEnded()}
           {:else}

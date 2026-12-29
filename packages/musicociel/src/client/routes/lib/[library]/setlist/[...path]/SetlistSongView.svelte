@@ -13,8 +13,8 @@
   } from "#lib/song-layout";
   import * as m from "#lib/paraglide/messages.js";
   import SongText from "#lib/SongText.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     comment: string | undefined;

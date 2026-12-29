@@ -17,13 +17,23 @@ import {
   type AdminFileStore,
 } from "./store.js";
 import {
+  DEVICE_COOKIE_NAME,
+  PASS_COOKIE_NAME,
+  formatAuthCookie,
+} from "./auth-cookies.js";
+import {
+  AUTH_LOCAL_PASSWORD_ROLE,
+  AUTH_METHOD_SCOPE,
+  AUTH_OIDC_SIGN_IN_ROLE,
   bearerToken,
-  clientCode,
-  clientSubject,
+  deviceCode,
+  deviceSubject,
   expandScopeRoles,
   groupSubject,
   isAdminGrant,
-  isClientSubject,
+  isAnyDeviceSubject,
+  isAuthMethodScope,
+  isDeviceSubject,
   isGroupSubject,
   isUserSubject,
   isValidRole,
@@ -31,8 +41,11 @@ import {
   userSubject,
   validRolesForScope,
   validSubject,
+  type AccessLock,
+  type AccessLockInput,
   type AuthPolicy,
-  type ClientInfo,
+  type DeviceInfo,
+  type GrantLevel,
   type GroupInfo,
   type PassGrant,
   type PassInfo,
@@ -42,15 +55,18 @@ import {
 import { paginate, parsePageParams } from "./pagination.js";
 
 export * from "./cookies.js";
+export {
+  DEVICE_COOKIE_NAME,
+  PASS_COOKIE_NAME,
+  clearPassCookieHeader,
+} from "./auth-cookies.js";
+export * from "./account-routes.js";
 export * from "./accounts.js";
 export * from "./directory.js";
 export * from "./merge.js";
 export * from "./oidc.js";
 export * from "./pagination.js";
 export * from "./store.js";
-
-export const CLIENT_COOKIE_NAME = "musicociel_client";
-export const PASS_COOKIE_NAME = "musicociel_pass";
 
 const DEFAULT_PASS_MINUTES = 24 * 60;
 const MAX_PASS_MINUTES = 365 * 24 * 60;
@@ -65,8 +81,13 @@ export interface GrantRecord {
   subject: string;
   scope: string;
   roles: string[];
+  level?: GrantLevel;
   grantedBy: string;
   created: string;
+}
+
+export interface LeveledPassGrant extends PassGrant {
+  level: GrantLevel;
 }
 
 export interface InviteRecord {
@@ -76,7 +97,7 @@ export interface InviteRecord {
   secret: string;
   grants: PassGrant[];
   groups: string[];
-  allowLocalSignup: boolean;
+  level?: GrantLevel;
   maxUses?: number;
   uses: number;
   expires?: string;
@@ -90,6 +111,7 @@ export interface PassLinkRecord {
   label: string;
   secret: string;
   grants: PassGrant[];
+  level?: GrantLevel;
   expires: string;
   disabled: boolean;
   created: string;
@@ -100,11 +122,11 @@ export interface PairingRecord {
   id: string;
   secret: string;
   label: string;
-  kind?: string;
-  reconnectClientId?: string;
-  redeemedClientId?: string;
+  reconnectDeviceId?: string;
+  redeemedDeviceId?: string;
   grants: PassGrant[];
   groups: string[];
+  level?: GrantLevel;
   extra?: unknown;
   expires: string;
   used: boolean;
@@ -112,35 +134,38 @@ export interface PairingRecord {
   createdBy: string;
 }
 
-interface ClientRecord {
+interface DeviceRecord {
   id: string;
   label: string;
-  kind?: string;
   hash: string;
   created: string;
   lastSeen: string;
 }
 
-export interface ListedClient {
-  client: ClientInfo;
-  grants: PassGrant[];
+export interface ListedDevice {
+  device: DeviceInfo;
+  grants: LeveledPassGrant[];
   groups: string[];
 }
 
 export interface ListedGroup extends GroupInfo {
-  grants: PassGrant[];
+  grants: LeveledPassGrant[];
 }
 
 export interface ScopeGrantEntry {
   subject: string;
   roles: string[];
+  level: GrantLevel;
+  lockedRoles?: string[];
+  partiallyLockedRoles?: string[];
+  inheritedRoles?: string[];
 }
 
 export interface CreateInviteOptions {
   label?: string;
   grants?: PassGrant[];
   groups?: string[];
-  allowLocalSignup?: boolean;
+  level?: GrantLevel;
   expiresInMinutes?: number;
   maxUses?: number;
 }
@@ -148,15 +173,16 @@ export interface CreateInviteOptions {
 export interface CreatePassOptions {
   label?: string;
   grants: PassGrant[];
+  level?: GrantLevel;
   expiresInMinutes?: number;
 }
 
 export interface CreatePairingOptions {
   label?: string;
-  kind?: string;
-  reconnectClientId?: string;
+  reconnectDeviceId?: string;
   grants?: PassGrant[];
   groups?: string[];
+  level?: GrantLevel;
   extra?: unknown;
 }
 
@@ -167,13 +193,14 @@ export interface AuthOptions {
   cookieSigner?: CookieSigner;
   /** File holding the shared cookie key, instead of a generated one. */
   cookieSecretFile?: string;
+  oidcProviders?: readonly string[];
   resolveUser?: (req: IncomingMessage) => Promise<Principal["user"]>;
   isUserActive?: (userId: string) => boolean;
   isUserPrincipalActive?: (principal: Principal) => boolean;
   onAccessChanged?: (subject: string, scope: string) => void | Promise<void>;
-  onClientChanged?: (client: ClientInfo) => void | Promise<void>;
+  onDeviceChanged?: (device: DeviceInfo) => void | Promise<void>;
   validatePairingExtra?: (extra: unknown) => void | Promise<void>;
-  onClientPaired?: (client: ClientInfo, extra: unknown) => void | Promise<void>;
+  onDevicePaired?: (device: DeviceInfo, extra: unknown) => void | Promise<void>;
   isSecureRequest?: (req: IncomingMessage) => boolean;
   now?: () => number;
 }
@@ -189,10 +216,12 @@ export interface AuthEngine {
   effectiveRoles(principal: Principal, scope: string): Set<string>;
   isAdmin(principal: Principal): boolean;
   isAuthActor(principal: Principal): boolean;
+  canManageScope(principal: Principal, scope: string): boolean;
   canManageAnyScope(principal: Principal): boolean;
   hasAnyAdminUser(): boolean;
   ensureBootstrapInvite(): Promise<InviteRecord | undefined>;
   allowsLocalSignupForInvite(secret: string): boolean;
+  allowsOidcSignupForInvite(secret: string, providerId: string): boolean;
   seedAdmins(subjects: readonly string[]): Promise<void>;
   grantSystem(subject: string, scope: string, roles: string[]): Promise<void>;
   setSubjectGrant(
@@ -200,9 +229,17 @@ export interface AuthEngine {
     subject: string,
     scope: string,
     roles: string[],
+    level?: GrantLevel,
   ): Promise<void>;
   listScopeGrants(actor: Principal, scope: string): ScopeGrantEntry[];
-  listSubjectGrants(subject: string): PassGrant[];
+  listSubjectGrants(subject: string): LeveledPassGrant[];
+  listAccessLocks(actor: Principal): AccessLock[];
+  createAccessLock(
+    actor: Principal,
+    input: AccessLockInput,
+  ): Promise<AccessLock>;
+  deleteAccessLock(actor: Principal, id: string): Promise<boolean>;
+  lockedDirectorySubjects(actor: Principal, scope: string): string[];
   listSubjectsWithGrants(prefix?: string): string[];
   hasSubjectInAnyGroup(subject: string): boolean;
   removeSubject(actor: Principal, subject: string): Promise<boolean>;
@@ -275,14 +312,13 @@ export interface AuthEngine {
   ): Promise<
     { ok: true; pass: PassInfo } | { ok: false; status: number; error: string }
   >;
-  // Paired clients
-  listClients(actor: Principal): ListedClient[];
-  listClientsAsSystem(): ClientInfo[];
-  getClient(id: string): ClientInfo | undefined;
-  createClientAsSystem(
+  // Paired devices
+  listDevices(actor: Principal): ListedDevice[];
+  listDevicesAsSystem(): DeviceInfo[];
+  getDevice(id: string): DeviceInfo | undefined;
+  createDeviceAsSystem(
     label: string,
-    kind?: string,
-  ): Promise<{ token: string; client: ClientInfo }>;
+  ): Promise<{ token: string; device: DeviceInfo }>;
   createPairing(
     actor: Principal,
     options: CreatePairingOptions,
@@ -296,16 +332,20 @@ export interface AuthEngine {
     secret: string,
     principal: Principal,
   ): Promise<
-    | { ok: true; token: string; client: ClientInfo }
+    | { ok: true; token: string; device: DeviceInfo }
     | { ok: false; status: number; error: string }
   >;
-  updateClient(
+  updateDevice(
     actor: Principal,
     id: string,
-    patch: { label?: string; kind?: string },
-  ): Promise<ClientInfo | undefined>;
-  revokeClient(actor: Principal, id: string): Promise<boolean>;
-  revokeClientSelf(principal: Principal): Promise<boolean>;
+    patch: { label?: string },
+  ): Promise<DeviceInfo | undefined>;
+  revokeDevice(actor: Principal, id: string): Promise<boolean>;
+  updateDeviceSelf(
+    principal: Principal,
+    patch: { label?: string },
+  ): Promise<DeviceInfo | undefined>;
+  revokeDeviceSelf(principal: Principal): Promise<boolean>;
   // HTTP handler & lifecycle
   handle(
     req: IncomingMessage,
@@ -377,17 +417,6 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return result;
 }
 
-function formatCookie(
-  name: string,
-  value: string,
-  options: { maxAge?: number; secure?: boolean } = {},
-): string {
-  const parts = [`${name}=${value}`, "HttpOnly", "SameSite=Lax", "Path=/"];
-  if (options.maxAge !== undefined) parts.push(`Max-Age=${options.maxAge}`);
-  if (options.secure) parts.push("Secure");
-  return parts.join("; ");
-}
-
 function isSecureDefault(req: IncomingMessage): boolean {
   const proto = req.headers["x-forwarded-proto"];
   if (typeof proto === "string" && proto.split(",")[0]?.trim() === "https")
@@ -438,6 +467,12 @@ function sanitizeLabel(raw: unknown, fallback: string): string {
   return trimmed || fallback;
 }
 
+function bodyGrantLevel(body: Record<string, unknown>): GrantLevel | undefined {
+  if (body.level === undefined || body.level === "ordinary") return "ordinary";
+  if (body.level === "admin") return "admin";
+  return undefined;
+}
+
 function patAllows(
   policy: AuthPolicy,
   patScopes: readonly PatScope[],
@@ -468,8 +503,19 @@ function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+function withAuthMethodRoles(base: AuthPolicy): AuthPolicy {
+  return {
+    ...base,
+    roles: {
+      ...base.roles,
+      [AUTH_METHOD_SCOPE]: { flat: [AUTH_LOCAL_PASSWORD_ROLE] },
+      "auth:oidc:": { flat: [AUTH_OIDC_SIGN_IN_ROLE] },
+    },
+  };
+}
+
 export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
-  const { policy } = options;
+  const policy = withAuthMethodRoles(options.policy);
   const nowMs = options.now ?? Date.now;
   const isSecure = options.isSecureRequest ?? isSecureDefault;
   const authDir = join(options.dataDir, "auth");
@@ -503,25 +549,26 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }));
   }
 
-  function serializeClient(c: ClientRecord): Omit<ClientRecord, "lastSeen"> {
+  function serializeDevice(c: DeviceRecord): Omit<DeviceRecord, "lastSeen"> {
     return {
       id: c.id,
       label: c.label,
-      ...(c.kind ? { kind: c.kind } : {}),
       hash: c.hash,
       created: c.created,
     };
   }
 
-  let clients: ClientRecord[] = [];
+  let devices: DeviceRecord[] = [];
   let grants: GrantRecord[] = [];
+  let accessLocks: AccessLock[] = [];
   let groups: GroupInfo[] = [];
   let invites: InviteRecord[] = [];
   let passes: PassLinkRecord[] = [];
   let pairings: PairingRecord[] = [];
 
-  let savedClients = new Map<string, string>();
+  let savedDevices = new Map<string, string>();
   let savedGrants = new Map<string, string>();
+  let savedLocks = new Map<string, string>();
   let savedGroups = new Map<string, string>();
   let savedInvites = new Map<string, string>();
   let savedPasses = new Map<string, string>();
@@ -533,46 +580,55 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     hasUnsavedChanges: () => boolean = () => false,
   ): Promise<boolean> {
     const [
-      loadedClients,
+      loadedDevices,
       loadedGrantFiles,
+      loadedLocks,
       loadedGroups,
       loadedInvites,
       loadedPasses,
       loadedPairings,
     ] = await Promise.all([
-      readJsonEntities<Omit<ClientRecord, "lastSeen"> & { lastSeen?: string }>(
+      readJsonEntities<Omit<DeviceRecord, "lastSeen"> & { lastSeen?: string }>(
         store,
-        "clients",
+        "devices",
       ),
       readJsonEntities<ScopeGrantsFile>(store, "grants"),
+      readJsonEntities<AccessLock>(store, "locks"),
       readJsonEntities<GroupInfo>(store, "groups"),
       readJsonEntities<InviteRecord>(store, "invites"),
       readJsonEntities<PassLinkRecord>(store, "passes"),
       readJsonEntities<PairingRecord>(store, "pairings"),
     ]);
     if (hasUnsavedChanges()) return false;
-    clients = loadedClients.map((c) => ({
+    devices = loadedDevices.map((c) => ({
       ...c,
       lastSeen: clientLastSeen.get(c.id) ?? c.lastSeen ?? c.created,
     }));
     grants = loadedGrantFiles.flatMap((file) =>
       Array.isArray(file.records) ? file.records : [],
     );
+    accessLocks = loadedLocks;
     groups = loadedGroups;
     invites = loadedInvites;
     passes = loadedPasses;
     pairings = loadedPairings;
 
-    savedClients = new Map(
-      clients.map((c) => [
-        `clients/${c.id}.json`,
-        formatEntityJson(serializeClient(c)),
+    savedDevices = new Map(
+      devices.map((c) => [
+        `devices/${c.id}.json`,
+        formatEntityJson(serializeDevice(c)),
       ]),
     );
     savedGrants = new Map(
       groupGrantsByScope(grants).map((file) => [
         `grants/${scopeFileId(file.scope)}.json`,
         formatEntityJson(file),
+      ]),
+    );
+    savedLocks = new Map(
+      accessLocks.map((lock) => [
+        `locks/${lock.id}.json`,
+        formatEntityJson(lock),
       ]),
     );
     savedGroups = new Map(
@@ -599,18 +655,19 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         .filter(
           (role) =>
             isAdminGrant(policy, grant.scope, role) ||
-            !policy.clientAllowed(grant.scope, role),
+            isAuthMethodScope(grant.scope) ||
+            !policy.deviceAllowed(grant.scope, role),
         )
         .map((role) => ({ scope: grant.scope, role })),
     );
   }
 
   function groupDevices(group: GroupInfo): GroupDevice[] {
-    return group.members.filter(isClientSubject).map((subject) => {
-      const id = subject.slice("client:".length);
+    return group.members.filter(isDeviceSubject).map((subject) => {
+      const id = subject.slice("device:".length);
       return {
         id,
-        label: clients.find((client) => client.id === id)?.label ?? id,
+        label: devices.find((device) => device.id === id)?.label ?? id,
       };
     });
   }
@@ -644,16 +701,15 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
   function isActiveForDynamicCan(principal: Principal): boolean {
     if (principal.user && !isUserPrincipalActive(principal)) return false;
-    if (principal.client && !activeClientFor(principal)) return false;
+    if (principal.device && !activeDeviceFor(principal)) return false;
     return !principal.passes?.length || activePassesFor(principal).length > 0;
   }
 
-  function publicClient(c: ClientRecord): ClientInfo {
+  function publicDevice(c: DeviceRecord): DeviceInfo {
     return {
       id: c.id,
-      code: clientCode(c.id),
+      code: deviceCode(c.id),
       label: c.label,
-      ...(c.kind ? { kind: c.kind } : {}),
       created: c.created,
       lastSeen: clientLastSeen.get(c.id) ?? c.lastSeen ?? c.created,
     };
@@ -674,18 +730,24 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           ? { ...pairing, secret: "", grants: [], groups: [] }
           : pairing,
       );
-    const clientDiff = diffEntityChanges(
-      "clients",
-      savedClients,
-      clients,
+    const deviceDiff = diffEntityChanges(
+      "devices",
+      savedDevices,
+      devices,
       (c) => c.id,
-      serializeClient,
+      serializeDevice,
     );
     const grantDiff = diffEntityChanges(
       "grants",
       savedGrants,
       groupGrantsByScope(grants),
       (file) => scopeFileId(file.scope),
+    );
+    const lockDiff = diffEntityChanges(
+      "locks",
+      savedLocks,
+      accessLocks,
+      (lock) => lock.id,
     );
     const groupDiff = diffEntityChanges(
       "groups",
@@ -712,8 +774,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       (p) => p.id,
     );
     const changes = [
-      ...clientDiff.changes,
+      ...deviceDiff.changes,
       ...grantDiff.changes,
+      ...lockDiff.changes,
       ...groupDiff.changes,
       ...inviteDiff.changes,
       ...passDiff.changes,
@@ -722,8 +785,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return {
       changes,
       markSaved() {
-        savedClients = clientDiff.nextMap;
+        savedDevices = deviceDiff.nextMap;
         savedGrants = grantDiff.nextMap;
+        savedLocks = lockDiff.nextMap;
         savedGroups = groupDiff.nextMap;
         savedInvites = inviteDiff.nextMap;
         savedPasses = passDiff.nextMap;
@@ -780,68 +844,177 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return true;
   }
 
-  function activeClientFor(principal: Principal): ClientRecord | undefined {
-    const id = principal.client?.id;
+  function activeDeviceFor(principal: Principal): DeviceRecord | undefined {
+    const id = principal.device?.id;
     if (!id) return undefined;
-    const record = clients.find((c) => c.id === id);
+    const record = devices.find((c) => c.id === id);
     if (!record) return undefined;
     if (
-      principal.clientTokenHash !== undefined &&
-      record.hash !== principal.clientTokenHash
+      principal.deviceTokenHash !== undefined &&
+      record.hash !== principal.deviceTokenHash
     ) {
       return undefined;
     }
     return record;
   }
 
-  function directRolesForSubjects(
+  type AccessChannel = "user" | "device" | "pass" | "public";
+
+  function grantLevel(grant: Pick<GrantRecord, "level">): GrantLevel {
+    return grant.level ?? "ordinary";
+  }
+
+  function inputGrantLevel(level: GrantLevel | undefined): GrantLevel {
+    return level === "admin" ? "admin" : "ordinary";
+  }
+
+  function lockScopeMatches(
+    lockScope: string | undefined,
+    scope: string,
+  ): boolean {
+    if (!lockScope) return true;
+    if (lockScope.endsWith(":")) return scope.startsWith(lockScope);
+    return lockScope === scope;
+  }
+
+  function roleContributesToLockedRole(
+    scope: string,
+    directRole: string,
+    lockedRole: string | undefined,
+  ): boolean {
+    if (!lockedRole) return true;
+    if (!isValidRole(policy, scope, directRole)) return false;
+    return expandScopeRoles(policy, scope, new Set([directRole]), false).has(
+      lockedRole,
+    );
+  }
+
+  function lockSubjectMatches(
+    lockSubject: string | undefined,
+    principal: Principal,
+    channel: AccessChannel,
+  ): boolean {
+    if (!lockSubject) return true;
+    if (lockSubject === "anonymous") return channel === "public";
+    if (lockSubject === "user") return channel === "user";
+    if (lockSubject === "device") return channel === "device";
+    if (lockSubject.startsWith("user:")) {
+      return (
+        channel === "user" &&
+        lockSubject === userSubject(principal.user?.id ?? "")
+      );
+    }
+    if (lockSubject.startsWith("device:")) {
+      const device =
+        channel === "device" ? activeDeviceFor(principal) : undefined;
+      return device !== undefined && lockSubject === deviceSubject(device.id);
+    }
+    if (lockSubject.startsWith("group:")) {
+      const subjects =
+        channel === "user"
+          ? userSubjectsOf(principal)
+          : channel === "device"
+            ? deviceSubjectsOf(principal)
+            : [];
+      return subjects.includes(lockSubject);
+    }
+    return false;
+  }
+
+  function ordinaryRoleLocked(
+    principal: Principal,
+    channel: AccessChannel,
+    scope: string,
+    directRole: string,
+  ): boolean {
+    return accessLocks.some(
+      (lock) =>
+        lockScopeMatches(lock.scope, scope) &&
+        roleContributesToLockedRole(scope, directRole, lock.role) &&
+        lockSubjectMatches(lock.subject, principal, channel),
+    );
+  }
+
+  function channelDirectRoles(
+    principal: Principal,
+    channel: AccessChannel,
     subjects: readonly string[],
     scope: string,
   ): Set<string> {
-    const set = new Set<string>();
+    const result = new Set<string>();
     const subjectSet = new Set(subjects);
     for (const grant of grants) {
       if (grant.scope !== scope || !subjectSet.has(grant.subject)) continue;
-      for (const r of grant.roles) set.add(r);
+      if (grantLevel(grant) === "admin") {
+        for (const role of grant.roles) result.add(role);
+        continue;
+      }
+      for (const role of grant.roles) {
+        if (!ordinaryRoleLocked(principal, channel, scope, role))
+          result.add(role);
+      }
     }
-    return set;
+    return result;
+  }
+
+  function addGroupClosure(
+    result: Set<string>,
+    seedGroupIds: Iterable<string>,
+  ) {
+    const seen = new Set<string>();
+    const visit = (groupId: string) => {
+      if (seen.has(groupId)) return;
+      seen.add(groupId);
+      const group = groups.find((entry) => entry.id === groupId);
+      if (!group) return;
+      result.add(groupSubject(group.id));
+      for (const member of group.members) {
+        if (isGroupSubject(member)) visit(member.slice("group:".length));
+      }
+    };
+    for (const groupId of seedGroupIds) visit(groupId);
   }
 
   function userSubjectsOf(principal: Principal): string[] {
     if (!principal.user || !isUserPrincipalActive(principal)) return [];
     const sub = userSubject(principal.user.id);
-    const result = new Set<string>([sub, "authenticated"]);
+    const result = new Set<string>([sub, "user"]);
     const externalLower = new Set(
       principal.user.groups.map((g) => g.toLowerCase()),
     );
     for (const g of principal.user.groups) result.add(groupSubject(g));
-    for (const group of groups) {
-      if (
-        group.members.includes(sub) ||
-        externalLower.has(group.name.toLowerCase()) ||
-        externalLower.has(group.id.toLowerCase())
-      ) {
-        result.add(groupSubject(group.id));
-      }
-    }
+    addGroupClosure(
+      result,
+      groups
+        .filter(
+          (group) =>
+            group.members.includes(sub) ||
+            externalLower.has(group.name.toLowerCase()) ||
+            externalLower.has(group.id.toLowerCase()),
+        )
+        .map((group) => group.id),
+    );
     return [...result];
   }
 
-  function clientSubjectsOf(principal: Principal): string[] {
-    const client = activeClientFor(principal);
-    if (!client) return [];
-    const sub = clientSubject(client.id);
-    const result = new Set<string>([sub]);
-    for (const group of groups) {
-      if (group.members.includes(sub)) result.add(groupSubject(group.id));
-    }
+  function deviceSubjectsOf(principal: Principal): string[] {
+    const device = activeDeviceFor(principal);
+    if (!device) return [];
+    const sub = deviceSubject(device.id);
+    const result = new Set<string>([sub, "device"]);
+    addGroupClosure(
+      result,
+      groups
+        .filter((group) => group.members.includes(sub))
+        .map((group) => group.id),
+    );
     return [...result];
   }
 
   function isUserGlobalAdmin(principal: Principal): boolean {
     const uSubs = userSubjectsOf(principal);
     if (uSubs.length === 0) return false;
-    return directRolesForSubjects(uSubs, policy.admin.scope).has(
+    return channelDirectRoles(principal, "user", uSubs, policy.admin.scope).has(
       policy.admin.role,
     );
   }
@@ -852,23 +1025,27 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     // 1. User subjects (only Users can be global admin)
     const uSubs = userSubjectsOf(principal);
     if (uSubs.length > 0) {
-      const globalAdmin = directRolesForSubjects(uSubs, policy.admin.scope).has(
-        policy.admin.role,
-      );
-      const uDirect = directRolesForSubjects(uSubs, scope);
+      const globalAdmin = channelDirectRoles(
+        principal,
+        "user",
+        uSubs,
+        policy.admin.scope,
+      ).has(policy.admin.role);
+      const uDirect = channelDirectRoles(principal, "user", uSubs, scope);
       if (expandScopeRoles(policy, scope, uDirect, globalAdmin).has(role)) {
         return true;
       }
     }
 
-    // 2. Paired Client subjects (never global admin; constrained by clientAllowed)
+    // 2. Paired Device subjects (never global admin; constrained by deviceAllowed)
     if (
+      !isAuthMethodScope(scope) &&
       !isAdminGrant(policy, scope, role) &&
-      policy.clientAllowed(scope, role)
+      policy.deviceAllowed(scope, role)
     ) {
-      const cSubs = clientSubjectsOf(principal);
+      const cSubs = deviceSubjectsOf(principal);
       if (cSubs.length > 0) {
-        const cDirect = directRolesForSubjects(cSubs, scope);
+        const cDirect = channelDirectRoles(principal, "device", cSubs, scope);
         if (expandScopeRoles(policy, scope, cDirect, false).has(role)) {
           return true;
         }
@@ -878,6 +1055,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     // 3. Ephemeral Passes (O(1) lookup against live PassLinkRecords; never admin; constrained by passAllowed)
     if (
       principal.passes?.length &&
+      !isAuthMethodScope(scope) &&
       !isAdminGrant(policy, scope, role) &&
       policy.passAllowed(scope, role)
     ) {
@@ -886,7 +1064,13 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         for (const g of live.grants) {
           if (g.scope !== scope) continue;
           for (const r of g.roles) {
-            if (policy.passAllowed(scope, r)) passDirect.add(r);
+            if (
+              policy.passAllowed(scope, r) &&
+              ((live.level ?? "ordinary") === "admin" ||
+                !ordinaryRoleLocked(principal, "pass", scope, r))
+            ) {
+              passDirect.add(r);
+            }
           }
         }
       }
@@ -896,7 +1080,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     }
 
     // 4. Anonymous grants
-    const anonDirect = directRolesForSubjects(["anonymous"], scope);
+    const anonDirect = channelDirectRoles(
+      principal,
+      "public",
+      ["anonymous"],
+      scope,
+    );
     if (expandScopeRoles(policy, scope, anonDirect, false).has(role)) {
       return true;
     }
@@ -906,6 +1095,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
   function can(principal: Principal, scope: string, role: string): boolean {
     if (!isValidRole(policy, scope, role)) return false;
+    if (isPat(principal) && !policy.patAllowed(scope, role)) return false;
     if (principal.patScopes && principal.patScopes.length > 0) {
       if (!patAllows(policy, principal.patScopes, scope, role)) return false;
     }
@@ -956,7 +1146,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
   function actorIdOf(principal: Principal): string {
     if (principal.user) return userSubject(principal.user.id);
-    if (principal.client) return clientSubject(principal.client.id);
+    if (principal.device) return deviceSubject(principal.device.id);
     return "system";
   }
 
@@ -967,7 +1157,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     for (const grant of candidateGrants) {
       if (
         grant.scope !== policy.admin.scope ||
-        !grant.roles.includes(policy.admin.role)
+        !grant.roles.includes(policy.admin.role) ||
+        grantLevel(grant) !== "admin"
       ) {
         continue;
       }
@@ -1025,17 +1216,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     }));
   }
 
-  function validateClientGrants(targetGrants: readonly PassGrant[]): void {
+  function validateDeviceGrants(targetGrants: readonly PassGrant[]): void {
     const blockedRoles = deviceBlockedRoles(targetGrants);
     if (blockedRoles.length > 0) {
-      throw httpError(400, "role_not_allowed_for_client", { blockedRoles });
+      throw httpError(400, "role_not_allowed_for_device", { blockedRoles });
     }
   }
 
-  function validateGroupForClient(groupId: string): void {
+  function validateGroupForDevice(groupId: string): void {
     const blockedRoles = deviceBlockedRoles(groupGrants(groupId));
     if (blockedRoles.length > 0) {
-      throw httpError(400, "group_not_allowed_for_client", { blockedRoles });
+      throw httpError(400, "group_not_allowed_for_device", { blockedRoles });
     }
   }
 
@@ -1050,30 +1241,30 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       ? await options.resolveUser(req).catch(() => undefined)
       : undefined;
 
-    // 2. Paired Client (Bearer token, query token, or signed cookie)
+    // 2. Paired Device (Bearer token, query token, or signed cookie)
     let clientToken: string | undefined;
     const headerToken = bearerToken(req.headers.authorization);
     if (headerToken && !headerToken.startsWith("mcpat_")) {
       clientToken = headerToken;
     } else if (tokenFromQuery && !tokenFromQuery.startsWith("mcpat_")) {
       clientToken = tokenFromQuery;
-    } else if (cookies[CLIENT_COOKIE_NAME]) {
+    } else if (cookies[DEVICE_COOKIE_NAME]) {
       const verified = cookieSigner.verify(
-        CLIENT_COOKIE_NAME,
-        cookies[CLIENT_COOKIE_NAME],
+        DEVICE_COOKIE_NAME,
+        cookies[DEVICE_COOKIE_NAME],
       );
       if (verified) clientToken = verified;
     }
 
-    let client: ClientInfo | undefined;
-    let clientTokenHash: string | undefined;
+    let device: DeviceInfo | undefined;
+    let deviceTokenHash: string | undefined;
     if (clientToken) {
       const h = sha256(clientToken);
-      const record = clients.find((c) => c.hash === h);
+      const record = devices.find((c) => c.hash === h);
       if (record) {
         clientLastSeen.set(record.id, new Date(nowMs()).toISOString());
-        client = publicClient(record);
-        clientTokenHash = record.hash;
+        device = publicDevice(record);
+        deviceTokenHash = record.hash;
       }
     }
 
@@ -1106,8 +1297,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
 
     return {
       ...(user ? { user } : {}),
-      ...(client ? { client } : {}),
-      ...(clientTokenHash ? { clientTokenHash } : {}),
+      ...(device ? { device } : {}),
+      ...(deviceTokenHash ? { deviceTokenHash } : {}),
       ...(activePasses ? { passes: activePasses } : {}),
     };
   }
@@ -1127,9 +1318,16 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       kind: "bootstrap",
       label: "Bootstrap admin",
       secret: randomSecret(),
-      grants: [{ scope: policy.admin.scope, roles: [policy.admin.role] }],
+      grants: [
+        { scope: policy.admin.scope, roles: [policy.admin.role] },
+        { scope: AUTH_METHOD_SCOPE, roles: [AUTH_LOCAL_PASSWORD_ROLE] },
+        ...(options.oidcProviders ?? []).map((provider) => ({
+          scope: `auth:oidc:${provider}`,
+          roles: [AUTH_OIDC_SIGN_IN_ROLE],
+        })),
+      ],
       groups: [],
-      allowLocalSignup: true,
+      level: "admin",
       maxUses: 1,
       uses: 0,
       expires: new Date(nowMs() + BOOTSTRAP_TTL_MINUTES * 60_000).toISOString(),
@@ -1156,14 +1354,69 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return true;
   }
 
-  function allowsLocalSignupForInvite(secret: string): boolean {
+  function grantTemplateIncludes(
+    templates: readonly PassGrant[],
+    scope: string,
+    role: string,
+  ): boolean {
+    const direct = new Set<string>();
+    for (const grant of templates) {
+      if (grant.scope !== scope) continue;
+      for (const granted of grant.roles) direct.add(granted);
+    }
+    return expandScopeRoles(policy, scope, direct, false).has(role);
+  }
+
+  function inviteTemplateIncludes(
+    invite: InviteRecord,
+    scope: string,
+    role: string,
+  ): boolean {
+    if (grantTemplateIncludes(invite.grants, scope, role)) return true;
+    return invite.groups.some((groupId) =>
+      grantTemplateIncludes(
+        grants
+          .filter((grant) => grant.subject === groupSubject(groupId))
+          .map((grant) => ({ scope: grant.scope, roles: grant.roles })),
+        scope,
+        role,
+      ),
+    );
+  }
+
+  function usableInvite(secret: string): InviteRecord | undefined {
     const invite = invites.find((i) => i.secret === secret);
-    if (!invite || bootstrapInviteUsed(invite)) return false;
-    if (invite.disabled || !invite.allowLocalSignup) return false;
-    if (isExpired(invite.expires)) return false;
-    if (invite.maxUses !== undefined && invite.uses >= invite.maxUses)
-      return false;
-    return true;
+    if (!invite || bootstrapInviteUsed(invite)) return undefined;
+    if (invite.disabled || isExpired(invite.expires)) return undefined;
+    if (invite.maxUses !== undefined && invite.uses >= invite.maxUses) {
+      return undefined;
+    }
+    return invite;
+  }
+
+  function allowsLocalSignupForInvite(secret: string): boolean {
+    const invite = usableInvite(secret);
+    return invite
+      ? inviteTemplateIncludes(
+          invite,
+          AUTH_METHOD_SCOPE,
+          AUTH_LOCAL_PASSWORD_ROLE,
+        )
+      : false;
+  }
+
+  function allowsOidcSignupForInvite(
+    secret: string,
+    providerId: string,
+  ): boolean {
+    const invite = usableInvite(secret);
+    return invite
+      ? inviteTemplateIncludes(
+          invite,
+          `auth:oidc:${providerId}`,
+          AUTH_OIDC_SIGN_IN_ROLE,
+        )
+      : false;
   }
 
   async function grantSystem(
@@ -1172,22 +1425,39 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     roles: string[],
   ): Promise<void> {
     if (!validSubject(subject)) throw httpError(400, "invalid_subject");
+    if (
+      isAuthMethodScope(scope) &&
+      subject !== "user" &&
+      !isUserSubject(subject) &&
+      !isGroupSubject(subject)
+    ) {
+      throw httpError(400, "invalid_subject");
+    }
     const valid = roles.filter((r) => isValidRole(policy, scope, r));
     if (valid.length === 0) return;
-    if (isClientSubject(subject)) {
-      validateClientGrants([{ scope, roles: valid }]);
+    if (isAnyDeviceSubject(subject)) {
+      validateDeviceGrants([{ scope, roles: valid }]);
     }
     const existing = grants.find(
-      (g) => g.subject === subject && g.scope === scope,
+      (g) =>
+        g.subject === subject && g.scope === scope && grantLevel(g) === "admin",
     );
     const merged = [...new Set([...(existing?.roles ?? []), ...valid])];
     grants = [
-      ...grants.filter((g) => !(g.subject === subject && g.scope === scope)),
+      ...grants.filter(
+        (g) =>
+          !(
+            g.subject === subject &&
+            g.scope === scope &&
+            grantLevel(g) === "admin"
+          ),
+      ),
       {
         id: existing?.id ?? randomId(),
         subject,
         scope,
         roles: merged,
+        level: "admin",
         grantedBy: "system",
         created: existing?.created ?? new Date(nowMs()).toISOString(),
       },
@@ -1212,9 +1482,21 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     subject: string,
     scope: string,
     rawRoles: string[],
+    level: GrantLevel = "ordinary",
   ): Promise<void> {
     if (!validSubject(subject)) throw httpError(400, "invalid_subject");
+    if (
+      isAuthMethodScope(scope) &&
+      subject !== "user" &&
+      !isUserSubject(subject) &&
+      !isGroupSubject(subject)
+    ) {
+      throw httpError(400, "invalid_subject");
+    }
     if (!canManageScope(actor, scope)) throw httpError(403, "forbidden");
+    if (level === "admin" && !isAuthAdmin(actor)) {
+      throw httpError(403, "forbidden");
+    }
     const roles = [...new Set(rawRoles)];
     for (const r of roles) {
       if (!isValidRole(policy, scope, r)) throw httpError(400, "invalid_role");
@@ -1228,8 +1510,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         throw httpError(403, "forbidden");
       }
     }
-    if (isClientSubject(subject)) {
-      validateClientGrants([{ scope, roles }]);
+    if (isAnyDeviceSubject(subject)) {
+      validateDeviceGrants([{ scope, roles }]);
     }
     if (isGroupSubject(subject)) {
       const gid = subject.slice("group:".length);
@@ -1242,7 +1524,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     }
 
     const nextGrants = grants.filter(
-      (g) => !(g.subject === subject && g.scope === scope),
+      (g) =>
+        !(
+          g.subject === subject &&
+          g.scope === scope &&
+          grantLevel(g) === level
+        ),
     );
     if (roles.length > 0) {
       nextGrants.push({
@@ -1250,6 +1537,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         subject,
         scope,
         roles,
+        level,
         grantedBy: actorIdOf(actor),
         created: new Date(nowMs()).toISOString(),
       });
@@ -1274,17 +1562,205 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     }
   }
 
+  function fakeUserPrincipal(id: string): Principal {
+    return {
+      user: {
+        id,
+        name: id,
+        identities: [],
+        groups: [],
+      },
+    };
+  }
+
+  function fakeDevicePrincipal(id: string): Principal {
+    const record = devices.find((device) => device.id === id);
+    return {
+      device: {
+        id,
+        code: record ? deviceCode(id) : "",
+        label: record?.label ?? id,
+        created: record?.created ?? "",
+        lastSeen: record?.lastSeen ?? "",
+      },
+    };
+  }
+
+  function memberCases(
+    groupId: string,
+    seen = new Set<string>(),
+  ): Array<{ principal: Principal; channel: AccessChannel }> {
+    if (seen.has(groupId)) return [];
+    seen.add(groupId);
+    const group = groups.find((entry) => entry.id === groupId);
+    if (!group) return [];
+    return group.members.flatMap((member) => {
+      if (isUserSubject(member)) {
+        return [
+          {
+            principal: fakeUserPrincipal(member.slice("user:".length)),
+            channel: "user" as const,
+          },
+        ];
+      }
+      if (isDeviceSubject(member)) {
+        return [
+          {
+            principal: fakeDevicePrincipal(member.slice("device:".length)),
+            channel: "device" as const,
+          },
+        ];
+      }
+      if (isGroupSubject(member)) {
+        return memberCases(member.slice("group:".length), seen);
+      }
+      return [];
+    });
+  }
+
+  function roleLockImpact(
+    grant: GrantRecord,
+    role: string,
+  ): "active" | "inactive" | "partially-inactive" {
+    if (grantLevel(grant) === "admin") return "active";
+    let cases: Array<{ principal: Principal; channel: AccessChannel }>;
+    if (grant.subject === "anonymous") {
+      cases = [{ principal: {}, channel: "public" }];
+    } else if (isUserSubject(grant.subject)) {
+      cases = [
+        {
+          principal: fakeUserPrincipal(grant.subject.slice("user:".length)),
+          channel: "user",
+        },
+      ];
+    } else if (isDeviceSubject(grant.subject)) {
+      cases = [
+        {
+          principal: fakeDevicePrincipal(grant.subject.slice("device:".length)),
+          channel: "device",
+        },
+      ];
+    } else if (isGroupSubject(grant.subject)) {
+      cases = memberCases(grant.subject.slice("group:".length));
+    } else if (grant.subject === "user" || grant.subject === "device") {
+      const matching = accessLocks.filter(
+        (lock) =>
+          lockScopeMatches(lock.scope, grant.scope) &&
+          roleContributesToLockedRole(grant.scope, role, lock.role),
+      );
+      if (
+        matching.some((lock) => !lock.subject || lock.subject === grant.subject)
+      ) {
+        return "inactive";
+      }
+      if (
+        matching.some((lock) =>
+          grant.subject === "user"
+            ? lock.subject?.startsWith("user:") ||
+              lock.subject?.startsWith("group:")
+            : lock.subject?.startsWith("device:") ||
+              lock.subject?.startsWith("group:"),
+        )
+      ) {
+        return "partially-inactive";
+      }
+      return "active";
+    } else {
+      cases = [];
+    }
+    if (cases.length === 0) return "active";
+    const blocked = cases.filter(({ principal, channel }) =>
+      ordinaryRoleLocked(principal, channel, grant.scope, role),
+    ).length;
+    if (blocked === cases.length) return "inactive";
+    if (blocked > 0) return "partially-inactive";
+    return "active";
+  }
+
+  function inheritedGrantRoles(grant: GrantRecord): string[] {
+    let principal: Principal | undefined;
+    if (grant.subject === "anonymous") principal = {};
+    else if (isUserSubject(grant.subject)) {
+      principal = fakeUserPrincipal(grant.subject.slice("user:".length));
+    } else if (isDeviceSubject(grant.subject)) {
+      principal = fakeDevicePrincipal(grant.subject.slice("device:".length));
+    }
+    if (!principal) return [];
+    const directExpanded = expandScopeRoles(
+      policy,
+      grant.scope,
+      new Set(grant.roles),
+      false,
+    );
+    return [...effectiveRoles(principal, grant.scope)].filter(
+      (role) => !directExpanded.has(role),
+    );
+  }
+
   function listScopeGrants(actor: Principal, scope: string): ScopeGrantEntry[] {
     if (!canManageScope(actor, scope)) throw httpError(403, "forbidden");
     return grants
       .filter((g) => g.scope === scope && g.roles.length > 0)
-      .map((g) => ({ subject: g.subject, roles: [...g.roles] }));
+      .map((g) => {
+        const lockedRoles =
+          grantLevel(g) === "ordinary"
+            ? g.roles.filter((role) => roleLockImpact(g, role) === "inactive")
+            : [];
+        const partiallyLockedRoles =
+          grantLevel(g) === "ordinary"
+            ? g.roles.filter(
+                (role) => roleLockImpact(g, role) === "partially-inactive",
+              )
+            : [];
+        const inheritedRoles = inheritedGrantRoles(g);
+        return {
+          subject: g.subject,
+          roles: [...g.roles],
+          level: grantLevel(g),
+          ...(lockedRoles.length ? { lockedRoles } : {}),
+          ...(partiallyLockedRoles.length ? { partiallyLockedRoles } : {}),
+          ...(inheritedRoles.length ? { inheritedRoles } : {}),
+        };
+      });
   }
 
-  function listSubjectGrants(subject: string): PassGrant[] {
+  function listSubjectGrants(subject: string): LeveledPassGrant[] {
     return grants
       .filter((g) => g.subject === subject && g.roles.length > 0)
-      .map((g) => ({ scope: g.scope, roles: [...g.roles] }));
+      .map((g) => ({
+        scope: g.scope,
+        roles: [...g.roles],
+        level: grantLevel(g),
+      }));
+  }
+
+  function lockedDirectorySubjects(actor: Principal, scope: string): string[] {
+    if (!isAuthActor(actor)) return ["*"];
+    if (isAuthAdmin(actor)) return [];
+    const expandLockedSubject = (
+      subject: string,
+      result: Set<string>,
+      seen = new Set<string>(),
+    ): void => {
+      result.add(subject);
+      if (!isGroupSubject(subject) || seen.has(subject)) return;
+      seen.add(subject);
+      const group = groups.find(
+        (entry) => entry.id === subject.slice("group:".length),
+      );
+      for (const member of group?.members ?? []) {
+        expandLockedSubject(member, result, seen);
+      }
+    };
+    const result = new Set<string>();
+    for (const lock of accessLocks.filter((entry) =>
+      lockScopeMatches(entry.scope, scope),
+    )) {
+      const subject = lock.subject ?? "*";
+      if (subject === "*") result.add(subject);
+      else expandLockedSubject(subject, result);
+    }
+    return [...result];
   }
 
   function listSubjectsWithGrants(prefix?: string): string[] {
@@ -1366,6 +1842,56 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     for (const sub of new Set(affected)) await notify(sub, scope);
   }
 
+  function listAccessLocks(actor: Principal): AccessLock[] {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    return accessLocks.map((lock) => ({ ...lock }));
+  }
+
+  async function createAccessLock(
+    actor: Principal,
+    input: AccessLockInput,
+  ): Promise<AccessLock> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const scope = typeof input.scope === "string" ? input.scope.trim() : "";
+    const role = typeof input.role === "string" ? input.role.trim() : "";
+    const subject =
+      typeof input.subject === "string" ? input.subject.trim() : "";
+    if (subject && !validSubject(subject)) {
+      throw httpError(400, "invalid_subject");
+    }
+    if (role && scope) {
+      const validationScope = scope.endsWith(":") ? `${scope}*` : scope;
+      if (!isValidRole(policy, validationScope, role)) {
+        throw httpError(400, "invalid_role");
+      }
+    }
+    const lock: AccessLock = {
+      id: randomId(),
+      ...(scope ? { scope } : {}),
+      ...(role ? { role } : {}),
+      ...(subject ? { subject } : {}),
+      created: new Date(nowMs()).toISOString(),
+      createdBy: actorIdOf(actor),
+    };
+    accessLocks = [...accessLocks, lock];
+    await save();
+    await notify("*", "*");
+    return lock;
+  }
+
+  async function deleteAccessLock(
+    actor: Principal,
+    id: string,
+  ): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const before = accessLocks.length;
+    accessLocks = accessLocks.filter((lock) => lock.id !== id);
+    if (accessLocks.length === before) return false;
+    await save();
+    await notify("*", "*");
+    return true;
+  }
+
   // --- Groups ---
   function listedGroupOf(group: GroupInfo): ListedGroup {
     return {
@@ -1429,10 +1955,10 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const added: string[] = [];
     const removed: string[] = [];
     for (const m of update.addMembers ?? []) {
-      if (!isUserSubject(m) && !isClientSubject(m)) {
+      if (!isUserSubject(m) && !isDeviceSubject(m)) {
         throw httpError(400, "invalid_member");
       }
-      if (isClientSubject(m)) validateGroupForClient(id);
+      if (isDeviceSubject(m)) validateGroupForDevice(id);
       if (!members.has(m)) {
         members.add(m);
         added.push(m);
@@ -1508,11 +2034,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         (opts.groups ?? []).filter((gid) => groups.some((g) => g.id === gid)),
       ),
     ];
-    if (
-      cleanedGrants.length === 0 &&
-      cleanedGroups.length === 0 &&
-      !opts.allowLocalSignup
-    ) {
+    if (cleanedGrants.length === 0 && cleanedGroups.length === 0) {
       throw httpError(400, "empty_invite");
     }
     const invite: InviteRecord = {
@@ -1522,7 +2044,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       secret: randomSecret(),
       grants: cleanedGrants,
       groups: cleanedGroups,
-      allowLocalSignup: Boolean(opts.allowLocalSignup),
+      level: inputGrantLevel(opts.level),
       ...(opts.maxUses !== undefined &&
       Number.isInteger(opts.maxUses) &&
       opts.maxUses > 0
@@ -1628,19 +2150,29 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       i.id === invite.id ? { ...i, uses: i.uses + 1 } : i,
     );
     for (const g of invite.grants) {
+      const level = inputGrantLevel(invite.level);
       const existing = grants.find(
-        (item) => item.subject === sub && item.scope === g.scope,
+        (item) =>
+          item.subject === sub &&
+          item.scope === g.scope &&
+          grantLevel(item) === level,
       );
       const merged = [...new Set([...(existing?.roles ?? []), ...g.roles])];
       grants = [
         ...grants.filter(
-          (item) => !(item.subject === sub && item.scope === g.scope),
+          (item) =>
+            !(
+              item.subject === sub &&
+              item.scope === g.scope &&
+              grantLevel(item) === level
+            ),
         ),
         {
           id: existing?.id ?? randomId(),
           subject: sub,
           scope: g.scope,
           roles: merged,
+          level,
           grantedBy: invite.createdBy,
           created: existing?.created ?? new Date(nowMs()).toISOString(),
         },
@@ -1688,6 +2220,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     opts: CreatePassOptions,
   ): Promise<PassLinkRecord> {
     if (isPat(actor)) throw httpError(403, "forbidden");
+    if (opts.level === "admin" && !isAuthAdmin(actor)) {
+      throw httpError(403, "forbidden");
+    }
     const cleaned = cleanGrantsInput(opts.grants);
     if (cleaned.length === 0) throw httpError(400, "empty_pass");
     for (const g of cleaned) {
@@ -1695,6 +2230,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       for (const r of g.roles) {
         if (
           isAdminGrant(policy, g.scope, r) ||
+          isAuthMethodScope(g.scope) ||
           !policy.passAllowed(g.scope, r)
         ) {
           throw httpError(400, "role_not_allowed_for_pass");
@@ -1712,6 +2248,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       label: sanitizeLabel(opts.label, "Guest pass"),
       secret: randomSecret(),
       grants: cleaned,
+      level: inputGrantLevel(opts.level),
       expires: new Date(nowMs() + mins * 60_000).toISOString(),
       disabled: false,
       created: new Date(nowMs()).toISOString(),
@@ -1802,47 +2339,45 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     };
   }
 
-  // --- Paired Clients ---
-  function listClients(actor: Principal): ListedClient[] {
+  // --- Paired Devices ---
+  function listDevices(actor: Principal): ListedDevice[] {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
-    return clients.map((c) => {
-      const sub = clientSubject(c.id);
+    return devices.map((c) => {
+      const sub = deviceSubject(c.id);
       return {
-        client: publicClient(c),
+        device: publicDevice(c),
         grants: listSubjectGrants(sub),
         groups: groups.filter((g) => g.members.includes(sub)).map((g) => g.id),
       };
     });
   }
 
-  function listClientsAsSystem(): ClientInfo[] {
-    return clients.map(publicClient);
+  function listDevicesAsSystem(): DeviceInfo[] {
+    return devices.map(publicDevice);
   }
 
-  function getClient(id: string): ClientInfo | undefined {
-    const found = clients.find((c) => c.id === id);
-    return found ? publicClient(found) : undefined;
+  function getDevice(id: string): DeviceInfo | undefined {
+    const found = devices.find((c) => c.id === id);
+    return found ? publicDevice(found) : undefined;
   }
 
-  async function createClientAsSystem(
+  async function createDeviceAsSystem(
     label: string,
-    kind?: string,
-  ): Promise<{ token: string; client: ClientInfo }> {
+  ): Promise<{ token: string; device: DeviceInfo }> {
     const token = randomBytes(32).toString("base64url");
     const now = new Date(nowMs()).toISOString();
-    const record: ClientRecord = {
+    const record: DeviceRecord = {
       id: randomId(),
-      label: sanitizeLabel(label, "Client"),
-      ...(kind ? { kind } : {}),
+      label: sanitizeLabel(label, "Device"),
       hash: sha256(token),
       created: now,
       lastSeen: now,
     };
-    clients = [...clients, record];
+    devices = [...devices, record];
     await save();
-    const pub = publicClient(record);
-    await options.onClientChanged?.(pub);
-    return { token, client: pub };
+    const pub = publicDevice(record);
+    await options.onDeviceChanged?.(pub);
+    return { token, device: pub };
   }
 
   async function createPairing(
@@ -1853,17 +2388,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (opts.extra !== undefined) {
       await options.validatePairingExtra?.(opts.extra);
     }
-    if (opts.reconnectClientId) {
-      const target = clients.find((c) => c.id === opts.reconnectClientId);
+    if (opts.reconnectDeviceId) {
+      const target = devices.find((c) => c.id === opts.reconnectDeviceId);
       if (!target) throw httpError(404, "not_found");
       const record: PairingRecord = {
         id: randomId(),
         secret: randomSecret(),
         label: target.label,
-        ...(target.kind ? { kind: target.kind } : {}),
-        reconnectClientId: target.id,
+        reconnectDeviceId: target.id,
         grants: [],
         groups: [],
+        level: inputGrantLevel(opts.level),
         ...(opts.extra !== undefined ? { extra: opts.extra } : {}),
         expires: new Date(nowMs() + PAIRING_TTL_MINUTES * 60_000).toISOString(),
         used: false,
@@ -1876,21 +2411,21 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     }
 
     const cleanedGrants = cleanGrantsInput(opts.grants);
-    validateClientGrants(cleanedGrants);
+    validateDeviceGrants(cleanedGrants);
     const cleanedGroups = [
       ...new Set(
         (opts.groups ?? []).filter((gid) => groups.some((g) => g.id === gid)),
       ),
     ];
-    for (const gid of cleanedGroups) validateGroupForClient(gid);
+    for (const gid of cleanedGroups) validateGroupForDevice(gid);
 
     const record: PairingRecord = {
       id: randomId(),
       secret: randomSecret(),
       label: sanitizeLabel(opts.label, "Paired device"),
-      ...(opts.kind ? { kind: opts.kind } : {}),
       grants: cleanedGrants,
       groups: cleanedGroups,
+      level: inputGrantLevel(opts.level),
       ...(opts.extra !== undefined ? { extra: opts.extra } : {}),
       expires: new Date(nowMs() + PAIRING_TTL_MINUTES * 60_000).toISOString(),
       used: false,
@@ -1919,7 +2454,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     secret: string,
     principal: Principal,
   ): Promise<
-    | { ok: true; token: string; client: ClientInfo }
+    | { ok: true; token: string; device: DeviceInfo }
     | { ok: false; status: number; error: string }
   > {
     if (isPat(principal)) return { ok: false, status: 403, error: "forbidden" };
@@ -1930,41 +2465,40 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const token = randomBytes(32).toString("base64url");
     const now = new Date(nowMs()).toISOString();
 
-    if (pairing.reconnectClientId) {
-      const target = clients.find((c) => c.id === pairing.reconnectClientId);
+    if (pairing.reconnectDeviceId) {
+      const target = devices.find((c) => c.id === pairing.reconnectDeviceId);
       if (!target) return { ok: false, status: 404, error: "invalid_pairing" };
-      const rotated: ClientRecord = {
+      const rotated: DeviceRecord = {
         ...target,
         hash: sha256(token),
         lastSeen: now,
       };
-      clients = clients.map((c) => (c.id === target.id ? rotated : c));
-      const sub = clientSubject(target.id);
-      const pub = publicClient(rotated);
+      devices = devices.map((c) => (c.id === target.id ? rotated : c));
+      const sub = deviceSubject(target.id);
+      const pub = publicDevice(rotated);
       pairings = pairings.map((p) =>
         p.id === pairing.id
-          ? { ...p, used: true, redeemedClientId: target.id }
-          : p.reconnectClientId === target.id
+          ? { ...p, used: true, redeemedDeviceId: target.id }
+          : p.reconnectDeviceId === target.id
             ? { ...p, used: true }
             : p,
       );
       await save();
-      await runClientPairedHook(pub, pairing.extra);
+      await runDevicePairedHook(pub, pairing.extra);
       for (const g of listSubjectGrants(sub)) await notify(sub, g.scope);
-      await options.onClientChanged?.(pub);
-      return { ok: true, token, client: pub };
+      await options.onDeviceChanged?.(pub);
+      return { ok: true, token, device: pub };
     }
 
-    const record: ClientRecord = {
+    const record: DeviceRecord = {
       id: randomId(),
       label: pairing.label,
-      ...(pairing.kind ? { kind: pairing.kind } : {}),
       hash: sha256(token),
       created: now,
       lastSeen: now,
     };
-    clients = [...clients, record];
-    const sub = clientSubject(record.id);
+    devices = [...devices, record];
+    const sub = deviceSubject(record.id);
     for (const g of pairing.grants) {
       grants = [
         ...grants,
@@ -1973,6 +2507,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           subject: sub,
           scope: g.scope,
           roles: [...g.roles],
+          level: inputGrantLevel(pairing.level),
           grantedBy: pairing.createdBy,
           created: now,
         },
@@ -2009,78 +2544,84 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           : g,
       );
     }
-    const pub = publicClient(record);
+    const pub = publicDevice(record);
     pairings = pairings.map((p) =>
       p.id === pairing.id
-        ? { ...p, used: true, redeemedClientId: record.id }
+        ? { ...p, used: true, redeemedDeviceId: record.id }
         : p,
     );
     await save();
-    await runClientPairedHook(pub, pairing.extra);
-    await options.onClientChanged?.(pub);
-    return { ok: true, token, client: pub };
+    await runDevicePairedHook(pub, pairing.extra);
+    await options.onDeviceChanged?.(pub);
+    return { ok: true, token, device: pub };
   }
 
-  async function runClientPairedHook(
-    client: ClientInfo,
+  async function runDevicePairedHook(
+    device: DeviceInfo,
     extra: unknown,
   ): Promise<void> {
     try {
-      await options.onClientPaired?.(client, extra);
+      await options.onDevicePaired?.(device, extra);
     } catch {
       console.warn(
-        "[musicociel/auth] onClientPaired failed after pairing; the client remains paired.",
+        "[musicociel/auth] onDevicePaired failed after pairing; the device remains paired.",
       );
     }
   }
 
-  async function updateClient(
-    actor: Principal,
+  async function writeDeviceLabel(
     id: string,
-    patch: { label?: string; kind?: string },
-  ): Promise<ClientInfo | undefined> {
-    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
-    const existing = clients.find((c) => c.id === id);
+    label: string | undefined,
+  ): Promise<DeviceInfo | undefined> {
+    const existing = devices.find((c) => c.id === id);
     if (!existing) return undefined;
-    const updated: ClientRecord = {
-      id: existing.id,
-      hash: existing.hash,
-      created: existing.created,
-      lastSeen: existing.lastSeen,
+    const updated: DeviceRecord = {
+      ...existing,
       label:
-        patch.label !== undefined
-          ? sanitizeLabel(patch.label, existing.label)
+        label !== undefined
+          ? sanitizeLabel(label, existing.label)
           : existing.label,
-      ...(patch.kind !== undefined
-        ? patch.kind
-          ? { kind: patch.kind }
-          : {}
-        : existing.kind
-          ? { kind: existing.kind }
-          : {}),
     };
-    clients = clients.map((c) => (c.id === id ? updated : c));
+    devices = devices.map((c) => (c.id === id ? updated : c));
     await save();
-    const pub = publicClient(updated);
-    await options.onClientChanged?.(pub);
+    const pub = publicDevice(updated);
+    await options.onDeviceChanged?.(pub);
     return pub;
   }
 
-  async function revokeClient(actor: Principal, id: string): Promise<boolean> {
+  async function updateDevice(
+    actor: Principal,
+    id: string,
+    patch: { label?: string },
+  ): Promise<DeviceInfo | undefined> {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
-    const existing = clients.find((c) => c.id === id);
+    return writeDeviceLabel(id, patch.label);
+  }
+
+  async function updateDeviceSelf(
+    principal: Principal,
+    patch: { label?: string },
+  ): Promise<DeviceInfo | undefined> {
+    const device = activeDeviceFor(principal);
+    if (!device) return undefined;
+    return writeDeviceLabel(device.id, patch.label);
+  }
+
+  async function revokeDevice(actor: Principal, id: string): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = devices.find((c) => c.id === id);
     if (!existing) return false;
-    clients = clients.filter((c) => c.id !== id);
-    await removeSubjectInternal(clientSubject(id));
+    devices = devices.filter((c) => c.id !== id);
+    await removeSubjectInternal(deviceSubject(id));
     await save();
     return true;
   }
 
-  async function revokeClientSelf(principal: Principal): Promise<boolean> {
-    const client = activeClientFor(principal);
-    if (!client) return false;
-    clients = clients.filter((c) => c.id !== client.id);
-    await removeSubjectInternal(clientSubject(client.id));
+  async function revokeDeviceSelf(principal: Principal): Promise<boolean> {
+    const device = activeDeviceFor(principal);
+    if (!device) return false;
+    devices = devices.filter((c) => c.id !== device.id);
+    await removeSubjectInternal(deviceSubject(device.id));
     await save();
     return true;
   }
@@ -2125,8 +2666,14 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
+        const level = bodyGrantLevel(body);
+        if (!level) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
         const invite = await createInvite(principal, {
           ...(typeof body.label === "string" ? { label: body.label } : {}),
+          level,
           ...(Array.isArray(body.grants)
             ? { grants: body.grants as PassGrant[] }
             : {}),
@@ -2136,9 +2683,6 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
                   (g): g is string => typeof g === "string",
                 ),
               }
-            : {}),
-          ...(typeof body.allowLocalSignup === "boolean"
-            ? { allowLocalSignup: body.allowLocalSignup }
             : {}),
           ...(typeof body.expiresInMinutes === "number"
             ? { expiresInMinutes: body.expiresInMinutes }
@@ -2217,7 +2761,16 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       if (pathname === "/api/auth/passes" && method === "GET") {
         const principal = await getPrincipal();
         const scope = url.searchParams.get("scope") ?? undefined;
-        writeJson(res, 200, { passes: listPasses(principal, scope) });
+        writeJson(
+          res,
+          200,
+          paginate(
+            listPasses(principal, scope),
+            parsePageParams(url.searchParams),
+            (passLink) => passLink.label,
+          ),
+          { "Cache-Control": "no-store" },
+        );
         return true;
       }
       if (pathname === "/api/auth/passes" && method === "POST") {
@@ -2227,8 +2780,14 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
+        const level = bodyGrantLevel(body);
+        if (!level) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
         const pass = await createPass(principal, {
           ...(typeof body.label === "string" ? { label: body.label } : {}),
+          level,
           grants: body.grants as PassGrant[],
           ...(typeof body.expiresInMinutes === "number"
             ? { expiresInMinutes: body.expiresInMinutes }
@@ -2278,7 +2837,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           200,
           { pass: result.pass },
           {
-            "Set-Cookie": formatCookie(
+            "Set-Cookie": formatAuthCookie(
               PASS_COOKIE_NAME,
               cookieSigner.signJson(PASS_COOKIE_NAME, nextIds),
               { maxAge, secure },
@@ -2291,7 +2850,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         res
           .writeHead(204, {
             "Cache-Control": "no-store",
-            "Set-Cookie": formatCookie(PASS_COOKIE_NAME, "", {
+            "Set-Cookie": formatAuthCookie(PASS_COOKIE_NAME, "", {
               maxAge: 0,
               secure,
             }),
@@ -2333,25 +2892,25 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         }
       }
 
-      // --- Paired Clients ---
-      if (pathname === "/api/auth/clients" && method === "GET") {
+      // --- Paired Devices ---
+      if (pathname === "/api/auth/devices" && method === "GET") {
         const principal = await getPrincipal();
-        const clients = listClients(principal).sort((a, b) =>
-          a.client.label.localeCompare(b.client.label),
+        const devices = listDevices(principal).sort((a, b) =>
+          a.device.label.localeCompare(b.device.label),
         );
         writeJson(
           res,
           200,
           paginate(
-            clients,
+            devices,
             parsePageParams(url.searchParams),
-            ({ client }) => `${client.label} ${client.code}`,
+            ({ device }) => `${device.label} ${device.code}`,
           ),
           { "Cache-Control": "no-store" },
         );
         return true;
       }
-      if (pathname === "/api/auth/clients/pair" && method === "POST") {
+      if (pathname === "/api/auth/devices/pair" && method === "POST") {
         const principal = await getPrincipal();
         const body = await readJsonBody(req);
         if (!body) {
@@ -2362,11 +2921,16 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
+        const level = bodyGrantLevel(body);
+        if (!level) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
         const pairing = await createPairing(principal, {
           ...(typeof body.label === "string" ? { label: body.label } : {}),
-          ...(typeof body.kind === "string" ? { kind: body.kind } : {}),
-          ...(typeof body.reconnectClientId === "string"
-            ? { reconnectClientId: body.reconnectClientId }
+          level,
+          ...(typeof body.reconnectDeviceId === "string"
+            ? { reconnectDeviceId: body.reconnectDeviceId }
             : {}),
           ...(Array.isArray(body.grants)
             ? { grants: body.grants as PassGrant[] }
@@ -2383,7 +2947,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         writeJson(res, 201, { pairing });
         return true;
       }
-      const pairingStatusMatch = /^\/api\/auth\/clients\/pair\/([^/]+)$/u.exec(
+      const pairingStatusMatch = /^\/api\/auth\/devices\/pair\/([^/]+)$/u.exec(
         pathname,
       );
       if (pairingStatusMatch && method === "GET") {
@@ -2395,26 +2959,26 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 404, { error: "not_found" });
           return true;
         }
-        const status = pairing.redeemedClientId
+        const status = pairing.redeemedDeviceId
           ? "redeemed"
           : pairing.used || isExpired(pairing.expires)
             ? "expired"
             : "pending";
-        const client = pairing.redeemedClientId
-          ? getClient(pairing.redeemedClientId)
+        const device = pairing.redeemedDeviceId
+          ? getDevice(pairing.redeemedDeviceId)
           : undefined;
         writeJson(
           res,
           200,
           {
             status,
-            ...(client ? { client } : {}),
+            ...(device ? { device } : {}),
           },
           { "Cache-Control": "no-store" },
         );
         return true;
       }
-      if (pathname === "/api/auth/clients/pair/preview" && method === "POST") {
+      if (pathname === "/api/auth/devices/pair/preview" && method === "POST") {
         const body = await readJsonBody(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
@@ -2428,7 +2992,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         writeJson(res, 200, { pairing: result.pairing });
         return true;
       }
-      if (pathname === "/api/auth/clients/pair/redeem" && method === "POST") {
+      if (pathname === "/api/auth/devices/pair/redeem" && method === "POST") {
         const principal = await getPrincipal();
         const body = await readJsonBody(req);
         if (!body || typeof body.secret !== "string") {
@@ -2443,24 +3007,41 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         writeJson(
           res,
           200,
-          { client: result.client, token: result.token },
+          { device: result.device, token: result.token },
           {
-            "Set-Cookie": formatCookie(
-              CLIENT_COOKIE_NAME,
-              cookieSigner.sign(CLIENT_COOKIE_NAME, result.token),
+            "Set-Cookie": formatAuthCookie(
+              DEVICE_COOKIE_NAME,
+              cookieSigner.sign(DEVICE_COOKIE_NAME, result.token),
               { maxAge: 365 * 24 * 60 * 60, secure },
             ),
           },
         );
         return true;
       }
-      if (pathname === "/api/auth/client" && method === "DELETE") {
+      if (pathname === "/api/auth/device" && method === "PATCH") {
         const principal = await getPrincipal();
-        await revokeClientSelf(principal);
+        const body = await readJsonBody(req);
+        if (!body || typeof body.label !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const updated = await updateDeviceSelf(principal, {
+          label: body.label,
+        });
+        if (!updated) {
+          writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        writeJson(res, 200, { device: updated });
+        return true;
+      }
+      if (pathname === "/api/auth/device" && method === "DELETE") {
+        const principal = await getPrincipal();
+        await revokeDeviceSelf(principal);
         res
           .writeHead(204, {
             "Cache-Control": "no-store",
-            "Set-Cookie": formatCookie(CLIENT_COOKIE_NAME, "", {
+            "Set-Cookie": formatAuthCookie(DEVICE_COOKIE_NAME, "", {
               maxAge: 0,
               secure,
             }),
@@ -2468,7 +3049,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           .end();
         return true;
       }
-      const clientMatch = /^\/api\/auth\/clients\/([^/]+)$/u.exec(pathname);
+      const clientMatch = /^\/api\/auth\/devices\/([^/]+)$/u.exec(pathname);
       if (clientMatch) {
         const id = decodeURIComponent(clientMatch[1]!);
         const principal = await getPrincipal();
@@ -2478,19 +3059,18 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
             writeJson(res, 400, { error: "invalid_request" });
             return true;
           }
-          const updated = await updateClient(principal, id, {
+          const updated = await updateDevice(principal, id, {
             ...(typeof body.label === "string" ? { label: body.label } : {}),
-            ...(typeof body.kind === "string" ? { kind: body.kind } : {}),
           });
           if (!updated) {
             writeJson(res, 404, { error: "not_found" });
             return true;
           }
-          writeJson(res, 200, { client: updated });
+          writeJson(res, 200, { device: updated });
           return true;
         }
         if (method === "DELETE") {
-          const deleted = await revokeClient(principal, id);
+          const deleted = await revokeDevice(principal, id);
           if (!deleted) {
             writeJson(res, 404, { error: "not_found" });
             return true;
@@ -2530,13 +3110,68 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
+        const level =
+          body.level === "admin"
+            ? "admin"
+            : body.level === undefined || body.level === "ordinary"
+              ? "ordinary"
+              : undefined;
+        if (!level) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
         await setSubjectGrant(
           principal,
           body.subject,
           body.scope,
           body.roles as string[],
+          level,
         );
         writeJson(res, 200, { ok: true });
+        return true;
+      }
+
+      // --- Access locks ---
+      if (pathname === "/api/auth/locks" && method === "GET") {
+        const principal = await getPrincipal();
+        writeJson(res, 200, { locks: listAccessLocks(principal) });
+        return true;
+      }
+      if (pathname === "/api/auth/locks" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body) {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        for (const key of ["scope", "role", "subject"] as const) {
+          if (body[key] !== undefined && typeof body[key] !== "string") {
+            writeJson(res, 400, { error: "invalid_request" });
+            return true;
+          }
+        }
+        const lock = await createAccessLock(principal, {
+          ...(typeof body.scope === "string" ? { scope: body.scope } : {}),
+          ...(typeof body.role === "string" ? { role: body.role } : {}),
+          ...(typeof body.subject === "string"
+            ? { subject: body.subject }
+            : {}),
+        });
+        writeJson(res, 201, { lock });
+        return true;
+      }
+      const lockMatch = /^\/api\/auth\/locks\/([^/]+)$/u.exec(pathname);
+      if (lockMatch && method === "DELETE") {
+        const principal = await getPrincipal();
+        const deleted = await deleteAccessLock(
+          principal,
+          decodeURIComponent(lockMatch[1]!),
+        );
+        if (!deleted) {
+          writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        res.writeHead(204, { "Cache-Control": "no-store" }).end();
         return true;
       }
 
@@ -2643,15 +3278,21 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     effectiveRoles,
     isAdmin,
     isAuthActor,
+    canManageScope,
     canManageAnyScope,
     hasAnyAdminUser,
     ensureBootstrapInvite,
     allowsLocalSignupForInvite,
+    allowsOidcSignupForInvite,
     seedAdmins,
     grantSystem,
     setSubjectGrant,
     listScopeGrants,
     listSubjectGrants,
+    listAccessLocks,
+    createAccessLock,
+    deleteAccessLock,
+    lockedDirectorySubjects,
     listSubjectsWithGrants,
     hasSubjectInAnyGroup,
     removeSubject,
@@ -2675,16 +3316,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     deletePass,
     previewPass,
     redeemPass,
-    listClients,
-    listClientsAsSystem,
-    getClient,
-    createClientAsSystem,
+    listDevices,
+    listDevicesAsSystem,
+    getDevice,
+    createDeviceAsSystem,
     createPairing,
     previewPairing,
     redeemPairing,
-    updateClient,
-    revokeClient,
-    revokeClientSelf,
+    updateDevice,
+    updateDeviceSelf,
+    revokeDevice,
+    revokeDeviceSelf,
     handle,
     flush: () => saveQueue,
     reload,

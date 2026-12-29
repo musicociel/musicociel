@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { SESSION_ROLES } from "../../../protocol/rights.js";
   import * as m from "../paraglide/messages.js";
   import { rightLabel } from "../rights-labels.js";
-  import ScopeAccessList from "./ScopeAccessList.svelte";
 
   interface Participant {
     id: string;
@@ -19,7 +17,6 @@
     canManageRights?: boolean;
     active?: boolean;
     ended?: boolean;
-    refreshVersion?: number;
   }
 
   let {
@@ -28,9 +25,11 @@
     canManageRights = false,
     active = true,
     ended = false,
-    refreshVersion = 0,
   }: Props = $props();
 </script>
+
+<!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -->
 
 <div class="grid gap-4">
   <section class="grid gap-2">
@@ -58,17 +57,11 @@
   </section>
 
   {#if canManageRights && active && !ended}
-    <section
-      class="grid gap-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+    <a
+      class="inline-flex min-h-10 items-center justify-center rounded-lg border border-neutral-200 px-4 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900"
+      href={`/auth/access?scope=${encodeURIComponent(scope)}`}
     >
-      <h3 class="text-sm font-semibold">{m.sessionRoles()}</h3>
-      <ScopeAccessList
-        {scope}
-        roles={SESSION_ROLES}
-        kinds={["user", "group", "client"]}
-        defaultRoles={["operator"]}
-        {refreshVersion}
-      />
-    </section>
+      {m.manageAccess()}
+    </a>
   {/if}
 </div>

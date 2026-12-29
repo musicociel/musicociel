@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AccountStore } from "../src/accounts.js";
 import {
+  groupSubject,
   userSubject,
   type AuthPolicy,
   type AccountUserInfo,
@@ -46,7 +47,8 @@ function makeTestPolicy(): AuthPolicy {
     },
     admin: { scope: "server", role: "admin" },
     passAllowed: () => true,
-    clientAllowed: () => true,
+    deviceAllowed: () => true,
+    patAllowed: () => true,
   };
 }
 
@@ -79,10 +81,7 @@ describe("auth permission directory", () => {
     await auth.updateGroup(admin, group.id, {
       addMembers: [userSubject("owner")],
     });
-    const { client } = await auth.createClientAsSystem(
-      "Front Screen",
-      "display",
-    );
+    const { device } = await auth.createDeviceAsSystem("Front Screen");
     const users = [
       account("owner", "Library Owner", {
         localUsername: "owner",
@@ -112,7 +111,7 @@ describe("auth permission directory", () => {
 
     const ownerPage = directory.list(
       owner,
-      ["user", "group", "client"],
+      ["user", "group", "device"],
       params,
     );
     const ownerUser = ownerPage.items.find(
@@ -127,15 +126,15 @@ describe("auth permission directory", () => {
       ownerPage.items.find((entry) => entry.subject === `group:${group.id}`),
     ).toMatchObject({ name: "Choir", kind: "group" });
     expect(
-      ownerPage.items.find((entry) => entry.subject === `client:${client.id}`),
-    ).toMatchObject({ name: "Front Screen", kind: "client" });
+      ownerPage.items.find((entry) => entry.subject === `device:${device.id}`),
+    ).toMatchObject({ name: "Front Screen", kind: "device" });
     expect(ownerPage.items.every((entry) => entry.details === undefined)).toBe(
       true,
     );
 
     const adminPage = directory.list(
       admin,
-      ["user", "group", "client"],
+      ["user", "group", "device"],
       params,
     );
     expect(
@@ -146,9 +145,9 @@ describe("auth permission directory", () => {
         ?.details,
     ).toEqual({ memberCount: 1 });
     expect(
-      adminPage.items.find((entry) => entry.subject === `client:${client.id}`)
+      adminPage.items.find((entry) => entry.subject === `device:${device.id}`)
         ?.details,
-    ).toEqual({ code: client.code });
+    ).toEqual({ code: device.code });
 
     expect(
       directory.list(admin, ["user"], { ...params, q: "local:owner" }).items,
@@ -160,9 +159,9 @@ describe("auth permission directory", () => {
       directory.list(admin, ["group"], { ...params, q: "members" }).items,
     ).toContainEqual(expect.objectContaining({ subject: `group:${group.id}` }));
     expect(
-      directory.list(admin, ["client"], { ...params, q: client.code }).items,
+      directory.list(admin, ["device"], { ...params, q: device.code }).items,
     ).toContainEqual(
-      expect.objectContaining({ subject: `client:${client.id}` }),
+      expect.objectContaining({ subject: `device:${device.id}` }),
     );
   });
 
@@ -191,23 +190,32 @@ describe("auth permission directory", () => {
         kind: "user",
         name: "Library Owner",
       },
+      {
+        subject: "user",
+        kind: "user",
+        name: "user",
+      },
     ]);
     expect(
       directory.resolve(owner, [
         "user:disabled",
         "anonymous",
+        "user",
+        "device",
         "user:missing",
-        "client:missing",
+        "device:missing",
       ]),
     ).toEqual([
       { subject: "user:disabled", kind: "user", name: "Former Member" },
       {
         subject: "anonymous",
         kind: "anonymous",
-        name: "Everyone (public)",
+        name: "anonymous",
       },
+      { subject: "user", kind: "user", name: "user" },
+      { subject: "device", kind: "device", name: "device" },
       { subject: "user:missing", kind: "user", name: "Unknown" },
-      { subject: "client:missing", kind: "client", name: "Unknown" },
+      { subject: "device:missing", kind: "device", name: "Unknown" },
     ]);
   });
 
@@ -235,5 +243,72 @@ describe("auth permission directory", () => {
         params,
       ),
     ).toThrow("forbidden");
+  });
+  it("hides lock-affected subjects from scoped discovery for non-admin managers", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makeTestPolicy(),
+    });
+    const owner = principal("owner");
+    const admin = principal("admin");
+    await auth.grantSystem(userSubject("owner"), "library:hymns", ["owner"]);
+    await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+    const users = [
+      account("owner", "Library Owner"),
+      account("alice", "Alice"),
+    ];
+    const accounts = {
+      listUsers: () => users,
+      getUser: (id: string) => users.find((candidate) => candidate.id === id),
+    } as unknown as AccountStore;
+    const directory = createDirectory({ auth, accounts });
+    const params = { q: "", offset: 0, limit: 50 };
+
+    await auth.createAccessLock(admin, {
+      scope: "library:",
+      role: "editor",
+      subject: "user:alice",
+    });
+    const ownerSubjects = directory
+      .list(owner, ["user"], params, "library:hymns")
+      .items.map((entry) => entry.subject);
+    expect(ownerSubjects).toContain("user:owner");
+    expect(ownerSubjects).not.toContain("user:alice");
+
+    const adminSubjects = directory
+      .list(admin, ["user"], params, "library:hymns")
+      .items.map((entry) => entry.subject);
+    expect(adminSubjects).toContain("user:alice");
+
+    const lockedGroup = await auth.createGroup(admin, "Locked group");
+    await auth.updateGroup(admin, lockedGroup.id, {
+      addMembers: [userSubject("alice")],
+    });
+    await auth.createAccessLock(admin, {
+      scope: "library:",
+      role: "viewer",
+      subject: groupSubject(lockedGroup.id),
+    });
+    const groupLockSubjects = directory
+      .list(owner, ["user", "group"], params, "library:hymns")
+      .items.map((entry) => entry.subject);
+    expect(groupLockSubjects).not.toContain("user:alice");
+    expect(groupLockSubjects).not.toContain(groupSubject(lockedGroup.id));
+    expect(groupLockSubjects).toContain("user:owner");
+    await auth.deleteAccessLock(
+      admin,
+      auth
+        .listAccessLocks(admin)
+        .find((lock) => lock.subject === groupSubject(lockedGroup.id))!.id,
+    );
+
+    await auth.createAccessLock(admin, {
+      scope: "library:",
+      role: "viewer",
+      subject: "user",
+    });
+    expect(
+      directory.list(owner, ["user"], params, "library:hymns").items,
+    ).toEqual([]);
   });
 });

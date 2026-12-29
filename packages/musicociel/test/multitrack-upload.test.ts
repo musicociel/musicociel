@@ -74,9 +74,10 @@ describe("multi-track LFS upload and atomic commit API", () => {
 
     try {
       // Bootstrap admin/editor user
-      const bootstrapSecret = (await started.getBootstrapUrl())?.split(
-        "#i=",
-      )[1];
+      const bootstrapUrl = await started.getBootstrapUrl();
+      const bootstrapSecret = bootstrapUrl
+        ? new URL(bootstrapUrl).searchParams.get("i")
+        : null;
       if (!bootstrapSecret) throw new Error("Missing bootstrap invite");
       const adminSignup = await fetch(`${baseUrl}/api/auth/signup`, {
         method: "POST",
@@ -101,9 +102,11 @@ describe("multi-track LFS upload and atomic commit API", () => {
         body: JSON.stringify({
           label: "Viewer invite",
           groups: [],
-          allowLocalSignup: true,
+          grants: [
+            { scope: "auth", roles: ["localPassword"] },
+            { scope: "library:songs", roles: ["viewer"] },
+          ],
           expiresInMinutes: 60,
-          grants: [{ scope: "library:songs", rights: ["viewer"] }],
         }),
       });
       expect(inviteRes.status).toBe(201);

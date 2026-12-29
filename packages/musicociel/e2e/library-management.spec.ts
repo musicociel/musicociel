@@ -67,16 +67,14 @@ test("private library links, song and setlist deletion, author, and removal", as
   await gotoApp(page, emptyServer.localUrl);
   await openLibraryActions(page, "private");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  await expect(page).toHaveURL(/\/lib\/private\/access/u);
+  await expect(
+    page.getByRole("heading", { name: "Access management", exact: true }),
+  ).toBeVisible();
   const readPass = await createGuestPass(page, {
     label: "Private library read",
     scope: "library:private",
     roles: ["viewer"],
   });
-  const readCard = page
-    .getByRole("listitem")
-    .filter({ has: page.getByText("Private library read", { exact: true }) });
-  await expect(readCard.getByText(/^Library:/u)).toHaveCount(0);
   expect(readPass.grants).toEqual([
     { scope: "library:private", roles: ["viewer"] },
   ]);
@@ -284,9 +282,16 @@ test("captures library-management sheets and the private plus CLI home", async (
 
   await openLibraryActions(page, "private");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  await expect(page).toHaveURL(/\/lib\/private\/access/u);
   const accessDialog = page.getByRole("main");
-  await expect(accessDialog.getByText("Devices with access")).toBeVisible();
+  await expect(
+    accessDialog.getByRole("heading", {
+      name: "Access management",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    accessDialog.getByText("Who has access?", { exact: true }),
+  ).toBeVisible();
   for (const [size, filename] of [
     [phoneViewport, "library-access-390x844.png"],
     [desktopViewport, "library-access-1280x800.png"],

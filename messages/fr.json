@@ -108,7 +108,7 @@
   "copyLinkManually": "Copiez ce lien manuellement",
   "openProjector": "Ouvrir le projecteur",
   "projector": "Projecteur",
-  "exitProjector": "Quitter le mode projecteur",
+  "exitProjector": "Quitter l’affichage projecteur",
   "projectorSettings": "Paramètres du projecteur",
   "projectorShowTitle": "Afficher le titre",
   "projectorBackground": "Arrière-plan de la bibliothèque",
@@ -183,7 +183,6 @@
   "newSongPath": "chants/nouveau-chant.cho",
   "setlistPath": "listes/nouvelle-liste.musicociel",
   "newLinkShort": "Nouveau lien",
-  "exitProjector": "Quitter l’affichage projecteur",
   "sessionEnded": "Session terminée",
   "more": "Plus",
   "theme": "Thème",
@@ -738,7 +737,6 @@
   "savedAsDownload": "Fichier mis à jour téléchargé.",
   "download": "Télécharger",
   "copyToLibrary": "Copier vers une bibliothèque",
-  "copy": "Copier",
   "targetLibrary": "Bibliothèque de destination",
   "overwriteExisting": "Remplacer si le fichier existe déjà",
   "alsoCopyReferencedFiles": "Copier aussi les fichiers référencés ({count})",
@@ -823,5 +821,11 @@
   "conversionFailed": "Ce chant n'a pas pu être converti",
   "conversionNewFile": "L'enregistrement crée un nouveau fichier ; l'original est conservé.",
   "includeSongsInline": "Inclure les chants (dans le fichier)",
-  "inlineSongsMissing": "Chants illisibles, conservés en référence : {count}"
+  "inlineSongsMissing": "Chants illisibles, conservés en référence : {count}",
+  "manageAccess": "Gérer les accès",
+  "localPasswordNotAllowed": "Ce compte ne peut pas utiliser de mot de passe local.",
+  "rightLocalPassword": "Mot de passe local",
+  "rightOidcSignIn": "Connexion avec {provider}",
+  "scopeAuthentication": "Authentification",
+  "scopeOidcProviderName": "Fournisseur OIDC « {name} »"
 }

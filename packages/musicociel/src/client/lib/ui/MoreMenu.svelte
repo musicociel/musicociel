@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { onMount } from "svelte";
   import {
     Copy,
@@ -29,11 +29,14 @@
     themePreference,
     type ThemePreference,
   } from "../theme.js";
-  import Alert from "./Alert.svelte";
-  import Button from "./Button.svelte";
-  import { dismissDialogOnEscape } from "./dialog-escape.js";
-  import Menu from "./Menu.svelte";
-  import { menuDangerItemClass, menuItemClass } from "./menu-classes.js";
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import { dismissDialogOnEscape } from "@musicociel/ui/dialog-escape.js";
+  import Menu from "@musicociel/ui/Menu.svelte";
+  import {
+    menuDangerItemClass,
+    menuItemClass,
+  } from "@musicociel/ui/menu-classes.js";
 
   interface Props {
     fileActionLabel?: string;
@@ -84,7 +87,10 @@
     nameSaving = true;
     nameError = "";
     try {
-      const device = await renameDevice(nameDraft.trim() || m.guestName());
+      const device = await renameDevice(
+        nameDraft.trim() || m.guestName(),
+        "user",
+      );
       deviceName = device.name;
       nameDialogOpen = false;
     } catch {
@@ -124,7 +130,7 @@
 
   async function handleRemoveDevice() {
     open = false;
-    const response = await fetch("/api/auth/client", { method: "DELETE" });
+    const response = await fetch("/api/auth/device", { method: "DELETE" });
     if (response.ok) window.location.reload();
   }
 
@@ -143,6 +149,9 @@
     };
   });
 </script>
+
+<!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
+<!-- eslint-disable svelte/no-navigation-without-resolve -->
 
 <Menu
   bind:open
@@ -295,10 +304,7 @@
         </span>
       </button>
       {#if apiConfig.user}
-        <a
-          href={resolve("/login#manage=1")}
-          class={`justify-between ${menuItemClass}`}
-        >
+        <a href="/auth/account" class={`justify-between ${menuItemClass}`}>
           <span>{m.account()}</span>
           <span class="max-w-28 truncate text-xs text-neutral-500">
             {apiConfig.user.name}
@@ -308,14 +314,19 @@
           {m.signOut()}
         </button>
       {:else}
-        <a href={resolve("/login")} class={menuItemClass}>{m.signIn()}</a>
+        <a
+          href={`/auth/login?returnTo=${encodeURIComponent(page.url.pathname + page.url.search + page.url.hash)}`}
+          class={menuItemClass}
+        >
+          {m.signIn()}
+        </a>
       {/if}
-      {#if apiConfig.client}
+      {#if apiConfig.device}
         <div
           class="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
         >
-          {m.pairedDeviceLabel()} <strong>{apiConfig.client.label}</strong> (
-          {apiConfig.client.code})
+          {m.pairedDeviceLabel()} <strong>{apiConfig.device.label}</strong> (
+          {apiConfig.device.code})
         </div>
         <button
           type="button"
@@ -343,7 +354,12 @@
       >
         {m.menuAdmin()}
       </p>
-      <a href={resolve("/devices")} class={menuItemClass}>{m.access()}</a>
+      <a href="/auth/access" class={menuItemClass}>{m.access()}</a>
+      {#if apiConfig.superuser}
+        <a href="/#/display-groups" class={menuItemClass}>
+          {m.displayGroupsTitle()}
+        </a>
+      {/if}
     </div>
   {/if}
   {#if fileActionLabel && onFileAction}

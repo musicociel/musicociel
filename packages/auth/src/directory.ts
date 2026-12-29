@@ -1,9 +1,9 @@
 import type { AccountStore } from "./accounts.js";
-import type { AccountUserInfo, ClientInfo, Principal } from "./index.js";
+import type { AccountUserInfo, DeviceInfo, Principal } from "./index.js";
 import type { AuthEngine, ListedGroup } from "./server.js";
 import { paginate, type Page, type PageParams } from "./pagination.js";
 
-export type DirectoryKind = "user" | "group" | "client" | "anonymous";
+export type DirectoryKind = "user" | "group" | "device" | "anonymous";
 
 export interface DirectoryEntry {
   subject: string;
@@ -57,17 +57,17 @@ function groupEntry(
 }
 
 function clientEntry(
-  client: ClientInfo,
+  device: DeviceInfo,
   includeDetails: boolean,
 ): DirectoryEntry {
   return {
-    subject: `client:${client.id}`,
-    kind: "client",
-    name: client.label,
+    subject: `device:${device.id}`,
+    kind: "device",
+    name: device.label,
     ...(includeDetails
       ? {
           details: {
-            code: client.code,
+            code: device.code,
           },
         }
       : {}),
@@ -98,11 +98,20 @@ function ensureCanManage(auth: AuthEngine, principal: Principal): void {
 
 function kindFromSubject(subject: string): DirectoryKind {
   if (subject === "anonymous") return "anonymous";
+  if (subject === "user") return "user";
+  if (subject === "device") return "device";
   const prefix = subject.slice(0, subject.indexOf(":"));
-  if (prefix === "user" || prefix === "group" || prefix === "client") {
+  if (prefix === "user" || prefix === "group" || prefix === "device") {
     return prefix;
   }
   return "anonymous";
+}
+
+function lockSelectorCovers(selector: string, subject: string): boolean {
+  if (selector === subject) return true;
+  if (selector === "user") return subject.startsWith("user:");
+  if (selector === "device") return subject.startsWith("device:");
+  return false;
 }
 
 export function createDirectory({
@@ -115,6 +124,7 @@ export function createDirectory({
   function entries(
     principal: Principal,
     kinds: readonly DirectoryKind[],
+    scope?: string,
   ): DirectoryEntry[] {
     ensureCanManage(auth, principal);
     const includeDetails =
@@ -122,6 +132,11 @@ export function createDirectory({
     const wanted = new Set(kinds);
     const result: DirectoryEntry[] = [];
     if (wanted.has("user")) {
+      result.push({
+        subject: "user",
+        kind: "user",
+        name: "user",
+      });
       result.push(
         ...accounts
           .listUsers()
@@ -136,21 +151,42 @@ export function createDirectory({
           .map((group) => groupEntry(group, includeDetails)),
       );
     }
-    if (wanted.has("client")) {
+    if (wanted.has("device")) {
+      result.push({
+        subject: "device",
+        kind: "device",
+        name: "device",
+      });
       result.push(
         ...auth
-          .listClientsAsSystem()
-          .map((client) => clientEntry(client, includeDetails)),
+          .listDevicesAsSystem()
+          .map((device) => clientEntry(device, includeDetails)),
       );
+    }
+    if (wanted.has("anonymous")) {
+      result.push({
+        subject: "anonymous",
+        kind: "anonymous",
+        name: "anonymous",
+      });
     }
     const order: Record<DirectoryKind, number> = {
       user: 0,
       group: 1,
-      client: 2,
+      device: 2,
       anonymous: 3,
     };
-    return result.sort(
+    const sorted = result.sort(
       (a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name),
+    );
+    if (!scope) return sorted;
+    const lockedSelectors = auth.lockedDirectorySubjects(principal, scope);
+    if (lockedSelectors.includes("*")) return [];
+    return sorted.filter(
+      (entry) =>
+        !lockedSelectors.some((selector) =>
+          lockSelectorCovers(selector, entry.subject),
+        ),
     );
   }
 
@@ -159,8 +195,9 @@ export function createDirectory({
       principal: Principal,
       kinds: readonly DirectoryKind[],
       params: PageParams,
+      scope?: string,
     ): Page<DirectoryEntry> {
-      return paginate(entries(principal, kinds), params, searchText);
+      return paginate(entries(principal, kinds, scope), params, searchText);
     },
     resolve(
       principal: Principal,
@@ -175,18 +212,24 @@ export function createDirectory({
       const groups = new Map(
         auth.listGroupsAsSystem().map((group) => [group.id, group] as const),
       );
-      const clients = new Map(
+      const devices = new Map(
         auth
-          .listClientsAsSystem()
-          .map((client) => [client.id, client] as const),
+          .listDevicesAsSystem()
+          .map((device) => [device.id, device] as const),
       );
       return subjects.map((subject) => {
         if (subject === "anonymous") {
           return {
             subject,
             kind: "anonymous",
-            name: "Everyone (public)",
+            name: "anonymous",
           };
+        }
+        if (subject === "user") {
+          return { subject, kind: "user", name: "user" };
+        }
+        if (subject === "device") {
+          return { subject, kind: "device", name: "device" };
         }
         const colon = subject.indexOf(":");
         const id = colon >= 0 ? subject.slice(colon + 1) : "";
@@ -202,11 +245,11 @@ export function createDirectory({
             ? groupEntry(group, includeDetails)
             : { subject, kind: "group", name: "Unknown" };
         }
-        if (subject.startsWith("client:")) {
-          const client = clients.get(id);
-          return client
-            ? clientEntry(client, includeDetails)
-            : { subject, kind: "client", name: "Unknown" };
+        if (subject.startsWith("device:")) {
+          const device = devices.get(id);
+          return device
+            ? clientEntry(device, includeDetails)
+            : { subject, kind: "device", name: "Unknown" };
         }
         return {
           subject,

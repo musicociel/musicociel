@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
   import { FolderOpen } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
-  import Button from "#lib/ui/Button.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
 
   interface Props {
     isNew: boolean;

@@ -1,19 +1,50 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/chords" },
-    { "path": "./packages/plain-yaml" },
-    { "path": "./packages/chordpro" },
-    { "path": "./packages/format" },
-    { "path": "./packages/git-server" },
-    { "path": "./packages/git-lfs" },
-    { "path": "./packages/publication" },
-    { "path": "./packages/repository" },
-    { "path": "./packages/auth" },
-    { "path": "./packages/live" },
-    { "path": "./packages/paginate" },
-    { "path": "./packages/opensong" },
-    { "path": "./packages/multitrack" },
-    { "path": "./packages/musicociel" }
+    {
+      "path": "./packages/chords"
+    },
+    {
+      "path": "./packages/plain-yaml"
+    },
+    {
+      "path": "./packages/chordpro"
+    },
+    {
+      "path": "./packages/format"
+    },
+    {
+      "path": "./packages/git-server"
+    },
+    {
+      "path": "./packages/git-lfs"
+    },
+    {
+      "path": "./packages/publication"
+    },
+    {
+      "path": "./packages/repository"
+    },
+    {
+      "path": "./packages/auth"
+    },
+    {
+      "path": "./packages/auth-ui"
+    },
+    {
+      "path": "./packages/live"
+    },
+    {
+      "path": "./packages/paginate"
+    },
+    {
+      "path": "./packages/opensong"
+    },
+    {
+      "path": "./packages/multitrack"
+    },
+    {
+      "path": "./packages/musicociel"
+    }
   ]
 }

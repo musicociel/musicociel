@@ -22,7 +22,8 @@ const policy: AuthPolicy = {
   },
   admin: { scope: "server", role: "admin" },
   passAllowed: () => true,
-  clientAllowed: () => true,
+  deviceAllowed: () => true,
+  patAllowed: () => true,
 };
 
 function countingStore(inner: AdminFileStore): AdminFileStore & {
@@ -125,7 +126,7 @@ describe("cookie secret & stateless sessions & AdminFileStore", () => {
     ).toBe(false);
   });
 
-  it("does not commit to store when resolving PATs or authenticating clients", async () => {
+  it("does not commit to store when resolving PATs or authenticating devices", async () => {
     const dir = await makeDir();
     const store = countingStore(createDirFileStore(dir));
     const signer = createCookieSigner(randomBytes(32));
@@ -146,10 +147,8 @@ describe("cookie secret & stateless sessions & AdminFileStore", () => {
       store,
       cookieSigner: signer,
     });
-    const { token: clientToken } = await auth.createClientAsSystem(
-      "Main Projector",
-      "display",
-    );
+    const { token: clientToken } =
+      await auth.createDeviceAsSystem("Main Projector");
     await auth.flush();
 
     const commitsAfterSetup = store.commits.length;
@@ -162,10 +161,10 @@ describe("cookie secret & stateless sessions & AdminFileStore", () => {
       socket: {},
     } as unknown as IncomingMessage;
     const principal = await auth.principalOf(fakeReq);
-    expect(principal.client?.label).toBe("Main Projector");
+    expect(principal.device?.label).toBe("Main Projector");
     await auth.flush();
 
-    // Neither PAT resolution nor client auth committed to the store.
+    // Neither PAT resolution nor device auth committed to the store.
     expect(store.commits.length).toBe(commitsAfterSetup);
   });
 
@@ -219,15 +218,15 @@ describe("cookie secret & stateless sessions & AdminFileStore", () => {
       cookieSigner: signer,
     });
 
-    const { client } = await authA.createClientAsSystem("Stage Tablet");
-    await authA.grantSystem(`client:${client.id}`, "library:main", ["viewer"]);
+    const { device } = await authA.createDeviceAsSystem("Stage Tablet");
+    await authA.grantSystem(`device:${device.id}`, "library:main", ["viewer"]);
     await authA.flush();
 
-    expect(authB.getClient(client.id)).toBeUndefined();
+    expect(authB.getDevice(device.id)).toBeUndefined();
     await authB.reload();
-    expect(authB.getClient(client.id)?.label).toBe("Stage Tablet");
+    expect(authB.getDevice(device.id)?.label).toBe("Stage Tablet");
     expect(
-      authB.listSubjectGrants(`client:${client.id}`).map((g) => g.scope),
+      authB.listSubjectGrants(`device:${device.id}`).map((g) => g.scope),
     ).toContain("library:main");
   });
 });

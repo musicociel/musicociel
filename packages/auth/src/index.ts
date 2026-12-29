@@ -1,3 +1,15 @@
+export const AUTH_METHOD_SCOPE = "auth";
+export const AUTH_LOCAL_PASSWORD_ROLE = "localPassword";
+export const AUTH_OIDC_SIGN_IN_ROLE = "signIn";
+
+export function oidcSignInScope(providerId: string): string {
+  return `auth:oidc:${providerId}`;
+}
+
+export function isAuthMethodScope(scope: string): boolean {
+  return scope === AUTH_METHOD_SCOPE || scope.startsWith("auth:oidc:");
+}
+
 export interface LinkedOidcIdentity {
   provider: string;
   subject: string;
@@ -30,11 +42,10 @@ export interface AccountUserInfo {
   updated: string;
 }
 
-export interface ClientInfo {
+export interface DeviceInfo {
   id: string;
   code: string;
   label: string;
-  kind?: string;
   created: string;
   lastSeen: string;
 }
@@ -63,6 +74,35 @@ export interface PatScope {
   rights: string[];
 }
 
+export type GrantLevel = "ordinary" | "admin";
+
+export interface ManagedPassInfo {
+  id: string;
+  label: string;
+  secret?: string;
+  grants: PassGrant[];
+  level?: GrantLevel;
+  expires: string;
+  disabled: boolean;
+  created: string;
+  createdBy: string;
+}
+
+export interface AccessLock {
+  id: string;
+  scope?: string;
+  role?: string;
+  subject?: string;
+  created: string;
+  createdBy: string;
+}
+
+export interface AccessLockInput {
+  scope?: string;
+  role?: string;
+  subject?: string;
+}
+
 export interface OidcProviderSummary {
   id: string;
   name: string;
@@ -84,12 +124,10 @@ export * from "./pagination.js";
 export type { DirectoryEntry, DirectoryKind } from "./directory.js";
 export { safeSameOriginUrl } from "./return-to.js";
 
-export * from "./pagination.js";
-
 export interface Principal {
   user?: UserInfo;
-  client?: ClientInfo;
-  clientTokenHash?: string;
+  device?: DeviceInfo;
+  deviceTokenHash?: string;
   passes?: PassInfo[];
   patId?: string;
   patScopes?: PatScope[];
@@ -115,8 +153,10 @@ export interface AuthPolicy {
   admin: { scope: string; role: string };
   /** Predicate: which (scope, role) pairs a temporary Pass Link may grant. */
   passAllowed: (scope: string, role: string) => boolean;
-  /** Predicate: which (scope, role) pairs a paired Client may hold (never global admin). */
-  clientAllowed: (scope: string, role: string) => boolean;
+  /** Predicate: which (scope, role) pairs a paired Device may hold (never global admin). */
+  deviceAllowed: (scope: string, role: string) => boolean;
+  /** Predicate: which (scope, role) pairs may ever be used through a personal access token. */
+  patAllowed: (scope: string, role: string) => boolean;
   /** Optional hook: whether actor can assign a grant to targetSubject (e.g. gating `anonymous`). */
   canAssignSubject?: (
     actor: Principal,
@@ -135,7 +175,7 @@ export interface AuthPolicy {
   ) => boolean;
 }
 
-export function clientCode(clientId: string): string {
+export function deviceCode(clientId: string): string {
   const clean = clientId.replace(/[^a-zA-Z0-9]/gu, "").toUpperCase();
   const padded = (clean + "000000").slice(0, 6);
   return `${padded.slice(0, 4)}-${padded.slice(4, 6)}`;
@@ -145,8 +185,8 @@ export function userSubject(userId: string): string {
   return `user:${userId}`;
 }
 
-export function clientSubject(clientId: string): string {
-  return `client:${clientId}`;
+export function deviceSubject(clientId: string): string {
+  return `device:${clientId}`;
 }
 
 export function groupSubject(groupId: string): string {
@@ -161,8 +201,16 @@ export function isUserSubject(subject: string): boolean {
   return subject.startsWith("user:") && subject.length > "user:".length;
 }
 
-export function isClientSubject(subject: string): boolean {
-  return subject.startsWith("client:") && subject.length > "client:".length;
+export function isDeviceSubject(subject: string): boolean {
+  return subject.startsWith("device:") && subject.length > "device:".length;
+}
+
+export function isAnyDeviceSubject(subject: string): boolean {
+  return subject === "device" || isDeviceSubject(subject);
+}
+
+export function isAnyUserSubject(subject: string): boolean {
+  return subject === "user" || isUserSubject(subject);
 }
 
 export function isGroupSubject(subject: string): boolean {
@@ -172,9 +220,10 @@ export function isGroupSubject(subject: string): boolean {
 export function validSubject(subject: string): boolean {
   return (
     subject === "anonymous" ||
-    subject === "authenticated" ||
+    subject === "user" ||
+    subject === "device" ||
     isUserSubject(subject) ||
-    isClientSubject(subject) ||
+    isDeviceSubject(subject) ||
     isGroupSubject(subject)
   );
 }

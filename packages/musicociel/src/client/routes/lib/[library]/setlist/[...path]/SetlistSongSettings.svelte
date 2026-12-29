@@ -10,7 +10,7 @@
   import { storeChordNameStyle } from "#lib/chord-style";
   import * as m from "#lib/paraglide/messages.js";
   import SongControls from "#lib/SongControls.svelte";
-  import IconButton from "#lib/ui/IconButton.svelte";
+  import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
     showChords: boolean;

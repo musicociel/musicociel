@@ -1,0 +1,14 @@
+{
+  "name": "@musicociel/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "peerDependencies": {
+    "@lucide/svelte": "^1.96.0",
+    "svelte": "^5.63.0"
+  }
+}

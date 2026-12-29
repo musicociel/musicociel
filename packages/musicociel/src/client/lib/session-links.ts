@@ -22,10 +22,9 @@ export function buildAccessLinkUrl(
     isLoopbackHostname(hostname) && serverBaseUrl
       ? serverBaseUrl
       : locationOrigin;
-  return appLink(origin, "/join", {
-    p: secret,
-    ...(display ? { display } : {}),
-  });
+  const query = new URLSearchParams({ p: secret });
+  if (display) query.set("display", display);
+  return `${origin.replace(/\/+$/u, "")}/auth/join?${query.toString()}`;
 }
 
 export function usableServerUrls(value: unknown): string[] {

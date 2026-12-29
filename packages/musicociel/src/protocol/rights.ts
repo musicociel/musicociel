@@ -1,3 +1,8 @@
+import {
+  AUTH_LOCAL_PASSWORD_ROLE,
+  AUTH_METHOD_SCOPE,
+  AUTH_OIDC_SIGN_IN_ROLE,
+} from "@musicociel/auth";
 export const SERVER_ROLES = [
   "admin",
   "createLibraries",
@@ -64,7 +69,7 @@ export function displayGroupScope(groupId: string): string {
   return `displayGroup:${groupId}`;
 }
 
-export function clientAllowed(scope: string, role: string): boolean {
+export function deviceAllowed(scope: string, role: string): boolean {
   const kind = scopeKind(scope);
   if (kind === "server") return role === "createSessions";
   if (kind === "library") return role === "viewer" || role === "editor";
@@ -93,6 +98,8 @@ export function createMusicocielAuthPolicy(
   return {
     roles: {
       server: { flat: SERVER_ROLES, manageRole: "admin" },
+      [AUTH_METHOD_SCOPE]: { flat: [AUTH_LOCAL_PASSWORD_ROLE] },
+      "auth:oidc:": { flat: [AUTH_OIDC_SIGN_IN_ROLE] },
       "library:": {
         ordered: LIBRARY_ORDERED_ROLES,
         flat: LIBRARY_GIT_ROLES,
@@ -110,8 +117,17 @@ export function createMusicocielAuthPolicy(
       if (kind === "session") return role === "follower" || role === "operator";
       return false;
     },
-    clientAllowed(scope: string, role: string): boolean {
-      return clientAllowed(scope, role);
+    deviceAllowed(scope: string, role: string): boolean {
+      return deviceAllowed(scope, role);
+    },
+    patAllowed(scope: string, role: string): boolean {
+      if (scopeKind(scope) !== "library") return false;
+      return (
+        role === "viewer" ||
+        role === "editor" ||
+        role === "git_pull" ||
+        role === "git_push"
+      );
     },
     canAssignSubject<P>(
       actor: P,
@@ -154,8 +170,8 @@ export function createMusicocielAuthPolicy(
       const clientId =
         typeof principal === "object" &&
         principal !== null &&
-        "client" in principal
-          ? (principal as { client?: { id?: string } }).client?.id
+        "device" in principal
+          ? (principal as { device?: { id?: string } }).device?.id
           : undefined;
       if (
         role === "output" &&

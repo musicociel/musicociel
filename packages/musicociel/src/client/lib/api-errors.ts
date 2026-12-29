@@ -1,6 +1,6 @@
 import * as m from "./paraglide/messages.js";
 import { formatBlockedRoles, type BlockedRole } from "./group-client-access.js";
-import { clientAllowed, rolesForScope } from "../../protocol/rights.js";
+import { deviceAllowed, rolesForScope } from "../../protocol/rights.js";
 
 interface ApiErrorDetails {
   blockedRoles: BlockedRole[];
@@ -33,7 +33,7 @@ function parseErrorDetails(details: unknown): ApiErrorDetails | undefined {
     !value.blockedRoles.every(
       (entry) =>
         rolesForScope(entry.scope).includes(entry.role) &&
-        !clientAllowed(entry.scope, entry.role),
+        !deviceAllowed(entry.scope, entry.role),
     )
   ) {
     return undefined;
@@ -81,7 +81,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
         })
       : m.groupHasDevices();
   },
-  group_not_allowed_for_client: (details) => {
+  group_not_allowed_for_device: (details) => {
     const parsed = parseErrorDetails(details);
     return parsed
       ? m.deviceGroupMembershipBlocked({
@@ -119,6 +119,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   last_admin: () => m.lastAdmin(),
   last_login_method: () => m.lastSignInMethodCannotUnlink(),
   local_account_required: () => m.invalidRequest(),
+  local_password_not_allowed: () => m.localPasswordNotAllowed(),
   link_session_mismatch: () => m.invalidRequest(),
   mail_not_configured: () => m.mailNotConfigured(),
   missing_lfs_object: () => m.saveArrangementError(),
@@ -130,7 +131,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   pat_forbidden: () => m.patForbidden(),
   protected: () => m.protected(),
   rate_limited: () => m.rateLimited(),
-  role_not_allowed_for_client: (details) => {
+  role_not_allowed_for_device: (details) => {
     const parsed = parseErrorDetails(details);
     return parsed
       ? m.roleNotAllowedForClientDetailed({

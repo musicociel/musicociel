@@ -3,9 +3,9 @@
   import { Monitor, Save, Trash2, Users } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
   import SongListEditor from "#lib/SongListEditor.svelte";
-  import Button from "#lib/ui/Button.svelte";
-  import Drawer from "#lib/ui/Drawer.svelte";
-  import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import Button from "@musicociel/ui/Button.svelte";
+  import Drawer from "@musicociel/ui/Drawer.svelte";
+  import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
 
   type ListProps = ComponentProps<typeof SongListEditor>;
 
@@ -50,11 +50,17 @@
   }: Props = $props();
 </script>
 
-<Drawer {open} title={m.sessionPanel()} fullScreen {onClose}>
+<Drawer
+  closeLabel={m.close()}
+  {open}
+  title={m.sessionPanel()}
+  fullScreen
+  {onClose}
+>
   <div id="session-panel" class="grid min-w-0 gap-4">
     {#if message}
       <div class="relative h-0">
-        <StatusOverlay error={message} />
+        <StatusOverlay loadingText={m.loading()} error={message} />
       </div>
     {/if}
     <SongListEditor

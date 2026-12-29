@@ -56,12 +56,18 @@ describe("musicociel role policy & scopes", () => {
     expect(policy.passAllowed("session:room", "host")).toBe(false);
     expect(policy.passAllowed("server", "admin")).toBe(false);
 
-    expect(policy.clientAllowed("server", "admin")).toBe(false);
-    expect(policy.clientAllowed("server", "createLibraries")).toBe(false);
-    expect(policy.clientAllowed("server", "createSessions")).toBe(true);
-    expect(policy.clientAllowed("library:songs", "owner")).toBe(false);
-    expect(policy.clientAllowed("library:songs", "editor")).toBe(true);
-    expect(policy.clientAllowed("display:c1", "output")).toBe(true);
-    expect(policy.clientAllowed("displayGroup:g1", "cast")).toBe(true);
+    expect(policy.patAllowed("library:songs", "viewer")).toBe(true);
+    expect(policy.patAllowed("library:songs", "editor")).toBe(true);
+    expect(policy.patAllowed("library:songs", "git_pull")).toBe(true);
+    expect(policy.patAllowed("library:songs", "git_push")).toBe(true);
+    expect(policy.patAllowed("library:songs", "owner")).toBe(false);
+    expect(policy.patAllowed("server", "admin")).toBe(false);
+    expect(policy.deviceAllowed("server", "admin")).toBe(false);
+    expect(policy.deviceAllowed("server", "createLibraries")).toBe(false);
+    expect(policy.deviceAllowed("server", "createSessions")).toBe(true);
+    expect(policy.deviceAllowed("library:songs", "owner")).toBe(false);
+    expect(policy.deviceAllowed("library:songs", "editor")).toBe(true);
+    expect(policy.deviceAllowed("display:c1", "output")).toBe(true);
+    expect(policy.deviceAllowed("displayGroup:g1", "cast")).toBe(true);
   });
 });
