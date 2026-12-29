@@ -1,4 +1,13 @@
-import { appUrl, desktopViewport, gotoApp } from "./helpers.js";
+import type { BrowserContext, Page } from "@playwright/test";
+import {
+  appUrl,
+  authenticateAsAdmin,
+  createGuestPass,
+  desktopViewport,
+  gotoApp,
+  joinSession,
+  startSession,
+} from "./helpers.js";
 import { expect, test } from "./fixtures.js";
 
 test("renders an ABC file as a paginated continuous score with display-mode fallback", async ({
@@ -128,8 +137,173 @@ test("renders every tune in a multi-tune ABC file", async ({
   await expect(score).toBeVisible();
   await expect(score).toContainText("First Tune");
   await expect(score).toContainText("Second Tune");
+  const tuneRanges = await score
+    .locator(".abc-score-tune")
+    .evaluateAll((tunes) =>
+      tunes.map((tune) =>
+        Array.from(tune.querySelectorAll(".abc-score-system")).map(
+          (system) => ({
+            start: Number(system.getAttribute("data-score-start")),
+            end: Number(system.getAttribute("data-score-end")),
+          }),
+        ),
+      ),
+    );
+  expect(tuneRanges).toHaveLength(2);
+  expect(tuneRanges[0]?.length).toBeGreaterThan(0);
+  expect(tuneRanges[1]?.length).toBeGreaterThan(0);
+  expect(
+    Math.min(...tuneRanges[1]!.map((range) => range.start)),
+  ).toBeGreaterThan(Math.max(...tuneRanges[0]!.map((range) => range.end)));
   const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
   if (screenshotDir) {
     await page.screenshot({ path: `${screenshotDir}/abc-score-desktop.png` });
+  }
+});
+
+test("synchronizes a stable live score position across differently paginated clients", async ({
+  browser,
+  page,
+  server,
+}) => {
+  const leader = page;
+  const contexts: BrowserContext[] = [];
+  const selectScoreMode = async (target: Page) => {
+    await target.getByRole("button", { name: "Settings", exact: true }).click();
+    await target.getByRole("button", { name: "Score", exact: true }).click();
+    await target.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(
+      target.locator('[data-abc-score][data-abc-rendered="true"]'),
+    ).toBeVisible();
+  };
+  const expectSharedLivePosition = async (follower: Page) => {
+    const leaderLive = leader.locator(".abc-score-system.abc-score-live");
+    const followerLive = follower.locator(".abc-score-system.abc-score-live");
+    await expect(leaderLive).toHaveCount(1);
+    await expect(followerLive).toHaveCount(1);
+    const position = await leaderLive.getAttribute("data-live-position");
+    expect(position).toBeTruthy();
+    await expect(followerLive).toHaveAttribute(
+      "data-live-position",
+      position ?? "",
+    );
+    const followerPage = follower.locator(".session-song .paged-view");
+    await expect
+      .poll(async () => {
+        const currentPage =
+          await followerPage.getAttribute("data-current-page");
+        const livePage = await followerLive.getAttribute("data-page-index");
+        return currentPage !== null && currentPage === livePage;
+      })
+      .toBe(true);
+  };
+
+  try {
+    await leader.setViewportSize({ width: 700, height: 560 });
+    await authenticateAsAdmin(leader, server);
+    await startSession(
+      leader,
+      server,
+      "Score cursor leader",
+      server.localUrl,
+      "score.setlist.musicociel",
+      "Systems In Motion",
+    );
+    await selectScoreMode(leader);
+    await expect
+      .poll(async () =>
+        leader.locator(".abc-score-system[data-score-start]").count(),
+      )
+      .toBeGreaterThan(1);
+
+    const followPass = await createGuestPass(leader, {
+      label: "Score cursor follower",
+      roles: ["follower"],
+    });
+    const followerContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: { width: 520, height: 500 },
+    });
+    contexts.push(followerContext);
+    const follower = await joinSession(
+      followerContext,
+      server,
+      followPass.secret,
+      "Score cursor follower",
+      { currentSongText: "Systems In Motion" },
+    );
+    await selectScoreMode(follower);
+    await expect
+      .poll(async () =>
+        follower.locator(".abc-score-system[data-score-start]").count(),
+      )
+      .toBeGreaterThan(1);
+    await expect(
+      follower.locator('.abc-score-system[role="button"]'),
+    ).toHaveCount(0);
+
+    const visibleLeaderSystems = leader.locator(
+      '.abc-score-system[role="button"]:not([aria-hidden])',
+    );
+    await expect
+      .poll(async () => visibleLeaderSystems.count())
+      .toBeGreaterThan(1);
+    await visibleLeaderSystems.nth(1).click();
+    await expectSharedLivePosition(follower);
+    const initialPosition = await leader
+      .locator(".abc-score-system.abc-score-live")
+      .getAttribute("data-live-position");
+
+    await leader.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur(),
+    );
+    await leader.keyboard.press("PageDown");
+    await expect
+      .poll(async () =>
+        leader
+          .locator(".abc-score-system.abc-score-live")
+          .getAttribute("data-live-position"),
+      )
+      .not.toBe(initialPosition);
+    await expectSharedLivePosition(follower);
+    const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
+    if (screenshotDir) {
+      await leader.screenshot({
+        path: `${screenshotDir}/abc-live-score-cursor.png`,
+      });
+    }
+
+    const followerPaged = follower.locator(".session-song .paged-view");
+    const currentPage = Number(
+      await followerPaged.getAttribute("data-current-page"),
+    );
+    const pageCount = Number(
+      await followerPaged.getAttribute("data-page-count"),
+    );
+    const browseForward = currentPage + 1 < pageCount;
+    await follower
+      .getByRole("button", {
+        name: browseForward ? "Next page" : "Previous page",
+        exact: true,
+      })
+      .click();
+    await expect(
+      follower.getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await follower
+      .getByRole("button", {
+        name: "Not following — tap to follow",
+        exact: true,
+      })
+      .click();
+    await expect(
+      follower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
+    await expectSharedLivePosition(follower);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
   }
 });

@@ -829,5 +829,6 @@
   "scopeAuthentication": "Authentication",
   "scopeOidcProviderName": "OIDC provider “{name}”",
   "score": "Score",
+  "setLiveScorePosition": "Set live score position",
   "formatABC": "ABC notation"
 }

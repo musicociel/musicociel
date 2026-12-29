@@ -829,5 +829,6 @@
   "scopeAuthentication": "Authentification",
   "scopeOidcProviderName": "Fournisseur OIDC « {name} »",
   "score": "Partition",
+  "setLiveScorePosition": "Définir la position en direct sur la partition",
   "formatABC": "Notation ABC"
 }

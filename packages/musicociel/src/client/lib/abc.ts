@@ -3,6 +3,24 @@ import { clampKeyTranspose, keyTransposition } from "./song-layout.js";
 
 export { extractAbcLeadsheet, extractAbcLyrics } from "@musicociel/abc";
 
+export interface AbcScoreSystemRange {
+  start: number;
+  end: number;
+}
+
+export function abcScoreSystemIndexAt(
+  systems: readonly AbcScoreSystemRange[],
+  position: number,
+): number {
+  const containing = systems.findIndex(
+    (system) => position >= system.start && position < system.end,
+  );
+  if (containing >= 0) return containing;
+  const next = systems.findIndex((system) => system.start >= position);
+  if (next >= 0) return next;
+  return -1;
+}
+
 const abcHeaderLinePattern = /^[A-Za-z]:/;
 const abcPositionalAnnotationPattern = /^[\^_<>@]/;
 const abcQuotedPattern = /"([^"\r\n]*)"/g;

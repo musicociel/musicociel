@@ -9,9 +9,11 @@
   } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
   import {
+    abcScoreSystemIndexAt,
     abcTransposition,
     extractAbcLeadsheet,
     extractAbcLyrics,
+    type AbcScoreSystemRange,
   } from "./abc.js";
   import AbcBlock from "./AbcBlock.svelte";
   import AbcScore from "./AbcScore.svelte";
@@ -41,6 +43,9 @@
     onlySection?: number;
     activeSection?: number;
     onSelectSection?: (section: number) => void;
+    scorePosition?: number;
+    followScorePosition?: boolean;
+    onSelectScorePosition?: (position: number) => void;
     autoFit?: boolean;
     showCommentSections?: boolean;
     paged?: boolean;
@@ -51,6 +56,7 @@
     showPager?: boolean;
     itemPages?: number[];
     sectionPages?: number[][];
+    scoreSystems?: AbcScoreSystemRange[];
   }
 
   let {
@@ -67,6 +73,9 @@
     onlySection,
     activeSection,
     onSelectSection,
+    scorePosition,
+    followScorePosition = false,
+    onSelectScorePosition,
     autoFit = false,
     showCommentSections = false,
     paged = false,
@@ -77,6 +86,7 @@
     showPager = true,
     itemPages = $bindable([]),
     sectionPages = $bindable([]),
+    scoreSystems = $bindable([]),
   }: Props = $props();
   const MIN_READABLE_SCALE = 0.8;
   const CHORD_GAP_EM = 0.45;
@@ -235,8 +245,18 @@
           : [];
       return;
     }
+    if (scoreSystems.length) scoreSystems = [];
     itemPages = sectionPageMapping.firstPages;
     sectionPages = sectionPageMapping.pages;
+  });
+
+  $effect(() => {
+    if (!scoreMode || !followScorePosition || scorePosition === undefined)
+      return;
+    const systemIndex = abcScoreSystemIndexAt(scoreSystems, scorePosition);
+    if (systemIndex < 0) return;
+    const targetPage = fragmentPages[systemIndex];
+    if (targetPage !== undefined && page !== targetPage) page = targetPage;
   });
 
   function handleItemScales(scales: number[]) {
@@ -752,6 +772,9 @@
     {displayNotation}
     {fontSize}
     paginateSystems={paged}
+    sourcePosition={scorePosition}
+    onSelectPosition={onSelectScorePosition}
+    onSystemsChange={(systems) => (scoreSystems = systems)}
   />
 {/snippet}
 

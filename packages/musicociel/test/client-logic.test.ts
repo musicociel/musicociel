@@ -133,6 +133,7 @@ import {
   sessionSnapshotStorageKey,
   shouldIgnoreSessionShortcut,
   sessionSlideSection,
+  sessionSlideSourcePosition,
   sessionEntryTitle,
   sessionSongContent,
   appendPlanEntryOnce,
@@ -1140,6 +1141,30 @@ describe("client helpers", () => {
         "two",
       ),
     ).toBe(0);
+    expect(
+      sessionSlideSourcePosition(
+        {
+          entry: "one",
+          slide: { entry: "one", section: 2, sourcePosition: 42 },
+        },
+        "one",
+      ),
+    ).toBe(42);
+    expect(
+      sessionSlideSourcePosition(
+        {
+          entry: "one",
+          slide: { entry: "two", section: 2, sourcePosition: 42 },
+        },
+        "one",
+      ),
+    ).toBeUndefined();
+    expect(
+      sessionSlideSourcePosition(
+        { entry: "one", slide: { entry: "one", section: 2 } },
+        "one",
+      ),
+    ).toBeUndefined();
   });
 
   it("separates server reachability from library endpoint errors", async () => {

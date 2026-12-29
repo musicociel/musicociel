@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  abcScoreSystemIndexAt,
   abcTransposition,
   extractAbcLyrics,
   formatAbcChordName,
@@ -8,6 +9,20 @@ import {
 } from "../src/client/lib/abc.js";
 
 describe("ABC helpers", () => {
+  it("maps source positions to containing or following score systems", () => {
+    const systems = [
+      { start: 10, end: 30 },
+      { start: 30, end: 55 },
+      { start: 70, end: 100 },
+    ];
+    expect(abcScoreSystemIndexAt(systems, 10)).toBe(0);
+    expect(abcScoreSystemIndexAt(systems, 29)).toBe(0);
+    expect(abcScoreSystemIndexAt(systems, 30)).toBe(1);
+    expect(abcScoreSystemIndexAt(systems, 60)).toBe(2);
+    expect(abcScoreSystemIndexAt(systems, 120)).toBe(-1);
+    expect(abcScoreSystemIndexAt([], 10)).toBe(-1);
+  });
+
   it("extracts aligned w: lyrics with ABC syllable and melisma cleanup", () => {
     const abc = [
       "X:1",

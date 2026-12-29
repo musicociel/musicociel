@@ -581,7 +581,11 @@ export async function joinSession(
   server: E2EServer,
   secret: string,
   name: string,
-  options: { baseUrl?: string; display?: boolean } = {},
+  options: {
+    baseUrl?: string;
+    display?: boolean;
+    currentSongText?: RegExp | string;
+  } = {},
 ): Promise<Page> {
   const page = await context.newPage();
   await gotoApp(
@@ -609,7 +613,7 @@ export async function joinSession(
     });
     await setPseudo(page, name);
     await waitForConnection(page, true);
-    await waitForCurrentSong(page);
+    await waitForCurrentSong(page, options.currentSongText);
   }
   return page;
 }

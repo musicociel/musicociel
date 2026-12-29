@@ -60,7 +60,7 @@ export function isLibraryPlanEntry(
 
 export interface SessionState {
   entry?: string;
-  slide?: { entry: string; section: number };
+  slide?: { entry: string; section: number; sourcePosition?: number };
   maxSlideLines?: number;
 }
 
@@ -152,6 +152,9 @@ export function isSessionState(value: unknown): value is SessionState {
     typeof state.slide.entry === "string" &&
     state.slide.entry.length > 0 &&
     Number.isInteger(state.slide.section) &&
-    state.slide.section >= 0
+    state.slide.section >= 0 &&
+    (state.slide.sourcePosition === undefined ||
+      (Number.isInteger(state.slide.sourcePosition) &&
+        state.slide.sourcePosition >= 0))
   );
 }

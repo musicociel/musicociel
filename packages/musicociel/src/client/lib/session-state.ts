@@ -238,6 +238,15 @@ export function sessionSlideSection(
     : 0;
 }
 
+export function sessionSlideSourcePosition(
+  state: SessionState | null,
+  viewedEntryId: string,
+): number | undefined {
+  return state?.entry === viewedEntryId && state.slide?.entry === state.entry
+    ? state.slide.sourcePosition
+    : undefined;
+}
+
 export function clampSlideSection(
   section: number,
   sectionCount: number,
