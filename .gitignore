@@ -14,3 +14,4 @@ test-results/
 .env.*
 !.env.example
 deploy/secrets/
+packages/musicociel/src/protocol/ui-validators.generated.ts

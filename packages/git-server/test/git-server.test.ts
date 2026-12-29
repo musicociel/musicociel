@@ -219,19 +219,24 @@ describe("git working copies", () => {
       );
       const identityJson = (await identity.json()) as {
         version: string;
+        generated: string;
         files: unknown[];
       };
       const brotliJson = (await brotli.json()) as {
         version: string;
+        generated: string;
         files: unknown[];
       };
       expect(brotliJson.version).toBe(identityJson.version);
+      expect(brotliJson.generated).toBe(identityJson.generated);
       expect(brotliJson.files).toEqual(identityJson.files);
 
       const gzip = await fetch(manifestUrl, {
         headers: { "Accept-Encoding": "gzip" },
       });
       expect(gzip.headers.get("content-encoding")).toBe("gzip");
+      const gzipJson = (await gzip.json()) as { generated: string };
+      expect(gzipJson.generated).toBe(identityJson.generated);
 
       const notModified = await fetch(manifestUrl, {
         headers: {
@@ -244,6 +249,23 @@ describe("git working copies", () => {
     } finally {
       await close();
     }
+  });
+
+  it("warms publication manifests once per immutable commit", async () => {
+    let listings = 0;
+    const library = {
+      head: async () => "a".repeat(40),
+      listFiles: async () => {
+        listings += 1;
+        return [];
+      },
+    } as unknown as WorkingCopy;
+    const handler = createReadApi(new Map([["choir", library]]));
+
+    await handler.warmPublications();
+    await handler.warmPublications();
+
+    expect(listings).toBe(1);
   });
 
   it("serves OpenSong and XML files as plain text with nosniff", async () => {
@@ -385,6 +407,19 @@ describe("git working copies", () => {
     expect(files).toHaveLength(200);
     expect(concurrentFiles).toEqual(files);
     for (const file of files) expect(file.sha256).toBe(expected.get(file.path));
+  });
+
+  it("keeps cached immutable listings isolated from caller mutations", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "song.cho"), "song");
+    const repo = await openWorkingCopy(dir, { init: true });
+    const commit = await repo.head();
+
+    const first = await repo.listFiles(commit);
+    first.splice(0);
+    first.push({ path: "wrong.cho", size: 0, sha256: "wrong" });
+
+    expect(await repo.listFiles(commit)).toMatchObject([{ path: "song.cho" }]);
   });
 
   it("reports missing files and unknown commits as not found", async () => {

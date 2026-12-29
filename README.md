@@ -21,7 +21,7 @@ first-admin link that expires after 15 minutes. Afterwards, admins manage
 users, groups, devices, Display Groups and Guest QR links from **Access**.
 Application URLs use hash routes, with parameters after the second `#`, such
 as `https://music.example/#/join#i=…` and `https://music.example/#/login#reset=…`.
-The client reads page-relative `ui.yml` for its library URLs and enabled
+The client reads page-relative `ui.json` for its library URLs and enabled
 features.
 
 Each package has a short README with its public purpose and a minimal usage

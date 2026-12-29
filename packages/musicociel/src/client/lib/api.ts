@@ -1,6 +1,6 @@
 import * as m from "./paraglide/messages.js";
 import {
-  parseUiConfigLenient,
+  parseUiConfigJson,
   STATIC_UI_CONFIG,
 } from "../../protocol/ui-config.js";
 import type { UiConfig } from "../../protocol/ui-config.js";
@@ -34,14 +34,14 @@ let uiConfigFetcher: typeof fetch | undefined;
 let activeUiConfig: UiConfig = STATIC_UI_CONFIG;
 
 function uiConfigUrl(pageUrl = window.location.href): URL {
-  return new URL("ui.yml", pageUrl);
+  return new URL("ui.json", pageUrl);
 }
 
 function cachedUiConfig(): UiConfig | undefined {
   try {
     const saved = localStorage.getItem("musicociel.uiConfig");
     if (!saved) return undefined;
-    return parseUiConfigLenient(saved);
+    return parseUiConfigJson(saved);
   } catch {
     return undefined;
   }
@@ -68,7 +68,7 @@ export function loadUiConfig(fetcher: typeof fetch = fetch): Promise<UiConfig> {
       return activeUiConfig;
     }
     try {
-      activeUiConfig = parseUiConfigLenient(await response.text());
+      activeUiConfig = parseUiConfigJson(await response.text());
       try {
         localStorage.setItem(
           "musicociel.uiConfig",
@@ -79,7 +79,7 @@ export function loadUiConfig(fetcher: typeof fetch = fetch): Promise<UiConfig> {
       }
       return activeUiConfig;
     } catch (error) {
-      console.warn("Ignoring invalid ui.yml", error);
+      console.warn("Ignoring invalid ui.json", error);
       activeUiConfig = STATIC_UI_CONFIG;
       return activeUiConfig;
     }
@@ -357,7 +357,7 @@ export async function checkServerReachability(
   fetcher: typeof fetch = fetch,
 ): Promise<{ reachable: boolean; error?: unknown }> {
   try {
-    const url = typeof window === "undefined" ? "/ui.yml" : uiConfigUrl();
+    const url = typeof window === "undefined" ? "/ui.json" : uiConfigUrl();
     await fetcher(url, { cache: "no-store" });
     return { reachable: true };
   } catch (error) {

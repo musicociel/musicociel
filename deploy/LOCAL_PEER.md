@@ -106,7 +106,7 @@ songs.example.org {
   reverse_proxy https://local-pc.lan:443 https://primary.songs.example.org:443 {
     lb_policy first
     fail_duration 5s
-    health_uri /ui.yml
+    health_uri /ui.json
     health_interval 3s
   }
 }

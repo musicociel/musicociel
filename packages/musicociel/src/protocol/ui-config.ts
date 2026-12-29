@@ -1,7 +1,8 @@
 import {
-  parse as parseYaml,
-  stringify as stringifyYaml,
-} from "@musicociel/plain-yaml";
+  validatePublishUiOverride as validatePublishUiOverrideSchema,
+  validateServerUiOverride as validateServerUiOverrideSchema,
+  validateUiConfig as validateUiConfigSchema,
+} from "./ui-validators.generated.js";
 
 export interface UiConfig {
   libraries: { index: string; base: string };
@@ -36,101 +37,6 @@ export const STATIC_UI_CONFIG: UiConfig = {
   },
 };
 
-export const UI_CONFIG_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["libraries", "features"],
-  properties: {
-    libraries: {
-      type: "object",
-      additionalProperties: false,
-      required: ["index", "base"],
-      properties: {
-        index: { type: "string" },
-        base: { type: "string" },
-      },
-    },
-    features: {
-      type: "object",
-      additionalProperties: false,
-      required: [
-        "account",
-        "sessions",
-        "localFiles",
-        "browserLibraries",
-        "localSessions",
-      ],
-      properties: {
-        account: { type: "boolean" },
-        sessions: {
-          oneOf: [
-            { const: false },
-            {
-              type: "object",
-              additionalProperties: false,
-              required: ["urls"],
-              properties: {
-                urls: {
-                  type: "array",
-                  items: { type: "string" },
-                },
-              },
-            },
-          ],
-        },
-        localFiles: { type: "boolean" },
-        browserLibraries: { type: "boolean" },
-        localSessions: { type: "boolean" },
-      },
-    },
-  },
-} as const;
-
-const SERVER_OVERRIDE_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    features: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        account: { const: false },
-        sessions: { const: false },
-        localFiles: { const: false },
-        browserLibraries: { const: false },
-        localSessions: { const: false },
-      },
-    },
-  },
-} as const;
-
-const PUBLISH_OVERRIDE_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    libraries: {
-      type: "object",
-      additionalProperties: false,
-      required: ["index", "base"],
-      properties: {
-        index: { type: "string" },
-        base: { type: "string" },
-      },
-    },
-    features: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        account: { const: false },
-        sessions: { const: false },
-        localFiles: { const: false },
-        browserLibraries: { const: false },
-        localSessions: { const: false },
-      },
-    },
-  },
-} as const;
-
 export interface ServerUiOverride {
   features?: {
     account?: false;
@@ -152,79 +58,52 @@ export interface PublishUiOverride {
   };
 }
 
-export function parseUiConfigStrict(text: string): UiConfig {
-  return parseYaml<UiConfig>(text, UI_CONFIG_SCHEMA);
+type SchemaValidator = ((value: unknown) => boolean) & {
+  errors?: Array<{ instancePath?: string; message?: string }> | null;
+};
+
+function validationDetails(validator: SchemaValidator): string {
+  return (
+    validator.errors
+      ?.map((error) => `${error.instancePath || "/"} ${error.message}`)
+      .join("; ") ?? "invalid value"
+  );
 }
 
-export function parseServerUiOverride(text: string): ServerUiOverride {
-  return parseYaml<ServerUiOverride>(text, SERVER_OVERRIDE_SCHEMA);
-}
-
-export function parsePublishUiOverride(text: string): PublishUiOverride {
-  return parseYaml<PublishUiOverride>(text, PUBLISH_OVERRIDE_SCHEMA);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function withoutUnknown(
+function validated<T>(
   value: unknown,
-  allowed: readonly string[],
-  path: string,
-  warnings: string[],
-): Record<string, unknown> {
-  if (!isRecord(value)) return {};
-  const result: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (!allowed.includes(key)) {
-      warnings.push(`Ignoring unknown ui.yml key "${path}${key}".`);
-      continue;
-    }
-    result[key] = item;
-  }
-  return result;
+  validator: SchemaValidator,
+  label: string,
+): T {
+  if (!validator(value))
+    throw new Error(
+      `${label} schema validation failed: ${validationDetails(validator)}`,
+    );
+  return value as T;
 }
 
-export function parseUiConfigLenient(
-  text: string,
-  warn: (message: string) => void = console.warn,
-): UiConfig {
-  const parsed: unknown = parseYaml(text);
-  const warnings: string[] = [];
-  const root = withoutUnknown(parsed, ["libraries", "features"], "", warnings);
-  const rawLibraries = withoutUnknown(
-    root.libraries,
-    ["index", "base"],
-    "libraries.",
-    warnings,
-  );
-  const rawFeatures = withoutUnknown(
-    root.features,
-    ["account", "sessions", "localFiles", "browserLibraries", "localSessions"],
-    "features.",
-    warnings,
-  );
-  if (isRecord(rawFeatures.sessions)) {
-    rawFeatures.sessions = withoutUnknown(
-      rawFeatures.sessions,
-      ["urls"],
-      "features.sessions.",
-      warnings,
+export function validateUiConfig(value: unknown): UiConfig {
+  return validated(value, validateUiConfigSchema, "ui.json");
+}
+
+export function validateServerUiOverride(value: unknown): ServerUiOverride {
+  return validated(value, validateServerUiOverrideSchema, "ui.yml");
+}
+
+export function validatePublishUiOverride(value: unknown): PublishUiOverride {
+  return validated(value, validatePublishUiOverrideSchema, "ui.yml");
+}
+
+export function parseUiConfigJson(text: string): UiConfig {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `Invalid ui.json: ${error instanceof Error ? error.message : error}`,
     );
   }
-  for (const warning of warnings) warn(warning);
-
-  const config = {
-    libraries: { ...STATIC_UI_CONFIG.libraries, ...rawLibraries },
-    features: { ...STATIC_UI_CONFIG.features, ...rawFeatures },
-  };
-  if (
-    isRecord(config.features.sessions) &&
-    !Object.hasOwn(config.features.sessions, "urls")
-  )
-    config.features.sessions = { urls: [] };
-  return parseYaml<UiConfig>(stringifyYaml(config), UI_CONFIG_SCHEMA);
+  return validateUiConfig(value);
 }
 
 export function mergeUiConfig(
@@ -265,7 +144,7 @@ export function mergeStaticUiConfig(override: PublishUiOverride): UiConfig {
     (override.features?.sessions !== undefined &&
       override.features.sessions !== false)
   )
-    throw new Error("Static ui.yml cannot enable server features.");
+    throw new Error("Static ui.json cannot enable server features.");
   return {
     libraries: {
       ...STATIC_UI_CONFIG.libraries,

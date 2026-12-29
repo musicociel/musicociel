@@ -27,7 +27,7 @@ test("a fresh server without libraries shows the empty admin state", async ({
   await expect(response.json()).resolves.toEqual([]);
 });
 
-test("sessions disabled by ui.yml are hidden and not fetched", async ({
+test("sessions disabled by ui.json are hidden and not fetched", async ({
   sessionsDisabledServer,
   page,
 }) => {

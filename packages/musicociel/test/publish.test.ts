@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryPublicationStore } from "@musicociel/publication/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { parse as parseYaml } from "@musicociel/plain-yaml";
 import {
   readLibraryCache,
   syncLibraryPublication,
 } from "../src/client/lib/library.js";
 import { publishSite, runPublishCli } from "../src/server/publish.js";
-import { STATIC_UI_CONFIG, type UiConfig } from "../src/protocol/ui-config.js";
+import {
+  parseUiConfigJson,
+  STATIC_UI_CONFIG,
+} from "../src/protocol/ui-config.js";
 
 const tempDirs: string[] = [];
 
@@ -46,7 +48,7 @@ describe("static site publication", () => {
       JSON.parse(await readFile(join(outDir, "publications.json"), "utf8")),
     ).toEqual([]);
     expect(
-      parseYaml<UiConfig>(await readFile(join(outDir, "ui.yml"), "utf8")),
+      parseUiConfigJson(await readFile(join(outDir, "ui.json"), "utf8")),
     ).toEqual(STATIC_UI_CONFIG);
   });
 
@@ -113,7 +115,7 @@ describe("static site publication", () => {
       admin: false,
     });
     expect(
-      parseYaml<UiConfig>(await readFile(join(outDir, "ui.yml"), "utf8")),
+      parseUiConfigJson(await readFile(join(outDir, "ui.json"), "utf8")),
     ).toEqual(STATIC_UI_CONFIG);
 
     // Verify deterministic hash on re-publish of identical files
@@ -186,7 +188,7 @@ describe("static site publication", () => {
       uiFile,
     });
     expect(
-      parseYaml<UiConfig>(await readFile(join(outDir, "ui.yml"), "utf8")),
+      parseUiConfigJson(await readFile(join(outDir, "ui.json"), "utf8")),
     ).toEqual({
       libraries: { index: "./catalog.json", base: "./songs/" },
       features: {

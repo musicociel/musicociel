@@ -173,7 +173,7 @@ function createServer(
             if (startupError) return "error";
             if (child.exitCode !== null) return "exit";
             try {
-              return (await fetch(`${localUrl}/ui.yml`)).status;
+              return (await fetch(`${localUrl}/ui.json`)).status;
             } catch {
               return 0;
             }
@@ -182,7 +182,7 @@ function createServer(
         )
         .toBe(200);
 
-      const response = await fetch(`${localUrl}/ui.yml`);
+      const response = await fetch(`${localUrl}/ui.json`);
       const config = parseYaml<{
         features?: {
           sessions?: false | { urls?: string[] };

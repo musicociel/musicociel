@@ -535,7 +535,7 @@
 
   async function checkServerReachability() {
     try {
-      await fetch(new URL("ui.yml", location.href), { cache: "no-store" });
+      await fetch(new URL("ui.json", location.href), { cache: "no-store" });
       connectivityState.server = "online";
     } catch (cause) {
       connectivityState.server = "offline";

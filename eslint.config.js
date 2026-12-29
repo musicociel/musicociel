@@ -21,6 +21,7 @@ export default tseslint.config(
       "coverage/**",
       "**/.svelte-kit/**",
       "packages/musicociel/src/client/lib/paraglide/**",
+      "packages/musicociel/src/protocol/ui-validators.generated.ts",
       "packages/musicociel/build/**",
       "playwright-report/**",
       "test-results/**",

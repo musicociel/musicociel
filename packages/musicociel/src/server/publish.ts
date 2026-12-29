@@ -14,13 +14,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseArrangement, resolveReference } from "@musicociel/format";
 import { parseLfsPointer } from "@musicociel/git-lfs";
-import { stringify as stringifyYaml } from "@musicociel/plain-yaml";
 import { buildPublication } from "@musicociel/publication/build";
 import { scanLibrary } from "../core/index.js";
-import {
-  mergeStaticUiConfig,
-  parsePublishUiOverride,
-} from "../protocol/ui-config.js";
+import { mergeStaticUiConfig } from "../protocol/ui-config.js";
+import { parsePublishUiOverride } from "./ui-yaml.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -288,7 +285,11 @@ export async function publishSite(
     `${JSON.stringify(manifestEntries, null, 2)}\n`,
     "utf8",
   );
-  await writeFile(join(outDir, "ui.yml"), stringifyYaml(uiConfig), "utf8");
+  await writeFile(
+    join(outDir, "ui.json"),
+    `${JSON.stringify(uiConfig, null, 2)}\n`,
+    "utf8",
+  );
 
   return { outDir, libraries };
 }

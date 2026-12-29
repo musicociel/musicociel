@@ -1,5 +1,3 @@
-import { Ajv } from "ajv";
-import type { AnySchema } from "ajv";
 import {
   isAlias,
   isMap,
@@ -10,8 +8,6 @@ import {
   stringify as yamlStringify,
 } from "yaml";
 import type { Document, Node, SchemaOptions } from "yaml";
-
-const ajv = new Ajv({ allErrors: true, strict: false });
 
 export class PlainYamlError extends Error {
   constructor(
@@ -90,7 +86,7 @@ export function document(text: string): Document {
 
 export function parse<T = unknown>(
   text: string,
-  schema?: { parse(value: unknown): T } | ((value: unknown) => T) | AnySchema,
+  schema?: { parse(value: unknown): T } | ((value: unknown) => T),
 ): T {
   const value: unknown = document(text).toJS();
   if (schema === undefined) return value as T;
@@ -101,12 +97,9 @@ export function parse<T = unknown>(
     typeof schema.parse === "function"
   )
     return schema.parse(value);
-  const validate = ajv.compile(schema as AnySchema);
-  if (!validate(value)) {
-    const message = ajv.errorsText(validate.errors, { separator: "; " });
-    throw new PlainYamlError(`YAML schema validation failed: ${message}`);
-  }
-  return value as T;
+  throw new TypeError(
+    "YAML schema must be a validation function or an object with a parse method",
+  );
 }
 
 export function edit(text: string, change: (doc: Document) => void): string {

@@ -33,7 +33,7 @@ terminal QR.
 Application URLs use hash routes, with parameters after the second `#`, such
 as `/#/join#i=…` and `/#/login#reset=…`.
 
-The client reads page-relative `ui.yml` instead of `/server.json`. On a server,
+The client reads page-relative `ui.json` instead of `/server.json`. On a server,
 pass `--ui <file>` or set `ui: <file>` in `config.yml` to disable account or
 session features; overrides cannot enable features or change the server's
 library URLs. `musicociel publish [source...] --out <dir>` builds a static

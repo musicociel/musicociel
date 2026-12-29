@@ -25,7 +25,6 @@ import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
-import { stringify as stringifyYaml } from "@musicociel/plain-yaml";
 import {
   oidcSignInScope,
   deviceSubject,
@@ -86,11 +85,8 @@ import {
   renameLibraryFolder,
   restoreLibraryFolders,
 } from "./library-folders.js";
-import {
-  mergeUiConfig,
-  parseServerUiOverride,
-  type ServerUiOverride,
-} from "../protocol/ui-config.js";
+import { mergeUiConfig, type ServerUiOverride } from "../protocol/ui-config.js";
+import { parseServerUiOverride } from "./ui-yaml.js";
 import {
   isInlinePlanEntry,
   isLibraryPlanEntry,
@@ -1276,14 +1272,19 @@ export async function startServer(
     return store;
   }
   const libraries = new Map<string, GitWorkingCopy>();
-  for (const library of libraryConfigs) {
-    const createdAt = libraryMetadata.get(library.name)?.createdAt;
-    const options = createdAt
-      ? { init: true, standalone: true, parseLfsPointer }
-      : { init: true, parseLfsPointer };
-    libraries.set(library.name, await openWorkingCopy(library.path, options));
-    if (createdAt) await markLibraryFolder(library.path, createdAt);
-  }
+  const openedLibraries = await Promise.all(
+    libraryConfigs.map(async (library) => {
+      const createdAt = libraryMetadata.get(library.name)?.createdAt;
+      const options = createdAt
+        ? { init: true, standalone: true, parseLfsPointer }
+        : { init: true, parseLfsPointer };
+      const workingCopy = await openWorkingCopy(library.path, options);
+      if (createdAt) await markLibraryFolder(library.path, createdAt);
+      return [library.name, workingCopy] as const;
+    }),
+  );
+  for (const [name, workingCopy] of openedLibraries)
+    libraries.set(name, workingCopy);
   const readApi = createReadApi(
     libraries,
     async (req, name, route, path, commit) => {
@@ -1636,13 +1637,23 @@ export async function startServer(
   const stopWatching: Array<() => void> = [];
   const stopWatchingByLibrary = new Map<string, () => void>();
   try {
-    for (const [name, library] of libraries) {
-      const stop = await library.watch((commit) => {
-        void scheduleLibraryRefresh(name, commit).catch(() => undefined);
-      });
-      stopWatching.push(stop);
-      stopWatchingByLibrary.set(name, stop);
-    }
+    const watcherResults = await Promise.allSettled(
+      [...libraries].map(async ([name, library]) => {
+        const stop = await library.watch((commit) => {
+          void scheduleLibraryRefresh(name, commit).catch(() => undefined);
+        });
+        return [name, stop] as const;
+      }),
+    );
+    for (const result of watcherResults)
+      if (result.status === "fulfilled") {
+        stopWatching.push(result.value[1]);
+        stopWatchingByLibrary.set(result.value[0], result.value[1]);
+      }
+    const watcherFailure = watcherResults.find(
+      (result) => result.status === "rejected",
+    );
+    if (watcherFailure?.status === "rejected") throw watcherFailure.reason;
     await Promise.all(
       [...libraries].map(async ([name, library]) =>
         scheduleLibraryRefresh(name, await library.head()),
@@ -2088,7 +2099,7 @@ export async function startServer(
       writeJson(res, 404, { error: "not_found" });
       return;
     }
-    if (url.pathname === "/ui.yml" && req.method === "GET") {
+    if (url.pathname === "/ui.json" && req.method === "GET") {
       const uiConfig = mergeUiConfig(
         {
           libraries: {
@@ -2106,10 +2117,10 @@ export async function startServer(
         config.uiOverride ?? {},
       );
       res.writeHead(200, {
-        "Content-Type": "text/yaml; charset=utf-8",
+        "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
       });
-      res.end(stringifyYaml(uiConfig));
+      res.end(JSON.stringify(uiConfig));
       return;
     }
     if (url.pathname === "/api/config" && req.method === "GET") {
@@ -3143,6 +3154,7 @@ export async function startServer(
   const port =
     address && typeof address !== "string" ? address.port : requestedPort;
   serverPort = port;
+  void readApi.warmPublications().catch(() => undefined);
   const liveAccessRefreshTimer = setInterval(
     () => {
       void liveServerRef.current?.refreshAccess();
@@ -3420,21 +3432,25 @@ export async function runCli(
 ): Promise<RunningServer> {
   const parsed = parseCliArgs(args);
   parsed.config.dataDir ??= defaultDataDir();
-  for (const path of parsed.noticePaths) {
-    try {
-      const result = await import("node:child_process").then(
-        ({ execFileSync }) =>
-          execFileSync(
+  const { execFile } = await import("node:child_process");
+  const probeResults = await Promise.all(
+    parsed.noticePaths.map(
+      (path) =>
+        new Promise<boolean>((resolveProbe) => {
+          execFile(
             "git",
             ["-C", path, "rev-parse", "--is-inside-work-tree"],
-            { stdio: "ignore" },
-          ),
+            (error) => resolveProbe(!error),
+          );
+        }),
+    ),
+  );
+  probeResults.forEach((isGitWorkingCopy, index) => {
+    if (!isGitWorkingCopy)
+      log(
+        `Notice: ${parsed.noticePaths[index]} is not a git working copy; initializing it.`,
       );
-      void result;
-    } catch {
-      log(`Notice: ${path} is not a git working copy; initializing it.`);
-    }
-  }
+  });
   const fileConfig = await loadServerConfig(parsed.config.dataDir);
   const uiPath =
     parsed.config.uiPath ??

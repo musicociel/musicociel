@@ -1,14 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   mergeStaticUiConfig,
   mergeUiConfig,
-  parsePublishUiOverride,
-  parseServerUiOverride,
-  parseUiConfigLenient,
-  parseUiConfigStrict,
+  parseUiConfigJson,
   STATIC_UI_CONFIG,
   type UiConfig,
 } from "../src/protocol/ui-config.js";
+import {
+  parsePublishUiOverride,
+  parseServerUiOverride,
+} from "../src/server/ui-yaml.js";
 
 const serverConfig: UiConfig = {
   libraries: { index: "/api/libraries", base: "/api/libraries/" },
@@ -21,64 +22,46 @@ const serverConfig: UiConfig = {
   },
 };
 
-describe("ui.yml configuration", () => {
-  it("validates a full config and both session feature forms", () => {
+describe("ui configuration", () => {
+  it("validates full JSON configs and both session feature forms", () => {
+    expect(parseUiConfigJson(JSON.stringify(STATIC_UI_CONFIG))).toEqual(
+      STATIC_UI_CONFIG,
+    );
     expect(
-      parseUiConfigStrict(
-        `libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n  localFiles: true\n  browserLibraries: true\n  localSessions: true\n`,
-      ),
-    ).toEqual(STATIC_UI_CONFIG);
-    expect(
-      parseUiConfigStrict(
-        `libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions:\n    urls: []\n  localFiles: true\n  browserLibraries: true\n  localSessions: true\n`,
+      parseUiConfigJson(
+        JSON.stringify({
+          ...serverConfig,
+          features: { ...serverConfig.features, sessions: { urls: [] } },
+        }),
       ),
     ).toEqual({
       ...serverConfig,
-      features: {
-        account: true,
-        sessions: { urls: [] },
-        localFiles: true,
-        browserLibraries: true,
-        localSessions: true,
-      },
+      features: { ...serverConfig.features, sessions: { urls: [] } },
     });
   });
 
-  it("rejects unknown keys strictly and warns while dropping them leniently", () => {
-    const invalid = `libraries:\n  index: /api/libraries\n  base: /api/libraries/\n  extra: true\nfeatures:\n  account: false\n  sessions: false\n  title: demo\n`;
-    expect(() => parseUiConfigStrict(invalid)).toThrow(/schema validation/u);
-    const warn = vi.fn();
-    expect(parseUiConfigLenient(invalid, warn)).toEqual({
-      libraries: { index: "/api/libraries", base: "/api/libraries/" },
-      features: {
-        account: false,
-        sessions: false,
-        localFiles: true,
-        browserLibraries: true,
-        localSessions: true,
-      },
-    });
-    expect(warn).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps valid known values and fills omitted values from static defaults", () => {
-    const warn = vi.fn();
-    expect(
-      parseUiConfigLenient(
-        `features:\n  account: false\n  sessions:\n    urls: [https://musicociel.test]\n`,
-        warn,
+  it("rejects malformed and incomplete JSON configs", () => {
+    expect(() => parseUiConfigJson("not json")).toThrow(/Invalid ui\.json/u);
+    expect(() =>
+      parseUiConfigJson(
+        JSON.stringify({
+          libraries: {
+            index: "/api/libraries",
+            base: "/api/libraries/",
+            extra: true,
+          },
+          features: serverConfig.features,
+        }),
       ),
-    ).toEqual({
-      libraries: STATIC_UI_CONFIG.libraries,
-      features: {
-        account: false,
-        sessions: { urls: ["https://musicociel.test"] },
-        localFiles: true,
-        browserLibraries: true,
-        localSessions: true,
-      },
-    });
-    expect(warn).not.toHaveBeenCalled();
+    ).toThrow(/schema validation/u);
+    expect(() =>
+      parseUiConfigJson(
+        JSON.stringify({
+          libraries: serverConfig.libraries,
+          features: { account: false, sessions: false },
+        }),
+      ),
+    ).toThrow(/schema validation/u);
   });
 
   it("only disables server features and preserves generated libraries", () => {

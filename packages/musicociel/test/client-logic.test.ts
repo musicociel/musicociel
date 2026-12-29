@@ -169,6 +169,23 @@ import {
 import { cacheOnlineSetlistContent } from "../src/client/lib/setlist-loading.js";
 
 describe("client helpers", () => {
+  function uiJsonBody(
+    index: string,
+    base: string,
+    features: { account?: boolean; sessions?: false | { urls: string[] } } = {},
+  ): string {
+    return JSON.stringify({
+      libraries: { index, base },
+      features: {
+        account: features.account ?? false,
+        sessions: features.sessions ?? false,
+        localFiles: true,
+        browserLibraries: true,
+        localSessions: true,
+      },
+    });
+  }
+
   it("builds paged query URLs without mutating the source URL", () => {
     expect(buildPagedListUrl("/api/auth/users?active=1", "Zoë", 50, 200)).toBe(
       "/api/auth/users?active=1&q=Zo%C3%AB&offset=50&limit=200",
@@ -375,10 +392,10 @@ describe("client helpers", () => {
       location: { href: "https://musicociel.test/musicociel/#/" },
     });
     const fetcher = async (input: RequestInfo | URL) => {
-      if (String(input).endsWith("/ui.yml"))
+      if (String(input).endsWith("/ui.json"))
         return new Response(
-          "libraries:\n  index: /api/libraries\n  base: /api/libraries/\nfeatures:\n  account: true\n  sessions: false\n",
-          { status: 200, headers: { "content-type": "text/yaml" } },
+          uiJsonBody("/api/libraries", "/api/libraries/", { account: true }),
+          { status: 200, headers: { "content-type": "application/json" } },
         );
       return new Response(
         JSON.stringify({
@@ -413,7 +430,7 @@ describe("client helpers", () => {
     expect(config.superuser).toBe(false);
   });
 
-  it("uses static defaults when ui.yml is missing", async () => {
+  it("uses static defaults when ui.json is missing", async () => {
     vi.stubGlobal("window", {
       location: { href: "https://musicociel.test/musicociel/#/join" },
     });
@@ -428,7 +445,7 @@ describe("client helpers", () => {
     } finally {
       vi.unstubAllGlobals();
     }
-    expect(requests).toEqual(["https://musicociel.test/musicociel/ui.yml"]);
+    expect(requests).toEqual(["https://musicociel.test/musicociel/ui.json"]);
   });
 
   it("returns anonymous API defaults without requesting server config", async () => {
@@ -439,19 +456,19 @@ describe("client helpers", () => {
     try {
       const config = await loadApiConfig(async (input) => {
         requests.push(String(input));
-        return new Response(
-          "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  account: false\n  sessions: false\n",
-          { status: 200, headers: { "content-type": "text/yaml" } },
-        );
+        return new Response(uiJsonBody("./catalog.json", "./songs/"), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       });
       expect(config.allowGitAccess).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
-    expect(requests).toEqual(["https://musicociel.test/musicociel/ui.yml"]);
+    expect(requests).toEqual(["https://musicociel.test/musicociel/ui.json"]);
   });
 
-  it("accepts plain-text ui.yml and rejects an HTML fallback", async () => {
+  it("accepts plain-text ui.json and rejects an HTML fallback", async () => {
     vi.stubGlobal("window", {
       location: { href: "https://musicociel.test/musicociel/#/" },
     });
@@ -459,13 +476,10 @@ describe("client helpers", () => {
       await expect(
         loadUiConfig(
           async () =>
-            new Response(
-              "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  account: false\n  sessions: false\n",
-              {
-                status: 200,
-                headers: { "content-type": "text/plain; charset=utf-8" },
-              },
-            ),
+            new Response(uiJsonBody("./catalog.json", "./songs/"), {
+              status: 200,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+            }),
         ),
       ).resolves.toEqual({
         libraries: { index: "./catalog.json", base: "./songs/" },
@@ -491,18 +505,18 @@ describe("client helpers", () => {
     }
   });
 
-  it("resolves configured library URLs against ui.yml and encodes names", async () => {
+  it("resolves configured library URLs against ui.json and encodes names", async () => {
     vi.stubGlobal("window", {
       location: { href: "https://musicociel.test/musicociel/#/lib/demo" },
     });
     const requests: string[] = [];
     const customUi = async (input: RequestInfo | URL) => {
       requests.push(String(input));
-      return String(input).endsWith("/ui.yml")
-        ? new Response(
-            "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  account: false\n  sessions: false\n",
-            { status: 200, headers: { "content-type": "text/yaml" } },
-          )
+      return String(input).endsWith("/ui.json")
+        ? new Response(uiJsonBody("./catalog.json", "./songs/"), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
         : new Response("[]", {
             status: 200,
             headers: { "content-type": "application/json" },
@@ -512,7 +526,7 @@ describe("client helpers", () => {
       await loadUiConfig(customUi);
       await loadLibraries(customUi);
       expect(requests).toEqual([
-        "https://musicociel.test/musicociel/ui.yml",
+        "https://musicociel.test/musicociel/ui.json",
         "https://musicociel.test/musicociel/catalog.json",
       ]);
       expect(libraryBaseUrl("choir band")).toBe(
@@ -523,10 +537,10 @@ describe("client helpers", () => {
       );
       await loadUiConfig(
         async () =>
-          new Response(
-            "libraries:\n  index: ./publications.json\n  base: ./publications/\nfeatures:\n  account: false\n  sessions: false\n",
-            { status: 200, headers: { "content-type": "text/yaml" } },
-          ),
+          new Response(uiJsonBody("./publications.json", "./publications/"), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
       );
     } finally {
       vi.unstubAllGlobals();
@@ -711,7 +725,7 @@ describe("client helpers", () => {
         return new Response("unavailable", { status: 503 });
       }),
     ).toEqual({ reachable: true });
-    expect(requests).toEqual(["/ui.yml"]);
+    expect(requests).toEqual(["/ui.json"]);
     expect(
       await checkServerReachability(async () => {
         throw new Error("Failed to fetch");

@@ -20,7 +20,6 @@
     "dist"
   ],
   "dependencies": {
-    "ajv": "^8.17.1",
     "yaml": "^2.7.0"
   },
   "scripts": {

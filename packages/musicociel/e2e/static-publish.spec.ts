@@ -82,8 +82,8 @@ test("published static site works under a subpath with hash routing and no serve
   page.on("response", (response) => {
     const url = response.url();
     if (url.includes("/api/")) apiRequests.push(url);
-    if (url.endsWith("/ui.yml")) uiResponses.push(response.status());
-    if (response.status() >= 400 && !url.endsWith("/ui.yml")) {
+    if (url.endsWith("/ui.json")) uiResponses.push(response.status());
+    if (response.status() >= 400 && !url.endsWith("/ui.json")) {
       failedRequests.push(`${response.status()} ${url}`);
     }
   });
@@ -108,13 +108,13 @@ test("published static site works under a subpath with hash routing and no serve
 
     expect(uiResponses.length).toBeGreaterThan(0);
     expect(uiResponses.every((status) => status === 200)).toBe(true);
-    expect(await readFile(join(outDir, "ui.yml"), "utf8")).toContain(
+    expect(await readFile(join(outDir, "ui.json"), "utf8")).toContain(
       "publications.json",
     );
     expect(apiRequests).toEqual([]);
     expect(failedRequests).toEqual([]);
 
-    await rm(join(outDir, "ui.yml"), { force: true });
+    await rm(join(outDir, "ui.json"), { force: true });
     await gotoApp(page, `http://127.0.0.1:${port}/musicociel/`);
     await expect(
       page.getByRole("link", { name: "demo", exact: true }),

@@ -4,7 +4,6 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parse as parseYaml } from "@musicociel/plain-yaml";
 import {
   applyPlanRefresh,
   advertisedUrls,
@@ -1309,7 +1308,7 @@ describe("Musicociel server", () => {
     }
     runningServers.push(server);
     expect(server.host).toBe("[::1]");
-    expect((await fetch(`http://[::1]:${server.port}/ui.yml`)).status).toBe(
+    expect((await fetch(`http://[::1]:${server.port}/ui.json`)).status).toBe(
       200,
     );
   });
@@ -1532,7 +1531,7 @@ describe("Musicociel server", () => {
     expect(noCompression.headers.get("content-encoding")).toBeNull();
   });
 
-  it("serves generated ui.yml and applies strict --ui feature overrides", async () => {
+  it("serves generated ui.json and applies strict --ui feature overrides", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-ui-config-"));
     directories.push(dataDir);
     const plainServer = await startServer({
@@ -1542,16 +1541,16 @@ describe("Musicociel server", () => {
     });
     runningServers.push(plainServer);
     const plainResponse = await fetch(
-      `http://127.0.0.1:${plainServer.port}/ui.yml`,
+      `http://127.0.0.1:${plainServer.port}/ui.json`,
     );
     expect(plainResponse.headers.get("content-type")).toBe(
-      "text/yaml; charset=utf-8",
+      "application/json; charset=utf-8",
     );
     expect(plainResponse.headers.get("cache-control")).toBe("no-store");
-    const plainConfig = parseYaml<{
+    const plainConfig = JSON.parse(await plainResponse.text()) as {
       libraries: { index: string; base: string };
       features: { account: boolean; sessions: { urls: string[] } | false };
-    }>(await plainResponse.text());
+    };
     expect(plainConfig).toEqual({
       libraries: { index: "/api/libraries", base: "/api/libraries/" },
       features: {
@@ -1585,12 +1584,12 @@ describe("Musicociel server", () => {
     );
     runningServers.push(overridden);
     const overrideResponse = await fetch(
-      `http://127.0.0.1:${overridden.port}/ui.yml`,
+      `http://127.0.0.1:${overridden.port}/ui.json`,
     );
-    const overrideConfig = parseYaml<{
+    const overrideConfig = JSON.parse(await overrideResponse.text()) as {
       libraries: { index: string; base: string };
       features: { account: boolean; sessions: false | { urls: string[] } };
-    }>(await overrideResponse.text());
+    };
     expect(overrideConfig).toEqual({
       libraries: { index: "/api/libraries", base: "/api/libraries/" },
       features: {
@@ -1601,6 +1600,29 @@ describe("Musicociel server", () => {
         localSessions: true,
       },
     });
+  });
+
+  it("opens multiple configured libraries at startup", async () => {
+    const firstPath = await createLibrary();
+    const secondPath = await createLibrary();
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-multi-library-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { first: firstPath, second: secondPath },
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    for (const name of ["first", "second"]) {
+      const response = await fetch(
+        `${baseUrl}/api/libraries/${name}/files/song.cho`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("Test Song");
+    }
   });
 
   it("serves read APIs, protects edits, commits song updates, and creates live rooms", async () => {
@@ -1616,9 +1638,11 @@ describe("Musicociel server", () => {
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
-    const uiConfig = parseYaml<{
+    const uiConfig = JSON.parse(
+      await fetch(`${baseUrl}/ui.json`).then((response) => response.text()),
+    ) as {
       features: { account: boolean; sessions: { urls: string[] } };
-    }>(await fetch(`${baseUrl}/ui.yml`).then((response) => response.text()));
+    };
     expect(uiConfig.features.account).toBe(true);
     expect(uiConfig.features.sessions.urls).toContain(baseUrl);
 

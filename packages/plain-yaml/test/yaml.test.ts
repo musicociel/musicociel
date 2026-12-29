@@ -47,26 +47,32 @@ describe("plain YAML", () => {
     });
   });
 
-  it("validates values against JSON Schema", () => {
+  it("validates values with validation functions and parser objects", () => {
+    const validateTitle = (value: unknown) => {
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        typeof (value as { title?: unknown }).title !== "string"
+      )
+        throw new Error("schema validation failed");
+      return value as { title: string };
+    };
+    expect(parse('title: "Song"\n', validateTitle)).toEqual({
+      title: "Song",
+    });
+    expect(() => parse("title: 7\n", validateTitle)).toThrow(
+      "schema validation failed",
+    );
     expect(
-      parse('title: "Song"\n', {
-        type: "object",
-        required: ["title"],
-        properties: { title: { type: "string" } },
-        additionalProperties: false,
+      parse("title: Song\n", {
+        parse: validateTitle,
       }),
     ).toEqual({ title: "Song" });
-    expect(() =>
-      parse("title: 7\n", {
-        type: "object",
-        properties: { title: { type: "string" } },
-      }),
-    ).toThrow("schema validation failed");
   });
 
-  it("rejects every value when the JSON Schema is false", () => {
-    expect(() => parse("title: Song\n", false)).toThrow(
-      "schema validation failed",
+  it("rejects unsupported schema values", () => {
+    expect(() => parse("title: Song\n", false as never)).toThrow(
+      "validation function",
     );
   });
 });

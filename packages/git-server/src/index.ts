@@ -30,6 +30,7 @@ import {
   compressContent,
   negotiateContentEncoding,
 } from "./content-encoding.js";
+import type { ContentEncoding } from "./content-encoding.js";
 
 export {
   compressContent,
@@ -527,6 +528,34 @@ export async function openWorkingCopy(
     { sha256: string; lfs?: LfsPointerInfo }
   >();
   const listingsInFlight = new Map<string, Promise<GitFile[]>>();
+  const immutableListings = new Map<string, Promise<GitFile[]>>();
+
+  function rememberImmutableListing(
+    commit: string,
+    listing: Promise<GitFile[]>,
+  ): void {
+    immutableListings.delete(commit);
+    immutableListings.set(commit, listing);
+    while (immutableListings.size > 32) {
+      const oldest = immutableListings.keys().next().value;
+      if (oldest === undefined) break;
+      immutableListings.delete(oldest);
+    }
+  }
+
+  function cachedImmutableListing(
+    commit: string,
+  ): Promise<GitFile[]> | undefined {
+    const cached = immutableListings.get(commit);
+    if (!cached) return undefined;
+    immutableListings.delete(commit);
+    immutableListings.set(commit, cached);
+    return cached;
+  }
+
+  function copyGitFiles(files: GitFile[]): GitFile[] {
+    return files.map((file) => ({ ...file }));
+  }
 
   async function readTree(path: string, commit?: string): Promise<Buffer> {
     const target = `${prefix}${safePath(path)}`;
@@ -610,6 +639,10 @@ export async function openWorkingCopy(
     listFiles(commit = "HEAD") {
       if (commit !== "HEAD" && !isGitObjectId(commit))
         return Promise.reject(new Error("Invalid commit reference"));
+      if (commit !== "HEAD") {
+        const cached = cachedImmutableListing(commit);
+        if (cached) return cached.then(copyGitFiles);
+      }
       const inFlight = listingsInFlight.get(commit);
       if (inFlight) return inFlight;
       const listing = (async () => {
@@ -698,12 +731,21 @@ export async function openWorkingCopy(
             sha256: meta.sha256,
           };
         });
-      })().finally(() => {
-        if (listingsInFlight.get(commit) === listing)
+      })();
+      if (commit !== "HEAD") {
+        rememberImmutableListing(commit, listing);
+        void listing.catch(() => {
+          if (immutableListings.get(commit) === listing)
+            immutableListings.delete(commit);
+        });
+        return listing.then(copyGitFiles);
+      }
+      const currentListing = listing.finally(() => {
+        if (listingsInFlight.get(commit) === currentListing)
           listingsInFlight.delete(commit);
       });
-      listingsInFlight.set(commit, listing);
-      return listing;
+      listingsInFlight.set(commit, currentListing);
+      return currentListing;
     },
     readFile: readTree,
     async commitChanges(
@@ -978,12 +1020,97 @@ export interface ReadApiOptions {
   ) => Promise<boolean>;
 }
 
+interface PublicationManifestCacheEntry {
+  json: string;
+  encodings: Partial<Record<ContentEncoding, Promise<Buffer>>>;
+}
+
+function rememberPublicationManifest(
+  cache: Map<string, Promise<PublicationManifestCacheEntry>>,
+  key: string,
+  value: Promise<PublicationManifestCacheEntry>,
+): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > 64) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+function cachedPublicationManifest(
+  cache: Map<string, Promise<PublicationManifestCacheEntry>>,
+  key: string,
+): Promise<PublicationManifestCacheEntry> | undefined {
+  const cached = cache.get(key);
+  if (!cached) return undefined;
+  cache.delete(key);
+  cache.set(key, cached);
+  return cached;
+}
+
 export function createReadApi(
   libraries: Map<string, WorkingCopy>,
   authorize?: ReadApiAuthorizer,
   options: ReadApiOptions = {},
 ) {
-  return async function handleReadApi(
+  const publicationManifests = new Map<
+    string,
+    Promise<PublicationManifestCacheEntry>
+  >();
+
+  async function loadPublicationManifest(
+    name: string,
+    library: WorkingCopy,
+    commit: string,
+  ): Promise<PublicationManifestCacheEntry> {
+    const cacheKey = `${name}\0${commit}`;
+    let manifestPromise = cachedPublicationManifest(
+      publicationManifests,
+      cacheKey,
+    );
+    if (!manifestPromise) {
+      manifestPromise = (async () => ({
+        json: JSON.stringify({
+          format: 1,
+          version: commit,
+          generated: new Date().toISOString(),
+          base: `at/${commit}/`,
+          files: await library.listFiles(commit),
+        }),
+        encodings: {},
+      }))();
+      rememberPublicationManifest(
+        publicationManifests,
+        cacheKey,
+        manifestPromise,
+      );
+      void manifestPromise.catch(() => {
+        if (publicationManifests.get(cacheKey) === manifestPromise)
+          publicationManifests.delete(cacheKey);
+      });
+    }
+    return manifestPromise;
+  }
+
+  function compressedPublication(
+    manifest: PublicationManifestCacheEntry,
+    encoding: ContentEncoding,
+  ): Promise<Buffer> {
+    let compressed = manifest.encodings[encoding];
+    if (!compressed) {
+      compressed = compressContent(manifest.json, encoding);
+      manifest.encodings[encoding] = compressed;
+      void compressed.catch(() => {
+        if (manifest.encodings[encoding] === compressed)
+          delete manifest.encodings[encoding];
+      });
+    }
+    return compressed;
+  }
+
+  const handleReadApi = async function handleReadApi(
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<boolean> {
@@ -1064,19 +1191,14 @@ export function createReadApi(
           .end();
         return true;
       }
-      const files = await library.listFiles(commit);
-      const json = JSON.stringify({
-        format: 1,
-        version: commit,
-        generated: new Date().toISOString(),
-        base: `at/${commit}/`,
-        files,
-      });
+      const manifest = await loadPublicationManifest(name, library, commit);
       const encoding =
-        json.length >= 512
+        manifest.json.length >= 512
           ? negotiateContentEncoding(req.headers["accept-encoding"])
           : undefined;
-      const body = encoding ? await compressContent(json, encoding) : json;
+      const body = encoding
+        ? await compressedPublication(manifest, encoding)
+        : manifest.json;
       res.writeHead(200, {
         "Content-Type": "application/json",
         "Content-Length": Buffer.byteLength(body),
@@ -1192,6 +1314,18 @@ export function createReadApi(
     }
     return false;
   };
+  return Object.assign(handleReadApi, {
+    warmPublications: async () => {
+      await Promise.all(
+        [...libraries].map(async ([name, library]) => {
+          const commit = await library.head();
+          const manifest = await loadPublicationManifest(name, library, commit);
+          if (manifest.json.length >= 512)
+            await compressedPublication(manifest, "br");
+        }),
+      );
+    },
+  });
 }
 
 function contentType(path: string): string {
