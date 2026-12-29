@@ -827,5 +827,8 @@
   "rightLocalPassword": "Mot de passe local",
   "rightOidcSignIn": "Connexion avec {provider}",
   "scopeAuthentication": "Authentification",
-  "scopeOidcProviderName": "Fournisseur OIDC « {name} »"
+  "scopeOidcProviderName": "Fournisseur OIDC « {name} »",
+  "arrangementMissingReference": "Cet arrangement a besoin de « {reference} », auquel le navigateur ne peut pas accéder.",
+  "arrangementMissingLeadsheet": "Cet arrangement n’a pas de fichier de chanson. Choisissez son fichier de chanson ou ouvrez son dossier.",
+  "openFolder": "Ouvrir un dossier"
 }

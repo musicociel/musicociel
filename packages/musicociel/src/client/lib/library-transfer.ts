@@ -1,9 +1,12 @@
 import {
+  isSetlist,
   parseSetlist,
   resolveReference,
   resolveSetlistReference,
   updateEntry,
 } from "@musicociel/format";
+import { resolveArrangement } from "../../core/index.js";
+import { clientArrangementIO } from "./arrangement.js";
 import {
   normalizeRepositoryPath,
   saveFileToDisk,
@@ -54,6 +57,76 @@ export function extractSetlistReferencedPaths(
   } catch {
     return [];
   }
+}
+
+/**
+ * Expands the same-library files a `.musicociel` file depends on: setlist
+ * entry targets, arrangement `extends` chains, resolved leaf songs and
+ * arrangement-owned audio tracks. `lib://` references to other libraries are
+ * preserved as references rather than vendored.
+ */
+export async function extractDeepReferencedPaths(
+  library: string,
+  path: string,
+  text: string,
+  read: (library: string, path: string) => Promise<string>,
+): Promise<string[]> {
+  const paths = new Set<string>();
+  const visited = new Set<string>();
+  const io = clientArrangementIO({ readFile: read });
+
+  async function addArrangement(arrPath: string, arrText: string) {
+    if (visited.has(arrPath)) return;
+    visited.add(arrPath);
+    const resolution = await resolveArrangement(
+      { library, path: arrPath },
+      arrText,
+      io,
+    );
+    if (!resolution.ok) return;
+    for (const node of resolution.value.chain) {
+      if (node.ref.library !== library) continue;
+      if (node.ref.path !== arrPath) paths.add(node.ref.path);
+      for (const track of node.arrangement.tracks ?? []) {
+        try {
+          paths.add(resolveReference(node.ref.path, track.file));
+        } catch {
+          // Skip invalid track references.
+        }
+      }
+    }
+    const song = resolution.value.song;
+    if (song.kind === "file" && song.ref.library === library) {
+      paths.add(song.ref.path);
+    }
+  }
+
+  try {
+    const setlist = parseSetlist(text);
+    for (const entry of setlist.entries) {
+      if (!entry.extends) continue;
+      try {
+        const target = resolveSetlistReference(library, path, entry.extends);
+        if (target.library !== library) continue;
+        paths.add(target.path);
+        if (/\.musicociel$/iu.test(target.path)) {
+          const targetText = await read(target.library, target.path).catch(
+            () => undefined,
+          );
+          if (targetText !== undefined && !isSetlist(targetText)) {
+            await addArrangement(target.path, targetText);
+          }
+        }
+      } catch {
+        // Skip invalid references.
+      }
+    }
+    return [...paths];
+  } catch {
+    // Not a setlist: treat it as an arrangement.
+  }
+  await addArrangement(path, text);
+  return [...paths];
 }
 
 export async function listWritableLibraries(options?: {
@@ -206,7 +279,15 @@ export async function copyFileToLibrary(options: {
     options.sourcePath.toLowerCase().endsWith(".musicociel")
   ) {
     const text = new TextDecoder().decode(bytes);
-    const refs = extractSetlistReferencedPaths(options.sourcePath, text);
+    const refs = await extractDeepReferencedPaths(
+      options.sourceLibrary,
+      options.sourcePath,
+      text,
+      async (lib, file) =>
+        new TextDecoder().decode(
+          await readLibraryFileBytes(lib, file, fetcher),
+        ),
+    );
     for (const refPath of refs) {
       try {
         const refBytes = await readLibraryFileBytes(

@@ -60,7 +60,7 @@ describe("PWA file launch helpers", () => {
     expect(
       classifyLaunchedFile(
         "song.musicociel",
-        "format: musicociel/1\nleadsheet: song.cho\ntracks:\n  - id: drums\n    name: Drums\n    file: audio/drums.opus\n",
+        "format: musicociel/1\nextends: song.cho\ntracks:\n  - id: drums\n    name: Drums\n    file: audio/drums.opus\n",
       ),
     ).toEqual({
       kind: "arrangement",
@@ -70,7 +70,7 @@ describe("PWA file launch helpers", () => {
     expect(
       classifyLaunchedFile(
         "draft.musicociel",
-        "format: musicociel/1\ntype: arrangement\nleadsheet: ./song.cho\ntracks:\n  - file: ./drums.wav\n  - path: ./bass.wav\n",
+        "format: musicociel/1\ntype: arrangement\nextends: ./song.cho\ntracks:\n  - file: ./drums.wav\n  - path: ./bass.wav\n",
       ),
     ).toEqual({
       kind: "arrangement",

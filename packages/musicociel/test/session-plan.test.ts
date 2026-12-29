@@ -62,3 +62,48 @@ describe("planFromSetlist", () => {
     ]);
   });
 });
+
+describe("planFromSetlist with arrangement entries", () => {
+  const arrangementFiles = {
+    "local:library/set.musicociel": setlist("grace-gospel.musicociel"),
+    "local:library/grace-gospel.musicociel":
+      "format: musicociel/1\nextends: grace.musicociel\ntitle: Grace (gospel)\n",
+    "local:library/grace.musicociel":
+      "format: musicociel/1\nextends: grace.cho\nkey: G\n",
+    "local:library/grace.cho": SONG,
+  };
+  const options = {
+    loadSource: loader(arrangementFiles),
+    getHead: async () => undefined,
+  };
+
+  it("keeps the arrangement reference and extracts metadata from the resolved song", async () => {
+    const plan = await planFromSetlist(
+      "local:library",
+      "set.musicociel",
+      LOCAL_SONG_COMMIT,
+      { ...options, remote: false },
+    );
+    expect(plan).toMatchObject([
+      {
+        id: "a",
+        library: "local:library",
+        path: "grace-gospel.musicociel",
+        commit: LOCAL_SONG_COMMIT,
+        title: "Grace (gospel)",
+        key: "A",
+      },
+    ]);
+  });
+
+  it("inlines the resolved song content for remote sessions", async () => {
+    const plan = await planFromSetlist(
+      "local:library",
+      "set.musicociel",
+      LOCAL_SONG_COMMIT,
+      { ...options, remote: true },
+    );
+    expect(plan[0]?.leadsheet).toEqual({ type: "chordpro", content: SONG });
+    expect(plan[0]?.title).toBe("Grace (gospel)");
+  });
+});

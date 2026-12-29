@@ -21,6 +21,11 @@ import {
 } from "#lib/session-state";
 import { clearCurrentSession } from "#lib/current-session";
 import { loadPinnedSongSource } from "#lib/session-loading";
+import {
+  clientArrangementIO,
+  isMusicocielPath,
+  loadLibrarySong,
+} from "./arrangement.js";
 import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
 import {
   getLocalSession,
@@ -103,6 +108,40 @@ export function createProjectorSession(initialRoom = "") {
     return `${entry.id}\0${entry.library ?? ""}\0${entry.path ?? ""}\0${entry.commit ?? ""}`;
   }
 
+  /** Resolves arrangement entries to their effective song content. */
+  async function resolveProjectorSong(
+    library: string,
+    path: string,
+    commit: string,
+    text: string,
+  ): Promise<{
+    text: string;
+    contentPath: string;
+    format?: "chordpro" | "opensong";
+  }> {
+    if (!isMusicocielPath(path)) return { text, contentPath: path };
+    const loaded = await loadLibrarySong(library, path, {
+      text,
+      readFile: (lib, file) => {
+        if (lib === library && isLocalLibraryId(lib)) {
+          return localRepositories.init().then(async () => {
+            const backend = localRepositories.get(lib);
+            if (!backend) throw new Error(`Local library not found: ${lib}`);
+            return backend.readText(file);
+          });
+        }
+        return lib === library
+          ? loadPinnedSongSource(lib, file, commit, storeFor(lib))
+          : clientArrangementIO().read(lib, file);
+      },
+    });
+    return {
+      text: loaded.text,
+      contentPath: loaded.contentPath,
+      ...(loaded.format ? { format: loaded.format } : {}),
+    };
+  }
+
   function loadCurrentSong() {
     const entry = liveEntry;
     if (!entry) {
@@ -128,11 +167,22 @@ export function createProjectorSession(initialRoom = "") {
     const cachedLocalText =
       localSongTexts[songTextKey(entry.library, entry.path)];
     if (cachedLocalText !== undefined) {
-      const parsed = parseSongOrEmpty(entry.path, cachedLocalText);
-      if ("error" in parsed)
-        console.warn("Could not parse projector song", parsed.error);
-      songContents[entry.id] = { sourceKey, song: parsed.song };
-      loadedSourceKey = sourceKey;
+      void resolveProjectorSong(
+        entry.library,
+        entry.path,
+        entry.commit,
+        cachedLocalText,
+      ).then((loaded) => {
+        const parsed = parseSongOrEmpty(
+          loaded.contentPath,
+          loaded.text,
+          loaded.format,
+        );
+        if ("error" in parsed)
+          console.warn("Could not parse projector song", parsed.error);
+        songContents[entry.id] = { sourceKey, song: parsed.song };
+        loadedSourceKey = sourceKey;
+      });
       return;
     }
     loadingSourceKey = sourceKey;
@@ -150,14 +200,24 @@ export function createProjectorSession(initialRoom = "") {
           storeFor(entry.library),
         );
     void loadPromise
-      .then((text) => {
+      .then(async (text) => {
         if (loadingSourceKey === sourceKey) loadingSourceKey = "";
         const currentEntry = liveEntry;
         const currentSourceKey = currentEntry
           ? entrySourceKey(currentEntry)
           : "";
         if (currentSourceKey !== sourceKey) return;
-        const parsed = parseSongOrEmpty(entry.path, text);
+        const loaded = await resolveProjectorSong(
+          entry.library,
+          entry.path,
+          entry.commit,
+          text,
+        );
+        const parsed = parseSongOrEmpty(
+          loaded.contentPath,
+          loaded.text,
+          loaded.format,
+        );
         if ("error" in parsed)
           console.warn("Could not parse projector song", parsed.error);
         songContents[entry.id] = { sourceKey, song: parsed.song };

@@ -147,6 +147,11 @@
     SessionEntryViewSettings,
   } from "#lib/session-state";
   import { BrowserPublicationStore } from "#lib/storage";
+  import {
+    clientArrangementIO,
+    isMusicocielPath,
+    loadLibrarySong,
+  } from "#lib/arrangement";
   import EntryOptionsDrawer from "#lib/EntryOptionsDrawer.svelte";
   import { moveToIndex } from "#lib/drag-reorder";
   import type { SongListItem } from "#lib/SongListEditor.svelte";
@@ -906,17 +911,31 @@
     if (!pending || pending.sourceKey !== sourceKey) {
       const promise = (async () => {
         try {
-          const text = await loadPinnedSongSource(
+          let text = await loadPinnedSongSource(
             entry.library,
             entry.path,
             entry.commit,
           );
+          let contentPath = entry.path;
+          let contentFormat: "chordpro" | "opensong" | undefined;
+          if (isMusicocielPath(entry.path)) {
+            const loaded = await loadLibrarySong(entry.library, entry.path, {
+              text,
+              readFile: (lib, file) =>
+                lib === entry.library
+                  ? loadPinnedSongSource(lib, file, entry.commit ?? "")
+                  : clientArrangementIO().read(lib, file),
+            });
+            text = loaded.text;
+            contentPath = loaded.contentPath;
+            contentFormat = loaded.format;
+          }
           const currentEntry = snapshot.plan.find(
             (item) => item.id === entry.id,
           );
           if (!currentEntry || sessionSongSourceKey(currentEntry) !== sourceKey)
             return;
-          const parsed = parseSongOrEmpty(entry.path, text);
+          const parsed = parseSongOrEmpty(contentPath, text, contentFormat);
           songContents.set(entry.id, {
             sourceKey,
             text,
@@ -1482,6 +1501,7 @@
           commit: song.commit,
         },
         song.source,
+        { title: song.title, artist: song.artist },
       );
     }
     if (makeCurrentNow) makeCurrentAfterPlanEditEntryId = entry.id;

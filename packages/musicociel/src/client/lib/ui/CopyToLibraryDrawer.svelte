@@ -2,7 +2,7 @@
   import { songFormat, type SongFormat } from "../../../core/index.js";
   import {
     copyFileToLibrary,
-    extractSetlistReferencedPaths,
+    extractDeepReferencedPaths,
     listWritableLibraries,
     readLibraryFileBytes,
     type WritableLibraryTarget,
@@ -32,6 +32,9 @@
     onCopied,
   }: Props = $props();
 
+  const isMusicociel = $derived(
+    isSetlist || /\.musicociel$/iu.test(sourcePath),
+  );
   let targets = $state<WritableLibraryTarget[]>([]);
   let targetLibrary = $state("");
   let targetPath = $state("");
@@ -77,13 +80,18 @@
       const preferred =
         list.find((item) => item.id !== sourceLibrary) ?? list[0];
       targetLibrary = preferred?.id ?? "";
-      if (isSetlist) {
+      if (isMusicociel) {
         try {
           const bytes = await readLibraryFileBytes(sourceLibrary, sourcePath);
           const text = new TextDecoder().decode(bytes);
-          referenceCount = extractSetlistReferencedPaths(
-            sourcePath,
-            text,
+          referenceCount = (
+            await extractDeepReferencedPaths(
+              sourceLibrary,
+              sourcePath,
+              text,
+              async (lib, file) =>
+                new TextDecoder().decode(await readLibraryFileBytes(lib, file)),
+            )
           ).length;
         } catch {
           referenceCount = 0;
@@ -120,7 +128,7 @@
         targetLibrary,
         targetPath: targetPath.trim(),
         overwrite,
-        includeReferences: isSetlist && includeReferences,
+        includeReferences: isMusicociel && includeReferences,
         ...(conversion
           ? { content: new TextEncoder().encode(conversion.content) }
           : {}),
@@ -192,7 +200,7 @@
         {/if}
       {/if}
 
-      {#if isSetlist && referenceCount > 0}
+      {#if isMusicociel && referenceCount > 0}
         <label class="flex items-center gap-2 text-sm">
           <input type="checkbox" bind:checked={includeReferences} />
           <span>{m.alsoCopyReferencedFiles({ count: referenceCount })}</span>

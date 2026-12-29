@@ -105,7 +105,8 @@ import {
   sessionScope,
 } from "../protocol/rights.js";
 import { serverRightLabel, serverScopeLabel } from "./auth-ui-labels.js";
-import { parseSong, scanLibrary } from "../core/index.js";
+import { parseSong, resolveArrangement, scanLibrary } from "../core/index.js";
+import type { ArrangementResolverIO } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 import { createGitAdminStore } from "./admin-store.js";
 import {
@@ -1272,13 +1273,54 @@ export async function startServer(
     const library = libraries.get(entry.library);
     if (!library) return undefined;
     try {
-      const source = await library.readFile(entry.path, entry.commit);
+      let source = (await library.readFile(entry.path, entry.commit)).toString(
+        "utf8",
+      );
+      let contentPath = entry.path;
+      let contentFormat: "chordpro" | "opensong" | undefined;
+      if (/\.musicociel$/iu.test(entry.path)) {
+        // Resolve arrangement chains with pinned same-library reads.
+        const io: ArrangementResolverIO = {
+          async read(lib, file) {
+            const target = libraries.get(lib);
+            if (!target) throw new Error(`Library not found: ${lib}`);
+            return (
+              await target.readFile(
+                file,
+                lib === entry.library ? entry.commit : undefined,
+              )
+            ).toString("utf8");
+          },
+          async list(lib) {
+            const target = libraries.get(lib);
+            if (!target) throw new Error(`Library not found: ${lib}`);
+            return (
+              await target.listFiles(
+                lib === entry.library ? entry.commit : undefined,
+              )
+            ).map((file) => file.path);
+          },
+        };
+        const resolution = await resolveArrangement(
+          { library: entry.library, path: entry.path },
+          source,
+          io,
+        );
+        if (!resolution.ok) return undefined;
+        if (resolution.value.song.kind === "inline") {
+          source = resolution.value.song.content;
+          contentFormat = resolution.value.song.type;
+          contentPath = resolution.value.song.owner.path;
+        } else {
+          source = resolution.value.song.content;
+          contentPath = resolution.value.song.ref.path;
+        }
+      }
       let songSections: ReturnType<typeof sections>;
       try {
-        songSections = sections(
-          parseSong(entry.path, source.toString("utf8")),
-          { maxLines },
-        );
+        songSections = sections(parseSong(contentPath, source, contentFormat), {
+          maxLines,
+        });
       } catch {
         songSections = [];
       }

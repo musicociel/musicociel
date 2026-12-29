@@ -8,6 +8,7 @@ import { metadata } from "@musicociel/chordpro";
 import { parseSong, songFormat } from "../../core/index.js";
 import type { SessionPlanEntry } from "../../protocol/index.js";
 import { getLibraries } from "./api.js";
+import { isMusicocielPath, loadLibrarySong } from "./arrangement.js";
 import {
   clearCurrentSession,
   currentSessionStore,
@@ -382,12 +383,22 @@ export async function buildSetlistEntryForSong(
   const songIsLocal = isLocalLibraryId(song.library);
   const targetIsLocal = isLocalLibraryId(targetLibrary);
   if (songIsLocal && !targetIsLocal) {
-    const content = await readSongText(song.library, song.path);
-    const type = inlineLeadsheetTypeFor(song.path, content);
+    let content = await readSongText(song.library, song.path);
+    let contentPath = song.path;
+    let type = inlineLeadsheetTypeFor(song.path, content);
+    if (isMusicocielPath(song.path)) {
+      // Inline the resolved song content, not the arrangement YAML.
+      const loaded = await loadLibrarySong(song.library, song.path, {
+        text: content,
+      });
+      content = loaded.text;
+      contentPath = loaded.contentPath;
+      type = loaded.format === "opensong" ? "opensong" : "chordpro";
+    }
     let parsedTitle = title;
     if (!parsedTitle) {
       try {
-        parsedTitle = metadata(parseSong(song.path, content, type)).title;
+        parsedTitle = metadata(parseSong(contentPath, content, type)).title;
       } catch {
         parsedTitle = undefined;
       }
@@ -414,15 +425,30 @@ export async function buildInlineSessionEntry(
   song: SongCandidate,
   read: (library: string, path: string) => Promise<string> = readSongText,
 ): Promise<SessionPlanEntry> {
-  const content = await read(song.library, song.path);
-  const type = inlineLeadsheetTypeFor(song.path, content);
+  let content: string;
+  let contentPath = song.path;
+  let type: InlineLeadsheetType;
+  let arrangementTitle: string | undefined;
+  if (isMusicocielPath(song.path)) {
+    // Inline the resolved song content, not the arrangement YAML.
+    const loaded = await loadLibrarySong(song.library, song.path, {
+      readFile: read,
+    });
+    content = loaded.text;
+    contentPath = loaded.contentPath;
+    type = loaded.format === "opensong" ? "opensong" : "chordpro";
+    arrangementTitle = loaded.title;
+  } else {
+    content = await read(song.library, song.path);
+    type = inlineLeadsheetTypeFor(song.path, content);
+  }
   let songMetadata: ReturnType<typeof metadata> = {};
   try {
-    songMetadata = metadata(parseSong(song.path, content, type));
+    songMetadata = metadata(parseSong(contentPath, content, type));
   } catch {
     songMetadata = {};
   }
-  const title = song.title?.trim() || songMetadata.title;
+  const title = song.title?.trim() || arrangementTitle || songMetadata.title;
   const artist = song.artist?.trim() || songMetadata.artist;
   return {
     id,

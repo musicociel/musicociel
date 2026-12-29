@@ -35,6 +35,11 @@
   } from "#lib/song-loading";
   import { sectionLabel } from "#lib/section-label";
   import { BrowserPublicationStore } from "#lib/storage";
+  import {
+    isMusicocielPath,
+    loadLibrarySong,
+    type ResolvedLibrarySong,
+  } from "#lib/arrangement";
   import { isLocalLibraryId } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
   import { LocalTrackStore } from "#lib/local-tracks";
@@ -158,9 +163,21 @@
         if (!backend || generation !== loadGeneration) return;
         const text = await backend.readText(requestedPath);
         if (generation !== loadGeneration) return;
-        const parsed = parseSong(requestedPath, text);
+        const loaded: ResolvedLibrarySong = isMusicocielPath(requestedPath)
+          ? await loadLibrarySong(requestedLibrary, requestedPath, { text })
+          : {
+              text,
+              contentLibrary: requestedLibrary,
+              contentPath: requestedPath,
+            };
+        const parsed = parseSong(
+          loaded.contentPath,
+          loaded.text,
+          loaded.format,
+        );
         source = parsed;
         songMetadata = metadata(parsed);
+        if (loaded.title !== undefined) songMetadata.title = loaded.title;
         return;
       }
       await loadUiConfig();
@@ -183,9 +200,19 @@
           ),
       );
       if (generation !== loadGeneration) return;
-      const parsed = parseSong(requestedPath, content.text);
+      const loaded: ResolvedLibrarySong = isMusicocielPath(requestedPath)
+        ? await loadLibrarySong(requestedLibrary, requestedPath, {
+            text: content.text,
+          })
+        : {
+            text: content.text,
+            contentLibrary: requestedLibrary,
+            contentPath: requestedPath,
+          };
+      const parsed = parseSong(loaded.contentPath, loaded.text, loaded.format);
       source = parsed;
       songMetadata = metadata(parsed);
+      if (loaded.title !== undefined) songMetadata.title = loaded.title;
     } catch {
       // Song metadata is optional for the DAW; tracks still load from IndexedDB
     }

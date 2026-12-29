@@ -7,13 +7,23 @@ export interface InlineLeadsheet {
   content: string;
 }
 
-export interface SetlistEntry {
-  id: string;
+/**
+ * Shared song-reference fields: `extends` is the only external file
+ * reference (a song file or another arrangement), while `leadsheet` is
+ * embedded song content only — never a path. Both may be present together:
+ * `extends` selects the prototype/base and explicit fields override
+ * inherited ones field by field.
+ */
+export interface SongReference {
   extends?: string;
   leadsheet?: InlineLeadsheet;
   title?: string;
   key?: string;
   capo?: number;
+}
+
+export interface SetlistEntry extends SongReference {
+  id: string;
   comment?: string;
 }
 
@@ -50,10 +60,9 @@ export interface ArrangementMarker {
   };
 }
 
-export interface Arrangement {
+export interface Arrangement extends SongReference {
   format: "musicociel/1";
-  title?: string;
-  leadsheet?: string;
+  type?: "arrangement";
   tracks?: ArrangementTrack[];
   markers?: ArrangementMarker[];
 }
@@ -87,6 +96,47 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function assertExternalReference(ref: unknown, label: string): void {
+  if (typeof ref !== "string") throw new Error(`${label} must be a string`);
+  if (ref.startsWith("lib://")) {
+    parseLibraryReference(ref);
+    return;
+  }
+  assertRelativeRepoPath(ref, label);
+}
+
+function assertCapoValue(capo: unknown): void {
+  if (
+    typeof capo !== "number" ||
+    !Number.isInteger(capo) ||
+    capo < -11 ||
+    capo > 11
+  ) {
+    throw new InvalidSetlistCapoError();
+  }
+}
+
+function assertSongReferenceFields(
+  value: Record<string, unknown>,
+  label: string,
+): void {
+  if (value.extends !== undefined) {
+    assertExternalReference(value.extends, `${label} extends`);
+  }
+  if (value.leadsheet !== undefined && !isInlineLeadsheet(value.leadsheet)) {
+    throw new Error(`${label} leadsheet must be an inline leadsheet`);
+  }
+  if (value.title !== undefined && typeof value.title !== "string") {
+    throw new Error(`${label} title must be a string`);
+  }
+  if (value.key !== undefined && typeof value.key !== "string") {
+    throw new Error(`${label} key must be a string`);
+  }
+  if (value.capo !== undefined) {
+    assertCapoValue(value.capo);
+  }
+}
+
 function assertArrangement(value: unknown): asserts value is Arrangement {
   if (!isRecord(value) || value.format !== "musicociel/1") {
     throw new Error("Invalid musicociel arrangement");
@@ -94,15 +144,7 @@ function assertArrangement(value: unknown): asserts value is Arrangement {
   if (value.type !== undefined && value.type !== "arrangement") {
     throw new Error("Not a musicociel arrangement");
   }
-  if (value.title !== undefined && typeof value.title !== "string") {
-    throw new Error("Arrangement title must be a string");
-  }
-  if (value.leadsheet !== undefined) {
-    if (typeof value.leadsheet !== "string") {
-      throw new Error("Arrangement leadsheet must be a string");
-    }
-    assertRelativeRepoPath(value.leadsheet, "Arrangement leadsheet");
-  }
+  assertSongReferenceFields(value, "Arrangement");
   if (value.tracks !== undefined) {
     if (!Array.isArray(value.tracks)) {
       throw new Error("Arrangement tracks must be an array");
@@ -246,7 +288,10 @@ export function updateArrangement(
   text: string,
   updates: {
     title?: string;
-    leadsheet?: string;
+    extends?: string;
+    leadsheet?: InlineLeadsheet;
+    key?: string;
+    capo?: number;
     tracks?: ArrangementTrack[];
     markers?: ArrangementMarker[];
   },
@@ -256,9 +301,21 @@ export function updateArrangement(
       if (updates.title === undefined) doc.delete("title");
       else doc.set("title", updates.title);
     }
+    if ("extends" in updates) {
+      if (updates.extends === undefined) doc.delete("extends");
+      else doc.set("extends", updates.extends);
+    }
     if ("leadsheet" in updates) {
       if (updates.leadsheet === undefined) doc.delete("leadsheet");
-      else doc.set("leadsheet", updates.leadsheet);
+      else doc.set("leadsheet", doc.createNode(updates.leadsheet));
+    }
+    if ("key" in updates) {
+      if (updates.key === undefined) doc.delete("key");
+      else doc.set("key", updates.key);
+    }
+    if ("capo" in updates) {
+      if (updates.capo === undefined) doc.delete("capo");
+      else doc.set("capo", updates.capo);
     }
     if ("tracks" in updates) {
       if (!updates.tracks || updates.tracks.length === 0) {

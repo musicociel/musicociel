@@ -9,7 +9,16 @@
   import { Headphones, Settings2, X } from "@lucide/svelte";
   import { metadata } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
-  import { parseSong } from "../../../../../../core/index.js";
+  import { parseArrangement } from "@musicociel/format";
+  import {
+    classifyMusicociel,
+    parseSong,
+  } from "../../../../../../core/index.js";
+  import {
+    ArrangementResolutionFailure,
+    isMusicocielPath,
+    loadLibrarySong,
+  } from "#lib/arrangement";
   import {
     hasLibraryRight,
     libraryFileUrl,
@@ -71,6 +80,10 @@
   let copyOpen = $state(false);
   let downloadOpen = $state(false);
   let transferMessage = $state("");
+  let editTarget = $state<{ library: string; path: string }>();
+  let arrangementError = $state<
+    { code: string; reference?: string } | undefined
+  >();
 
   let showChords = $state(true);
   let chordNames = $state<ChordNameStyle>("source");
@@ -104,6 +117,7 @@
   );
 
   let loadGeneration = 0;
+  let rootText = "";
   let loadController: { abort(): void } | undefined;
   const currentKey = $derived(
     songMetadata.key
@@ -164,6 +178,77 @@
     changeSongPage(direction);
   }
 
+  interface LoadedSongForView {
+    text: string;
+    format?: "chordpro" | "opensong";
+    contentPath: string;
+    leafLibrary?: string;
+    leafPath?: string;
+    title?: string;
+    key?: string;
+    capo?: number;
+  }
+
+  /**
+   * Resolves `.musicociel` arrangements to their effective song content.
+   * Returns undefined when the file is a setlist (after redirecting to the
+   * setlist route, replacing the wrong route in history).
+   */
+  async function loadSongForView(
+    requestedLibrary: string,
+    requestedPath: string,
+    text: string,
+  ): Promise<LoadedSongForView | undefined> {
+    if (!isMusicocielPath(requestedPath)) {
+      return {
+        text,
+        contentPath: requestedPath,
+        leafLibrary: requestedLibrary,
+        leafPath: requestedPath,
+      };
+    }
+    const kind = classifyMusicociel(text);
+    if (kind === "setlist") {
+      await goto(
+        resolve("/lib/[library]/setlist/[...path]", {
+          library: requestedLibrary,
+          path: requestedPath,
+        }),
+        { replaceState: true },
+      );
+      return undefined;
+    }
+    if (kind !== "arrangement") throw new Error("Invalid musicociel file");
+    const loaded = await loadLibrarySong(requestedLibrary, requestedPath, {
+      text,
+    });
+    const leaf = loaded.arrangement?.song;
+    return {
+      text: loaded.text,
+      ...(loaded.format ? { format: loaded.format } : {}),
+      contentPath: loaded.contentPath,
+      ...(leaf?.kind === "file"
+        ? { leafLibrary: leaf.ref.library, leafPath: leaf.ref.path }
+        : {}),
+      ...(loaded.title !== undefined ? { title: loaded.title } : {}),
+      ...(loaded.key !== undefined ? { key: loaded.key } : {}),
+      ...(loaded.capo !== undefined ? { capo: loaded.capo } : {}),
+    };
+  }
+
+  function applyArrangementOverrides(loaded: LoadedSongForView) {
+    if (loaded.title !== undefined) songMetadata.title = loaded.title;
+    if (loaded.key !== undefined) songMetadata.key = loaded.key;
+  }
+
+  function arrangementTitleFallback(text: string): string | undefined {
+    try {
+      return parseArrangement(text).title?.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function load(requestedLibrary: string, requestedPath: string) {
     loadController?.abort();
     const controller = new window.AbortController();
@@ -176,6 +261,8 @@
     canEdit = false;
     baseCommit = "";
     deleteConfirmOpen = false;
+    editTarget = undefined;
+    arrangementError = undefined;
     if (isLocalLibraryId(requestedLibrary)) {
       try {
         await localRepositories.init();
@@ -185,9 +272,25 @@
         if (generation !== loadGeneration) return;
         canEdit = backend.access === "write" || backend.kind === "local-files";
         baseCommit = "local";
-        source = parseSong(requestedPath, text);
+        rootText = text;
+        const loaded = await loadSongForView(
+          requestedLibrary,
+          requestedPath,
+          text,
+        );
+        if (!loaded) return;
+        if (generation !== loadGeneration) return;
+        // Edit target is independent of parse success: even a broken song
+        // file must stay editable so users can fix it.
+        editTarget =
+          loaded.leafLibrary && loaded.leafPath
+            ? { library: loaded.leafLibrary, path: loaded.leafPath }
+            : undefined;
+        source = parseSong(loaded.contentPath, loaded.text, loaded.format);
         songMetadata = metadata(source);
-        capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
+        applyArrangementOverrides(loaded);
+        capo =
+          loaded.capo ?? capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
         const savedMode = localStorage.getItem("musicociel.songMode");
         showChords = savedMode !== "lyrics";
         semitones = 0;
@@ -197,11 +300,28 @@
           defaultSongFontSize(window.innerWidth),
         );
       } catch (cause) {
-        if (generation === loadGeneration)
+        if (generation === loadGeneration) {
+          console.error("song load failed", cause);
+          if (cause instanceof ArrangementResolutionFailure) {
+            arrangementError = {
+              code: cause.resolution.code,
+              ...(cause.resolution.ref
+                ? { reference: cause.resolution.ref.path }
+                : {}),
+            };
+            // The banner is the error display for broken arrangements:
+            // no redundant generic error pill, and keep the arrangement
+            // title in the header when it is still parseable.
+            const fallbackTitle = arrangementTitleFallback(rootText);
+            if (fallbackTitle) songMetadata = { title: fallbackTitle };
+          }
           error =
-            cause instanceof SongNotFoundError
-              ? m.songNoLongerExists()
-              : m.error();
+            cause instanceof ArrangementResolutionFailure
+              ? ""
+              : cause instanceof SongNotFoundError
+                ? m.songNoLongerExists()
+                : m.error();
+        }
       } finally {
         if (generation === loadGeneration) {
           loadController = undefined;
@@ -245,9 +365,22 @@
           ),
       );
       if (generation !== loadGeneration) return;
-      source = parseSong(requestedPath, content.text);
+      rootText = content.text;
+      const loaded = await loadSongForView(
+        requestedLibrary,
+        requestedPath,
+        content.text,
+      );
+      if (!loaded) return;
+      if (generation !== loadGeneration) return;
+      editTarget =
+        loaded.leafLibrary && loaded.leafPath
+          ? { library: loaded.leafLibrary, path: loaded.leafPath }
+          : undefined;
+      source = parseSong(loaded.contentPath, loaded.text, loaded.format);
       songMetadata = metadata(source);
-      capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
+      applyArrangementOverrides(loaded);
+      capo = loaded.capo ?? capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
       const savedMode = localStorage.getItem("musicociel.songMode");
       showChords = savedMode !== "lyrics";
       semitones = 0;
@@ -257,11 +390,25 @@
         defaultSongFontSize(window.innerWidth),
       );
     } catch (cause) {
-      if (generation === loadGeneration)
+      if (generation === loadGeneration) {
+        console.error("song load failed", cause);
+        if (cause instanceof ArrangementResolutionFailure) {
+          arrangementError = {
+            code: cause.resolution.code,
+            ...(cause.resolution.ref
+              ? { reference: cause.resolution.ref.path }
+              : {}),
+          };
+          const fallbackTitle = arrangementTitleFallback(rootText);
+          if (fallbackTitle) songMetadata = { title: fallbackTitle };
+        }
         error =
-          cause instanceof SongNotFoundError
-            ? m.songNoLongerExists()
-            : m.error();
+          cause instanceof ArrangementResolutionFailure
+            ? ""
+            : cause instanceof SongNotFoundError
+              ? m.songNoLongerExists()
+              : m.error();
+      }
     } finally {
       await store.close().catch(() => {});
       if (generation === loadGeneration) {
@@ -339,6 +486,31 @@
       }
     } finally {
       deletingSong = false;
+    }
+  }
+
+  async function pickMissingLeadsheetFile() {
+    const opened = await localRepositories.pickAndOpenFiles();
+    if (!opened.length) return;
+    arrangementError = undefined;
+    await load(library, path);
+  }
+
+  async function openArrangementFolder() {
+    const opened = await localRepositories.pickAndOpenFolder();
+    if (!opened) return;
+    const fileName = path.split("/").at(-1) ?? path;
+    const files = await opened.backend.list().catch(() => []);
+    const match = files.find(
+      (file) => file.path.split("/").at(-1) === fileName,
+    );
+    if (match) {
+      await goto(
+        resolve("/lib/[library]/song/[...path]", {
+          library: opened.id,
+          path: match.path,
+        }),
+      );
     }
   }
 
@@ -471,6 +643,37 @@
     </p>
   {/if}
 
+  {#if arrangementError}
+    <div
+      class="flex shrink-0 flex-wrap items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-medium text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+      role="alert"
+    >
+      <span>
+        {arrangementError.reference
+          ? m.arrangementMissingReference({
+              reference: arrangementError.reference,
+            })
+          : m.arrangementMissingLeadsheet()}
+      </span>
+      {#if isLocalLibraryId(library)}
+        <button
+          type="button"
+          class="rounded-lg border border-amber-300 px-2 py-1 font-semibold hover:bg-amber-100 dark:border-amber-800 dark:hover:bg-amber-900"
+          onclick={() => void pickMissingLeadsheetFile()}
+        >
+          {m.openLocalFile()}
+        </button>
+        <button
+          type="button"
+          class="rounded-lg border border-amber-300 px-2 py-1 font-semibold hover:bg-amber-100 dark:border-amber-800 dark:hover:bg-amber-900"
+          onclick={() => void openArrangementFolder()}
+        >
+          {m.openFolder()}
+        </button>
+      {/if}
+    </div>
+  {/if}
+
   {#if downloadOpen}
     <DownloadDialog {library} {path} onClose={() => (downloadOpen = false)} />
   {/if}
@@ -504,8 +707,8 @@
           {fontSize}
           keyResetLabel={m.resetSongKey()}
           capoResetLabel={m.resetSongCapo()}
-          editHref={canEdit
-            ? `/lib/${encodeURIComponent(library)}/edit/${path.split("/").map(encodeURIComponent).join("/")}`
+          editHref={canEdit && editTarget
+            ? `/lib/${encodeURIComponent(editTarget.library)}/edit/${editTarget.path.split("/").map(encodeURIComponent).join("/")}`
             : undefined}
           onModeChange={changeMode}
           onChordNamesChange={changeChordNames}

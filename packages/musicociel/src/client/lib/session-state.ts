@@ -350,10 +350,12 @@ export function sessionPlanEntryFromSource(
   overrides: Partial<
     Pick<SessionPlanEntry, "title" | "artist" | "key" | "capo" | "comment">
   > = {},
+  metadataPath = base.path,
+  metadataFormat?: "chordpro" | "opensong",
 ): SessionPlanEntry {
   let songMetadata: ReturnType<typeof metadata> = {};
   try {
-    songMetadata = metadata(parseSong(base.path, source));
+    songMetadata = metadata(parseSong(metadataPath, source, metadataFormat));
   } catch {
     songMetadata = {};
   }

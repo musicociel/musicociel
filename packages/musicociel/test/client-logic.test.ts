@@ -356,6 +356,7 @@ describe("client helpers", () => {
     expect(cachedLibraryFor(contents, "toString")).toEqual({
       songs: [],
       setlists: [],
+      arrangements: [],
     });
     expect(
       hasLibraryRight(

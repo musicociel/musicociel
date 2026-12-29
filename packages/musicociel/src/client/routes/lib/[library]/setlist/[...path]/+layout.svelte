@@ -40,6 +40,7 @@
     type SetlistEntry,
   } from "@musicociel/format";
   import {
+    classifyMusicociel,
     parseSongOrEmpty,
     songTitleFromPath,
   } from "../../../../../../core/index.js";
@@ -102,6 +103,7 @@
     RepositoryAccessError,
     RepositoryConflictError,
   } from "@musicociel/repository";
+  import { isMusicocielPath, loadLibrarySong } from "#lib/arrangement";
   import EntryOptionsDrawer from "#lib/EntryOptionsDrawer.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
@@ -176,9 +178,18 @@
   // Loaded songs cache (keyed by entry source signature)
   let loadedSongs = new SvelteMap<
     string,
-    { sourceKey: string; song: ChordProSong; text: string }
+    {
+      sourceKey: string;
+      song: ChordProSong;
+      text: string;
+      arrangement?: { title?: string; key?: string; capo?: number };
+    }
   >();
   let loadingSongIds = new SvelteMap<string, string>();
+  let entryLeafRefs = new SvelteMap<
+    string,
+    { library: string; path: string }
+  >();
   let songLoadError = $state("");
 
   // Touch swipe for song view
@@ -360,6 +371,7 @@
     const loaded = loadedSongs.get(entry.id);
     const metaTitle = loaded ? metadata(loaded.song).title : undefined;
     if (entry.title?.trim()) return entry.title.trim();
+    if (loaded?.arrangement?.title) return loaded.arrangement.title;
     if (metaTitle) return metaTitle;
     if (entry.extends) {
       try {
@@ -400,8 +412,8 @@
       id: entry.id,
       title: entryTitle(entry),
       artist: entryArtist(entry),
-      key: entry.key,
-      capo: entry.capo,
+      key: entry.key ?? loadedSongs.get(entry.id)?.arrangement?.key,
+      capo: entry.capo ?? loadedSongs.get(entry.id)?.arrangement?.capo,
       comment: entry.comment,
       libraryLabel: entryLibraryLabel(entry),
       isInline: Boolean(entry.leadsheet),
@@ -435,16 +447,49 @@
         referencePath,
         entry.extends,
       );
-      await repositories.init();
-      const targetBackend = await repositories.get(target.library);
-      if (!targetBackend)
-        throw new Error(`Library not found: ${target.library}`);
-      const text = await targetBackend.readText(target.path);
-      const parsed = parseSongOrEmpty(target.path, text);
+      let text: string;
+      let contentPath = target.path;
+      let contentFormat: "chordpro" | "opensong" | undefined;
+      let arrangementOverride:
+        { title?: string; key?: string; capo?: number } | undefined;
+      if (isMusicocielPath(target.path)) {
+        const loaded = await loadLibrarySong(target.library, target.path);
+        text = loaded.text;
+        contentPath = loaded.contentPath;
+        contentFormat = loaded.format;
+        arrangementOverride = {
+          ...(loaded.title !== undefined ? { title: loaded.title } : {}),
+          ...(loaded.key !== undefined ? { key: loaded.key } : {}),
+          ...(loaded.capo !== undefined ? { capo: loaded.capo } : {}),
+        };
+        const leaf = loaded.arrangement?.song;
+        if (leaf?.kind === "file") {
+          entryLeafRefs.set(entry.id, {
+            library: leaf.ref.library,
+            path: leaf.ref.path,
+          });
+        } else {
+          entryLeafRefs.delete(entry.id);
+        }
+      } else {
+        await repositories.init();
+        const targetBackend = await repositories.get(target.library);
+        if (!targetBackend)
+          throw new Error(`Library not found: ${target.library}`);
+        text = await targetBackend.readText(target.path);
+        entryLeafRefs.set(entry.id, {
+          library: target.library,
+          path: target.path,
+        });
+      }
+      const parsed = parseSongOrEmpty(contentPath, text, contentFormat);
       loadedSongs.set(entry.id, {
         sourceKey: key,
         song: parsed.song,
         text,
+        ...(arrangementOverride && Object.keys(arrangementOverride).length > 0
+          ? { arrangement: arrangementOverride }
+          : {}),
       });
     } catch {
       if (activeEntryId === entry.id) songLoadError = m.error();
@@ -550,6 +595,17 @@
           backend.readText(routePath),
           backend.head ? backend.head().catch(() => "") : Promise.resolve(""),
         ]);
+        if (classifyMusicociel(loaded) === "arrangement") {
+          // Arrangements open in the song view; replace the wrong route.
+          await goto(
+            resolve("/lib/[library]/song/[...path]", {
+              library,
+              path: routePath,
+            }),
+            { replaceState: true },
+          );
+          return;
+        }
         baseCommit = head ?? "";
         savedSource = loaded;
         const owner = currentDraftOwner();
@@ -849,7 +905,11 @@
     await ensureEntryLoaded(entry);
     const loaded = loadedSongs.get(entry.id);
     const meta = loaded ? metadata(loaded.song) : undefined;
-    capo = entry.capo ?? capoFromInput(String(meta?.capo ?? 0)) ?? 0;
+    capo =
+      entry.capo ??
+      loaded?.arrangement?.capo ??
+      capoFromInput(String(meta?.capo ?? 0)) ??
+      0;
   }
 
   function stepSong(direction: -1 | 1) {
@@ -1130,8 +1190,10 @@
         bind:fontSize
         sourceKey={entryDefaultKey}
         defaultCapo={entryDefaultCapo}
-        editHref={canEditActiveLibrarySong && activeResolvedRef
-          ? `/lib/${encodeURIComponent(activeResolvedRef.library)}/edit/${activeResolvedRef.path.split("/").map(encodeURIComponent).join("/")}`
+        editHref={canEditActiveLibrarySong &&
+        activeEntry &&
+        entryLeafRefs.get(activeEntry.id)
+          ? `/lib/${encodeURIComponent(entryLeafRefs.get(activeEntry.id)!.library)}/edit/${entryLeafRefs.get(activeEntry.id)!.path.split("/").map(encodeURIComponent).join("/")}`
           : undefined}
         onClose={() => (settingsOpen = false)}
       />

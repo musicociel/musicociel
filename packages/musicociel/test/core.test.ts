@@ -133,7 +133,7 @@ describe("library scanning", () => {
         "amazing-grace.musicociel",
         [
           "format: musicociel/1",
-          "leadsheet: amazing-grace.cho",
+          "extends: amazing-grace.cho",
           "tracks:",
           "  - id: p1",
           "    name: Piano",

@@ -70,7 +70,7 @@ export function classifyLaunchedFile(
       const arrangement = parseArrangement(text);
       return {
         kind: "arrangement",
-        ...(arrangement.leadsheet ? { leadsheet: arrangement.leadsheet } : {}),
+        ...(arrangement.extends ? { leadsheet: arrangement.extends } : {}),
         trackPaths: (arrangement.tracks ?? []).map((track) => track.file),
       };
     } catch {
@@ -84,13 +84,13 @@ export function classifyLaunchedFile(
             ? parsed.type.trim().toLowerCase()
             : undefined;
         if (declaredType === "arrangement") {
-          const leadsheet =
-            typeof parsed.leadsheet === "string" && parsed.leadsheet.trim()
-              ? parsed.leadsheet.trim()
+          const reference =
+            typeof parsed.extends === "string" && parsed.extends.trim()
+              ? parsed.extends.trim()
               : undefined;
           return {
             kind: "arrangement",
-            ...(leadsheet ? { leadsheet } : {}),
+            ...(reference ? { leadsheet: reference } : {}),
             trackPaths: extractArrangementTrackPaths(parsed),
           };
         }

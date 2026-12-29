@@ -3,7 +3,6 @@
   import { resolve } from "$app/paths";
   import { page, updated } from "$app/state";
   import { onMount, setContext } from "svelte";
-  import { resolveReference } from "@musicociel/format";
   import "../lib/app.css";
   import {
     APP_HEADER_CONTEXT,
@@ -147,26 +146,17 @@
       );
       return;
     }
-    if (
-      target.classification.kind === "arrangement" &&
-      target.openedInMountedFolder &&
-      target.classification.leadsheet
-    ) {
-      try {
-        const leadsheetPath = resolveReference(
-          target.path,
-          target.classification.leadsheet,
-        );
-        await goto(
-          resolve("/lib/[library]/song/[...path]", {
-            library: target.library,
-            path: leadsheetPath,
-          }),
-        );
-        return;
-      } catch {
-        // Fall through to home when the leadsheet reference cannot be resolved.
-      }
+    if (target.classification.kind === "arrangement") {
+      // The song route resolves the arrangement chain itself, including
+      // the standalone opened-files case where it offers to pick the
+      // missing leadsheet or open the containing folder.
+      await goto(
+        resolve("/lib/[library]/song/[...path]", {
+          library: target.library,
+          path: target.path,
+        }),
+      );
+      return;
     }
     await goto(resolve("/"));
   }

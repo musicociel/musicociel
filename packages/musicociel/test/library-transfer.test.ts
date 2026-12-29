@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { IndexedDbPublicationStore } from "../src/client/lib/storage.js";
 import {
   copyFileToLibrary,
+  extractDeepReferencedPaths,
   extractSetlistReferencedPaths,
   importFilesIntoLibrary,
   readLibraryFileBytes,
@@ -144,5 +145,68 @@ describe("library-transfer", () => {
     await expect(
       readLibraryFileBytes("private-lib", "secret.cho", deniedFetch),
     ).rejects.toThrow(/Access denied \(403\)/);
+  });
+});
+
+describe("extractDeepReferencedPaths", () => {
+  const files: Record<string, string> = {
+    "setlists/sunday.musicociel": [
+      "format: musicociel/1",
+      "type: setlist",
+      "title: Sunday",
+      "entries:",
+      "  - id: a",
+      "    extends: ../songs/gospel.musicociel",
+      "  - id: b",
+      "    extends: lib://other/external.cho",
+      "",
+    ].join("\n"),
+    "songs/gospel.musicociel":
+      "format: musicociel/1\nextends: base.musicociel\n",
+    "songs/base.musicociel": [
+      "format: musicociel/1",
+      "extends: grace.cho",
+      "tracks:",
+      "  - id: t1",
+      "    name: Piano",
+      "    file: audio/piano.opus",
+      "",
+    ].join("\n"),
+    "songs/grace.cho": "{title: Grace}\nLyrics\n",
+    "songs/audio/piano.opus": "audio-bytes",
+  };
+  const read = async (_library: string, path: string) => {
+    const text = files[path];
+    if (text === undefined) throw new Error(`File not found: ${path}`);
+    return text;
+  };
+
+  it("expands arrangement chains, leaf songs and track files transitively", async () => {
+    const refs = await extractDeepReferencedPaths(
+      "lib",
+      "setlists/sunday.musicociel",
+      files["setlists/sunday.musicociel"]!,
+      read,
+    );
+    expect(refs.sort()).toEqual([
+      "songs/audio/piano.opus",
+      "songs/base.musicociel",
+      "songs/gospel.musicociel",
+      "songs/grace.cho",
+    ]);
+  });
+
+  it("expands a directly copied arrangement without external vendoring", async () => {
+    const refs = await extractDeepReferencedPaths(
+      "lib",
+      "songs/gospel.musicociel",
+      files["songs/gospel.musicociel"]!,
+      read,
+    );
+    expect(refs.sort()).toEqual([
+      "songs/audio/piano.opus",
+      "songs/base.musicociel",
+      "songs/grace.cho",
+    ]);
   });
 });

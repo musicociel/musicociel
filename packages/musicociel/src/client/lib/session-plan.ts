@@ -5,6 +5,7 @@ import {
   type InlineLeadsheet,
 } from "@musicociel/format";
 import { parseSong } from "../../core/index.js";
+import { isMusicocielPath, loadLibrarySong } from "./arrangement.js";
 import type { SessionPlanEntry } from "../../protocol/index.js";
 import { buildInlineSessionEntry } from "./current-list.js";
 import { isLocalLibraryId } from "./local-repositories.js";
@@ -69,16 +70,54 @@ export async function planFromSetlist(
       if (!targetHead) throw new Error(`Library not found: ${target.library}`);
       heads.set(target.library, targetHead);
     }
-    const source = await options.loadSource(
+    const rawSource = await options.loadSource(
       target.library,
       target.path,
       targetHead,
     );
+    let source = rawSource;
+    let metadataPath = target.path;
+    let metadataFormat: "chordpro" | "opensong" | undefined;
+    let arrangementTitle: string | undefined;
+    if (isMusicocielPath(target.path)) {
+      // Arrangement entries keep referencing the `.musicociel` file so
+      // arrangement identity (tracks, markers) survives into sessions;
+      // only the metadata extraction uses the resolved song content.
+      const loaded = await loadLibrarySong(target.library, target.path, {
+        text: source,
+        readFile: async (lib, file) => {
+          let fileHead = heads.get(lib);
+          if (!fileHead) {
+            fileHead = isLocalLibraryId(lib)
+              ? LOCAL_SONG_COMMIT
+              : await options.getHead(lib);
+            if (!fileHead) throw new Error(`Library not found: ${lib}`);
+            heads.set(lib, fileHead);
+          }
+          return options.loadSource(lib, file, fileHead);
+        },
+      });
+      source = loaded.text;
+      metadataPath = loaded.contentPath;
+      metadataFormat = loaded.format;
+      arrangementTitle = loaded.title;
+    }
     if (options.remote && isLocalLibraryId(target.library)) {
       const inline = await buildInlineSessionEntry(
         entry.id,
         { ...target, title: entry.title },
-        async () => source,
+        async (lib, file) => {
+          if (lib === target.library && file === target.path) return rawSource;
+          let fileHead = heads.get(lib);
+          if (!fileHead) {
+            fileHead = isLocalLibraryId(lib)
+              ? LOCAL_SONG_COMMIT
+              : await options.getHead(lib);
+            if (!fileHead) throw new Error(`Library not found: ${lib}`);
+            heads.set(lib, fileHead);
+          }
+          return options.loadSource(lib, file, fileHead);
+        },
       );
       plan.push({ ...inline, ...overrides });
       continue;
@@ -93,11 +132,13 @@ export async function planFromSetlist(
         },
         source,
         {
-          title: entry.title,
+          title: entry.title ?? arrangementTitle,
           key: entry.key,
           capo: entry.capo,
           comment: entry.comment,
         },
+        metadataPath,
+        metadataFormat,
       ),
     );
   }

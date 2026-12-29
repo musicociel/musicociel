@@ -201,7 +201,7 @@ describe("multi-track LFS upload and atomic commit API", () => {
       // Atomic commit of .gitattributes + LFS pointer + .musicociel arrangement
       const arrangementYaml = [
         "format: musicociel/1",
-        "leadsheet: amazing-grace.cho",
+        "extends: amazing-grace.cho",
         "tracks:",
         "  - id: trk_guitar",
         "    name: Guitar",
@@ -334,7 +334,7 @@ describe("static site publication with LFS audio", () => {
       join(libDir, "amazing-grace.musicociel"),
       [
         "format: musicociel/1",
-        "leadsheet: amazing-grace.cho",
+        "extends: amazing-grace.cho",
         "tracks:",
         "  - id: trk_piano",
         "    name: Piano",

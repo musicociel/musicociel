@@ -6,7 +6,7 @@ import {
 } from "@musicociel/publication/client";
 import type { RepositoryBackend } from "@musicociel/repository";
 import { parseSong, scanLibrary } from "../../core/index.js";
-import type { SongSummary } from "../../core/index.js";
+import type { ArrangementScanEntry, SongSummary } from "../../core/index.js";
 import { libraryBaseUrl, loadUiConfig } from "./api.js";
 
 export interface SetlistSummary {
@@ -17,13 +17,14 @@ export interface SetlistSummary {
 export interface CachedLibrary {
   songs: Array<SongSummary & { metadataTitle?: string }>;
   setlists: SetlistSummary[];
+  arrangements: ArrangementScanEntry[];
 }
 
 export function cachedLibraryFor(
   contents: ReadonlyMap<string, CachedLibrary>,
   name: string,
 ): CachedLibrary {
-  return contents.get(name) ?? { songs: [], setlists: [] };
+  return contents.get(name) ?? { songs: [], setlists: [], arrangements: [] };
 }
 
 export async function syncLibraryPublication(
@@ -79,7 +80,7 @@ async function scanFiles(
       return [];
     }
   });
-  return { songs, setlists };
+  return { songs, setlists, arrangements: scan.arrangements ?? [] };
 }
 
 export async function readLibraryCache(

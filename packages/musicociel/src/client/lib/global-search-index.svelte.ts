@@ -6,6 +6,8 @@ import {
   type LibraryHead,
 } from "#lib/api";
 import { connectivityState } from "#lib/connectivity.svelte";
+import type { ArrangementScanEntry } from "../../core/index.js";
+import { loadLibrarySong } from "#lib/arrangement";
 import {
   extractGlobalSearchSong,
   type GlobalSearchSetlist,
@@ -58,6 +60,62 @@ export const globalSearchIndex = {
 
 function songKey(path: string, commit: string) {
   return `${path}\n${commit}`;
+}
+
+interface ArrangementFileContent {
+  text: string;
+  bytes: Uint8Array;
+  version?: string;
+}
+
+/**
+ * Extracts search entries for titled arrangements: the entry identity is the
+ * arrangement `.musicociel` path, while title/lyrics come from the resolved
+ * song content. Arrangement entries are always re-extracted (not reused from
+ * the parse cache) because their content depends on the whole chain.
+ */
+async function extractArrangementEntries(
+  libraryId: string,
+  entries: ArrangementScanEntry[],
+  readFile: (path: string) => Promise<ArrangementFileContent | undefined>,
+  listFiles: () => Promise<string[]>,
+): Promise<GlobalSearchSong[]> {
+  const out: GlobalSearchSong[] = [];
+  for (const entry of entries) {
+    try {
+      const arrangementFile = await readFile(entry.path);
+      if (!arrangementFile) continue;
+      const loaded = await loadLibrarySong(libraryId, entry.path, {
+        text: arrangementFile.text,
+        readFile: async (lib, path) => {
+          if (lib !== libraryId) throw new Error(`Cross-library: ${lib}`);
+          const file = await readFile(path);
+          if (!file) throw new Error(`File not found: ${path}`);
+          return file.text;
+        },
+        listFiles,
+      });
+      const contentBytes = new TextEncoder().encode(loaded.text);
+      const extracted = extractGlobalSearchSong(
+        libraryId,
+        loaded.contentPath,
+        arrangementFile.version ?? "local",
+        loaded.text,
+        contentBytes,
+      );
+      out.push({
+        ...extracted,
+        path: entry.path,
+        bytes: new Uint8Array(arrangementFile.bytes),
+        title: entry.title,
+        ...(entry.artist ? { artist: entry.artist } : {}),
+        ...(entry.key ? { key: entry.key } : {}),
+      });
+    } catch {
+      // Unresolvable arrangements stay out of search results.
+    }
+  }
+  return out;
 }
 
 async function indexLibrary(
@@ -116,9 +174,23 @@ async function indexLibrary(
         }
       }),
     );
+    const arrangementSongs = await extractArrangementEntries(
+      library.name,
+      cached.arrangements,
+      async (path) => {
+        const file = await store.get(path);
+        if (!file) return undefined;
+        return {
+          text: new TextDecoder().decode(file.bytes),
+          bytes: new Uint8Array(file.bytes),
+          ...(file.version ? { version: file.version } : {}),
+        };
+      },
+      async () => store.list(),
+    );
     return {
       ...(synced ? { syncedHead: library.head } : {}),
-      songs: extracted.flat(),
+      songs: [...extracted.flat(), ...arrangementSongs],
       setlists: cached.setlists.map((setlist) => ({
         library: library.name,
         ...setlist,
@@ -163,8 +235,24 @@ async function indexLocalLibrary(
         }
       }),
     );
+    const arrangementSongs = await extractArrangementEntries(
+      descriptor.id,
+      scanned.arrangements,
+      async (path) => {
+        try {
+          const bytes = new Uint8Array(await descriptor.backend.read(path));
+          return {
+            text: new TextDecoder().decode(bytes),
+            bytes,
+          };
+        } catch {
+          return undefined;
+        }
+      },
+      async () => (await descriptor.backend.list()).map((file) => file.path),
+    );
     return {
-      songs: extracted.flat(),
+      songs: [...extracted.flat(), ...arrangementSongs],
       setlists: scanned.setlists.map((setlist) => ({
         library: descriptor.id,
         ...setlist,

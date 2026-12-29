@@ -6,6 +6,7 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import { resolve } from "$app/paths";
   import { goto } from "$app/navigation";
+  import { classifyMusicociel } from "../../core/index.js";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
@@ -214,12 +215,26 @@
     if (opened.length === 1) {
       const target = opened[0]!;
       if (target.path.toLowerCase().endsWith(".musicociel")) {
-        await goto(
-          resolve("/lib/[library]/setlist/[...path]", {
-            library: target.library,
-            path: target.path,
-          }),
-        );
+        // Route by content: arrangements open as songs, setlists as setlists.
+        const backend = localRepositories.get(target.library);
+        const text = backend
+          ? await backend.readText(target.path).catch(() => "")
+          : "";
+        if (text && classifyMusicociel(text) === "setlist") {
+          await goto(
+            resolve("/lib/[library]/setlist/[...path]", {
+              library: target.library,
+              path: target.path,
+            }),
+          );
+        } else {
+          await goto(
+            resolve("/lib/[library]/song/[...path]", {
+              library: target.library,
+              path: target.path,
+            }),
+          );
+        }
       } else {
         await goto(
           resolve("/lib/[library]/song/[...path]", {

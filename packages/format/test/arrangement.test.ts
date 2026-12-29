@@ -11,11 +11,11 @@ import {
 } from "../src/index.js";
 
 describe("arrangement .musicociel format", () => {
-  it("parses and validates arrangements with leadsheet, tracks, clips, and markers", () => {
+  it("parses and validates arrangements with extends, tracks, clips, and markers", () => {
     const yaml = [
       "# Sunday rehearsal mix",
       "format: musicociel/1",
-      "leadsheet: amazing-grace.cho",
+      "extends: amazing-grace.cho",
       "tracks:",
       "  - id: trk_piano",
       "    name: Piano",
@@ -41,7 +41,7 @@ describe("arrangement .musicociel format", () => {
     expect(isArrangement(yaml)).toBe(true);
     const parsed = parseArrangement(yaml);
     expect(parsed.format).toBe("musicociel/1");
-    expect(parsed.leadsheet).toBe("amazing-grace.cho");
+    expect(parsed.extends).toBe("amazing-grace.cho");
     expect(parsed.tracks).toHaveLength(1);
     expect(parsed.tracks?.[0]?.clips?.[0]?.duration).toBe(184.2);
     expect(parsed.markers).toHaveLength(2);
@@ -54,7 +54,7 @@ describe("arrangement .musicociel format", () => {
       ),
     ).toBe(false);
     expect(() =>
-      parseArrangement("format: musicociel/1\nleadsheet: /abs/path.cho\n"),
+      parseArrangement("format: musicociel/1\nextends: /abs/path.cho\n"),
     ).toThrow();
     expect(() =>
       parseArrangement(
@@ -90,7 +90,7 @@ describe("arrangement .musicociel format", () => {
 
   it("allows negative clip start offsets for latency-compensated tracks", () => {
     const yaml = createArrangement({
-      leadsheet: "amazing-grace.cho",
+      extends: "amazing-grace.cho",
       tracks: [
         {
           id: "trk_rec",
@@ -117,7 +117,7 @@ describe("arrangement .musicociel format", () => {
     const initial = [
       "# Band arrangement notes",
       "format: musicociel/1",
-      "leadsheet: grace.cho",
+      "extends: grace.cho",
       "tracks: []",
       "",
     ].join("\n");
@@ -140,7 +140,7 @@ describe("arrangement .musicociel format", () => {
     });
 
     expect(updated).toContain("# Band arrangement notes");
-    expect(updated).toContain("leadsheet: grace.cho");
+    expect(updated).toContain("extends: grace.cho");
     const parsed = parseArrangement(updated);
     expect(parsed.tracks).toEqual([
       { id: "t1", name: "Vocals", file: "audio/grace-t1.opus" },
@@ -153,7 +153,7 @@ describe("arrangement .musicociel format", () => {
 
   it("creates arrangements and computes companion/audio relative paths", () => {
     const created = createArrangement({
-      leadsheet: "amazing-grace.cho",
+      extends: "amazing-grace.cho",
       tracks: [
         {
           id: "trk1",
@@ -163,7 +163,7 @@ describe("arrangement .musicociel format", () => {
         },
       ],
     });
-    expect(parseArrangement(created).leadsheet).toBe("amazing-grace.cho");
+    expect(parseArrangement(created).extends).toBe("amazing-grace.cho");
 
     expect(defaultArrangementPathForSong("amazing-grace.cho")).toBe(
       "amazing-grace.musicociel",

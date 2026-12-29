@@ -8,6 +8,10 @@ import {
   updateArrangement,
   type ArrangementTrack,
 } from "@musicociel/format";
+import {
+  resolveArrangement,
+  type ArrangementResolverIO,
+} from "../../core/index.js";
 import { LfsBlobCache } from "@musicociel/git-lfs/client";
 import {
   clampGain,
@@ -125,19 +129,36 @@ export async function loadSharedArrangement(
     };
   }
 
-  const defaultPath = defaultArrangementPathForSong(songPath);
-  const candidates: string[] = [];
-  if (filesByPath.has(defaultPath)) {
-    candidates.push(defaultPath);
-  }
-  const songDir = directoryOf(songPath);
-  for (const path of allPaths) {
-    if (
-      path !== defaultPath &&
-      path.toLowerCase().endsWith(".musicociel") &&
-      directoryOf(path) === songDir
-    ) {
-      candidates.push(path);
+  const io: ArrangementResolverIO = {
+    async read(_library, path) {
+      const text = await readText(path);
+      if (text === undefined) throw new Error(`File not found: ${path}`);
+      return text;
+    },
+    async list() {
+      return allPaths;
+    },
+  };
+
+  let candidates: string[];
+  if (songPath.toLowerCase().endsWith(".musicociel")) {
+    // Opened directly as an arrangement: it is its own arrangement file.
+    candidates = filesByPath.has(songPath) ? [songPath] : [];
+  } else {
+    const defaultPath = defaultArrangementPathForSong(songPath);
+    candidates = [];
+    if (filesByPath.has(defaultPath)) {
+      candidates.push(defaultPath);
+    }
+    const songDir = directoryOf(songPath);
+    for (const path of allPaths) {
+      if (
+        path !== defaultPath &&
+        path.toLowerCase().endsWith(".musicociel") &&
+        directoryOf(path) === songDir
+      ) {
+        candidates.push(path);
+      }
     }
   }
 
@@ -150,58 +171,79 @@ export async function loadSharedArrangement(
     } catch {
       continue;
     }
-    if (arrangement.leadsheet) {
-      try {
-        const resolved = resolveReference(candidatePath, arrangement.leadsheet);
-        if (resolved !== songPath) continue;
-      } catch {
+
+    // Resolve the arrangement chain so inherited tracks and markers are
+    // picked up, with file paths relative to the arrangement file that
+    // owns each field.
+    const resolution = await resolveArrangement(
+      { library, path: candidatePath },
+      rawText,
+      io,
+    );
+    const resolved = resolution.ok ? resolution.value : undefined;
+
+    if (!songPath.toLowerCase().endsWith(".musicociel")) {
+      // Leaf song: the candidate must target it, either through an
+      // `extends` chain ending at the leaf or through the implicit
+      // same-name sibling fallback.
+      if (resolved?.song.kind === "file") {
+        if (resolved.song.ref.path !== songPath) continue;
+      } else if (resolved) {
+        continue;
+      } else if (candidatePath !== defaultArrangementPathForSong(songPath)) {
         continue;
       }
-    } else if (candidatePath !== defaultPath) {
-      continue;
     }
 
+    const effectiveTracks = resolved?.effective.tracks ?? arrangement.tracks;
+    const tracksOwner =
+      resolved?.fieldSources.tracks?.path ??
+      (arrangement.tracks ? candidatePath : undefined);
+    const effectiveMarkers = resolved?.effective.markers ?? arrangement.markers;
+
     const tracks: SharedTrackMeta[] = [];
-    for (const track of arrangement.tracks ?? []) {
-      let repoPath: string;
-      try {
-        repoPath = resolveReference(candidatePath, track.file);
-      } catch {
-        continue;
+    if (tracksOwner) {
+      for (const track of effectiveTracks ?? []) {
+        let repoPath: string;
+        try {
+          repoPath = resolveReference(tracksOwner, track.file);
+        } catch {
+          continue;
+        }
+        const fileEntry = filesByPath.get(repoPath);
+        const clips = track.clips?.map((clip) => ({
+          id: clip.id,
+          start: clampOffset(clip.start),
+          trimStart: Math.max(0, clip.trimStart),
+          duration: clip.duration,
+        }));
+        tracks.push({
+          config: {
+            id: track.id,
+            name: track.name,
+            gain: clampGain(track.gain ?? 1),
+            pan: clampPan(track.pan ?? 0),
+            mute: false,
+            solo: false,
+            offset:
+              clips && clips.length > 0
+                ? clampOffset(clips[0]!.start)
+                : clampOffset(track.offset ?? 0),
+            ...(clips && clips.length > 0 ? { clips } : {}),
+          },
+          repoPath,
+          ...(fileEntry
+            ? {
+                ...(fileEntry.sha256 ? { oid: fileEntry.sha256 } : {}),
+                size: fileEntry.size,
+              }
+            : {}),
+        });
       }
-      const fileEntry = filesByPath.get(repoPath);
-      const clips = track.clips?.map((clip) => ({
-        id: clip.id,
-        start: clampOffset(clip.start),
-        trimStart: Math.max(0, clip.trimStart),
-        duration: clip.duration,
-      }));
-      tracks.push({
-        config: {
-          id: track.id,
-          name: track.name,
-          gain: clampGain(track.gain ?? 1),
-          pan: clampPan(track.pan ?? 0),
-          mute: false,
-          solo: false,
-          offset:
-            clips && clips.length > 0
-              ? clampOffset(clips[0]!.start)
-              : clampOffset(track.offset ?? 0),
-          ...(clips && clips.length > 0 ? { clips } : {}),
-        },
-        repoPath,
-        ...(fileEntry
-          ? {
-              ...(fileEntry.sha256 ? { oid: fileEntry.sha256 } : {}),
-              size: fileEntry.size,
-            }
-          : {}),
-      });
     }
 
     const markers: SectionMarker[] = sortMarkers(
-      (arrangement.markers ?? []).map((marker) => ({
+      (effectiveMarkers ?? []).map((marker) => ({
         time: marker.time,
         position: { section: marker.position.section },
       })),
@@ -432,7 +474,7 @@ export async function saveArrangementToLibrary(
           markers: options.markers,
         })
       : createArrangement({
-          leadsheet: relativeReference(arrangementPath, options.songPath),
+          extends: relativeReference(arrangementPath, options.songPath),
           tracks: arrangementTracks,
           markers: options.markers,
         });
@@ -544,7 +586,7 @@ export async function saveArrangementToLibrary(
         markers: options.markers,
       })
     : createArrangement({
-        leadsheet: relativeReference(arrangementPath, options.songPath),
+        extends: relativeReference(arrangementPath, options.songPath),
         tracks: arrangementTracks,
         markers: options.markers,
       });

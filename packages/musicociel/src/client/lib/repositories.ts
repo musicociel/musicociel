@@ -68,7 +68,12 @@ export class RemoteRepository implements RepositoryBackend {
       sync: true,
       watch: false,
     };
-    this.fetcher = options?.fetcher ?? ((input, init) => fetch(input, init));
+    // Wrap the fetcher: a raw `fetch` reference throws "Illegal invocation"
+    // in browsers when invoked as a method (`this.fetcher(...)`).
+    const provided = options?.fetcher;
+    this.fetcher = provided
+      ? (input, init) => provided(input, init)
+      : (input, init) => fetch(input, init);
     if (options?.origin !== undefined) this.origin = options.origin;
     if (options?.pageUrl !== undefined) this.pageUrl = options.pageUrl;
     if (options?.preferOpfs !== undefined) this.preferOpfs = options.preferOpfs;

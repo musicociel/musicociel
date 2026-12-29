@@ -827,5 +827,8 @@
   "rightLocalPassword": "Local password",
   "rightOidcSignIn": "Sign in with {provider}",
   "scopeAuthentication": "Authentication",
-  "scopeOidcProviderName": "OIDC provider “{name}”"
+  "scopeOidcProviderName": "OIDC provider “{name}”",
+  "arrangementMissingReference": "This song arrangement needs “{reference}”, which the browser cannot access.",
+  "arrangementMissingLeadsheet": "This song arrangement has no song file. Pick its song file or open its folder.",
+  "openFolder": "Open folder"
 }

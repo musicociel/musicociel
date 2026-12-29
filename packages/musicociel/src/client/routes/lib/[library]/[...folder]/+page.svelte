@@ -36,6 +36,8 @@
     renameLibraryEntry,
     writeLibraryBytes,
   } from "#lib/library-files";
+  import { classifyMusicociel } from "../../../../../core/index.js";
+  import { repositories } from "#lib/repositories";
   import { downloadLibraryFile } from "#lib/library-transfer";
   import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
   import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
@@ -90,7 +92,10 @@
       ...item,
       folder: false,
       href: fileHref(item.path),
-      Icon: icons[fileKind(item.path)],
+      Icon:
+        fileKind(item.path) === "setlist" && musicocielIsArrangement(item.path)
+          ? icons.song
+          : icons[fileKind(item.path)],
     })),
   ]);
   const crumbs = $derived(
@@ -122,9 +127,12 @@
   function fileHref(path: string): string | undefined {
     const kind = fileKind(path);
     if (kind === "other") return undefined;
-    return kind === "setlist"
-      ? librarySetlistHref(library, path)
-      : librarySongHref(library, path);
+    if (kind === "setlist") {
+      return musicocielIsArrangement(path)
+        ? librarySongHref(library, path)
+        : librarySetlistHref(library, path);
+    }
+    return librarySongHref(library, path);
   }
 
   function newFileHref(kind: "song" | "setlist"): string {
@@ -351,6 +359,37 @@
       "DownloadURL",
       `application/octet-stream:${entry.name}:${url.href}`,
     );
+  }
+
+  // `.musicociel` files are classified by content so arrangements open
+  // in the song view and setlists in the setlist view.
+  let musicocielKinds = $state<
+    Record<string, "setlist" | "arrangement" | "unknown">
+  >({});
+
+  $effect(() => {
+    const pending = listing.files.filter(
+      (item) =>
+        item.path.toLowerCase().endsWith(".musicociel") &&
+        musicocielKinds[item.path] === undefined,
+    );
+    if (!pending.length) return;
+    void (async () => {
+      const backend = await repositories.get(library);
+      if (!backend) return;
+      for (const item of pending) {
+        try {
+          const text = await backend.readText(item.path);
+          musicocielKinds[item.path] = classifyMusicociel(text);
+        } catch {
+          musicocielKinds[item.path] = "unknown";
+        }
+      }
+    })();
+  });
+
+  function musicocielIsArrangement(path: string): boolean {
+    return musicocielKinds[path] === "arrangement";
   }
 
   let downloadPath = $state("");
