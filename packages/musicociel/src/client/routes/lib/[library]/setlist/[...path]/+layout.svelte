@@ -20,7 +20,6 @@
   import { installUnsavedGuard } from "../../../../unsaved-guard.js";
   import {
     Check,
-    FileCode2,
     ListMusic,
     Pencil,
     Play,
@@ -100,7 +99,7 @@
   } from "@musicociel/repository";
   import EntryOptionsDrawer from "#lib/EntryOptionsDrawer.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
-  import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
+  import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
   import SongListEditor, {
     type SongListItem,
   } from "#lib/SongListEditor.svelte";
@@ -112,11 +111,19 @@
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import { useReturnToParent } from "../../../../return-to-parent.js";
+  import {
+    libraryFileParentHref,
+    librarySongHref,
+  } from "../../../../library-routes.js";
 
   const library = $derived(page.params.library ?? "");
   const routePath = $derived(page.params.path ?? "");
   const isNew = $derived(routePath === "new");
   const isLocalLib = $derived(isLocalLibraryId(library));
+  const returnToLibrary = useReturnToParent("/lib/[library]/[...folder]", () =>
+    libraryFileParentHref(library, isNew ? pathInput : routePath),
+  );
 
   let apiConfig = $state<ApiConfig>();
   let pathInput = $state("setlists/new.musicociel");
@@ -300,6 +307,11 @@
       return undefined;
     }
   });
+  const activeSourceHref = $derived(
+    activeResolvedRef
+      ? librarySongHref(activeResolvedRef.library, activeResolvedRef.path)
+      : undefined,
+  );
   const canEditActiveLibrarySong = $derived(
     Boolean(
       activeResolvedRef &&
@@ -984,35 +996,20 @@
   <main
     class="flex h-dvh min-h-0 flex-col overflow-hidden bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
   >
-    <PageHeader class="!h-auto min-h-11 gap-2 px-2.5 py-2 sm:px-4">
+    <PageHeader
+      class="!h-auto min-h-11 gap-2 px-2.5 py-2 sm:px-4"
+      start={{ onBack: returnToLibrary }}
+    >
       {#if viewMode === "song" && activeEntry}
-        <div class="flex min-w-0 flex-1 items-center gap-2">
-          <div class="min-w-0 flex-1">
-            <div class="flex min-w-0 items-center gap-1.5">
-              <h1 class="truncate text-base font-bold sm:text-lg">
-                {entryTitle(activeEntry)}
-              </h1>
-              {#if activeEntry.leadsheet}
-                <Badge variant="brand">
-                  <span class="inline-flex items-center gap-1">
-                    <FileCode2 size={11} aria-hidden="true" />
-                    {m.inlineSong()}
-                  </span>
-                </Badge>
-              {/if}
-            </div>
-            <SongHeaderSubline
-              song={activeSong}
-              artist={activeMetadata?.artist}
-              extra={[
-                displayedSongKey ? `${m.key()} ${displayedSongKey}` : "",
-                capo ? `${m.capo()} ${capo}` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            />
-          </div>
-        </div>
+        <SongHeaderIdentity
+          title={entryTitle(activeEntry)}
+          song={activeSong}
+          artist={activeMetadata?.artist}
+          songKey={displayedSongKey}
+          {capo}
+          inlineSong={Boolean(activeEntry.leadsheet)}
+          href={activeSourceHref}
+        />
 
         {#if canEdit && activeEntry.leadsheet}
           <IconButton
@@ -1033,7 +1030,7 @@
         <IconButton
           icon={Settings2}
           label={m.settings()}
-          class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
+          class="song-topbar-settings h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
           expanded={settingsOpen}
           onclick={() => (settingsOpen = !settingsOpen)}
         />
@@ -1118,6 +1115,10 @@
         onFileAction={canEdit && !isNew
           ? () => (deleteConfirmOpen = true)
           : undefined}
+        onDisplaySettings={viewMode === "song" && activeEntry
+          ? () => (settingsOpen = !settingsOpen)
+          : undefined}
+        displaySettingsOpen={settingsOpen}
         onDownload={!isNew ? () => (downloadOpen = true) : undefined}
         onCopyToLibrary={!isNew ? () => (copyOpen = true) : undefined}
       />

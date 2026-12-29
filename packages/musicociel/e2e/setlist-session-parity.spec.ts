@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures.js";
 import {
+  appPath,
   appUrl,
   authenticateAsAdmin,
   gotoApp,
@@ -63,6 +64,46 @@ test("setlist replaces current session, stages additions from search/song page, 
   await expect(
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
+});
+
+test("song titles open the source song from setlists and sessions", async ({
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
+  );
+  await page
+    .locator("[data-setlist-entry]")
+    .first()
+    .locator("button")
+    .first()
+    .click();
+  const setlistTitleLink = page
+    .locator("header")
+    .getByRole("link", { name: "Amazing Grace", exact: true });
+  await expect(setlistTitleLink).toBeVisible();
+  await setlistTitleLink.click();
+  await expect
+    .poll(() => appPath(page.url()))
+    .toBe("/lib/e2e/song/amazing-grace.cho");
+  await expect(
+    page
+      .locator("header.song-topbar")
+      .getByRole("link", { name: "Amazing Grace", exact: true }),
+  ).toHaveCount(0);
+
+  await startSession(page, server, "Open source song");
+  const sessionTitleLink = page
+    .locator("header.session-topbar")
+    .getByRole("link", { name: "Amazing Grace", exact: true });
+  await expect(sessionTitleLink).toBeVisible();
+  await sessionTitleLink.click();
+  await expect
+    .poll(() => appPath(page.url()))
+    .toBe("/lib/e2e/song/amazing-grace.cho");
 });
 
 test("inline songs are visibly marked and editable in place in setlists and sessions, and sessions can save as setlist", async ({

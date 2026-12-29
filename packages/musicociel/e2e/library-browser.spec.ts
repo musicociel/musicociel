@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { appUrl, gotoApp } from "./helpers.js";
+import { appPath, appUrl, gotoApp } from "./helpers.js";
 
 const binary = Buffer.from([0, 255, 128, 10, 13, 200]);
 
@@ -26,7 +26,7 @@ async function dropFile(page: Page, selector: string, name: string) {
   await page.dispatchEvent(selector, "drop", { dataTransfer });
 }
 
-async function exerciseBrowser(page: Page, rootUrl: string) {
+async function exerciseBrowser(page: Page, rootUrl: string, library: string) {
   const main = page.getByRole("main");
   await main.getByRole("button", { name: "New folder" }).click();
   const create = page.getByRole("dialog", { name: "New folder" });
@@ -90,6 +90,10 @@ async function exerciseBrowser(page: Page, rootUrl: string) {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/song\/songs%20kept\/new-one\.cho$/u);
   await expect(page.getByText("Made here").first()).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect
+    .poll(() => decodeURIComponent(appPath(page.url())))
+    .toBe(`/lib/${library}/songs kept`);
 
   await gotoApp(page, rootUrl);
   await action(page, "songs kept", "Delete");
@@ -133,9 +137,36 @@ for (const [kind, library] of [
     });
     const rootUrl = appUrl(server.localUrl, `/lib/${library}`);
     await gotoApp(page, rootUrl);
-    await exerciseBrowser(page, rootUrl);
+    await exerciseBrowser(page, rootUrl, library);
   });
 }
+
+test("song and setlist pages return to library browsing", async ({
+  page,
+  server,
+}) => {
+  const rootUrl = appUrl(server.localUrl, "/lib/e2e");
+  await gotoApp(page, rootUrl);
+  const main = page.getByRole("main");
+
+  await main.getByRole("link", { name: "amazing-grace.cho" }).click();
+  await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
+  await expect(
+    main.getByRole("link", { name: "amazing-grace.cho" }),
+  ).toBeVisible();
+
+  await main.getByRole("link", { name: "e2e.setlist.musicociel" }).click();
+  await expect(page).toHaveURL(
+    /\/lib\/e2e\/setlist\/e2e\.setlist\.musicociel$/u,
+  );
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
+  await expect(
+    main.getByRole("link", { name: "e2e.setlist.musicociel" }),
+  ).toBeVisible();
+});
 
 test("top search switches to setlists and starts a session from one", async ({
   page,

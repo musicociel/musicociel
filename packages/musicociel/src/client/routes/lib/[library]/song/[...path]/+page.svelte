@@ -30,8 +30,7 @@
     resolveSongContent,
     SongNotFoundError,
   } from "#lib/song-loading";
-  import { labelValue } from "#lib/label-value";
-  import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
+  import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
   import {
     hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
@@ -59,6 +58,8 @@
   import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
   import { createRehearsal } from "./rehearsal.svelte";
   import CurrentListActions from "./CurrentListActions.svelte";
+  import { useReturnToParent } from "../../../../return-to-parent.js";
+  import { libraryFileParentHref } from "../../../../library-routes.js";
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
   let loading = $state(true);
@@ -98,6 +99,9 @@
     },
   });
   let lastFollowedSection: number | undefined;
+  const returnToLibrary = useReturnToParent("/lib/[library]/[...folder]", () =>
+    libraryFileParentHref(library, path),
+  );
 
   let loadGeneration = 0;
   let loadController: { abort(): void } | undefined;
@@ -384,17 +388,17 @@
   class="flex h-dvh min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
 >
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
-  <PageHeader class="song-topbar sm:gap-2 sm:px-3">
-    <div class="min-w-0 flex-1">
-      <h1 class="truncate text-sm font-semibold tracking-tight md:text-base">
-        {songMetadata.title ?? path.split("/").at(-1) ?? path}
-      </h1>
-      <SongHeaderSubline
-        song={source}
-        artist={songMetadata.artist}
-        extra={currentKey ? labelValue(m.key(), currentKey) : ""}
-      />
-    </div>
+  <PageHeader
+    class="song-topbar sm:gap-2 sm:px-3"
+    start={{ onBack: returnToLibrary }}
+  >
+    <SongHeaderIdentity
+      title={songMetadata.title ?? path.split("/").at(-1) ?? path}
+      song={source}
+      artist={songMetadata.artist}
+      songKey={currentKey}
+      {capo}
+    />
     <span
       class={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
         connectivityState.server === "offline" ? "bg-red-500" : "invisible"

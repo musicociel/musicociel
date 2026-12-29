@@ -30,7 +30,6 @@
     fileName,
     folderFromParam,
     folderListing,
-    folderParam,
     isValidEntryName,
     joinPath,
     listLibraryPaths,
@@ -49,6 +48,11 @@
   import Menu from "#lib/ui/Menu.svelte";
   import { menuDangerItemClass, menuItemClass } from "#lib/ui/menu-classes";
   import Modal from "#lib/ui/Modal.svelte";
+  import {
+    libraryFolderHref,
+    librarySetlistHref,
+    librarySongHref,
+  } from "../../../library-routes.js";
 
   type Entry = { name: string; path: string; folder: boolean };
 
@@ -108,25 +112,16 @@
     void load(library);
   });
 
-  // Hash routes keep "%", "#" and "?" significant in path segments.
-  function routePath(path: string): string {
-    return path.replace(/[%#?]/gu, (char) => encodeURIComponent(char));
-  }
-
   function folderHref(path: string): string {
-    return resolve("/lib/[library]/[...folder]", {
-      library,
-      folder: routePath(folderParam(path)),
-    });
+    return libraryFolderHref(library, path);
   }
 
   function fileHref(path: string): string | undefined {
     const kind = fileKind(path);
     if (kind === "other") return undefined;
-    const params = { library, path: routePath(path) };
     return kind === "setlist"
-      ? resolve("/lib/[library]/setlist/[...path]", params)
-      : resolve("/lib/[library]/song/[...path]", params);
+      ? librarySetlistHref(library, path)
+      : librarySongHref(library, path);
   }
 
   function newFileHref(kind: "song" | "setlist"): string {

@@ -299,9 +299,12 @@ test("key and capo controls change chords, wrap, and reset to song defaults", as
   await page.getByRole("button", { name: "Capo +1" }).click();
   await expect(page.locator('[data-control-value="capo"]')).toHaveText("1");
   await expect(chord("F#").first()).toBeVisible();
+  await expect(page.locator("header.song-topbar")).toContainText("Key: F#");
+  await expect(page.locator("header.song-topbar")).toContainText("Capo: 1");
   await page.getByRole("button", { name: "Reset to song capo" }).click();
   await expect(page.locator('[data-control-value="capo"]')).toHaveText("0");
   await expect(chord("G").first()).toBeVisible();
+  await expect(page.locator("header.song-topbar")).not.toContainText("Capo:");
 });
 
 test("negative setlist capos round-trip and song font size reaches 10px", async ({

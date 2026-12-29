@@ -469,6 +469,38 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.keyboard.press("Escape");
 });
 
+test("setlist song settings move into the More menu on small phones", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/e2e.setlist.musicociel"),
+  );
+  await page
+    .locator("[data-setlist-entry]")
+    .first()
+    .locator("button")
+    .first()
+    .click();
+
+  const header = page.locator("header").first();
+  const directSettings = header.getByRole("button", {
+    name: "Settings",
+    exact: true,
+  });
+  await expect(directSettings).toHaveCount(0);
+  await header.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .locator("#header-more-menu")
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Hide display settings", exact: true }),
+  ).toBeVisible();
+});
+
 test("shared headers keep their order and settings close buttons stay on the first row", async ({
   page,
   server,
@@ -480,9 +512,11 @@ test("shared headers keep their order and settings close buttons stay on the fir
     url: string,
     selector: string,
     sessionPage = false,
+    hasBack = false,
   ) => {
     await gotoApp(page, url);
     const header = page.locator(selector).first();
+    const back = header.getByRole("button", { name: "Back", exact: true });
     const brand = header.locator('a[aria-label="Musicociel"]');
     const search = header.getByRole("button", {
       name: "Search",
@@ -494,18 +528,23 @@ test("shared headers keep their order and settings close buttons stay on the fir
     const title = header.locator("h1").first();
     const more = header.getByRole("button", { name: "More", exact: true });
 
-    await expect(brand).toBeVisible();
+    if (hasBack) await expect(brand).toBeHidden();
+    else await expect(brand).toBeVisible();
     await expect(search).toBeVisible();
     await expect(current).toBeVisible();
     await expect(title).toBeVisible();
     await expect(more).toBeVisible();
-    await expect(
-      header.locator('a[aria-label="Back"], a[title="Back"]'),
-    ).toHaveCount(0);
+    if (hasBack) await expect(back).toBeVisible();
+    else await expect(back).toHaveCount(0);
+    const orderedControls = [
+      ...(hasBack ? [back] : [brand]),
+      search,
+      current,
+      title,
+      more,
+    ];
     const controls = await Promise.all(
-      [brand, search, current, title, more].map((control) =>
-        control.boundingBox(),
-      ),
+      orderedControls.map((control) => control.boundingBox()),
     );
     for (const bounds of controls) expect(bounds).not.toBeNull();
     for (let index = 1; index < controls.length; index += 1)
@@ -521,6 +560,8 @@ test("shared headers keep their order and settings close buttons stay on the fir
   await checkHeader(
     appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
     "header.song-topbar",
+    false,
+    true,
   );
   await checkHeader(
     appUrl(server.localUrl, "/lib/e2e/edit/amazing-grace.cho"),

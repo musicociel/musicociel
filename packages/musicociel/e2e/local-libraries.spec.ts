@@ -28,6 +28,7 @@ test("browser-local library creates, edits, persists, and deletes a song", async
     page.getByRole("heading", { name: "My Local Song" }),
   ).toBeVisible();
   await expect(page.getByText("Hello local world")).toBeVisible();
+  await expect(page.locator("header.song-topbar")).toBeVisible();
 
   const localBrowser = appUrl(server.localUrl, "/lib/local:library");
   await gotoApp(page, localBrowser);
@@ -43,6 +44,9 @@ test("browser-local library creates, edits, persists, and deletes a song", async
     .getByRole("dialog", { name: "Delete song" })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
+  await expect(
+    page.getByRole("heading", { name: "Libraries", exact: true }).first(),
+  ).toBeVisible();
 
   await gotoApp(page, localBrowser);
   await expect(page.getByText("This folder is empty.")).toBeVisible();
@@ -106,6 +110,7 @@ test("browser-local library falls back to IndexedDB when OPFS is disabled", asyn
   await expect(
     page.getByRole("heading", { name: "IndexedDB Fallback Song" }),
   ).toBeVisible();
+  await expect(page.locator("header.song-topbar")).toBeVisible();
   await gotoApp(page, appUrl(server.localUrl, "/lib/local:library"));
   await page.reload();
   await expect(

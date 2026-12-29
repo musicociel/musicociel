@@ -172,6 +172,17 @@
     }
   }
 
+  async function openSavedSong(sentPath: string) {
+    saveNavigation = true;
+    try {
+      await goto(
+        resolve("/lib/[library]/song/[...path]", { library, path: sentPath }),
+      );
+    } finally {
+      saveNavigation = false;
+    }
+  }
+
   async function save() {
     if (!isEditorSaveReady(loading, loaded)) return;
     message = "";
@@ -224,9 +235,7 @@
           return;
         }
         if (source !== sentSource || path !== sentPath) return;
-        await goto(
-          resolve("/lib/[library]/song/[...path]", { library, path: sentPath }),
-        );
+        await openSavedSong(sentPath);
       } catch {
         message = m.saveError();
       }
@@ -304,9 +313,7 @@
     if (source !== sentSource || path !== sentPath) {
       return;
     }
-    await goto(
-      resolve("/lib/[library]/song/[...path]", { library, path: sentPath }),
-    );
+    await openSavedSong(sentPath);
   }
 
   onMount(() => {

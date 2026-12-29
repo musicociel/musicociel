@@ -1517,7 +1517,7 @@ test("minor key options preserve an unset capo override", async ({
   await expect(key).toHaveValue("0");
   await key.selectOption({ label: "Bbm (+1)" });
   await save.click();
-  await expect(page.getByText("Capo 2", { exact: true })).toBeVisible();
+  await expect(page.locator("header.song-topbar")).toContainText("Capo: 2");
 
   const savedEntry = await page.evaluate((room) => {
     const stored = localStorage.getItem(`musicociel.session.${room}`);

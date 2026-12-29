@@ -23,14 +23,13 @@
     ChevronLeft,
     ChevronRight,
     ChevronUp,
-    FileCode2,
     ListMusic,
     Pencil,
     RefreshCw,
     Settings2,
     X,
   } from "@lucide/svelte";
-  import { headerComments, metadata, sections } from "@musicociel/chordpro";
+  import { metadata, sections } from "@musicociel/chordpro";
   import {
     parseSong,
     parseSongOrEmpty,
@@ -87,7 +86,6 @@
     cachePinnedSongSource,
     loadPinnedSongSource as loadPinnedSessionSong,
   } from "#lib/session-loading";
-  import { labelValue } from "#lib/label-value";
   import * as m from "#lib/paraglide/messages.js";
   import { formatDateTime } from "#lib/format-date";
   import { isLoopbackHostname, usableServerUrls } from "#lib/session-links";
@@ -161,9 +159,10 @@
   import SongText from "#lib/SongText.svelte";
   import StepperControl from "#lib/ui/StepperControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
-  import Badge from "#lib/ui/Badge.svelte";
+  import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
+  import { librarySongHref } from "../../library-routes.js";
 
   let { children }: { children: Snippet } = $props();
   const onSubRoute = $derived(page.route.id !== "/session/[room]");
@@ -326,9 +325,6 @@
       liveEntry.title ?? liveMetadata?.title ?? sessionEntryTitle(liveEntry)
     );
   });
-  const currentHeaderComments = $derived(
-    currentSong ? headerComments(currentSong).join(" · ") : "",
-  );
   const displayedSongKey = $derived(
     displayedKeyForChords(
       currentMetadata?.key,
@@ -337,6 +333,11 @@
       capo,
       notationForChordNameStyle(chordNames),
     ),
+  );
+  const activeSongHref = $derived(
+    activeEntry && isLibraryPlanEntry(activeEntry)
+      ? librarySongHref(activeEntry.library, activeEntry.path)
+      : undefined,
   );
   const sessionDefaultKey = $derived(
     effectiveSourceKey(currentMetadata?.key, activeEntry?.key),
@@ -2134,37 +2135,15 @@
         onSync: syncToLive,
       }}
     >
-      <div class="song-identity min-w-0 flex-1">
-        <div class="flex min-w-0 items-center gap-1.5">
-          <h1
-            class="truncate text-sm font-semibold tracking-tight md:text-base"
-          >
-            {currentSongTitle}
-          </h1>
-          {#if activeEntry && isInlinePlanEntry(activeEntry)}
-            <Badge variant="brand">
-              <span class="inline-flex items-center gap-1">
-                <FileCode2 size={11} aria-hidden="true" />
-                {m.inlineSong()}
-              </span>
-            </Badge>
-          {/if}
-        </div>
-        <div
-          class="flex min-w-0 items-center gap-1 truncate text-[10px] text-neutral-500 dark:text-neutral-400"
-        >
-          {#if currentHeaderComments}<span class="truncate">
-              {currentHeaderComments}
-            </span>{/if}
-          {#if currentMetadata?.artist}<span class="truncate">
-              {currentMetadata.artist}
-            </span>{/if}
-          {#if displayedSongKey}
-            <span>{labelValue(m.key(), displayedSongKey)}</span>
-          {/if}
-          {#if capo}<span>{m.capo()} {capo}</span>{/if}
-        </div>
-      </div>
+      <SongHeaderIdentity
+        title={currentSongTitle}
+        song={currentSong}
+        artist={activeEntry?.artist ?? currentMetadata?.artist}
+        songKey={displayedSongKey}
+        {capo}
+        inlineSong={Boolean(activeEntry && isInlinePlanEntry(activeEntry))}
+        href={activeSongHref}
+      />
       {#if canEditPlan && !sessionEnded && activeEntry && isInlinePlanEntry(activeEntry)}
         <IconButton
           icon={Pencil}
