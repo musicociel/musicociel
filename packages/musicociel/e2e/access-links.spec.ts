@@ -3,6 +3,7 @@ import { expect, test } from "./fixtures.js";
 import {
   appPath,
   authenticateAsAdmin,
+  answerConfirmDialog,
   createGuestPassFromUi,
   joinSession,
   openMoreMenu,
@@ -18,6 +19,7 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
   try {
     await authenticateAsAdmin(page, server);
     await startSession(page, server, "Guest Pass lifecycle");
+    const sessionUrl = page.url();
     const roomId = appPath(page.url()).split("/").at(-1);
     if (!roomId) throw new Error("Session did not receive a room id");
 
@@ -45,21 +47,15 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
       }, roomId);
     await expect.poll(canSeeSession).toBe(true);
 
-    const passCard = () =>
-      share
-        .locator("li")
-        .filter({ has: page.getByText(label, { exact: true }) });
-    await expect(passCard()).not.toContainText("Invalid Date");
+    await expect(share).not.toContainText("Invalid Date");
     const pauseResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/auth/passes/${pass.id}` &&
         response.request().method() === "PATCH",
     );
-    await passCard()
-      .getByRole("button", { name: "Pause", exact: true })
-      .click();
+    await share.getByRole("button", { name: "Pause", exact: true }).click();
     expect((await pauseResponse).status()).toBe(200);
-    await expect(passCard().getByText("Paused", { exact: true })).toBeVisible();
+    await expect(share.getByText("Paused", { exact: true })).toBeVisible();
     await expect.poll(canSeeSession).toBe(false);
 
     const deleteResponse = page.waitForResponse(
@@ -67,11 +63,11 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
         new URL(response.url()).pathname === `/api/auth/passes/${pass.id}` &&
         response.request().method() === "DELETE",
     );
-    await passCard()
-      .getByRole("button", { name: "Revoke", exact: true })
-      .click();
+    await share.getByRole("button", { name: "Delete", exact: true }).click();
+    await answerConfirmDialog(page, "Delete", "Delete");
     expect((await deleteResponse).status()).toBe(204);
-    await expect(passCard()).toHaveCount(0);
+    await expect(page).toHaveURL(/\/auth\/temporary-access\/?$/u);
+    await page.goto(sessionUrl, { waitUntil: "domcontentloaded" });
 
     const deletedLabel = "E2E guest pass deleted";
     const { pass: deletedPass, share: deletedShare } =
@@ -79,10 +75,6 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
         label: deletedLabel,
         role: "operator",
       });
-    const deletedPassCard = () =>
-      deletedShare
-        .locator("li")
-        .filter({ has: page.getByText(deletedLabel, { exact: true }) });
     await expect(deletedShare.locator('img[src^="data:"]')).toBeVisible();
     const removeCreatedPass = page.waitForResponse(
       (response) =>
@@ -90,9 +82,10 @@ test("session Guest QR passes can be paused and deleted to revoke access", async
           `/api/auth/passes/${deletedPass.id}` &&
         response.request().method() === "DELETE",
     );
-    await deletedPassCard()
-      .getByRole("button", { name: "Revoke", exact: true })
+    await deletedShare
+      .getByRole("button", { name: "Delete", exact: true })
       .click();
+    await answerConfirmDialog(page, "Delete", "Delete");
     expect((await removeCreatedPass).status()).toBe(204);
   } finally {
     await guestContext?.close();

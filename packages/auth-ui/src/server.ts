@@ -9,7 +9,9 @@ import {
   oidcSignInScope,
   validRolesForScope,
   expandScopeRoles,
+  normalizePasswordPolicy,
   type AuthPolicy,
+  type PasswordPolicy,
   type Principal,
 } from "@musicociel/auth";
 import type { AuthEngine, OidcManager } from "@musicociel/auth/server";
@@ -74,6 +76,10 @@ export interface AuthUiServerOptions {
   locales?: string[];
   defaultLocale?: string;
   passwordResetAvailable?: boolean;
+  passwordPolicy?: () => Partial<PasswordPolicy> | undefined;
+  updatePasswordPolicy?(
+    input: Partial<PasswordPolicy>,
+  ): Promise<PasswordPolicy> | PasswordPolicy;
   assets?: AuthUiAssets;
   resolveJoinRedirect?(input: {
     kind: "invite" | "pass" | "device";
@@ -235,6 +241,7 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
           : true,
       })),
       passwordResetAvailable: options.passwordResetAvailable === true,
+      passwordPolicy: normalizePasswordPolicy(options.passwordPolicy?.()),
       canUseLocalPassword: principal.user
         ? auth.can(
             { user: principal.user },
@@ -266,6 +273,7 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
     const query = Object.fromEntries(url.searchParams.entries());
     const bootstrap = {
       page,
+      path: url.pathname,
       query,
       locale,
       branding: options.branding,
@@ -336,6 +344,28 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
         ? requestedLocale
         : locale;
       jsonResponse(res, 200, await uiConfig(principal, configLocale));
+      return true;
+    }
+    if (pathname === "/api/auth/ui/password-policy" && method === "PATCH") {
+      if (!auth.isAdmin(principal)) {
+        jsonResponse(res, 403, { error: "forbidden" });
+        return true;
+      }
+      if (!options.updatePasswordPolicy) {
+        jsonResponse(res, 404, { error: "not_found" });
+        return true;
+      }
+      const body = (await readBody(req)) as Record<string, unknown>;
+      const input =
+        body.passwordPolicy &&
+        typeof body.passwordPolicy === "object" &&
+        !Array.isArray(body.passwordPolicy)
+          ? (body.passwordPolicy as Partial<PasswordPolicy>)
+          : (body as Partial<PasswordPolicy>);
+      const passwordPolicy = await options.updatePasswordPolicy(input);
+      jsonResponse(res, 200, {
+        passwordPolicy: normalizePasswordPolicy(passwordPolicy),
+      });
       return true;
     }
     if (pathname === "/api/auth/ui/join-info" && method === "POST") {
@@ -409,17 +439,16 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       jsonResponse(res, 200, { redirect: redirect ?? "/" });
       return true;
     }
-    if (
-      method === "GET" &&
-      ["/auth/login", "/auth/join", "/auth/account", "/auth/access"].includes(
+    const pageMatch =
+      /^\/auth\/(login|join|account|access|users|groups|devices|invites|temporary-access)(?:\/[^/]+)?\/?$/u.exec(
         pathname,
-      )
-    ) {
+      );
+    if (method === "GET" && pageMatch) {
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
       });
-      res.end(pageHtml(req, pathname.slice("/auth/".length), url, locale));
+      res.end(pageHtml(req, pageMatch[1]!, url, locale));
       return true;
     }
     return false;

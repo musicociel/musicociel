@@ -80,6 +80,22 @@ export interface DirectoryEntryInfo {
   };
 }
 
+export interface ListedDeviceInfo {
+  device: DeviceInfo;
+  grants: Array<{ scope: string; roles: string[]; level: GrantLevel }>;
+  groups: string[];
+}
+
+export interface ListedGroupInfo extends GroupInfo {
+  grants: Array<{ scope: string; roles: string[]; level: GrantLevel }>;
+}
+
+export interface AdminUserInfo extends AccountUserInfo {
+  local: boolean;
+  hasPassword: boolean;
+  grants: Array<{ scope: string; roles: string[]; level: GrantLevel }>;
+}
+
 function encode(value: string): string {
   return encodeURIComponent(value);
 }
@@ -192,7 +208,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       return request<void>("DELETE", `/tokens/${encode(id)}`);
     },
     listUsers(query?: { q?: string; offset?: number; limit?: number }) {
-      return request<Page<AccountUserInfo>>("GET", "/users", undefined, query);
+      return request<Page<AdminUserInfo>>("GET", "/users", undefined, query);
     },
     createUser(input: {
       username: string;
@@ -200,7 +216,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       password?: string;
       email?: string;
     }) {
-      return request<AccountUserInfo>("POST", "/users", input);
+      return request<AdminUserInfo>("POST", "/users", input);
+    },
+    getUser(id: string) {
+      return request<AdminUserInfo>("GET", `/users/${encode(id)}`);
     },
     updateUser(
       id: string,
@@ -211,7 +230,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         password?: string;
       },
     ) {
-      return request<AccountUserInfo>("PATCH", `/users/${encode(id)}`, input);
+      return request<AdminUserInfo>("PATCH", `/users/${encode(id)}`, input);
     },
     deleteUser(id: string) {
       return request<void>("DELETE", `/users/${encode(id)}`);
@@ -247,6 +266,27 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     },
     listInvites(query?: { q?: string; offset?: number; limit?: number }) {
       return request<Page<InviteInfo>>("GET", "/invites", undefined, query);
+    },
+    getInvite(id: string) {
+      return request<{ invite: InviteInfo }>("GET", `/invites/${encode(id)}`);
+    },
+    updateInvite(
+      id: string,
+      input: {
+        label?: string;
+        level?: GrantLevel;
+        disabled?: boolean;
+        expires?: string | null;
+        maxUses?: number | null;
+        grants?: PassGrant[];
+        groups?: string[];
+      },
+    ) {
+      return request<{ invite: InviteInfo }>(
+        "PATCH",
+        `/invites/${encode(id)}`,
+        input,
+      );
     },
     createInvite(input: {
       label: string;
@@ -293,8 +333,24 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     }) {
       return request<{ pass: ManagedPassInfo }>("POST", "/passes", input);
     },
-    updatePass(id: string, input: { label?: string; disabled?: boolean }) {
-      return request<ManagedPassInfo>("PATCH", `/passes/${encode(id)}`, input);
+    getPass(id: string) {
+      return request<{ pass: ManagedPassInfo }>("GET", `/passes/${encode(id)}`);
+    },
+    updatePass(
+      id: string,
+      input: {
+        label?: string;
+        level?: GrantLevel;
+        disabled?: boolean;
+        expires?: string;
+        grants?: PassGrant[];
+      },
+    ) {
+      return request<{ pass: ManagedPassInfo }>(
+        "PATCH",
+        `/passes/${encode(id)}`,
+        input,
+      );
     },
     deletePass(id: string) {
       return request<void>("DELETE", `/passes/${encode(id)}`);
@@ -306,17 +362,27 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       return request<void>("DELETE", "/pass");
     },
     listDevices(query?: { q?: string; offset?: number; limit?: number }) {
-      return request<Page<{ device: DeviceInfo; grants: unknown[] }>>(
+      return request<Page<ListedDeviceInfo>>(
         "GET",
         "/devices",
         undefined,
         query,
       );
     },
+    createDevice(input: { label: string }) {
+      return request<{ device: DeviceInfo }>("POST", "/devices", input);
+    },
+    getDevice(id: string) {
+      return request<ListedDeviceInfo>("GET", `/devices/${encode(id)}`);
+    },
+    disconnectDevice(id: string) {
+      return request<void>("POST", `/devices/${encode(id)}/disconnect`, {});
+    },
     createPairing(input: {
       label: string;
       level?: GrantLevel;
       reconnectDeviceId?: string;
+      expiresInMinutes?: number;
       grants?: Array<{ scope: string; roles: string[]; level?: GrantLevel }>;
       groups?: string[];
     }) {
@@ -385,7 +451,13 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       return request<void>("DELETE", `/locks/${encode(id)}`);
     },
     listGroups(query?: { q?: string; offset?: number; limit?: number }) {
-      return request<Page<GroupInfo>>("GET", "/groups", undefined, query);
+      return request<Page<ListedGroupInfo>>("GET", "/groups", undefined, query);
+    },
+    getGroup(id: string) {
+      return request<{ group: ListedGroupInfo }>(
+        "GET",
+        `/groups/${encode(id)}`,
+      );
     },
     createGroup(name: string) {
       return request<{ group: GroupInfo }>("POST", "/groups", { name });

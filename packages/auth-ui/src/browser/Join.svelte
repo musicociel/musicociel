@@ -11,6 +11,7 @@
     type JoinInfo,
     type UiConfig,
   } from "./api";
+  import PasswordFields from "./PasswordFields.svelte";
   import type { AuthUiMessages } from "./messages";
 
   interface Props {
@@ -38,6 +39,8 @@
   let username = $state("");
   let displayName = $state("");
   let password = $state("");
+  let confirmPassword = $state("");
+  let passwordValid = $state(false);
   let busy = $state(false);
   let deviceCode = $state("");
   let inviteInfo = $state<JoinInfo | undefined>();
@@ -100,6 +103,7 @@
 
   async function submitInvite(event: Event) {
     event.preventDefault();
+    if (mode === "signup" && !passwordValid) return;
     autoRedeemAttempted = true;
     busy = true;
     message = "";
@@ -246,18 +250,25 @@
               />
             </Field>
           {/if}
-          <Field label={t("password")}>
-            <input
-              class={inputClass}
-              type="password"
-              bind:value={password}
-              autocomplete={mode === "signup"
-                ? "new-password"
-                : "current-password"}
-              required
-              minlength="8"
+          {#if mode === "signup"}
+            <PasswordFields
+              bind:password
+              bind:confirm={confirmPassword}
+              bind:valid={passwordValid}
+              policy={config.passwordPolicy}
+              {t}
             />
-          </Field>
+          {:else}
+            <Field label={t("password")}>
+              <input
+                class={inputClass}
+                type="password"
+                bind:value={password}
+                autocomplete="current-password"
+                required
+              />
+            </Field>
+          {/if}
           <Button variant="primary" type="submit" disabled={busy}>
             {mode === "signup" ? t("createAccount") : t("signIn")}
           </Button>

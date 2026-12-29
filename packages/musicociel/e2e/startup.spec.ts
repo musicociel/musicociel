@@ -60,7 +60,12 @@ test("first-admin signup updates the persistent menu after Continue", async ({
   await gotoApp(page, bootstrapUrl!);
   await page.getByLabel("Username").fill("bootstrap-admin");
   await page.getByLabel("Display name").fill("Bootstrap Admin");
-  await page.getByLabel("Password").fill("bootstrap-password-123");
+  await page
+    .getByLabel("New password", { exact: true })
+    .fill("bootstrap-password-123");
+  await page
+    .getByLabel("Confirm password", { exact: true })
+    .fill("bootstrap-password-123");
   await page
     .getByRole("button", { name: "Create an account", exact: true })
     .click();

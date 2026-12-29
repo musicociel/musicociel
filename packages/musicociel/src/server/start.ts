@@ -26,9 +26,12 @@ import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
 import {
+  defaultPasswordPolicy,
+  normalizePasswordPolicy,
   oidcSignInScope,
   deviceSubject,
   userSubject,
+  type PasswordPolicy,
   type Principal,
 } from "@musicociel/auth";
 import {
@@ -839,9 +842,20 @@ export async function startServer(
       );
   }
   const liveServerRef: { current?: LiveServer } = {};
+  let serverSettings: {
+    allowPublicLibraries: boolean;
+    allowGitAccess: boolean;
+    passwordPolicy: PasswordPolicy;
+  } = {
+    allowPublicLibraries: Boolean(config.allowPublicLibraries),
+    allowGitAccess: Boolean(config.allowGitAccess),
+    passwordPolicy: { ...defaultPasswordPolicy },
+  };
+  let savedServerSettings: string | undefined;
   const accounts = await createAccountStore(join(dataDir, "auth"), {
     ...(authNow ? { now: authNow } : {}),
     store: adminStore,
+    passwordPolicy: () => serverSettings.passwordPolicy,
   });
   const displayGroups = await createDisplayGroupStore(dataDir, {
     store: adminStore,
@@ -872,6 +886,7 @@ export async function startServer(
       const parsed = JSON.parse(raw) as {
         allowPublicLibraries?: boolean;
         allowGitAccess?: boolean;
+        passwordPolicy?: Partial<PasswordPolicy>;
       };
       serverSettings = {
         allowPublicLibraries:
@@ -882,18 +897,31 @@ export async function startServer(
           typeof parsed.allowGitAccess === "boolean"
             ? parsed.allowGitAccess
             : serverSettings.allowGitAccess,
+        passwordPolicy: normalizePasswordPolicy({
+          ...serverSettings.passwordPolicy,
+          ...(parsed.passwordPolicy ?? {}),
+        }),
       };
     } catch {
       // Ignore malformed settings file and keep current settings.
     }
   }
 
-  let serverSettings = {
-    allowPublicLibraries: Boolean(config.allowPublicLibraries),
-    allowGitAccess: Boolean(config.allowGitAccess),
-  };
-  let savedServerSettings: string | undefined;
   await reloadServerSettingsFromAdmin();
+  async function updatePasswordPolicy(
+    input: Partial<PasswordPolicy>,
+  ): Promise<PasswordPolicy> {
+    serverSettings = {
+      ...serverSettings,
+      passwordPolicy: normalizePasswordPolicy({
+        ...serverSettings.passwordPolicy,
+        ...input,
+      }),
+    };
+    await saveServerSettings();
+    return serverSettings.passwordPolicy;
+  }
+
   async function saveServerSettings(): Promise<void> {
     const content = formatEntityJson(serverSettings);
     await adminStore.commit(
@@ -1139,6 +1167,8 @@ export async function startServer(
       localeStorageKey: "PARAGLIDE_LOCALE",
     },
     passwordResetAvailable: Boolean(mailer),
+    passwordPolicy: () => serverSettings.passwordPolicy,
+    updatePasswordPolicy,
     locales: ["en", "fr"],
     defaultLocale: "en",
     assets: authUiAssets(),
@@ -2077,7 +2107,12 @@ export async function startServer(
         const hasPublic =
           payload && typeof payload.allowPublicLibraries === "boolean";
         const hasGit = payload && typeof payload.allowGitAccess === "boolean";
-        if (!hasPublic && !hasGit) {
+        const hasPasswordPolicy =
+          payload &&
+          typeof payload.passwordPolicy === "object" &&
+          payload.passwordPolicy !== null &&
+          !Array.isArray(payload.passwordPolicy);
+        if (!hasPublic && !hasGit && !hasPasswordPolicy) {
           writeJson(res, 400, { error: "invalid_request" });
           return;
         }
@@ -2088,8 +2123,15 @@ export async function startServer(
           allowGitAccess: hasGit
             ? (payload.allowGitAccess as boolean)
             : serverSettings.allowGitAccess,
+          passwordPolicy: serverSettings.passwordPolicy,
         };
-        await saveServerSettings();
+        if (hasPasswordPolicy) {
+          await updatePasswordPolicy(
+            payload.passwordPolicy as Partial<PasswordPolicy>,
+          );
+        } else {
+          await saveServerSettings();
+        }
         writeJson(res, 200, serverSettings);
         return;
       }

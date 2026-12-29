@@ -71,6 +71,7 @@ export * from "./store.js";
 const DEFAULT_PASS_MINUTES = 24 * 60;
 const MAX_PASS_MINUTES = 365 * 24 * 60;
 const PAIRING_TTL_MINUTES = 10;
+const MAX_PAIRING_MINUTES = 90 * 24 * 60;
 const PAIRING_STATUS_RETENTION_MS = 60 * 60_000;
 const BOOTSTRAP_TTL_MINUTES = 15;
 const MAX_PASSES_PER_COOKIE = 8;
@@ -137,7 +138,7 @@ export interface PairingRecord {
 interface DeviceRecord {
   id: string;
   label: string;
-  hash: string;
+  hash?: string;
   created: string;
   lastSeen: string;
 }
@@ -177,6 +178,24 @@ export interface CreatePassOptions {
   expiresInMinutes?: number;
 }
 
+export interface UpdateInviteOptions {
+  label?: string;
+  level?: GrantLevel;
+  disabled?: boolean;
+  expires?: string | null;
+  maxUses?: number | null;
+  grants?: PassGrant[];
+  groups?: string[];
+}
+
+export interface UpdatePassOptions {
+  label?: string;
+  level?: GrantLevel;
+  disabled?: boolean;
+  expires?: string;
+  grants?: PassGrant[];
+}
+
 export interface CreatePairingOptions {
   label?: string;
   reconnectDeviceId?: string;
@@ -184,6 +203,7 @@ export interface CreatePairingOptions {
   groups?: string[];
   level?: GrantLevel;
   extra?: unknown;
+  expiresInMinutes?: number;
 }
 
 export interface AuthOptions {
@@ -269,7 +289,7 @@ export interface AuthEngine {
   updateInvite(
     actor: Principal,
     id: string,
-    patch: { label?: string; disabled?: boolean },
+    patch: UpdateInviteOptions,
   ): Promise<InviteRecord | undefined>;
   deleteInvite(actor: Principal, id: string): Promise<boolean>;
   previewInvite(
@@ -298,7 +318,7 @@ export interface AuthEngine {
   updatePass(
     actor: Principal,
     id: string,
-    patch: { label?: string; disabled?: boolean },
+    patch: UpdatePassOptions,
   ): Promise<PassLinkRecord | undefined>;
   deletePass(actor: Principal, id: string): Promise<boolean>;
   previewPass(
@@ -316,6 +336,7 @@ export interface AuthEngine {
   listDevices(actor: Principal): ListedDevice[];
   listDevicesAsSystem(): DeviceInfo[];
   getDevice(id: string): DeviceInfo | undefined;
+  createDevice(actor: Principal, label: string): Promise<DeviceInfo>;
   createDeviceAsSystem(
     label: string,
   ): Promise<{ token: string; device: DeviceInfo }>;
@@ -340,6 +361,7 @@ export interface AuthEngine {
     id: string,
     patch: { label?: string },
   ): Promise<DeviceInfo | undefined>;
+  disconnectDevice(actor: Principal, id: string): Promise<boolean>;
   revokeDevice(actor: Principal, id: string): Promise<boolean>;
   updateDeviceSelf(
     principal: Principal,
@@ -553,7 +575,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return {
       id: c.id,
       label: c.label,
-      hash: c.hash,
+      ...(c.hash !== undefined ? { hash: c.hash } : {}),
       created: c.created,
     };
   }
@@ -712,6 +734,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       label: c.label,
       created: c.created,
       lastSeen: clientLastSeen.get(c.id) ?? c.lastSeen ?? c.created,
+      paired: c.hash !== undefined,
     };
   }
 
@@ -1582,6 +1605,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         label: record?.label ?? id,
         created: record?.created ?? "",
         lastSeen: record?.lastSeen ?? "",
+        paired: record?.hash !== undefined,
       },
     };
   }
@@ -2011,9 +2035,10 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   // --- User Invites ---
   function listInvites(actor: Principal): InviteRecord[] {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
-    return invites
-      .filter((i) => !isExpired(i.expires))
-      .map((i) => ({ ...i, grants: i.grants.map((g) => ({ ...g })) }));
+    return invites.map((i) => ({
+      ...i,
+      grants: i.grants.map((g) => ({ ...g })),
+    }));
   }
 
   async function createInvite(
@@ -2069,21 +2094,60 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return invite;
   }
 
+  function parseFutureExpiry(value: string): string {
+    const time = Date.parse(value);
+    if (!Number.isFinite(time) || time <= nowMs()) {
+      throw httpError(400, "invalid_expiry");
+    }
+    return new Date(time).toISOString();
+  }
+
   async function updateInvite(
     actor: Principal,
     id: string,
-    patch: { label?: string; disabled?: boolean },
+    patch: UpdateInviteOptions,
   ): Promise<InviteRecord | undefined> {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
     const existing = invites.find((i) => i.id === id);
     if (!existing) return undefined;
+    const nextGrants =
+      patch.grants !== undefined
+        ? cleanGrantsInput(patch.grants)
+        : existing.grants;
+    const nextGroups =
+      patch.groups !== undefined
+        ? [...new Set(patch.groups)].map((gid) => {
+            if (!groups.some((group) => group.id === gid)) {
+              throw httpError(400, "invalid_group");
+            }
+            return gid;
+          })
+        : existing.groups;
+    if (nextGrants.length === 0 && nextGroups.length === 0) {
+      throw httpError(400, "empty_invite");
+    }
     const updated: InviteRecord = {
       ...existing,
+      grants: nextGrants,
+      groups: nextGroups,
       ...(patch.label !== undefined
         ? { label: sanitizeLabel(patch.label, existing.label) }
         : {}),
       ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
+      ...(patch.level !== undefined
+        ? { level: inputGrantLevel(patch.level) }
+        : {}),
     };
+    if (patch.expires !== undefined) {
+      if (patch.expires === null) delete updated.expires;
+      else updated.expires = parseFutureExpiry(patch.expires);
+    }
+    if (patch.maxUses !== undefined) {
+      if (patch.maxUses === null) delete updated.maxUses;
+      else if (!Number.isInteger(patch.maxUses) || patch.maxUses <= 0) {
+        throw httpError(400, "invalid_max_uses");
+      } else updated.maxUses = patch.maxUses;
+    }
     invites = invites.map((i) => (i.id === id ? updated : i));
     await save();
     return updated;
@@ -2208,22 +2272,16 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   // --- Pass Links ---
   function listPasses(actor: Principal, scope?: string): PassLinkRecord[] {
     if (isPat(actor)) throw httpError(403, "forbidden");
-    const active = passes.filter((p) => !isExpired(p.expires));
-    return active.filter((p) => {
+    return passes.filter((p) => {
       if (scope && !p.grants.some((g) => g.scope === scope)) return false;
       return p.grants.every((g) => canManageScope(actor, g.scope));
     });
   }
 
-  async function createPass(
+  function validatePassGrants(
     actor: Principal,
-    opts: CreatePassOptions,
-  ): Promise<PassLinkRecord> {
-    if (isPat(actor)) throw httpError(403, "forbidden");
-    if (opts.level === "admin" && !isAuthAdmin(actor)) {
-      throw httpError(403, "forbidden");
-    }
-    const cleaned = cleanGrantsInput(opts.grants);
+    cleaned: readonly PassGrant[],
+  ): void {
     if (cleaned.length === 0) throw httpError(400, "empty_pass");
     for (const g of cleaned) {
       if (!canManageScope(actor, g.scope)) throw httpError(403, "forbidden");
@@ -2237,6 +2295,18 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         }
       }
     }
+  }
+
+  async function createPass(
+    actor: Principal,
+    opts: CreatePassOptions,
+  ): Promise<PassLinkRecord> {
+    if (isPat(actor)) throw httpError(403, "forbidden");
+    if (opts.level === "admin" && !isAuthAdmin(actor)) {
+      throw httpError(403, "forbidden");
+    }
+    const cleaned = cleanGrantsInput(opts.grants);
+    validatePassGrants(actor, cleaned);
     const mins =
       opts.expiresInMinutes !== undefined &&
       Number.isFinite(opts.expiresInMinutes) &&
@@ -2262,7 +2332,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   async function updatePass(
     actor: Principal,
     id: string,
-    patch: { label?: string; disabled?: boolean },
+    patch: UpdatePassOptions,
   ): Promise<PassLinkRecord | undefined> {
     if (isPat(actor)) throw httpError(403, "forbidden");
     const existing = passes.find((p) => p.id === id);
@@ -2270,17 +2340,45 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (!existing.grants.every((g) => canManageScope(actor, g.scope))) {
       throw httpError(403, "forbidden");
     }
+    if (patch.level === "admin" && !isAuthAdmin(actor)) {
+      throw httpError(403, "forbidden");
+    }
+    const nextGrants =
+      patch.grants !== undefined
+        ? cleanGrantsInput(patch.grants)
+        : existing.grants;
+    if (patch.grants !== undefined) validatePassGrants(actor, nextGrants);
     const updated: PassLinkRecord = {
       ...existing,
+      grants: nextGrants,
       ...(patch.label !== undefined
         ? { label: sanitizeLabel(patch.label, existing.label) }
         : {}),
       ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
+      ...(patch.level !== undefined
+        ? { level: inputGrantLevel(patch.level) }
+        : {}),
     };
+    if (patch.expires !== undefined) {
+      const expires = parseFutureExpiry(patch.expires);
+      if (Date.parse(expires) - nowMs() > MAX_PASS_MINUTES * 60_000) {
+        throw httpError(400, "invalid_expiry");
+      }
+      updated.expires = expires;
+    }
     passes = passes.map((p) => (p.id === id ? updated : p));
     await save();
-    if (patch.disabled !== undefined) {
-      for (const g of existing.grants) await notify(`pass:${id}`, g.scope);
+    if (
+      patch.disabled !== undefined ||
+      patch.expires !== undefined ||
+      patch.grants !== undefined ||
+      patch.level !== undefined
+    ) {
+      const scopes = new Set([
+        ...existing.grants.map((g) => g.scope),
+        ...updated.grants.map((g) => g.scope),
+      ]);
+      for (const scope of scopes) await notify(`pass:${id}`, scope);
     }
     return updated;
   }
@@ -2361,6 +2459,25 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return found ? publicDevice(found) : undefined;
   }
 
+  async function createDevice(
+    actor: Principal,
+    label: string,
+  ): Promise<DeviceInfo> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const now = new Date(nowMs()).toISOString();
+    const record: DeviceRecord = {
+      id: randomId(),
+      label: sanitizeLabel(label, "Device"),
+      created: now,
+      lastSeen: now,
+    };
+    devices = [...devices, record];
+    await save();
+    const pub = publicDevice(record);
+    await options.onDeviceChanged?.(pub);
+    return pub;
+  }
+
   async function createDeviceAsSystem(
     label: string,
   ): Promise<{ token: string; device: DeviceInfo }> {
@@ -2388,6 +2505,13 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (opts.extra !== undefined) {
       await options.validatePairingExtra?.(opts.extra);
     }
+    const pairingMinutes =
+      opts.expiresInMinutes !== undefined &&
+      Number.isFinite(opts.expiresInMinutes) &&
+      opts.expiresInMinutes > 0
+        ? Math.min(Math.round(opts.expiresInMinutes), MAX_PAIRING_MINUTES)
+        : PAIRING_TTL_MINUTES;
+    const expires = new Date(nowMs() + pairingMinutes * 60_000).toISOString();
     if (opts.reconnectDeviceId) {
       const target = devices.find((c) => c.id === opts.reconnectDeviceId);
       if (!target) throw httpError(404, "not_found");
@@ -2400,7 +2524,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         groups: [],
         level: inputGrantLevel(opts.level),
         ...(opts.extra !== undefined ? { extra: opts.extra } : {}),
-        expires: new Date(nowMs() + PAIRING_TTL_MINUTES * 60_000).toISOString(),
+        expires,
         used: false,
         created: new Date(nowMs()).toISOString(),
         createdBy: actorIdOf(actor),
@@ -2427,7 +2551,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       groups: cleanedGroups,
       level: inputGrantLevel(opts.level),
       ...(opts.extra !== undefined ? { extra: opts.extra } : {}),
-      expires: new Date(nowMs() + PAIRING_TTL_MINUTES * 60_000).toISOString(),
+      expires,
       used: false,
       created: new Date(nowMs()).toISOString(),
       createdBy: actorIdOf(actor),
@@ -2607,6 +2731,24 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return writeDeviceLabel(device.id, patch.label);
   }
 
+  async function disconnectDevice(
+    actor: Principal,
+    id: string,
+  ): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = devices.find((c) => c.id === id);
+    if (!existing || existing.hash === undefined) return false;
+    const updated: DeviceRecord = { ...existing };
+    delete updated.hash;
+    devices = devices.map((c) => (c.id === id ? updated : c));
+    await save();
+    for (const grant of listSubjectGrants(deviceSubject(id))) {
+      await notify(deviceSubject(id), grant.scope);
+    }
+    await options.onDeviceChanged?.(publicDevice(updated));
+    return true;
+  }
+
   async function revokeDevice(actor: Principal, id: string): Promise<boolean> {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
     const existing = devices.find((c) => c.id === id);
@@ -2727,6 +2869,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       if (inviteMatch) {
         const id = decodeURIComponent(inviteMatch[1]!);
         const principal = await getPrincipal();
+        if (method === "GET") {
+          const invite = listInvites(principal).find((item) => item.id === id);
+          if (!invite) writeJson(res, 404, { error: "not_found" });
+          else writeJson(res, 200, { invite });
+          return true;
+        }
         if (method === "PATCH") {
           const body = await readJsonBody(req);
           if (!body) {
@@ -2737,6 +2885,25 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
             ...(typeof body.label === "string" ? { label: body.label } : {}),
             ...(typeof body.disabled === "boolean"
               ? { disabled: body.disabled }
+              : {}),
+            ...(body.level === "ordinary" || body.level === "admin"
+              ? { level: body.level }
+              : {}),
+            ...(typeof body.expires === "string" || body.expires === null
+              ? { expires: body.expires }
+              : {}),
+            ...(typeof body.maxUses === "number" || body.maxUses === null
+              ? { maxUses: body.maxUses }
+              : {}),
+            ...(Array.isArray(body.grants)
+              ? { grants: body.grants as PassGrant[] }
+              : {}),
+            ...(Array.isArray(body.groups)
+              ? {
+                  groups: body.groups.filter(
+                    (group): group is string => typeof group === "string",
+                  ),
+                }
               : {}),
           });
           if (!updated) {
@@ -2862,6 +3029,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       if (passMatch) {
         const id = decodeURIComponent(passMatch[1]!);
         const principal = await getPrincipal();
+        if (method === "GET") {
+          const pass = listPasses(principal).find((item) => item.id === id);
+          if (!pass) writeJson(res, 404, { error: "not_found" });
+          else writeJson(res, 200, { pass });
+          return true;
+        }
         if (method === "PATCH") {
           const body = await readJsonBody(req);
           if (!body) {
@@ -2872,6 +3045,15 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
             ...(typeof body.label === "string" ? { label: body.label } : {}),
             ...(typeof body.disabled === "boolean"
               ? { disabled: body.disabled }
+              : {}),
+            ...(body.level === "ordinary" || body.level === "admin"
+              ? { level: body.level }
+              : {}),
+            ...(typeof body.expires === "string"
+              ? { expires: body.expires }
+              : {}),
+            ...(Array.isArray(body.grants)
+              ? { grants: body.grants as PassGrant[] }
               : {}),
           });
           if (!updated) {
@@ -2910,6 +3092,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         );
         return true;
       }
+      if (pathname === "/api/auth/devices" && method === "POST") {
+        const principal = await getPrincipal();
+        const body = await readJsonBody(req);
+        if (!body || typeof body.label !== "string") {
+          writeJson(res, 400, { error: "invalid_request" });
+          return true;
+        }
+        const device = await createDevice(principal, body.label);
+        writeJson(res, 201, { device });
+        return true;
+      }
       if (pathname === "/api/auth/devices/pair" && method === "POST") {
         const principal = await getPrincipal();
         const body = await readJsonBody(req);
@@ -2943,6 +3136,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
               }
             : {}),
           ...(body.extra !== undefined ? { extra: body.extra } : {}),
+          ...(typeof body.expiresInMinutes === "number"
+            ? { expiresInMinutes: body.expiresInMinutes }
+            : {}),
         });
         writeJson(res, 201, { pairing });
         return true;
@@ -3049,10 +3245,33 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           .end();
         return true;
       }
+      const disconnectMatch =
+        /^\/api\/auth\/devices\/([^/]+)\/disconnect$/u.exec(pathname);
+      if (disconnectMatch && method === "POST") {
+        const principal = await getPrincipal();
+        const disconnected = await disconnectDevice(
+          principal,
+          decodeURIComponent(disconnectMatch[1]!),
+        );
+        if (!disconnected) {
+          writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        res.writeHead(204, { "Cache-Control": "no-store" }).end();
+        return true;
+      }
       const clientMatch = /^\/api\/auth\/devices\/([^/]+)$/u.exec(pathname);
       if (clientMatch) {
         const id = decodeURIComponent(clientMatch[1]!);
         const principal = await getPrincipal();
+        if (method === "GET") {
+          const item = listDevices(principal).find(
+            (candidate) => candidate.device.id === id,
+          );
+          if (!item) writeJson(res, 404, { error: "not_found" });
+          else writeJson(res, 200, item);
+          return true;
+        }
         if (method === "PATCH") {
           const body = await readJsonBody(req);
           if (!body) {
@@ -3208,6 +3427,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       if (groupMatch) {
         const id = decodeURIComponent(groupMatch[1]!);
         const principal = await getPrincipal();
+        if (method === "GET") {
+          const group = listGroups(principal).find((item) => item.id === id);
+          if (!group) writeJson(res, 404, { error: "not_found" });
+          else writeJson(res, 200, { group });
+          return true;
+        }
         if (method === "PATCH") {
           const body = await readJsonBody(req);
           if (!body) {
@@ -3319,12 +3544,14 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     listDevices,
     listDevicesAsSystem,
     getDevice,
+    createDevice,
     createDeviceAsSystem,
     createPairing,
     previewPairing,
     redeemPairing,
     updateDevice,
     updateDeviceSelf,
+    disconnectDevice,
     revokeDevice,
     revokeDeviceSelf,
     handle,

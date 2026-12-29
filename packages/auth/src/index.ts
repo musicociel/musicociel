@@ -48,6 +48,63 @@ export interface DeviceInfo {
   label: string;
   created: string;
   lastSeen: string;
+  paired: boolean;
+}
+
+export interface PasswordPolicy {
+  minLength: number;
+  requireLowercase: boolean;
+  requireUppercase: boolean;
+  requireDigit: boolean;
+  requireSymbol: boolean;
+}
+
+export const defaultPasswordPolicy: PasswordPolicy = {
+  minLength: 8,
+  requireLowercase: false,
+  requireUppercase: false,
+  requireDigit: false,
+  requireSymbol: false,
+};
+
+export function normalizePasswordPolicy(
+  input: Partial<PasswordPolicy> | undefined,
+): PasswordPolicy {
+  const minLength = input?.minLength;
+  return {
+    minLength:
+      typeof minLength === "number" && Number.isInteger(minLength)
+        ? Math.min(Math.max(minLength, 1), 128)
+        : defaultPasswordPolicy.minLength,
+    requireLowercase: input?.requireLowercase === true,
+    requireUppercase: input?.requireUppercase === true,
+    requireDigit: input?.requireDigit === true,
+    requireSymbol: input?.requireSymbol === true,
+  };
+}
+
+export function validatePasswordPolicy(
+  password: string,
+  input: Partial<PasswordPolicy> | undefined,
+): void {
+  const policy = normalizePasswordPolicy(input);
+  if (password.length < policy.minLength) {
+    throw new Error(
+      `Password must be at least ${String(policy.minLength)} characters`,
+    );
+  }
+  if (policy.requireLowercase && !/\p{Ll}/u.test(password)) {
+    throw new Error("Password must include a lowercase letter");
+  }
+  if (policy.requireUppercase && !/\p{Lu}/u.test(password)) {
+    throw new Error("Password must include an uppercase letter");
+  }
+  if (policy.requireDigit && !/\d/u.test(password)) {
+    throw new Error("Password must include a digit");
+  }
+  if (policy.requireSymbol && !/[^\p{Lu}\p{Ll}\d\s]/u.test(password)) {
+    throw new Error("Password must include a symbol");
+  }
 }
 
 export interface PassGrant {

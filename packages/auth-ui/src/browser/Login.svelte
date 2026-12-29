@@ -6,6 +6,7 @@
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { safeSameOriginUrl } from "@musicociel/auth";
   import { authClient, type UiConfig } from "./api";
+  import PasswordFields from "./PasswordFields.svelte";
   import type { AuthUiMessages } from "./messages";
 
   interface Props {
@@ -28,6 +29,8 @@
   let password = $state("");
   let identifier = $state("");
   let newPassword = $state("");
+  let newConfirm = $state("");
+  let newPasswordValid = $state(false);
   let mode = $state<"login" | "forgot" | "sent" | "reset">(initialMode());
   let busy = $state(false);
   let error = $state(initialError());
@@ -91,6 +94,7 @@
       notice = t("passwordUpdated");
       mode = "login";
       password = "";
+      newConfirm = "";
     } catch (cause) {
       error = cause instanceof Error ? cause.message : "";
     } finally {
@@ -180,17 +184,18 @@
     <Card>
       <form class="grid gap-4" onsubmit={submitReset}>
         <h2 class="text-lg font-semibold">{t("resetPassword")}</h2>
-        <Field label={t("newPassword")}>
-          <input
-            class={inputClass}
-            type="password"
-            bind:value={newPassword}
-            autocomplete="new-password"
-            required
-            minlength="8"
-          />
-        </Field>
-        <Button variant="primary" type="submit" disabled={busy}>
+        <PasswordFields
+          bind:password={newPassword}
+          bind:confirm={newConfirm}
+          bind:valid={newPasswordValid}
+          policy={config.passwordPolicy}
+          {t}
+        />
+        <Button
+          variant="primary"
+          type="submit"
+          disabled={busy || !newPasswordValid}
+        >
           {t("setNewPassword")}
         </Button>
       </form>

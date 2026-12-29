@@ -17,11 +17,30 @@
   let { value, t, onCopied, onCopyFailed }: Props = $props();
   let qrDataUrl = $state("");
 
+  function legacyCopyAvailable(): boolean {
+    try {
+      return (
+        typeof document.execCommand === "function" &&
+        typeof document.queryCommandSupported === "function" &&
+        document.queryCommandSupported("copy")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  let canCopy = $state(
+    typeof navigator !== "undefined" &&
+      typeof navigator.clipboard?.writeText === "function"
+      ? true
+      : typeof document !== "undefined" && legacyCopyAvailable(),
+  );
+
   async function copy() {
     try {
-      if (navigator.clipboard) {
+      if (typeof navigator.clipboard?.writeText === "function") {
         await navigator.clipboard.writeText(value);
-      } else {
+      } else if (legacyCopyAvailable()) {
         const textarea = document.createElement("textarea");
         textarea.value = value;
         textarea.style.position = "fixed";
@@ -31,9 +50,12 @@
         const copied = document.execCommand("copy");
         textarea.remove();
         if (!copied) throw new Error("copy_failed");
+      } else {
+        throw new Error("copy_unavailable");
       }
       onCopied?.();
     } catch {
+      canCopy = false;
       onCopyFailed?.();
     }
   }
@@ -54,13 +76,6 @@
   class="grid gap-3 rounded-lg border border-brand-200 bg-brand-50 p-3 dark:border-brand-800 dark:bg-brand-950"
 >
   <div class="flex flex-wrap items-start gap-4">
-    {#if qrDataUrl}
-      <img
-        class="size-36 rounded-lg bg-white p-2"
-        src={qrDataUrl}
-        alt={t("qrCode")}
-      />
-    {/if}
     <div class="grid min-w-56 flex-1 gap-2">
       <input
         class={`${inputClass} w-full`}
@@ -68,10 +83,26 @@
         {value}
         onclick={(event) => event.currentTarget.select()}
       />
-      <div>
-        <Button size="sm" variant="secondary" onclick={() => void copy()}>
-          {t("copyLink")}
-        </Button>
+      <div class="flex flex-wrap items-center gap-3">
+        {#if canCopy}
+          <Button size="sm" variant="secondary" onclick={() => void copy()}>
+            {t("copyLink")}
+          </Button>
+        {/if}
+        {#if qrDataUrl}
+          <details class="text-sm">
+            <summary
+              class="cursor-pointer font-medium text-brand-700 dark:text-brand-300"
+            >
+              {t("qrCode")}
+            </summary>
+            <img
+              class="mt-2 size-36 rounded-lg bg-white p-2"
+              src={qrDataUrl}
+              alt={t("qrCode")}
+            />
+          </details>
+        {/if}
       </div>
     </div>
   </div>

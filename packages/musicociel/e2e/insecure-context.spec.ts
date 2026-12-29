@@ -32,41 +32,70 @@ test("access pickers work without secure-context-only browser APIs", async ({
 
   const groupName = "Insecure Context Group";
   await openAccessPage(page, server);
-  await page.getByRole("button", { name: "Groups", exact: true }).click();
-  await page.getByPlaceholder("Group name", { exact: true }).fill(groupName);
+  await gotoApp(page, `${server.localUrl}/auth/groups`);
   await page.getByRole("button", { name: "New group", exact: true }).click();
+  await page.getByPlaceholder("Group name", { exact: true }).fill(groupName);
+  await page
+    .locator("form")
+    .first()
+    .getByRole("button", { name: "Create", exact: true })
+    .click();
   await expect(
-    page.locator("article").filter({ hasText: groupName }),
+    page.getByRole("link", { name: new RegExp(groupName, "u") }),
   ).toBeVisible();
   await expectNoPageErrors();
 
-  await page.getByRole("button", { name: "Invites", exact: true }).click();
+  await gotoApp(page, `${server.localUrl}/auth/invites`);
+  await page
+    .getByRole("button", { name: "Create invite", exact: true })
+    .click();
   await page
     .getByLabel("Invite label", { exact: true })
     .fill("Picker regression");
-  await page.getByRole("checkbox", { name: groupName, exact: true }).check();
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.locator('img[src^="data:"]')).toBeVisible();
+  await page.getByPlaceholder("Search groups", { exact: true }).fill(groupName);
+  await page
+    .getByRole("checkbox", { name: new RegExp(groupName, "u") })
+    .check();
+  await page
+    .locator("form")
+    .first()
+    .getByRole("button", { name: "Create", exact: true })
+    .click();
+  await page.waitForURL(/\/auth\/invites\/[^/]+/u);
   await expect(page.locator("input[readonly]").first()).toBeVisible();
   await page.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(page.getByText("Copied", { exact: true })).toBeVisible();
   await expectNoPageErrors();
 
-  await page.getByRole("button", { name: "Groups", exact: true }).click();
-  const group = page.locator("article").filter({ hasText: groupName });
-  await group.getByRole("combobox", { name: "Add member" }).click();
-  await expect(
-    group.getByRole("listbox", { name: "Add member" }),
-  ).toBeVisible();
+  await gotoApp(page, `${server.localUrl}/auth/groups`);
+  await page.getByRole("link", { name: new RegExp(groupName, "u") }).click();
+  const memberPicker = page.getByRole("combobox", { name: "Add member" });
+  await memberPicker.click();
+  await expect(page.getByRole("listbox", { name: "Add member" })).toBeVisible();
   await expectNoPageErrors();
 
-  await page.getByRole("button", { name: "Devices", exact: true }).click();
+  await gotoApp(page, `${server.localUrl}/auth/devices`);
+  await page
+    .getByRole("button", { name: "Create device", exact: true })
+    .click();
   await page
     .getByLabel("Device label", { exact: true })
     .fill("Insecure device");
-  await page.getByRole("checkbox", { name: groupName, exact: true }).check();
-  await page.getByRole("button", { name: "Pair device", exact: true }).click();
-  await expect(page.locator('img[src^="data:"]')).toBeVisible();
+  await page
+    .locator("form")
+    .first()
+    .getByRole("button", { name: "Create", exact: true })
+    .click();
+  await page.waitForURL(/\/auth\/devices\/[^/]+/u);
+  await page.getByPlaceholder("Search groups", { exact: true }).fill(groupName);
+  await page
+    .getByRole("checkbox", { name: new RegExp(groupName, "u") })
+    .check();
+  await page.getByRole("button", { name: "Save access", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Generate pairing link", exact: true })
+    .click();
+  await expect(page.locator("input[readonly]").first()).toBeVisible();
   await expectNoPageErrors();
 
   await gotoApp(page, server.localUrl);

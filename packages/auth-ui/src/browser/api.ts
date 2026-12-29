@@ -41,6 +41,13 @@ export interface UiConfig {
   passes: Array<{ linkId: string; label: string; expires: string }>;
   providers: Array<{ id: string; name: string; signInAllowed?: boolean }>;
   passwordResetAvailable?: boolean;
+  passwordPolicy?: {
+    minLength: number;
+    requireLowercase: boolean;
+    requireUppercase: boolean;
+    requireDigit: boolean;
+    requireSymbol: boolean;
+  };
   canUseLocalPassword?: boolean;
   isAdmin: boolean;
   canManageAnyScope: boolean;
@@ -49,7 +56,17 @@ export interface UiConfig {
 }
 
 export interface Bootstrap {
-  page: "login" | "join" | "account" | "access";
+  page:
+    | "login"
+    | "join"
+    | "account"
+    | "access"
+    | "users"
+    | "groups"
+    | "devices"
+    | "invites"
+    | "temporary-access";
+  path: string;
   query: Record<string, string>;
   locale: string;
   branding: {
@@ -154,4 +171,13 @@ export function formatAuthUiDate(value: string, locale: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
+}
+
+export function formatAuthUiDateTime(value: string, locale: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }

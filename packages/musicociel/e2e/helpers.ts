@@ -216,7 +216,8 @@ export async function createAdminViaBootstrap(
   await gotoApp(page, bootstrapUrl);
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Display name").fill(name);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("New password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
   await page
     .getByRole("button", { name: "Create an account", exact: true })
     .click();
@@ -403,7 +404,7 @@ export async function openAccessPage(
   const origin = new URL(server.localUrl).origin;
   await page.goto(`${origin}/auth/access`, { waitUntil: "domcontentloaded" });
   await expect(
-    page.getByRole("button", { name: "Users", exact: true }),
+    page.getByRole("link", { name: "Users", exact: true }),
   ).toBeVisible();
 }
 
@@ -523,36 +524,53 @@ export async function createGuestPassFromUi(
     : (currentUrl.searchParams.get("scope") ?? "");
   if (!scope.startsWith("session:"))
     throw new Error(`Not on a session or session access page: ${current}`);
-  await openAuthAccessPage(page, scope);
+  const origin = new URL(page.url()).origin;
+  await page.goto(
+    `${origin}/auth/temporary-access?scope=${encodeURIComponent(scope)}`,
+    { waitUntil: "domcontentloaded" },
+  );
   const share = page.getByRole("main");
+  await expect(
+    share.getByRole("heading", { name: "Temporary access", exact: true }),
+  ).toBeVisible();
+  const labelInput = share.getByLabel("Temporary access label", {
+    exact: true,
+  });
+  if ((await labelInput.count()) === 0) {
+    await share
+      .getByRole("button", { name: "Create temporary access", exact: true })
+      .click();
+  }
+  await labelInput.fill(label);
+  await share
+    .locator("label")
+    .filter({ hasText: new RegExp(role, "iu") })
+    .first()
+    .click();
   const createdResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/api/auth/passes" &&
       response.request().method() === "POST",
   );
-  await share.getByLabel("Guest pass label", { exact: true }).fill(label);
-  await share.locator("select").first().selectOption(role);
-  await share
-    .getByRole("button", { name: "Create guest pass", exact: true })
-    .click();
+  await share.getByRole("button", { name: "Create", exact: true }).click();
   const response = await createdResponse;
   expect(response.status()).toBe(201);
-  const data = (await response.json()) as {
-    pass: {
-      id: string;
-      secret: string;
-      grants: Array<{ scope: string; roles: string[] }>;
-    };
-  };
+  await expect(page).toHaveURL(/\/auth\/temporary-access\/[^/]+/u);
+  const id = decodeURIComponent(
+    new URL(page.url()).pathname.split("/").at(-1) ?? "",
+  );
+  expect(id).not.toBe("");
+  await share.getByText("QR code", { exact: true }).click();
   await expect(share.locator('img[src^="data:"]')).toBeVisible();
   const link = await share.locator("input[readonly]").first().inputValue();
-  const secret = new URL(link).searchParams.get("p") ?? data.pass.secret;
+  const secret = new URL(link).searchParams.get("p");
+  expect(secret).toBeTruthy();
   return {
     pass: {
-      id: data.pass.id,
+      id,
       label,
-      grants: data.pass.grants,
-      secret,
+      grants: [{ scope, roles: [role] }],
+      secret: secret!,
     },
     share,
   };
@@ -627,21 +645,49 @@ export async function addSongToSessionPlan(
 }
 
 export async function expectPageFits(page: Page): Promise<void> {
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const root = document.documentElement;
-        const buttonsFit = Array.from(
-          document.querySelectorAll<HTMLButtonElement>("button"),
-        ).every((button) => {
-          if (!button.getClientRects().length) return true;
-          const bounds = button.getBoundingClientRect();
-          return bounds.left >= -1 && bounds.right <= window.innerWidth + 1;
-        });
-        return root.scrollWidth <= window.innerWidth && buttonsFit;
-      }),
-    )
-    .toBe(true);
+  const evaluateFit = () =>
+    page.evaluate(() => {
+      const root = document.documentElement;
+      const buttonsFit = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("button"),
+      ).every((button) => {
+        if (!button.getClientRects().length) return true;
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= -1 && bounds.right <= window.innerWidth + 1;
+      });
+      const offenders = Array.from(document.querySelectorAll("body *"))
+        .map((element) => {
+          const bounds = element.getBoundingClientRect();
+          return {
+            tag: element.tagName,
+            className: String(element.getAttribute("class") ?? ""),
+            text: element.textContent?.trim().slice(0, 60) ?? "",
+            left: Math.round(bounds.left),
+            right: Math.round(bounds.right),
+          };
+        })
+        .filter((item) => item.right > window.innerWidth + 1 || item.left < -1)
+        .slice(0, 12);
+      const result = {
+        fits: root.scrollWidth <= window.innerWidth && buttonsFit,
+        innerWidth: window.innerWidth,
+        rootScrollWidth: root.scrollWidth,
+        offenders,
+      };
+      (window as unknown as { __pageFitDebug?: typeof result }).__pageFitDebug =
+        result;
+      return result.fits;
+    });
+  try {
+    await expect.poll(evaluateFit).toBe(true);
+  } catch (cause) {
+    const debug = await page.evaluate(
+      () => (window as unknown as { __pageFitDebug?: unknown }).__pageFitDebug,
+    );
+    throw new Error(`Page does not fit viewport: ${JSON.stringify(debug)}`, {
+      cause,
+    });
+  }
 }
 
 export async function expectChecked(locator: Locator): Promise<void> {

@@ -34,6 +34,7 @@
   let results = $state<DirectoryItem[]>([]);
   let searching = $state(false);
   let open = $state(false);
+  let activeIndex = $state(-1);
 
   async function search() {
     searching = true;
@@ -45,6 +46,7 @@
         limit: 8,
       });
       results = result.items;
+      activeIndex = -1;
       open = true;
     } catch {
       results = [];
@@ -58,7 +60,32 @@
     query = subjectDisplayName(item, t);
     results = [];
     open = false;
+    activeIndex = -1;
     onSelect(item);
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) {
+        void search();
+        return;
+      }
+      if (results.length === 0) return;
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      activeIndex =
+        activeIndex < 0
+          ? delta === 1
+            ? 0
+            : results.length - 1
+          : (activeIndex + delta + results.length) % results.length;
+    } else if (event.key === "Enter" && open && results.length > 0) {
+      event.preventDefault();
+      choose(results[activeIndex] ?? results[0]!);
+    } else if (event.key === "Escape") {
+      open = false;
+      activeIndex = -1;
+    }
   }
 </script>
 
@@ -78,6 +105,7 @@
       void search();
     }}
     onfocus={() => void search()}
+    onkeydown={keydown}
   />
   {#if open && results.length > 0}
     <div
@@ -91,7 +119,7 @@
           type="button"
           role="option"
           aria-selected={selectedSubject === item.subject}
-          class="rounded-md px-3 py-2 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          class={`rounded-md px-3 py-2 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 ${activeIndex === results.indexOf(item) ? "bg-brand-50 dark:bg-brand-950" : ""}`}
           onclick={() => choose(item)}
         >
           <span class="block truncate">{subjectDisplayName(item, t)}</span>

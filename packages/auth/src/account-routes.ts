@@ -46,12 +46,12 @@ function accountErrorCode(error: unknown, fallback: string): string {
 
 function userCreationError(error: unknown): {
   status: number;
-  code: "username_taken" | "invalid_request";
+  code: string;
 } {
   const message = error instanceof Error ? error.message : "";
   return message.includes("already exists")
     ? { status: 409, code: "username_taken" }
-    : { status: 400, code: "invalid_request" };
+    : { status: 400, code: accountErrorCode(error, "invalid_request") };
 }
 
 const BODY_LIMIT = 32 * 1024;
@@ -1579,6 +1579,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           {
             ...updated,
             local: Boolean(updated.localUsername),
+            hasPassword: accounts.hasLocalPassword(updated.id),
             grants: auth.listSubjectGrants(userSubject(updated.id)),
           },
           { "Cache-Control": "no-store" },

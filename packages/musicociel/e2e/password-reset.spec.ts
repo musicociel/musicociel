@@ -59,16 +59,23 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
   await openAccessPage(page, server);
   const apiConfig = await page.request.get(`${server.localUrl}/api/config`);
   expect((await apiConfig.json()).mail, server.output()).toBe(true);
-  await page.getByRole("button", { name: "Users", exact: true }).click();
+  await gotoApp(page, `${server.localUrl}/auth/users`);
+  await page.getByRole("button", { name: "Create user", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("reset-member");
   await page.getByLabel("Display name", { exact: true }).fill("Reset Member");
   await page
     .getByLabel("E-mail", { exact: true })
     .fill("reset-member@example.test");
   await capture(page, "add-user-without-password.png");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page
+    .locator("form")
+    .first()
+    .getByRole("button", { name: "Create", exact: true })
+    .click();
+  await expect(page.getByRole("link", { name: /Reset Member/u })).toBeVisible();
+  await page.getByRole("link", { name: /Reset Member/u }).click();
   await expect(
-    page.getByRole("listitem").filter({ hasText: "Reset Member" }),
+    page.getByRole("heading", { name: "Reset Member", exact: true }),
   ).toBeVisible();
 
   await expect
@@ -79,16 +86,14 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
   const memberContext = await browser.newContext();
   const memberPage = await memberContext.newPage();
   try {
-    const memberRow = page
-      .getByRole("listitem")
-      .filter({ hasText: "Reset Member" });
-    await memberRow
+    await page
       .getByRole("button", { name: "Create password link", exact: true })
       .click();
-    await expect(memberRow.locator("input[readonly]")).toBeVisible();
+    await expect(page.locator("input[readonly]").first()).toBeVisible();
     await capture(page, "set-password-link-dialog.png");
-    const setPasswordLink = await memberRow
+    const setPasswordLink = await page
       .locator("input[readonly]")
+      .first()
       .inputValue();
     await memberPage.goto(setPasswordLink);
     await expect(
@@ -96,6 +101,9 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     ).toBeVisible();
     await memberPage
       .getByLabel("New password", { exact: true })
+      .fill("initial-reset-password");
+    await memberPage
+      .getByLabel("Confirm password", { exact: true })
       .fill("initial-reset-password");
     await memberPage
       .getByRole("button", { name: "Set new password", exact: true })
@@ -114,10 +122,6 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
       .click();
     await expect(
       memberPage.getByRole("button", { name: "More", exact: true }),
-    ).toBeVisible();
-    await page.reload();
-    await expect(
-      memberRow.getByText("E-mail not verified", { exact: true }).first(),
     ).toBeVisible();
 
     await memberPage.goto(`${server.localUrl}/auth/account`);
@@ -179,6 +183,9 @@ test("creates passwordless accounts and supports password recovery by e-mail", a
     await capture(memberPage, "password-reset-form.png");
     await memberPage
       .getByLabel("New password", { exact: true })
+      .fill("recovered-password");
+    await memberPage
+      .getByLabel("Confirm password", { exact: true })
       .fill("recovered-password");
     await memberPage
       .getByRole("button", { name: "Set new password", exact: true })

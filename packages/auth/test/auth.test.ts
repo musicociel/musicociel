@@ -1370,4 +1370,169 @@ describe("@musicociel/auth generic engine", () => {
       }),
     ).rejects.toThrow("role_not_allowed_for_device");
   });
+
+  it("supports unpaired device inventory, later pairing, and credential disconnect", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+
+    const created = await auth.createDevice(admin, "Stage tablet");
+    expect(created).toMatchObject({ label: "Stage tablet", paired: false });
+    await auth.setSubjectGrant(
+      admin,
+      deviceSubject(created.id),
+      "library:hymns",
+      ["viewer"],
+    );
+    const group = await auth.createGroup(admin, "Stage devices");
+    await auth.updateGroup(admin, group.id, {
+      addMembers: [deviceSubject(created.id)],
+    });
+
+    const pairing = await auth.createPairing(admin, {
+      reconnectDeviceId: created.id,
+      expiresInMinutes: 60,
+    });
+    const redeemed = await auth.redeemPairing(pairing.secret, {});
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+    expect(redeemed.device).toMatchObject({ id: created.id, paired: true });
+    expect(
+      auth.can({ device: redeemed.device }, "library:hymns", "viewer"),
+    ).toBe(true);
+
+    expect(await auth.disconnectDevice(admin, created.id)).toBe(true);
+    expect(auth.getDevice(created.id)).toMatchObject({ paired: false });
+    expect(auth.listSubjectGrants(deviceSubject(created.id))).toContainEqual({
+      scope: "library:hymns",
+      roles: ["viewer"],
+      level: "ordinary",
+    });
+    expect(
+      auth.listGroups(admin).find((candidate) => candidate.id === group.id)
+        ?.members,
+    ).toContain(deviceSubject(created.id));
+
+    const rePairing = await auth.createPairing(admin, {
+      reconnectDeviceId: created.id,
+    });
+    const reconnected = await auth.redeemPairing(rePairing.secret, {});
+    expect(reconnected.ok).toBe(true);
+    if (reconnected.ok) expect(reconnected.device.paired).toBe(true);
+  });
+
+  it("edits invite expiration, use limit, grants, and groups including expired invites", async () => {
+    let clock = Date.parse("2026-01-01T10:00:00Z");
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+      now: () => clock,
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const group = await auth.createGroup(admin, "Choir");
+    const invite = await auth.createInvite(admin, {
+      label: "Choir invite",
+      expiresInMinutes: 15,
+      maxUses: 1,
+      grants: [{ scope: "library:hymns", roles: ["viewer"] }],
+    });
+
+    clock += 16 * 60_000;
+    expect(auth.previewInvite(invite.secret).ok).toBe(false);
+
+    const updated = await auth.updateInvite(admin, invite.id, {
+      expires: new Date(clock + 60_000).toISOString(),
+      maxUses: 2,
+      grants: [{ scope: "session:sun", roles: ["follower"] }],
+      groups: [group.id],
+      level: "admin",
+    });
+    expect(updated).toMatchObject({ uses: 0, maxUses: 2, level: "admin" });
+    expect(auth.previewInvite(invite.secret).ok).toBe(true);
+
+    const first = await auth.redeemInvite(invite.secret, userPrincipal("bob"));
+    const second = await auth.redeemInvite(
+      invite.secret,
+      userPrincipal("carol"),
+    );
+    const third = await auth.redeemInvite(
+      invite.secret,
+      userPrincipal("david"),
+    );
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (first.ok) expect(first.groups).toEqual([group.id]);
+    expect(third).toMatchObject({ ok: false, error: "invalid_invite" });
+
+    await expect(
+      auth.updateInvite(admin, invite.id, { grants: [], groups: [] }),
+    ).rejects.toThrow("empty_invite");
+    await expect(
+      auth.updateInvite(admin, invite.id, {
+        expires: new Date(clock - 1_000).toISOString(),
+      }),
+    ).rejects.toThrow("invalid_expiry");
+  });
+
+  it("updates temporary-pass rights and expiration for existing pass cookies", async () => {
+    let clock = Date.parse("2026-01-01T10:00:00Z");
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+      now: () => clock,
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const pass = await auth.createPass(admin, {
+      label: "Rehearsal",
+      expiresInMinutes: 60,
+      grants: [{ scope: "session:one", roles: ["follower"] }],
+    });
+
+    const requestWithPass = () =>
+      ({
+        headers: {
+          cookie: `${PASS_COOKIE_NAME}=${auth.cookieSigner.signJson(PASS_COOKIE_NAME, [pass.id])}`,
+        },
+      }) as Parameters<typeof auth.principalOf>[0];
+
+    let principal = await auth.principalOf(requestWithPass());
+    expect(auth.can(principal, "session:one", "follower")).toBe(true);
+    expect(auth.can(principal, "session:two", "operator")).toBe(false);
+
+    await auth.createAccessLock(admin, {
+      scope: "session:one",
+      role: "follower",
+    });
+    principal = await auth.principalOf(requestWithPass());
+    expect(auth.can(principal, "session:one", "follower")).toBe(false);
+
+    await auth.updatePass(admin, pass.id, {
+      level: "admin",
+      grants: [{ scope: "session:two", roles: ["operator"] }],
+    });
+    principal = await auth.principalOf(requestWithPass());
+    expect(auth.can(principal, "session:one", "follower")).toBe(false);
+    expect(auth.can(principal, "session:two", "operator")).toBe(true);
+
+    clock += 61 * 60_000;
+    principal = await auth.principalOf(requestWithPass());
+    expect(principal.passes).toBeUndefined();
+
+    await auth.updatePass(admin, pass.id, {
+      expires: new Date(clock + 60_000).toISOString(),
+    });
+    principal = await auth.principalOf(requestWithPass());
+    expect(principal.passes).toHaveLength(1);
+    expect(auth.can(principal, "session:two", "operator")).toBe(true);
+    await expect(
+      auth.updatePass(admin, pass.id, {
+        expires: new Date(clock - 1_000).toISOString(),
+      }),
+    ).rejects.toThrow("invalid_expiry");
+  });
 });

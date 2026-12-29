@@ -265,19 +265,20 @@ test("small-phone routes fit at 320px and 360px", async ({
 
   await openAccessPage(page, server);
   await expect(
-    page.getByRole("button", { name: "Users", exact: true }),
+    page.getByRole("link", { name: "Users", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Invites", exact: true }),
+    page.getByRole("link", { name: "Invites", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Invites", exact: true }).click();
+  await gotoApp(page, `${server.localUrl}/auth/invites`);
+  await expect(
+    page.getByRole("heading", { name: "Invites", exact: true }),
+  ).toBeVisible();
   await capture("access-invites");
-  const devicesTab = page.getByRole("button", {
-    name: "Devices",
-    exact: true,
-  });
-  await devicesTab.click();
-  await expect(devicesTab).toHaveAttribute("aria-pressed", "true");
+  await gotoApp(page, `${server.localUrl}/auth/devices`);
+  await expect(
+    page.getByRole("heading", { name: "Devices", exact: true }),
+  ).toBeVisible();
   await capture("access-devices");
 
   await page.setViewportSize(desktopViewport);

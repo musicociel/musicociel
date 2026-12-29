@@ -73,11 +73,11 @@ password. See [`config.example.yml`](./config.example.yml) for a complete exampl
 
 ## 1. Actors and composite principals
 
-| Actor      | Subject format                            | Lifetime                      | Admin?    | Groups?                              | Use case                                                                                                       |
-| ---------- | ----------------------------------------- | ----------------------------- | --------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| **User**   | `user:<id>`                               | Permanent                     | Yes       | Yes                                  | People signing in with a local password (`scrypt`) and/or linked OIDC identities. Can mint constrained PATs.   |
-| **Device** | `device:<id>`                             | Long-lived, explicitly paired | **Never** | Yes, within device-compatible rights | Shared devices such as displays and band tablets. Supports one-use pairing and reconnect token rotation.       |
-| **Pass**   | Ephemeral cookie containing pass-link IDs | Temporary and always finite   | **Never** | **Never**                            | Guests using temporary QR/share links. Pausing, expiring, or deleting the pass link revokes every use in O(1). |
+| Actor      | Subject format                            | Lifetime                    | Admin?    | Groups?                              | Use case                                                                                                                                                                          |
+| ---------- | ----------------------------------------- | --------------------------- | --------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **User**   | `user:<id>`                               | Permanent                   | Yes       | Yes                                  | People signing in with a local password (`scrypt`) and/or linked OIDC identities. Can mint constrained PATs.                                                                      |
+| **Device** | `device:<id>`                             | Long-lived once paired      | **Never** | Yes, within device-compatible rights | Shared devices such as displays and band tablets. Devices can be inventoried before pairing; pairing and reconnect links rotate credentials while preserving identity and access. |
+| **Pass**   | Ephemeral cookie containing pass-link IDs | Temporary and always finite | **Never** | **Never**                            | Guests using temporary QR/share links. Pausing, expiring, or deleting the pass link revokes every use in O(1).                                                                    |
 
 Additional wildcard grant subjects are:
 
@@ -85,7 +85,7 @@ Additional wildcard grant subjects are:
 - `user` — any active signed-in user;
 - `device` — any active paired device.
 
-A browser request can represent a **composite principal**: user session + paired-device credential + temporary passes + the public baseline. Effective rights are additive across those independent channels. Signing out removes the user session and local temporary passes, but never removes the paired-device credential. “Forget temporary access” clears local passes; “Forget this device” self-revokes the device credential.
+A browser request can represent a **composite principal**: user session + paired-device credential + temporary passes + the public baseline. Effective rights are additive across those independent channels. Signing out removes the user session and local temporary passes, but never removes the paired-device credential. “Forget temporary access” clears local passes; “Forget this device” removes that device identity and credential. Administrators can instead disconnect only the current credential (keeping the device and its access) or delete the device entirely.
 
 All authentication cookies (`musicociel_session`, `musicociel_device`, `musicociel_pass`, `musicociel_oidc_state`) are **`HttpOnly`**, **`SameSite=Lax`**, and **HMAC-SHA256 signed**; forged values are rejected before lookup. Ordinary first browser visits never create a device or cookie.
 
@@ -176,9 +176,9 @@ Display Groups are managed in the application at `/#/display-groups`; their acce
 Canonical join links are server URLs, not application hash routes:
 
 1. **Bootstrap invite (`/auth/join?i=<secret>`):** generated when zero admin users exist. Creates the first admin account through local signup or an allowed OIDC provider.
-2. **User invite (`/auth/join?i=<secret>`):** created by server administrators. It can grant scopes and group memberships, and offers local signup only when the rights it confers include `auth:localPassword`; provider signup/linking is controlled by the corresponding `auth:oidc:<provider>:signIn` right.
-3. **Guest pass (`/auth/join?p=<secret>`):** a finite temporary bearer link constrained by `passAllowed`. It can be paused or deleted centrally, and forgotten locally.
-4. **Device pairing / reconnect (`/auth/join?c=<secret>`):** a one-use, short-lived link created by administrators. It either pairs a new device or rotates the credential of an existing device while preserving its identity and grants.
+2. **User invite (`/auth/join?i=<secret>`):** created by server administrators. It can grant scopes and group memberships, and offers local signup only when the rights it confers include `auth:localPassword`; provider signup/linking is controlled by the corresponding `auth:oidc:<provider>:signIn` right. New invites default to one use and a seven-day expiration; administrators can explicitly change use limits, expiration, rights, groups, and disabled state for future redemptions.
+3. **Guest pass (`/auth/join?p=<secret>`):** a finite temporary bearer link constrained by `passAllowed`. Its label, expiration, rights, and paused state can be edited centrally; changes apply immediately to every browser using the link. It can be deleted centrally and forgotten locally.
+4. **Device pairing / reconnect (`/auth/join?c=<secret>`):** a one-use, short-lived link created by administrators. It either pairs a new device or rotates the credential of an existing device while preserving its identity and grants. Administrators may create an unpaired device first, assign its label, rights, and groups, and generate a pairing link later.
 
 ---
 
@@ -207,13 +207,18 @@ A PAT can be unrestricted within the user's PAT-eligible effective rights or nar
 Canonical server-served pages are:
 
 - `/auth/login` — sign-in, email verification, password reset;
-- `/auth/join` — invite, guest-pass, and device-pairing redemption;
+- `/auth/join` — invite, temporary-access, and device-pairing redemption;
 - `/auth/account` — profile, authentication methods, linked identities, PATs, temporary passes, and self-service device rename/forget;
-- `/auth/access` — scope access, users, groups, invites, guest passes, devices, and access locks;
+- `/auth/access` — scope access and administrator access locks;
+- `/auth/users` — user search, creation, password-policy settings, and user detail management;
+- `/auth/groups` — group search, creation, membership, and group detail management;
+- `/auth/devices` — device inventory, pairing/reconnect, credential disconnect, rights, groups, and deletion;
+- `/auth/invites` — invite creation and editable usage, expiration, rights, groups, and status;
+- `/auth/temporary-access` — temporary bearer-link creation and editable expiration, rights, and status;
 - `/auth/access?scope=<encoded>` — direct access management for one scope.
 
 There are no compatibility application routes for `/login` or `/join`.
 
-The server-admin access page has Users, Groups, Invites, Guest Passes, and Devices sections. Lists use server-side filtering and pagination. Permission forms select named users, groups, devices, and wildcard subjects through autocomplete rather than raw subject IDs. Non-admin scope managers can discover minimal directory entries needed for assignment, but subjects hidden by applicable locks are not offered for ordinary assignments.
+Entity lists use server-side filtering and pagination, and entity rows open dedicated detail pages. Permission forms select named users, groups, devices, and wildcard subjects through autocomplete rather than raw subject IDs. Non-admin scope managers can discover minimal directory entries needed for assignment, but subjects hidden by applicable locks are not offered for ordinary assignments.
 
-The scoped access UI presents ordered roles as simple access levels and places flat capabilities behind advanced permissions. Inactive and partially inactive ordinary grants caused by locks are visually distinguished. Admin-level grants are read-only for non-admin scope managers.
+The scoped access UI presents ordered roles as simple access levels and places flat capabilities behind advanced permissions. Inactive and partially inactive ordinary grants caused by locks are visually distinguished. Admin-level grants are read-only for non-admin scope managers. Password creation and change forms require confirmation, show password strength, and enforce the server-configured minimum length and character-class policy.

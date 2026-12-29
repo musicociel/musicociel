@@ -15,18 +15,20 @@ import {
   formatEntityJson,
   readJsonEntities,
 } from "./store.js";
-import type {
-  AccountUserInfo,
-  LinkedOidcIdentity,
-  PatInfo,
-  PatScope,
-  UserInfo,
+import {
+  normalizePasswordPolicy,
+  validatePasswordPolicy,
+  type AccountUserInfo,
+  type LinkedOidcIdentity,
+  type PasswordPolicy,
+  type PatInfo,
+  type PatScope,
+  type UserInfo,
 } from "./index.js";
 
 export const SESSION_COOKIE_NAME = "musicociel_session";
 export const PAT_PREFIX = "mcpat_";
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MIN_PASSWORD_LENGTH = 8;
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
@@ -152,12 +154,11 @@ function scryptAsync(password: string, salt: Buffer): Promise<Buffer> {
   });
 }
 
-export async function hashPassword(password: string): Promise<string> {
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    throw new Error(
-      `Password must be at least ${String(MIN_PASSWORD_LENGTH)} characters`,
-    );
-  }
+export async function hashPassword(
+  password: string,
+  policy?: Partial<PasswordPolicy>,
+): Promise<string> {
+  validatePasswordPolicy(password, policy);
   const salt = randomBytes(16);
   const derived = await scryptAsync(password, salt);
   return `scrypt$${salt.toString("hex")}$${derived.toString("hex")}`;
@@ -461,9 +462,15 @@ async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
 
 export async function createAccountStore(
   dataDir: string,
-  options: { now?: () => number; store?: AdminFileStore } = {},
+  options: {
+    now?: () => number;
+    store?: AdminFileStore;
+    passwordPolicy?: () => Partial<PasswordPolicy> | undefined;
+  } = {},
 ): Promise<AccountStore> {
   const now = options.now ?? (() => Date.now());
+  const passwordPolicy = () =>
+    normalizePasswordPolicy(options.passwordPolicy?.());
   const store = options.store ?? createDirFileStore(dataDir);
   const userTokensPath = join(dataDir, "user-tokens.json");
   const revokedSessionsPath = join(dataDir, "revoked-sessions.json");
@@ -665,7 +672,7 @@ export async function createAccountStore(
       const passwordHash =
         input.password === undefined
           ? undefined
-          : await hashPassword(input.password);
+          : await hashPassword(input.password, passwordPolicy());
       return serialize(async () => {
         if (users.some((u) => u.localUsername === username)) {
           throw new Error(`User "${username}" already exists`);
@@ -746,7 +753,7 @@ export async function createAccountStore(
     },
 
     async resetPassword(rawToken, password) {
-      const passwordHash = await hashPassword(password);
+      const passwordHash = await hashPassword(password, passwordPolicy());
       return serialize(async () => {
         const found = findValidUserToken(rawToken, "password-reset");
         if (!found) return undefined;
@@ -979,7 +986,7 @@ export async function createAccountStore(
           { status: 400 },
         );
       }
-      const passwordHash = await hashPassword(password);
+      const passwordHash = await hashPassword(password, passwordPolicy());
       return serialize(async () => {
         const target = findById(userId);
         if (!target || target.disabled) {
@@ -1028,7 +1035,7 @@ export async function createAccountStore(
     },
 
     async setPassword(id, password) {
-      const passwordHash = await hashPassword(password);
+      const passwordHash = await hashPassword(password, passwordPolicy());
       return serialize(async () => {
         const current = findById(id) ?? findByLocalUsername(id);
         if (!current || !current.localUsername) return false;

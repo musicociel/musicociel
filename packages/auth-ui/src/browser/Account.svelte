@@ -7,6 +7,8 @@
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { authClient, formatAuthUiDate, type UiConfig } from "./api";
   import DeviceCard from "./DeviceCard.svelte";
+  import ExpirationInput from "./ExpirationInput.svelte";
+  import PasswordFields from "./PasswordFields.svelte";
   import PassList from "./PassList.svelte";
   import type { PatInfo } from "@musicociel/auth/client";
   import type { AuthUiMessages } from "./messages";
@@ -30,9 +32,13 @@
   let email = $state(initialEmail());
   let username = $state(initialUsername());
   let password = $state("");
+  let confirmPassword = $state("");
+  let passwordValid = $state(false);
   let tokens = $state<PatInfo[]>([]);
   let tokenLabel = $state("");
-  let expiresDays = $state("90");
+  let tokenExpiry = $state<string | null>(
+    new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString(),
+  );
   let unrestricted = $state(true);
   let selectedRights = $state<Record<string, boolean>>({});
   let createdToken = $state("");
@@ -93,6 +99,7 @@
 
   async function saveLocal(event: Event) {
     event.preventDefault();
+    if (!passwordValid) return;
     busy = true;
     error = "";
     try {
@@ -101,6 +108,7 @@
         password,
       });
       password = "";
+      confirmPassword = "";
       notice = t("accessGranted");
       await onChanged();
     } catch (cause) {
@@ -128,10 +136,15 @@
     error = "";
     createdToken = "";
     try {
-      const days = Number(expiresDays);
+      const expiresInDays = tokenExpiry
+        ? Math.max(
+            1,
+            Math.ceil((Date.parse(tokenExpiry) - Date.now()) / 86_400_000),
+          )
+        : undefined;
       const created = await authClient.createToken({
         label: tokenLabel.trim(),
-        ...(Number.isFinite(days) && days > 0 ? { expiresInDays: days } : {}),
+        ...(expiresInDays !== undefined ? { expiresInDays } : {}),
         ...(unrestricted ? {} : { scopes: selectedScopes() }),
       });
       createdToken = created.token;
@@ -279,72 +292,73 @@
                 ? t("changeLocalPassword")
                 : t("setLocalPassword")}
             </h3>
-            <div class="grid gap-3 sm:grid-cols-2">
-              <Field label={t("username")}>
-                <input
-                  class={inputClass}
-                  bind:value={username}
-                  autocomplete="username"
-                  required
-                />
-              </Field>
-              <Field label={t("newPassword")}>
-                <input
-                  class={inputClass}
-                  type="password"
-                  bind:value={password}
-                  autocomplete="new-password"
-                  minlength="8"
-                  required
-                />
-              </Field>
-            </div>
+            <Field label={t("username")}>
+              <input
+                class={inputClass}
+                bind:value={username}
+                autocomplete="username"
+                required
+              />
+            </Field>
+            <PasswordFields
+              bind:password
+              bind:confirm={confirmPassword}
+              bind:valid={passwordValid}
+              policy={config.passwordPolicy}
+              {t}
+            />
             <div>
-              <Button variant="secondary" type="submit" disabled={busy}>
+              <Button
+                variant="secondary"
+                type="submit"
+                disabled={busy || !passwordValid}
+              >
                 {t("savePassword")}
               </Button>
             </div>
           </form>
         {/if}
-        <section class="grid gap-2">
-          <h3 class="font-medium">{t("linkedIdentities")}</h3>
-          {#if user.identities.length === 0}
-            <p class="text-sm text-neutral-500">{t("noLinkedIdentities")}</p>
-          {:else}
-            <ul class="grid gap-2">
-              {#each user.identities as identity (`${identity.provider}:${identity.subject}`)}
-                <li
-                  class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
-                >
-                  <span class="min-w-0 truncate text-sm">
-                    <strong>{identity.provider}</strong> · {identity.username ??
-                      identity.email ??
-                      identity.subject}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onclick={() =>
-                      void unlink(identity.provider, identity.subject)}
+        {#if config.providers.length > 0}
+          <section class="grid gap-2">
+            <h3 class="font-medium">{t("linkedIdentities")}</h3>
+            {#if user.identities.length === 0}
+              <p class="text-sm text-neutral-500">{t("noLinkedIdentities")}</p>
+            {:else}
+              <ul class="grid gap-2">
+                {#each user.identities as identity (`${identity.provider}:${identity.subject}`)}
+                  <li
+                    class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
                   >
-                    {t("unlink")}
-                  </Button>
-                </li>
+                    <span class="min-w-0 truncate text-sm">
+                      <strong>{identity.provider}</strong> · {identity.username ??
+                        identity.email ??
+                        identity.subject}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onclick={() =>
+                        void unlink(identity.provider, identity.subject)}
+                    >
+                      {t("unlink")}
+                    </Button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            <div class="flex flex-wrap gap-2">
+              {#each config.providers.filter((provider) => provider.signInAllowed !== false) as provider (provider.id)}
+                <a
+                  class="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium dark:border-neutral-700"
+                  href={linkUrl(provider.id)}
+                >
+                  {t("link")}
+                  {provider.name}
+                </a>
               {/each}
-            </ul>
-          {/if}
-          <div class="flex flex-wrap gap-2">
-            {#each config.providers.filter((provider) => provider.signInAllowed !== false) as provider (provider.id)}
-              <a
-                class="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium dark:border-neutral-700"
-                href={linkUrl(provider.id)}
-              >
-                {t("link")}
-                {provider.name}
-              </a>
-            {/each}
-          </div>
-        </section>
+            </div>
+          </section>
+        {/if}
       </div>
     </Card>
 
@@ -374,15 +388,12 @@
               <Field label={t("tokenLabel")}>
                 <input class={inputClass} bind:value={tokenLabel} required />
               </Field>
-              <Field label={t("expirationDays")}>
-                <input
-                  class={inputClass}
-                  type="number"
-                  min="1"
-                  max="3650"
-                  bind:value={expiresDays}
-                />
-              </Field>
+              <ExpirationInput
+                bind:value={tokenExpiry}
+                allowNever
+                {locale}
+                {t}
+              />
             </div>
             <label class="flex items-center gap-2 text-sm">
               <input type="checkbox" bind:checked={unrestricted} />

@@ -11,9 +11,7 @@ import {
   createAdminViaBootstrap,
   createGuestPassFromUi,
   joinSession,
-  openAccessPage,
   openMoreMenu,
-  openAuthAccessPage,
   openSessionPanel,
   submitSignIn,
   signIn,
@@ -156,7 +154,8 @@ async function acceptGroupInvite(
   await gotoApp(page, inviteUrl);
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Display name").fill(name);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("New password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
   await page
     .locator("form")
     .getByRole("button", { name: "Create an account", exact: true })
@@ -565,7 +564,7 @@ test("admins disable, re-enable, and delete users", async ({
   let memberContext: BrowserContext | undefined;
   try {
     await authenticateAsAdmin(page, server);
-    await addUserViaAccess(page, server, {
+    const userId = await addUserViaAccess(page, server, {
       username,
       name: displayName,
       password: userPassword,
@@ -575,12 +574,10 @@ test("admins disable, re-enable, and delete users", async ({
     await signIn(member, server.localUrl, username, userPassword);
     await expectSignedInAs(member, displayName);
 
-    await openAccessPage(page, server);
-    const userRow = () =>
-      page.getByRole("listitem").filter({ hasText: displayName });
-    await userRow().getByRole("button", { name: "Pause", exact: true }).click();
+    await gotoApp(page, `${server.localUrl}/auth/users/${userId}`);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
     await expect(
-      userRow().getByRole("button", { name: "Resume", exact: true }),
+      page.getByRole("button", { name: "Resume", exact: true }),
     ).toBeVisible();
     await member.reload();
     await submitSignIn(member, server.localUrl, username, userPassword);
@@ -588,17 +585,14 @@ test("admins disable, re-enable, and delete users", async ({
       "Incorrect username or password.",
     );
 
-    await userRow()
-      .getByRole("button", { name: "Resume", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
     await signIn(member, server.localUrl, username, userPassword);
     await expectSignedInAs(member, displayName);
 
-    await userRow()
-      .getByRole("button", { name: "Delete", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     await answerConfirmDialog(page, "Delete", "Delete");
-    await expect(userRow()).toHaveCount(0);
+    await expect(page).toHaveURL(/\/auth\/?users$/u);
+    await expect(page.getByText(displayName, { exact: true })).toHaveCount(0);
     await member.reload();
     await submitSignIn(member, server.localUrl, username, userPassword);
     await expect(member.getByRole("alert")).toHaveText(
@@ -644,6 +638,9 @@ test("changing a password keeps the current session, revokes another, and manage
     await gotoApp(current, `${server.localUrl}/auth/account`);
     await current.getByLabel("Username", { exact: true }).fill(username);
     await current.getByLabel("New password", { exact: true }).fill(newPassword);
+    await current
+      .getByLabel("Confirm password", { exact: true })
+      .fill(newPassword);
     await current
       .getByRole("button", { name: "Save password", exact: true })
       .click();
@@ -751,19 +748,19 @@ test("a follower Guest QR follows the live song and loses access when paused", a
     await expect(hostSong).toHaveText("Be Thou My Vision");
     await expect(guestSong).toHaveText("Be Thou My Vision");
 
-    await openAuthAccessPage(page, `session:${roomId}`);
+    await gotoApp(
+      page,
+      `${server.localUrl}/auth/temporary-access/${encodeURIComponent(pass.id)}`,
+    );
     const share = page.getByRole("main");
-    const passCard = share
-      .locator("li")
-      .filter({ has: page.getByText("Follower Guest QR", { exact: true }) });
     const paused = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/auth/passes/${pass.id}` &&
         response.request().method() === "PATCH",
     );
-    await passCard.getByRole("button", { name: "Pause", exact: true }).click();
+    await share.getByRole("button", { name: "Pause", exact: true }).click();
     expect((await paused).status()).toBe(200);
-    await expect(passCard.getByText("Paused", { exact: true })).toBeVisible();
+    await expect(share.getByText("Paused", { exact: true })).toBeVisible();
     await expect
       .poll(() =>
         guest.evaluate(async (id) => {

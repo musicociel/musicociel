@@ -12,9 +12,7 @@
     type UiConfig,
     type UiScope,
   } from "./api";
-  import ShareLink from "./ShareLink.svelte";
   import SubjectPicker from "./SubjectPicker.svelte";
-  import AdminPanel from "./AdminPanel.svelte";
   import type { AuthUiMessages } from "./messages";
 
   interface Props {
@@ -80,10 +78,6 @@
   }
 
   let passes = $state<PassRow[]>([]);
-  let passLabel = $state("");
-  let passMinutes = $state(720);
-  let passRole = $state("");
-  let newPassLink = $state("");
 
   const manageableScopes = $derived(
     config.scopes.filter((scope) => scope.canManage || config.isAdmin),
@@ -212,21 +206,11 @@
     return scope.orderedRoles[0] ?? scope.roles[0]?.role ?? "";
   }
 
-  function defaultPassRole(scope: UiScope): string {
-    return (
-      scope.orderedRoles.find(
-        (role) =>
-          scope.roles.find((candidate) => candidate.role === role)?.passAllowed,
-      ) ?? ""
-    );
-  }
-
   $effect(() => {
     if (!currentScope) return;
     if (!selectedTier || !currentScope.orderedRoles.includes(selectedTier)) {
       selectedTier = defaultTier(currentScope);
     }
-    if (!passRole) passRole = defaultPassRole(currentScope);
   });
 
   $effect(() => {
@@ -309,7 +293,6 @@
     );
     if (descriptor) {
       selectedTier = defaultTier(descriptor);
-      passRole = defaultPassRole(descriptor);
     }
     const url = new URL(window.location.href);
     url.searchParams.set("scope", scope);
@@ -457,54 +440,9 @@
     }
   }
 
-  async function createScopedPass(event: Event) {
-    event.preventDefault();
-    if (!currentScope || !passRole) return;
-    error = "";
-    newPassLink = "";
-    try {
-      const body = await authClient.createPass({
-        label: passLabel.trim() || currentScope.label,
-        expiresInMinutes: passMinutes,
-        grants: [{ scope: selectedScope, roles: [passRole] }],
-      });
-      newPassLink = `${window.location.origin}/auth/join?p=${encodeURIComponent(body.pass.secret ?? "")}`;
-      passLabel = "";
-      await loadPasses(selectedScope);
-    } catch (cause) {
-      error = errorText(cause);
-    }
-  }
-
-  async function setPassDisabled(row: PassRow, disabled: boolean) {
-    try {
-      await authClient.updatePass(row.id, { disabled });
-      await loadPasses(selectedScope);
-    } catch (cause) {
-      error = errorText(cause);
-    }
-  }
-
-  async function deletePass(row: PassRow) {
-    try {
-      await authClient.deletePass(row.id);
-      await loadPasses(selectedScope);
-    } catch (cause) {
-      error = errorText(cause);
-    }
-  }
-
   $effect(() => {
     if (selectedScope) {
       selectedTier = currentScope ? defaultTier(currentScope) : "";
-      passRole =
-        currentScope?.orderedRoles.find(
-          (role) =>
-            currentScope.roles.find((candidate) => candidate.role === role)
-              ?.passAllowed,
-        ) ??
-        currentScope?.roles.find((role) => role.passAllowed)?.role ??
-        "";
       void loadGrants(selectedScope);
       void loadPasses(selectedScope);
     }
@@ -538,7 +476,7 @@
           {#each filteredScopes as scope (scope.scope)}
             <button
               type="button"
-              class={`rounded-lg px-3 py-2 text-left text-sm ${scope.scope === selectedScope ? "bg-brand-100 font-semibold text-brand-900 dark:bg-brand-950 dark:text-brand-100" : "hover:bg-neutral-100 dark:hover:bg-neutral-800"}`}
+              class={`rounded-lg border px-3 py-2 text-left text-sm shadow-sm transition ${scope.scope === selectedScope ? "border-brand-300 bg-brand-100 font-semibold text-brand-900 dark:border-brand-800 dark:bg-brand-950 dark:text-brand-100" : "border-neutral-200 bg-white hover:border-brand-300 hover:bg-brand-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-brand-800"}`}
               onclick={() => chooseScope(scope.scope)}
             >
               <span class="block truncate" title={scope.scope}>
@@ -801,83 +739,39 @@
           {#if currentScope.roles.some((role) => role.passAllowed)}
             <Card>
               <div class="grid gap-4">
-                <h3 class="text-lg font-semibold">{t("guestPasses")}</h3>
-                <form class="grid gap-3" onsubmit={createScopedPass}>
-                  <div
-                    class="grid gap-3 md:grid-cols-[minmax(0,1fr)_10rem_10rem_auto]"
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="text-lg font-semibold">{t("temporaryAccess")}</h3>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onclick={() =>
+                      (window.location.href = `/auth/temporary-access?scope=${encodeURIComponent(selectedScope)}`)}
                   >
-                    <Field label={t("passLabel")}>
-                      <input class={inputClass} bind:value={passLabel} />
-                    </Field>
-                    <Field label={t("accessLevel")}>
-                      <select class={inputClass} bind:value={passRole}>
-                        {#each currentScope.orderedRoles.filter((role) => currentScope.roles.find((candidate) => candidate.role === role)?.passAllowed) as role (role)}
-                          <option value={role}>
-                            {roleLabel(currentScope, role)}
-                          </option>
-                        {/each}
-                      </select>
-                    </Field>
-                    <Field label={t("expiresInMinutes")}>
-                      <input
-                        class={inputClass}
-                        type="number"
-                        min="1"
-                        bind:value={passMinutes}
-                      />
-                    </Field>
-                    <div class="flex items-end">
-                      <Button variant="secondary" type="submit">
-                        {t("createPass")}
-                      </Button>
-                    </div>
-                  </div>
-                </form>
-                {#if newPassLink}
-                  <div class="grid gap-2">
-                    <p class="text-sm font-medium">{t("passCreatedCopyNow")}</p>
-                    <ShareLink
-                      value={newPassLink}
-                      {t}
-                      onCopied={() => (notice = t("copied"))}
-                      onCopyFailed={() => (error = t("copyFailed"))}
-                    />
-                  </div>
-                {/if}
+                    {t("createTemporaryAccess")}
+                  </Button>
+                </div>
                 {#if passes.length === 0}
-                  <p class="text-sm text-neutral-500">{t("noGuestPasses")}</p>
+                  <p class="text-sm text-neutral-500">
+                    {t("noTemporaryAccess")}
+                  </p>
                 {:else}
                   <ul class="grid gap-2">
                     {#each passes as pass (pass.id)}
-                      <li
-                        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700"
-                      >
-                        <div class="min-w-0">
-                          <p class="truncate font-medium">{pass.label}</p>
-                          <p class="text-xs text-neutral-500">
-                            {t("expires")}: {pass.expires
-                              ? formatAuthUiDate(pass.expires, locale)
-                              : ""}
-                          </p>
+                      <li>
+                        <a
+                          href={`/auth/temporary-access/${encodeURIComponent(pass.id)}`}
+                          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-sm transition hover:border-brand-300 dark:border-neutral-700"
+                        >
+                          <div class="min-w-0">
+                            <p class="truncate font-medium">{pass.label}</p>
+                            <p class="text-xs text-neutral-500">
+                              {t("expires")}: {pass.expires
+                                ? formatAuthUiDate(pass.expires, locale)
+                                : ""}
+                            </p>
+                          </div>
                           {#if pass.disabled}<Badge>{t("paused")}</Badge>{/if}
-                        </div>
-                        <div class="flex gap-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onclick={() =>
-                              void setPassDisabled(pass, !pass.disabled)}
-                          >
-                            {pass.disabled ? t("resume") : t("pause")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onclick={() => void deletePass(pass)}
-                          >
-                            {t("revoke")}
-                          </Button>
-                        </div>
+                        </a>
                       </li>
                     {/each}
                   </ul>
@@ -891,8 +785,6 @@
   </div>
 
   {#if config.isAdmin}
-    {#if !selectedScope}<AdminPanel {config} {locale} {t} />{/if}
-
     <Card>
       <div class="grid gap-4">
         <div class="flex items-center justify-between gap-2">

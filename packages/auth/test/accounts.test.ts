@@ -44,6 +44,43 @@ describe("local accounts, sessions, and PATs", () => {
     expect(await verifyPasswordHash("anything", "bad-format")).toBe(false);
   });
 
+  it("enforces configurable password length and complexity policy", async () => {
+    const policy = {
+      minLength: 12,
+      requireLowercase: true,
+      requireUppercase: true,
+      requireDigit: true,
+      requireSymbol: true,
+    };
+    await expect(hashPassword("short", policy)).rejects.toThrow(/at least 12/);
+    await expect(hashPassword("alllowercase1!", policy)).rejects.toThrow(
+      /uppercase/,
+    );
+    await expect(hashPassword("ALLUPPERCASE1!", policy)).rejects.toThrow(
+      /lowercase/,
+    );
+    await expect(hashPassword("NoDigitsHere!", policy)).rejects.toThrow(
+      /digit/,
+    );
+    await expect(hashPassword("NoSymbols123", policy)).rejects.toThrow(
+      /symbol/,
+    );
+    await expect(hashPassword("StrongPassword1!", policy)).resolves.toMatch(
+      /^scrypt\$/u,
+    );
+
+    const dir = await makeTempDir();
+    const store = await createAccountStore(dir, {
+      passwordPolicy: () => policy,
+    });
+    await expect(
+      store.createUser({ username: "alice", password: "weak" }),
+    ).rejects.toThrow(/at least 12/);
+    await expect(
+      store.createUser({ username: "alice", password: "StrongPassword1!" }),
+    ).resolves.toMatchObject({ localUsername: "alice" });
+  });
+
   it("manages local users, sessions, password changes, and disabling", async () => {
     const dir = await makeTempDir();
     let clock = Date.parse("2026-01-01T00:00:00Z");
