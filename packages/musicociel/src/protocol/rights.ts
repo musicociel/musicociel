@@ -29,10 +29,12 @@ export type ScopeKind =
 
 export function scopeKind(scope: string): ScopeKind | undefined {
   if (scope === "server") return "server";
-  if (/^library:.+$/u.test(scope)) return "library";
-  if (/^session:.+$/u.test(scope)) return "session";
-  if (/^display:.+$/u.test(scope)) return "display";
-  if (/^displayGroup:.+$/u.test(scope)) return "displayGroup";
+  if (scope === "library:" || /^library:.+$/u.test(scope)) return "library";
+  if (scope === "session:" || /^session:.+$/u.test(scope)) return "session";
+  if (scope === "display:" || /^display:.+$/u.test(scope)) return "display";
+  if (scope === "displayGroup:" || /^displayGroup:.+$/u.test(scope)) {
+    return "displayGroup";
+  }
   return undefined;
 }
 

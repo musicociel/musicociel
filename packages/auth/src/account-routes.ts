@@ -3,10 +3,13 @@ import {
   AUTH_LOCAL_PASSWORD_ROLE,
   AUTH_METHOD_SCOPE,
   AUTH_OIDC_SIGN_IN_ROLE,
+  ELEVATION_TTL_MS,
   oidcSignInScope,
   safeSameOriginUrl,
   userSubject,
+  isElevatedUser,
   validRolesForScope,
+  type AccountUserInfo,
   type AuthPolicy,
   type PatScope,
   type Principal,
@@ -22,6 +25,7 @@ import {
   type AccountStore,
 } from "./accounts.js";
 import { createDirectory, type DirectoryKind } from "./directory.js";
+import { authMutationRequiresElevation } from "./elevation.js";
 import type { OidcManager } from "./oidc.js";
 import type { AuthEngine } from "./server.js";
 
@@ -35,6 +39,10 @@ function isValidRight(
   right: string,
 ): boolean {
   return validRolesForScope(policy, scope).includes(right);
+}
+
+function validEmail(email: string): boolean {
+  return email.length <= 320 && /^[^@\s]+@[^@\s]+$/u.test(email);
 }
 
 function accountErrorCode(error: unknown, fallback: string): string {
@@ -178,8 +186,30 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   >();
   let lastPrune = Number.NEGATIVE_INFINITY;
 
+  function principalUser(
+    user: ReturnType<typeof accounts.listUsers>[number],
+  ): NonNullable<Principal["user"]> {
+    return {
+      id: user.id,
+      name: user.name,
+      ...(user.email ? { email: user.email } : {}),
+      ...(user.emailVerified !== undefined
+        ? { emailVerified: user.emailVerified }
+        : {}),
+      ...(user.localUsername ? { localUsername: user.localUsername } : {}),
+      identities: user.identities.map((identity) => ({ ...identity })),
+      groups: [],
+    };
+  }
+
   function canUseLocalPassword(user: NonNullable<Principal["user"]>): boolean {
     return auth.can({ user }, AUTH_METHOD_SCOPE, AUTH_LOCAL_PASSWORD_ROLE);
+  }
+
+  function canAccountUseLocalPassword(
+    user: ReturnType<typeof accounts.listUsers>[number],
+  ): boolean {
+    return canUseLocalPassword(principalUser(user));
   }
 
   function canUseOidcProvider(
@@ -290,6 +320,37 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     });
   }
 
+  function sendEmailChangeNotification(
+    oldEmail: string,
+    name: string,
+    newEmail: string,
+  ): void {
+    sendLater({
+      to: oldEmail,
+      subject: `${ctx.appName} e-mail change requested`,
+      text: [
+        `Hello ${name},`,
+        "",
+        `A change of your ${ctx.appName} e-mail address to ${newEmail} was requested.`,
+        "The new address will only replace this one after it is verified.",
+        "If you did not request this change, sign in and review your account security.",
+      ].join("\n"),
+    });
+  }
+
+  function sendEmailRemovalNotification(oldEmail: string, name: string): void {
+    sendLater({
+      to: oldEmail,
+      subject: `${ctx.appName} e-mail removed`,
+      text: [
+        `Hello ${name},`,
+        "",
+        `Your ${ctx.appName} e-mail address was removed.`,
+        "If you did not request this change, sign in and review your account security.",
+      ].join("\n"),
+    });
+  }
+
   return async function handleAccountRoutes(
     req: IncomingMessage,
     res: ServerResponse,
@@ -302,6 +363,13 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     const remote =
       ctx.clientAddress?.(req) ?? req.socket.remoteAddress ?? "unknown";
     const secure = ctx.isSecureRequest(req);
+
+    if (authMutationRequiresElevation(method, pathname)) {
+      if (principal.user && !isElevatedUser(principal.user)) {
+        ctx.writeJson(res, 403, { error: "elevation_required" });
+        return true;
+      }
+    }
 
     // PATs are restricted to data/git APIs and may never mutate auth, accounts, or tokens.
     if (
@@ -485,19 +553,21 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 429, { error: "rate_limited" });
         return true;
       }
+      const claimed = accounts.findUserByLocalUsername(body.username);
+      const localPasswordAllowed = Boolean(
+        claimed && !claimed.disabled && canAccountUseLocalPassword(claimed),
+      );
       const user = await accounts.verifyLocalCredentials(
         body.username,
         body.password,
       );
-      if (!user) {
+      if (!user || !localPasswordAllowed) {
         ctx.writeJson(res, 401, { error: "invalid_credentials" });
         return true;
       }
-      if (!canUseLocalPassword(user)) {
-        ctx.writeJson(res, 403, { error: "local_password_not_allowed" });
-        return true;
-      }
-      const session = await accounts.createSession(user, "local");
+      const session = await accounts.createSession(user, "local", undefined, {
+        elevated: true,
+      });
       ctx.writeJson(
         res,
         200,
@@ -542,7 +612,12 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       const inviteAllowed =
         typeof body.inviteSecret === "string" &&
         auth.allowsLocalSignupForInvite(body.inviteSecret);
-      if (!inviteAllowed) {
+      const publicAllowed = auth.can(
+        {},
+        AUTH_METHOD_SCOPE,
+        AUTH_LOCAL_PASSWORD_ROLE,
+      );
+      if (!inviteAllowed && !publicAllowed) {
         ctx.writeJson(res, 403, { error: "signup_disabled" });
         return true;
       }
@@ -574,7 +649,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           }
           redeemed = true;
         }
-        const session = await accounts.createSession(user, "local");
+        const session = await accounts.createSession(user, "local", undefined, {
+          elevated: true,
+        });
         ctx.writeJson(
           res,
           201,
@@ -650,6 +727,12 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           returnTo,
           ...(isLink && principal.user
             ? { linkUserId: principal.user.id }
+            : {}),
+          ...(!isLink &&
+          url.searchParams.get("reauth") === "1" &&
+          principal.user &&
+          principal.patId === undefined
+            ? { reauthUserId: principal.user.id }
             : {}),
           ...(inviteSecret ? { inviteSecret } : {}),
           secureCookie: secure,
@@ -738,29 +821,49 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           result.providerId,
           result.identity.subject,
         );
-        const candidateUser = {
-          id: existing?.id ?? "oidc-pending",
-          name: existing?.name ?? result.identity.username ?? "OIDC user",
-          ...((existing?.email ?? result.identity.email)
-            ? { email: existing?.email ?? result.identity.email }
-            : {}),
-          ...(existing?.localUsername
-            ? { localUsername: existing.localUsername }
-            : {}),
-          identities: existing?.identities ?? [],
-          groups: result.identity.groups,
-          provider: result.providerId,
-        };
+        if (
+          result.reauthUserId &&
+          (!principal.user ||
+            principal.user.id !== result.reauthUserId ||
+            existing?.id !== result.reauthUserId)
+        ) {
+          res.writeHead(302, {
+            Location: authLoginLocation("oidc_reauth_mismatch"),
+            "Set-Cookie": result.clearStateCookie,
+            "Cache-Control": "no-store",
+          });
+          res.end();
+          return true;
+        }
+        const candidateUser = existing
+          ? {
+              id: existing.id,
+              name: existing.name,
+              ...((existing.email ?? result.identity.email)
+                ? { email: existing.email ?? result.identity.email }
+                : {}),
+              ...(existing.localUsername
+                ? { localUsername: existing.localUsername }
+                : {}),
+              identities: existing.identities,
+              groups: result.identity.groups,
+              provider: result.providerId,
+            }
+          : undefined;
         const inviteAllowsSignup = result.inviteSecret
           ? auth.allowsOidcSignupForInvite(
               result.inviteSecret,
               result.providerId,
             )
           : false;
-        if (
-          !canUseOidcProvider(candidateUser, result.providerId) &&
-          !inviteAllowsSignup
-        ) {
+        const signInAllowed = candidateUser
+          ? canUseOidcProvider(candidateUser, result.providerId)
+          : auth.can(
+              {},
+              oidcSignInScope(result.providerId),
+              AUTH_OIDC_SIGN_IN_ROLE,
+            );
+        if (!signInAllowed && !inviteAllowsSignup) {
           res.writeHead(302, {
             Location: authLoginLocation("oidc_signin_not_allowed"),
             "Set-Cookie": result.clearStateCookie,
@@ -807,6 +910,8 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             const session = await accounts.createSession(
               user,
               result.providerId,
+              undefined,
+              { elevated: true },
             );
             res.writeHead(302, {
               Location: resolved,
@@ -822,7 +927,14 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             return true;
           }
         }
-        const session = await accounts.createSession(user, result.providerId);
+        const session = await accounts.createSession(
+          user,
+          result.providerId,
+          undefined,
+          {
+            elevated: true,
+          },
+        );
         res.writeHead(302, {
           Location: returnTo,
           "Set-Cookie": [
@@ -843,6 +955,85 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         });
         res.end();
       }
+      return true;
+    }
+
+    if (pathname === "/api/auth/me/elevate" && method === "POST") {
+      if (!principal.user) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body === "aborted") return true;
+      if (body === "too_large") {
+        ctx.writeJson(res, 413, { error: "body_too_large" });
+        return true;
+      }
+      if (body === "invalid" || typeof body.password !== "string") {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      const account = accounts.getUser(principal.user.id);
+      if (!account?.localUsername) {
+        ctx.writeJson(res, 400, { error: "password_unavailable" });
+        return true;
+      }
+      if (!canAccountUseLocalPassword(account)) {
+        ctx.writeJson(res, 403, { error: "local_password_not_allowed" });
+        return true;
+      }
+      if (
+        !allowAttempt(
+          `elevate:${remote}:${principal.user.id}`,
+          MAX_AUTH_ATTEMPTS,
+        )
+      ) {
+        ctx.writeJson(res, 429, { error: "rate_limited" });
+        return true;
+      }
+      const verified = await accounts.verifyLocalCredentials(
+        account.localUsername,
+        body.password,
+      );
+      if (!verified || verified.id !== principal.user.id) {
+        ctx.writeJson(res, 401, { error: "invalid_credentials" });
+        return true;
+      }
+      const sessionToken = sessionTokenFromCookie(
+        req.headers.cookie,
+        auth.cookieSigner,
+      );
+      const elevated = sessionToken
+        ? await accounts.elevateSession(sessionToken, ELEVATION_TTL_MS)
+        : undefined;
+      if (!elevated) {
+        ctx.writeJson(res, 401, { error: "sign_in_required" });
+        return true;
+      }
+      const remainingTtlMs = principal.user.sessionHash
+        ? sessionRemainingTtlMs(
+            principal.user.sessionHash,
+            ctx.now?.() ?? Date.now(),
+          )
+        : undefined;
+      ctx.writeJson(
+        res,
+        200,
+        { elevatedUntil: elevated.elevatedUntil },
+        {
+          "Set-Cookie": sessionCookieHeader(elevated.token, auth.cookieSigner, {
+            secure,
+            ...(remainingTtlMs !== undefined
+              ? { maxAgeSeconds: Math.floor(remainingTtlMs / 1000) }
+              : {}),
+          }),
+          "Cache-Control": "no-store",
+        },
+      );
       return true;
     }
 
@@ -888,7 +1079,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       return true;
     }
 
-    // Set or update local username/password on the signed-in user's account
+    // Set or update local sign-in username/password on the signed-in user's account
     if (pathname === "/api/auth/me/local" && method === "POST") {
       if (!principal.user) {
         ctx.writeJson(res, 401, { error: "sign_in_required" });
@@ -904,11 +1095,11 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 413, { error: "body_too_large" });
         return true;
       }
-      if (
-        typeof body === "string" ||
-        typeof body.username !== "string" ||
-        typeof body.password !== "string"
-      ) {
+      const hasUsername =
+        body !== "invalid" && typeof body.username === "string";
+      const hasPassword =
+        body !== "invalid" && typeof body.password === "string";
+      if (body === "invalid" || (!hasUsername && !hasPassword)) {
         ctx.writeJson(res, 400, { error: "invalid_request" });
         return true;
       }
@@ -917,12 +1108,35 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         return true;
       }
       try {
-        const rotatingPassword = accounts.hasLocalPassword(principal.user.id);
-        const updated = await accounts.setLocalCredential(
-          principal.user.id,
-          body.username,
-          body.password,
-        );
+        const rotatingPassword =
+          hasPassword && accounts.hasLocalPassword(principal.user.id);
+        let updated: AccountUserInfo | undefined;
+        if (hasPassword && hasUsername) {
+          updated = await accounts.setLocalCredential(
+            principal.user.id,
+            body.username as string,
+            body.password as string,
+          );
+        } else if (hasPassword) {
+          if (!principal.user.localUsername) {
+            ctx.writeJson(res, 400, { error: "username_required" });
+            return true;
+          }
+          const changed = await accounts.setPassword(
+            principal.user.id,
+            body.password as string,
+          );
+          updated = changed ? accounts.getUser(principal.user.id) : undefined;
+        } else {
+          updated = await accounts.setLocalUsername(
+            principal.user.id,
+            body.username as string,
+          );
+        }
+        if (!updated) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
         const headers: Record<string, string> = { "Cache-Control": "no-store" };
         if (rotatingPassword && principal.user.sessionHash) {
           const isOidcSession =
@@ -950,6 +1164,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
               sessionUser,
               sessionProvider,
               remainingTtlMs,
+              {
+                ...(isElevatedUser(principal.user)
+                  ? {
+                      elevatedUntilMs: Date.parse(
+                        principal.user.elevatedUntil!,
+                      ),
+                    }
+                  : {}),
+              },
             );
             headers["Set-Cookie"] = sessionCookieHeader(
               session.token,
@@ -982,6 +1205,10 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 401, { error: "sign_in_required" });
         return true;
       }
+      if (principal.patId !== undefined) {
+        ctx.writeJson(res, 403, { error: "pat_forbidden" });
+        return true;
+      }
       const body = await readJsonBody(req);
       if (body === "aborted") return true;
       if (body === "too_large") {
@@ -992,8 +1219,38 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         body !== "invalid" && typeof body.email === "string"
           ? body.email.trim()
           : "";
-      if (!email || email.length > 320 || !/^[^@\s]+@[^@\s]+$/u.test(email)) {
+      if (body === "invalid" || typeof body.email !== "string") {
+        ctx.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      if (!email) {
+        const current = accounts.getUser(principal.user.id);
+        if (!current) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        const updated = await accounts.updateUser(current.id, { email: null });
+        if (!updated) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        if (current.email) {
+          sendEmailRemovalNotification(current.email, current.name);
+        }
+        ctx.writeJson(
+          res,
+          200,
+          { user: updated, verificationSent: false },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      if (!validEmail(email)) {
         ctx.writeJson(res, 400, { error: "invalid_email" });
+        return true;
+      }
+      if (!ctx.mailer || !ctx.publicUrl) {
+        ctx.writeJson(res, 503, { error: "email_verification_unavailable" });
         return true;
       }
       if (
@@ -1011,35 +1268,46 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 429, { error: "rate_limited" });
         return true;
       }
-      const updated = await accounts.updateUser(principal.user.id, { email });
-      if (!updated) {
+      const current = accounts.getUser(principal.user.id);
+      if (!current) {
         ctx.writeJson(res, 404, { error: "not_found" });
         return true;
+      }
+      if (
+        current.email?.toLowerCase() === email.toLowerCase() &&
+        current.emailVerified === true
+      ) {
+        ctx.writeJson(
+          res,
+          200,
+          { user: current, verificationSent: false },
+          { "Cache-Control": "no-store" },
+        );
+        return true;
+      }
+      const created = await accounts.createUserToken({
+        userId: current.id,
+        purpose: "email-verify",
+        expiresInMs: EMAIL_VERIFY_TTL_MS,
+        email,
+      });
+      if (!created?.email) {
+        ctx.writeJson(res, 400, { error: "invalid_email" });
+        return true;
+      }
+      sendVerificationLink(created.email, current.name, created.token);
+      if (
+        current.email &&
+        current.email.toLowerCase() !== created.email.toLowerCase()
+      ) {
+        sendEmailChangeNotification(current.email, current.name, created.email);
       }
       ctx.writeJson(
         res,
         200,
-        { user: updated },
+        { user: current, verificationSent: true },
         { "Cache-Control": "no-store" },
       );
-      if (
-        updated.email &&
-        updated.emailVerified !== true &&
-        ctx.mailer &&
-        ctx.publicUrl
-      ) {
-        setImmediate(() => {
-          void (async () => {
-            const created = await accounts.createUserToken({
-              userId: updated.id,
-              purpose: "email-verify",
-              expiresInMs: EMAIL_VERIFY_TTL_MS,
-            });
-            if (!created?.email) return;
-            sendVerificationLink(created.email, updated.name, created.token);
-          })().catch(() => undefined);
-        });
-      }
       return true;
     }
 
@@ -1069,6 +1337,34 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         subject = decodeURIComponent(rest.slice(slash + 1));
       } catch {
         ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      const current = accounts.getUser(principal.user.id);
+      if (!current) {
+        ctx.writeJson(res, 404, { error: "not_found" });
+        return true;
+      }
+      const remaining = current.identities.filter(
+        (identity) =>
+          !(identity.provider === provider && identity.subject === subject),
+      );
+      const usableLocal = Boolean(
+        current.localUsername &&
+        accounts.hasLocalPassword(current.id) &&
+        canAccountUseLocalPassword(current),
+      );
+      const usableOidc = remaining.some((identity) =>
+        canUseOidcProvider(
+          { ...principal.user!, identities: remaining },
+          identity.provider,
+        ),
+      );
+      if (
+        remaining.length !== current.identities.length &&
+        !usableLocal &&
+        !usableOidc
+      ) {
+        ctx.writeJson(res, 409, { error: "last_login_method" });
         return true;
       }
       try {
@@ -1200,6 +1496,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       ...user,
       local: Boolean(user.localUsername),
       hasPassword: accounts.hasLocalPassword(user.id),
+      canUseLocalPassword: canAccountUseLocalPassword(user),
       grants: auth.listSubjectGrants(userSubject(user.id)),
     });
 
@@ -1308,12 +1605,6 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             ? { password: body.password }
             : {}),
         });
-        await auth.setSubjectGrant(
-          principal,
-          userSubject(created.id),
-          AUTH_METHOD_SCOPE,
-          [AUTH_LOCAL_PASSWORD_ROLE],
-        );
         if (created.email && ctx.mailer && ctx.publicUrl) {
           const isSetup = !accounts.hasLocalPassword(created.id);
           setImmediate(() => {
@@ -1345,17 +1636,9 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             })().catch(() => undefined);
           });
         }
-        ctx.writeJson(
-          res,
-          201,
-          {
-            ...created,
-            local: true,
-            hasPassword: accounts.hasLocalPassword(created.id),
-            grants: auth.listSubjectGrants(userSubject(created.id)),
-          },
-          { "Cache-Control": "no-store" },
-        );
+        ctx.writeJson(res, 201, userRow(created), {
+          "Cache-Control": "no-store",
+        });
       } catch (error) {
         const result = userCreationError(error);
         ctx.writeJson(res, result.status, { error: result.code });
@@ -1533,7 +1816,25 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           ctx.writeJson(res, 400, { error: "invalid_request" });
           return true;
         }
+        if (typeof body.localUsername === "string") {
+          try {
+            await accounts.setLocalUsername(userId, body.localUsername);
+          } catch (error) {
+            const status =
+              typeof error === "object" && error && "status" in error
+                ? Number((error as { status: unknown }).status)
+                : 400;
+            ctx.writeJson(res, status, {
+              error: accountErrorCode(error, "invalid_username"),
+            });
+            return true;
+          }
+        }
         if (typeof body.password === "string" && body.password.length > 0) {
+          if (!accounts.getUser(userId)?.localUsername) {
+            ctx.writeJson(res, 409, { error: "local_account_required" });
+            return true;
+          }
           try {
             const ok = await accounts.setPassword(userId, body.password);
             if (!ok) {
@@ -1559,11 +1860,62 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             }
           }
         }
+        let emailVerificationSent = false;
+        const removeEmail =
+          body.email === null ||
+          (typeof body.email === "string" && !body.email.trim());
+        if (typeof body.email === "string" && body.email.trim()) {
+          const email = body.email.trim();
+          if (!validEmail(email)) {
+            ctx.writeJson(res, 400, { error: "invalid_email" });
+            return true;
+          }
+          const target = accounts.getUser(userId);
+          if (!target) {
+            ctx.writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+          if (
+            target.email?.toLowerCase() !== email.toLowerCase() ||
+            target.emailVerified !== true
+          ) {
+            if (!ctx.mailer || !ctx.publicUrl) {
+              ctx.writeJson(res, 503, {
+                error: "email_verification_unavailable",
+              });
+              return true;
+            }
+            const created = await accounts.createUserToken({
+              userId,
+              purpose: "email-verify",
+              expiresInMs: EMAIL_VERIFY_TTL_MS,
+              email,
+            });
+            if (!created?.email) {
+              ctx.writeJson(res, 400, { error: "invalid_email" });
+              return true;
+            }
+            emailVerificationSent = true;
+            sendVerificationLink(created.email, target.name, created.token);
+            if (
+              target.email &&
+              target.email.toLowerCase() !== created.email.toLowerCase()
+            ) {
+              sendEmailChangeNotification(
+                target.email,
+                target.name,
+                created.email,
+              );
+            }
+          }
+        } else if (body.email !== undefined && body.email !== null) {
+          ctx.writeJson(res, 400, { error: "invalid_email" });
+          return true;
+        }
+        const beforeUpdate = accounts.getUser(userId);
         const updated = await accounts.updateUser(userId, {
           ...(typeof body.name === "string" ? { name: body.name } : {}),
-          ...(body.email === null || typeof body.email === "string"
-            ? { email: body.email }
-            : {}),
+          ...(removeEmail ? { email: null } : {}),
           ...(typeof body.disabled === "boolean"
             ? { disabled: body.disabled }
             : {}),
@@ -1572,17 +1924,17 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           ctx.writeJson(res, 404, { error: "not_found" });
           return true;
         }
+        if (removeEmail && beforeUpdate?.email) {
+          sendEmailRemovalNotification(beforeUpdate.email, beforeUpdate.name);
+        }
         ctx.onSessionChange?.();
         ctx.writeJson(
           res,
           200,
+          { ...userRow(updated), emailVerificationSent },
           {
-            ...updated,
-            local: Boolean(updated.localUsername),
-            hasPassword: accounts.hasLocalPassword(updated.id),
-            grants: auth.listSubjectGrants(userSubject(updated.id)),
+            "Cache-Control": "no-store",
           },
-          { "Cache-Control": "no-store" },
         );
         return true;
       }

@@ -6,6 +6,14 @@
   box-sizing: border-box;
 }
 
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 html,
 body {
   min-width: 320px;
@@ -22,11 +30,9 @@ body {
   font-synthesis: none;
 }
 
-@media (prefers-color-scheme: dark) {
-  body {
-    background: #100d16;
-    color: #f5f1fa;
-  }
+html.dark body {
+  background: #100d16;
+  color: #f5f1fa;
 }
 
 button,

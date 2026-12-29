@@ -1,6 +1,22 @@
-import { createAuthClient } from "@musicociel/auth/client";
+import {
+  createAuthClient,
+  type AuthRequestReplay,
+} from "@musicociel/auth/client";
+import { writable } from "svelte/store";
 
-export const authClient = createAuthClient();
+const PENDING_ELEVATION_KEY = "musicociel-auth-ui:pending-elevation";
+
+interface PendingElevation {
+  promise: Promise<boolean>;
+  resolve: (value: boolean) => void;
+}
+
+let pendingElevation: PendingElevation | undefined;
+export const elevationChallenge = writable<AuthRequestReplay | undefined>();
+
+export const authClient = createAuthClient({
+  onElevationRequired: (details) => requestElevation(details),
+});
 
 export interface UiRole {
   role: string;
@@ -36,11 +52,13 @@ export interface UiConfig {
       email?: string;
     }>;
     groups: string[];
+    elevatedUntil?: string;
   };
   device?: { id: string; code: string; label: string };
   passes: Array<{ linkId: string; label: string; expires: string }>;
   providers: Array<{ id: string; name: string; signInAllowed?: boolean }>;
   passwordResetAvailable?: boolean;
+  publicLocalSignup?: boolean;
   passwordPolicy?: {
     minLength: number;
     requireLowercase: boolean;
@@ -61,6 +79,7 @@ export interface Bootstrap {
     | "join"
     | "account"
     | "access"
+    | "access-locks"
     | "users"
     | "groups"
     | "devices"
@@ -73,6 +92,7 @@ export interface Bootstrap {
     name: string;
     logoUrl?: string;
     homeUrl?: string;
+    themeStorageKey?: string;
     localeStorageKey?: string;
   };
   locales?: string[];
@@ -102,6 +122,71 @@ export async function loadUiConfig(locale?: string): Promise<UiConfig> {
 export async function apiError(error: unknown): Promise<string> {
   if (error instanceof Error && error.message) return error.message;
   return "request_failed";
+}
+
+function requestElevation(details: AuthRequestReplay): Promise<boolean> {
+  if (pendingElevation) return pendingElevation.promise;
+  sessionStorage.setItem(PENDING_ELEVATION_KEY, JSON.stringify(details));
+  let resolvePromise!: (value: boolean) => void;
+  const promise = new Promise<boolean>((resolve) => {
+    resolvePromise = resolve;
+  });
+  pendingElevation = { promise, resolve: resolvePromise };
+  elevationChallenge.set(details);
+  return promise;
+}
+
+export function completeElevation(success: boolean): void {
+  sessionStorage.removeItem(PENDING_ELEVATION_KEY);
+  elevationChallenge.set(undefined);
+  const pending = pendingElevation;
+  pendingElevation = undefined;
+  pending?.resolve(success);
+}
+
+export async function authUiFetch(
+  input: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const response = await fetch(input, init);
+  if (response.status !== 403) return response;
+  let error: string | undefined;
+  try {
+    const body = (await response.clone().json()) as { error?: string };
+    error = body.error;
+  } catch {
+    return response;
+  }
+  if (error !== "elevation_required") return response;
+  const url = new URL(input, window.location.origin);
+  let body: unknown;
+  if (typeof init?.body === "string") {
+    try {
+      body = JSON.parse(init.body) as unknown;
+    } catch {
+      body = undefined;
+    }
+  }
+  const approved = await requestElevation({
+    method: init?.method ?? "GET",
+    path: url.pathname.replace(/^\/api\/auth/u, "") || "/",
+    body,
+    query: Object.fromEntries(url.searchParams),
+  });
+  if (!approved) return response;
+  return fetch(input, init);
+}
+
+export async function replayElevatedRequest(): Promise<boolean> {
+  const raw = sessionStorage.getItem(PENDING_ELEVATION_KEY);
+  if (!raw) return false;
+  sessionStorage.removeItem(PENDING_ELEVATION_KEY);
+  try {
+    await authClient.replay(JSON.parse(raw) as AuthRequestReplay);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface JoinInfo {

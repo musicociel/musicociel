@@ -135,7 +135,6 @@ describe("Git-backed admin store", () => {
       const raw = await adminStore.read("libraries/worship.json");
       expect(JSON.parse(raw ?? "{}")).toMatchObject({
         name: "worship",
-        public: false,
       });
 
       const deleteRes = await fetch(`${baseUrl}/api/libraries/worship`, {
@@ -214,8 +213,8 @@ describe("Git-backed admin store", () => {
   it("refuses changes to a library replaced since it was read", async () => {
     const store = await createGitAdminStore(await makeDir());
     const path = "libraries/songs.json";
-    const record = (createdAt: string, isPublic = false) =>
-      JSON.stringify({ name: "songs", public: isPublic, createdAt });
+    const record = (createdAt: string, marker = 0) =>
+      JSON.stringify({ name: "songs", marker, createdAt });
     const old = record("2026-01-01T00:00:00.000Z");
     const replacement = record("2026-02-02T00:00:00.000Z");
     await store.commit([{ path, content: replacement }], "Replace");

@@ -5,6 +5,7 @@
   import Card from "@musicociel/ui/Card.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
+  import { KeyRound } from "@lucide/svelte";
   import {
     authClient,
     formatAuthUiDate,
@@ -18,6 +19,7 @@
   interface Props {
     config: UiConfig;
     query: Record<string, string>;
+    id?: string;
     locale: string;
     t: (
       key: keyof AuthUiMessages,
@@ -27,6 +29,7 @@
 
   interface GrantRow {
     subject: string;
+    scope: string;
     roles: string[];
     level: "ordinary" | "admin";
     lockedRoles?: string[];
@@ -41,9 +44,9 @@
     detail?: string;
   }
 
-  let { config, query, locale, t }: Props = $props();
+  let { config, query, id, locale, t }: Props = $props();
 
-  const initialScope = () => query.scope ?? "";
+  const initialScope = () => id ?? query.scope ?? "";
   let scopeFilter = $state("");
   let selectedScope = $state(initialScope());
   let grants = $state<GrantRow[]>([]);
@@ -59,15 +62,6 @@
   let selectedTier = $state("");
   let selectedFlat = $state<Record<string, boolean>>({});
   let selectedLevel = $state<"ordinary" | "admin">("ordinary");
-  let advanced = $state(false);
-
-  let locks = $state<
-    Array<{ id: string; scope?: string; role?: string; subject?: string }>
-  >([]);
-  let lockScope = $state("");
-  let lockRole = $state("");
-  let lockSubject = $state("");
-  let lockConfirming = $state(false);
 
   interface PassRow {
     id: string;
@@ -95,53 +89,14 @@
         scope.scope === selectedScope && (scope.canManage || config.isAdmin),
     ),
   );
-  const lockScopeOptions = $derived.by(() => {
-    const exact = config.scopes.map((scope) => ({
-      value: scope.scope,
-      label: scope.label,
-    }));
-    const families = [
-      ...new Set(
-        config.scopes
-          .map((scope) => scope.scope.split(":", 1)[0])
-          .filter(
-            (family) => family && family !== "server" && family !== "auth",
-          )
-          .map((family) => `${family}:`),
-      ),
-    ].map((family) => ({
-      value: family,
-      label: t("allScopesLike", { scope: family }),
-    }));
-    return [...exact, ...families];
-  });
-  const lockRoleOptions = $derived.by(() => {
-    const matching = lockScope
-      ? config.scopes.filter((scope) =>
-          lockScope.endsWith(":")
-            ? scope.scope.startsWith(lockScope)
-            : scope.scope === lockScope,
-        )
-      : config.scopes;
-    const roles: Array<{ value: string; label: string }> = [];
-    for (const scope of matching) {
-      for (const role of scope.roles) {
-        if (!roles.some((candidate) => candidate.value === role.role)) {
-          roles.push({ value: role.role, label: role.label });
-        }
-      }
-    }
-    return roles;
-  });
-
-  const lockIsGlobal = $derived(!lockScope && !lockRole && !lockSubject);
-
-  function canEditGrantRow(row: Pick<GrantRow, "level">): boolean {
-    return row.level !== "admin" || config.isAdmin;
+  function canEditGrantRow(row: Pick<GrantRow, "level" | "scope">): boolean {
+    return (
+      row.scope === selectedScope && (row.level !== "admin" || config.isAdmin)
+    );
   }
 
-  function keyOf(row: Pick<GrantRow, "subject" | "level">): string {
-    return `${row.level}:${row.subject}`;
+  function keyOf(row: Pick<GrantRow, "subject" | "level" | "scope">): string {
+    return `${row.level}:${row.scope}:${row.subject}`;
   }
 
   function subjectLabel(subject: string): string {
@@ -163,17 +118,10 @@
     );
   }
 
-  function lockScopeLabel(scope: string | undefined): string {
-    if (!scope) return t("anyScope");
+  function scopeLabel(scope: string): string {
     return (
-      lockScopeOptions.find((option) => option.value === scope)?.label ?? scope
-    );
-  }
-
-  function lockRoleLabel(role: string | undefined): string {
-    if (!role) return t("anyRole");
-    return (
-      lockRoleOptions.find((option) => option.value === role)?.label ?? role
+      config.scopes.find((candidate) => candidate.scope === scope)?.label ??
+      scope
     );
   }
 
@@ -262,53 +210,13 @@
     }
   }
 
-  async function loadLocks() {
-    if (!config.isAdmin) return;
-    try {
-      locks = (await authClient.listLocks()).locks;
-      const lockSubjects = locks
-        .map((lock) => lock.subject)
-        .filter((subject): subject is string => Boolean(subject));
-      if (lockSubjects.length > 0) {
-        const response = await fetch(
-          `/api/auth/directory?subjects=${encodeURIComponent(lockSubjects.join(","))}`,
-          { cache: "no-store" },
-        );
-        if (response.ok) {
-          const body = (await response.json()) as { items?: DirectoryItem[] };
-          const next = { ...subjectNames };
-          for (const item of body.items ?? []) next[item.subject] = item.name;
-          subjectNames = next;
-        }
-      }
-    } catch {
-      locks = [];
-    }
-  }
-
-  function chooseScope(scope: string) {
-    selectedScope = scope;
-    const descriptor = config.scopes.find(
-      (candidate) => candidate.scope === scope,
-    );
-    if (descriptor) {
-      selectedTier = defaultTier(descriptor);
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.set("scope", scope);
-    window.history.replaceState(null, "", url);
-    void loadGrants(scope);
-  }
-
   function orderedRoleFor(key: string): string {
     if (!currentScope) return "";
     const roles = roleEdits[key] ?? [];
     return (
       [...currentScope.orderedRoles]
         .reverse()
-        .find((role) => roles.includes(role)) ??
-      currentScope.orderedRoles[0] ??
-      ""
+        .find((role) => roles.includes(role)) ?? ""
     );
   }
 
@@ -342,7 +250,7 @@
     try {
       await authClient.setGrant({
         subject: row.subject,
-        scope: selectedScope,
+        scope: row.scope,
         roles: roleEdits[key] ?? [],
         level: row.level,
       });
@@ -358,7 +266,7 @@
     try {
       await authClient.setGrant({
         subject: row.subject,
-        scope: selectedScope,
+        scope: row.scope,
         roles: [],
         level: row.level,
       });
@@ -374,13 +282,11 @@
     if (!selectedSubject || !currentScope) return;
     const roles: string[] = [];
     if (selectedTier) roles.push(selectedTier);
-    if (advanced) {
-      for (const role of flatRolesForSubject(
-        currentScope,
-        selectedSubject?.subject,
-      )) {
-        if (selectedFlat[role] && !roles.includes(role)) roles.push(role);
-      }
+    for (const role of flatRolesForSubject(
+      currentScope,
+      selectedSubject?.subject,
+    )) {
+      if (selectedFlat[role] && !roles.includes(role)) roles.push(role);
     }
     if (roles.length === 0) return;
     error = "";
@@ -400,38 +306,6 @@
     }
   }
 
-  async function addLock(event: Event) {
-    event.preventDefault();
-    error = "";
-    if (lockIsGlobal && !lockConfirming) {
-      lockConfirming = true;
-      return;
-    }
-    try {
-      await authClient.createLock({
-        ...(lockScope.trim() ? { scope: lockScope.trim() } : {}),
-        ...(lockRole.trim() ? { role: lockRole.trim() } : {}),
-        ...(lockSubject.trim() ? { subject: lockSubject.trim() } : {}),
-      });
-      lockScope = "";
-      lockRole = "";
-      lockSubject = "";
-      lockConfirming = false;
-      await loadLocks();
-    } catch (cause) {
-      error = errorText(cause);
-    }
-  }
-
-  async function removeLock(id: string) {
-    try {
-      await authClient.deleteLock(id);
-      await loadLocks();
-    } catch (cause) {
-      error = errorText(cause);
-    }
-  }
-
   async function loadPasses(scope: string) {
     try {
       passes = (await authClient.listPasses({ scope, limit: 100 })).items;
@@ -446,432 +320,370 @@
       void loadGrants(selectedScope);
       void loadPasses(selectedScope);
     }
-    void loadLocks();
   });
 </script>
 
 <div class="grid gap-5">
-  <div>
-    <h1 class="text-2xl font-semibold">{t("accessHome")}</h1>
-    <p class="text-sm text-neutral-600 dark:text-neutral-300">
-      {t("selectScope")}
-    </p>
-  </div>
+  {#if !selectedScope}
+    <div class="flex items-center gap-3">
+      <div
+        class="rounded-xl bg-brand-100 p-2 text-brand-700 dark:bg-brand-950 dark:text-brand-200"
+      >
+        <KeyRound size={22} aria-hidden="true" />
+      </div>
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight">{t("accessHome")}</h1>
+        <p class="text-sm text-neutral-500 dark:text-neutral-400">
+          {t("selectScope")}
+        </p>
+      </div>
+    </div>
 
-  {#if error}<Alert variant="error">{error}</Alert>{/if}
-  {#if notice}<Alert variant="success">{notice}</Alert>{/if}
-
-  <div class="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
-    <aside class="grid content-start gap-3">
-      <input
-        class={inputClass}
-        type="search"
-        placeholder={t("searchScopes")}
-        bind:value={scopeFilter}
-      />
-      {#if filteredScopes.length === 0}
-        <p class="text-sm text-neutral-500">{t("noScopes")}</p>
-      {:else}
-        <div class="grid gap-1">
-          {#each filteredScopes as scope (scope.scope)}
-            <button
-              type="button"
-              class={`rounded-lg border px-3 py-2 text-left text-sm shadow-sm transition ${scope.scope === selectedScope ? "border-brand-300 bg-brand-100 font-semibold text-brand-900 dark:border-brand-800 dark:bg-brand-950 dark:text-brand-100" : "border-neutral-200 bg-white hover:border-brand-300 hover:bg-brand-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-brand-800"}`}
-              onclick={() => chooseScope(scope.scope)}
+    <input
+      class={inputClass}
+      type="search"
+      placeholder={t("searchScopes")}
+      bind:value={scopeFilter}
+    />
+    {#if filteredScopes.length === 0}
+      <Card>
+        <p
+          class="py-4 text-center text-sm text-neutral-500 dark:text-neutral-400"
+        >
+          {t("noScopes")}
+        </p>
+      </Card>
+    {:else}
+      <div class="grid gap-2">
+        {#each filteredScopes as scope (scope.scope)}
+          <a
+            href={`/auth/access/${encodeURIComponent(scope.scope)}`}
+            class="flex min-w-0 items-center gap-3 rounded-xl border border-neutral-200 bg-white p-3 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-brand-800"
+          >
+            <span
+              class="rounded-lg bg-brand-100 p-2 text-brand-700 dark:bg-brand-950 dark:text-brand-200"
             >
-              <span class="block truncate" title={scope.scope}>
-                {scope.label}
+              <KeyRound size={17} aria-hidden="true" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate font-medium">{scope.label}</span>
+              <span
+                class="block truncate text-xs text-neutral-500 dark:text-neutral-400"
+              >
+                {scope.scope}
               </span>
-            </button>
-          {/each}
+            </span>
+          </a>
+        {/each}
+      </div>
+    {/if}
+  {:else}
+    {#if error}<Alert variant="error">{error}</Alert>{/if}
+    {#if notice}<Alert variant="success">{notice}</Alert>{/if}
+
+    {#if !currentScope}
+      <Card><p>{t("selectScope")}</p></Card>
+    {:else}
+      <div class="grid gap-4">
+        <div>
+          <a
+            class="text-sm font-medium text-brand-700 hover:underline dark:text-brand-300"
+            href="/auth/access"
+          >
+            ← {t("backToList")}
+          </a>
+          <h1 class="mt-1 text-2xl font-semibold">{currentScope.label}</h1>
+          <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
+            {currentScope.scope}
+          </p>
         </div>
-      {/if}
-    </aside>
 
-    <section class="min-w-0">
-      {#if !currentScope}
-        <Card><p>{t("selectScope")}</p></Card>
-      {:else}
-        <div class="grid gap-4">
-          <div>
-            <h2 class="text-xl font-semibold">{currentScope.label}</h2>
-          </div>
-
-          <Card>
-            <div class="grid gap-4">
-              <h3 class="text-lg font-semibold">{t("addAccess")}</h3>
-              <form class="grid gap-3" onsubmit={addGrant}>
-                <div class="flex gap-2">
-                  <SubjectPicker
-                    label={t("searchSubjects")}
-                    scope={selectedScope}
-                    bind:selectedSubject={grantSubject}
-                    onSelect={(item) => (selectedSubject = item)}
-                    {t}
-                  />
-                </div>
-                {#if selectedSubject}
-                  <div
-                    class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
-                  >
-                    <p class="font-medium">
-                      {subjectDisplayName(selectedSubject, t)}
-                    </p>
-                    {#if currentScope.orderedRoles.length > 0}
-                      <Field label={t("accessLevel")}>
-                        <div class="flex flex-wrap gap-2">
-                          {#each orderedRolesForSubject(currentScope, selectedSubject?.subject) as role (role)}
-                            <label
-                              class="rounded-lg border px-3 py-2 text-sm {selectedTier ===
-                              role
-                                ? 'border-brand-500 bg-brand-50 dark:bg-brand-950'
-                                : 'border-neutral-200 dark:border-neutral-700'}"
-                            >
-                              <input
-                                class="sr-only"
-                                aria-label={roleLabel(currentScope, role)}
-                                type="radio"
-                                name="access-tier"
-                                value={role}
-                                bind:group={selectedTier}
-                              />
-                              {roleLabel(currentScope, role)}
-                            </label>
-                          {/each}
-                        </div>
-                      </Field>
-                    {/if}
-                    {#if flatRolesForSubject(currentScope, selectedSubject?.subject).length > 0}
-                      <button
-                        type="button"
-                        class="text-left text-sm font-medium text-brand-700 underline dark:text-brand-300"
-                        onclick={() => (advanced = !advanced)}
-                      >
-                        {advanced ? t("hideAdvanced") : t("showAdvanced")}
-                      </button>
-                      {#if advanced}
-                        <div class="flex flex-wrap gap-3">
-                          {#each flatRolesForSubject(currentScope, selectedSubject?.subject) as role (role)}
-                            <label class="flex items-center gap-2 text-sm">
-                              <input
-                                type="checkbox"
-                                bind:checked={selectedFlat[role]}
-                              />
-                              <span>
-                                {roleLabel(currentScope, role)}
-                                {#if currentScope.roles.find((candidate) => candidate.role === role)?.implies?.length}
-                                  <span class="block text-xs text-neutral-500">
-                                    {t("includesRoles", {
-                                      roles:
-                                        currentScope.roles
-                                          .find(
-                                            (candidate) =>
-                                              candidate.role === role,
-                                          )
-                                          ?.implies?.join(", ") ?? "",
-                                    })}
-                                  </span>
-                                {/if}
-                              </span>
-                            </label>
-                          {/each}
-                        </div>
-                      {/if}
-                    {/if}
-                    {#if config.isAdmin}
-                      <Field label={t("level")}>
-                        <select class={inputClass} bind:value={selectedLevel}>
-                          <option value="ordinary">{t("ordinary")}</option>
-                          <option value="admin">{t("adminLevel")}</option>
-                        </select>
-                      </Field>
-                    {/if}
-                    <Button variant="primary" type="submit">
-                      {t("addAccess")}
-                    </Button>
-                  </div>
-                {/if}
-              </form>
-            </div>
-          </Card>
-
-          <Card>
-            <div class="grid gap-3">
-              <h3 class="text-lg font-semibold">{t("whoHasAccess")}</h3>
-              {#if loadingGrants}
-                <p class="text-sm text-neutral-500">{t("loading")}</p>
-              {:else if grants.length === 0}
-                <p class="text-sm text-neutral-500">{t("noGrants")}</p>
-              {:else}
-                <div class="grid gap-3">
-                  {#each grants as row (keyOf(row))}
-                    {const key = $derived(keyOf(row))}
-                    <article
-                      class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
-                    >
-                      <div
-                        class="flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div class="min-w-0">
-                          <p class="truncate font-medium">
-                            {subjectLabel(row.subject)}
-                          </p>
-                        </div>
-                        <div class="flex flex-wrap gap-1">
-                          <Badge>
-                            {row.level === "admin"
-                              ? t("adminLevel")
-                              : t("ordinary")}
-                          </Badge>
-                          {#if row.lockedRoles?.length}<Badge>
-                              {t("inactiveByLock")}
-                            </Badge>{/if}
-                          {#if row.partiallyLockedRoles?.length}<Badge>
-                              {t("partiallyInactiveByLock")}
-                            </Badge>{/if}
-                        </div>
+        <Card>
+          <div class="grid gap-4">
+            <h3 class="text-lg font-semibold">{t("addAccess")}</h3>
+            <form class="grid gap-3" onsubmit={addGrant}>
+              <div class="flex gap-2">
+                <SubjectPicker
+                  label={t("searchSubjects")}
+                  scope={selectedScope}
+                  bind:selectedSubject={grantSubject}
+                  onSelect={(item) => (selectedSubject = item)}
+                  {t}
+                />
+              </div>
+              {#if selectedSubject}
+                <div
+                  class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+                >
+                  <p class="font-medium">
+                    {subjectDisplayName(selectedSubject, t)}
+                  </p>
+                  {#if currentScope.orderedRoles.length > 0}
+                    <Field label={t("accessLevel")}>
+                      <div class="flex flex-wrap gap-2">
+                        {#each orderedRolesForSubject(currentScope, selectedSubject?.subject) as role (role)}
+                          <label
+                            class="rounded-lg border px-3 py-2 text-sm {selectedTier ===
+                            role
+                              ? 'border-brand-500 bg-brand-50 dark:bg-brand-950'
+                              : 'border-neutral-200 dark:border-neutral-700'}"
+                          >
+                            <input
+                              class="sr-only"
+                              aria-label={roleLabel(currentScope, role)}
+                              type="radio"
+                              name="access-tier"
+                              value={role}
+                              bind:group={selectedTier}
+                            />
+                            {roleLabel(currentScope, role)}
+                          </label>
+                        {/each}
                       </div>
-                      {#if row.inheritedRoles?.length}
-                        <p class="text-xs text-neutral-500">
-                          {t("inheritedAccess", {
-                            roles: row.inheritedRoles
-                              .map((role) => roleLabel(currentScope, role))
-                              .join(", "),
-                          })}
-                        </p>
-                      {/if}
-                      {#if currentScope.orderedRoles.length > 0}
-                        <div class="flex flex-wrap gap-2">
-                          {#each orderedRolesForSubject(currentScope, row.subject) as role (role)}
-                            {const descriptor = $derived(
-                              currentScope.roles.find(
-                                (candidate) => candidate.role === role,
-                              ),
-                            )}
-                            <label
-                              class={`rounded-lg border px-3 py-2 text-sm ${orderedRoleFor(key) === role ? "border-brand-500 bg-brand-50 dark:bg-brand-950" : "border-neutral-200 dark:border-neutral-700"} ${row.lockedRoles?.includes(role) ? "opacity-55 line-through" : row.partiallyLockedRoles?.includes(role) ? "opacity-75" : ""}`}
-                            >
-                              <input
-                                class="sr-only"
-                                aria-label={descriptor?.label ?? role}
-                                type="radio"
-                                name={`grant-tier-${key}`}
-                                value={role}
-                                disabled={!canEditGrantRow(row)}
-                                checked={orderedRoleFor(key) === role}
-                                onchange={() => setOrderedRole(key, role)}
-                              />
-                              {descriptor?.label ?? role}
-                            </label>
-                          {/each}
-                        </div>
-                      {/if}
-                      {#if currentScope.flatRoles.length > 0}
-                        <details class="text-sm">
-                          <summary
-                            class="cursor-pointer font-medium text-brand-700 dark:text-brand-300"
-                          >
-                            {t("showAdvanced")}
-                          </summary>
-                          <div class="mt-2 flex flex-wrap gap-3">
-                            {#each flatRolesForSubject(currentScope, row.subject) as role (role)}
-                              {const descriptor = $derived(
-                                currentScope.roles.find(
-                                  (candidate) => candidate.role === role,
-                                ),
-                              )}
-                              <label
-                                class={`flex items-center gap-2 text-sm ${row.lockedRoles?.includes(role) ? "opacity-55 line-through" : row.partiallyLockedRoles?.includes(role) ? "opacity-75" : ""}`}
+                    </Field>
+                  {/if}
+                  {#if flatRolesForSubject(currentScope, selectedSubject?.subject).length > 0}
+                    <div class="flex flex-wrap gap-3">
+                      {#each flatRolesForSubject(currentScope, selectedSubject?.subject) as role (role)}
+                        <label class="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            bind:checked={selectedFlat[role]}
+                          />
+                          <span>
+                            {roleLabel(currentScope, role)}
+                            {#if currentScope.roles.find((candidate) => candidate.role === role)?.implies?.length}
+                              <span
+                                class="block text-xs text-neutral-500 dark:text-neutral-400"
                               >
-                                <input
-                                  type="checkbox"
-                                  disabled={!canEditGrantRow(row)}
-                                  checked={(roleEdits[key] ?? []).includes(
-                                    role,
-                                  )}
-                                  onchange={() => toggleFlatRole(key, role)}
-                                />
-                                <span>
-                                  {descriptor?.label ?? role}
-                                  {#if descriptor?.implies?.length}
-                                    <span
-                                      class="block text-xs text-neutral-500"
-                                    >
-                                      {t("includesRoles", {
-                                        roles: descriptor.implies.join(", "),
-                                      })}
-                                    </span>
-                                  {/if}
-                                </span>
-                              </label>
-                            {/each}
-                          </div>
-                        </details>
-                      {/if}
-                      {#if canEditGrantRow(row)}
-                        <div class="flex flex-wrap gap-2">
-                          {#if dirty[key]}
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onclick={() => void saveGrant(row)}
-                            >
-                              {t("save")}
-                            </Button>
-                          {/if}
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onclick={() => void removeGrant(row)}
-                          >
-                            {t("remove")}
-                          </Button>
-                        </div>
-                      {/if}
-                    </article>
-                  {/each}
-                </div>
-              {/if}
-              <p class="text-xs text-neutral-500">{t("inheritedNotice")}</p>
-            </div>
-          </Card>
-
-          {#if currentScope.roles.some((role) => role.passAllowed)}
-            <Card>
-              <div class="grid gap-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <h3 class="text-lg font-semibold">{t("temporaryAccess")}</h3>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onclick={() =>
-                      (window.location.href = `/auth/temporary-access?scope=${encodeURIComponent(selectedScope)}`)}
-                  >
-                    {t("createTemporaryAccess")}
+                                {t("includesRoles", {
+                                  roles:
+                                    currentScope.roles
+                                      .find(
+                                        (candidate) => candidate.role === role,
+                                      )
+                                      ?.implies?.join(", ") ?? "",
+                                })}
+                              </span>
+                            {/if}
+                          </span>
+                        </label>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if config.isAdmin}
+                    <Field label={t("level")}>
+                      <select class={inputClass} bind:value={selectedLevel}>
+                        <option value="ordinary">{t("ordinary")}</option>
+                        <option value="admin">{t("adminLevel")}</option>
+                      </select>
+                    </Field>
+                  {/if}
+                  <Button variant="primary" type="submit">
+                    {t("addAccess")}
                   </Button>
                 </div>
-                {#if passes.length === 0}
-                  <p class="text-sm text-neutral-500">
-                    {t("noTemporaryAccess")}
-                  </p>
-                {:else}
-                  <ul class="grid gap-2">
-                    {#each passes as pass (pass.id)}
-                      <li>
-                        <a
-                          href={`/auth/temporary-access/${encodeURIComponent(pass.id)}`}
-                          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-sm transition hover:border-brand-300 dark:border-neutral-700"
-                        >
-                          <div class="min-w-0">
-                            <p class="truncate font-medium">{pass.label}</p>
-                            <p class="text-xs text-neutral-500">
-                              {t("expires")}: {pass.expires
-                                ? formatAuthUiDate(pass.expires, locale)
-                                : ""}
-                            </p>
-                          </div>
-                          {#if pass.disabled}<Badge>{t("paused")}</Badge>{/if}
-                        </a>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </div>
-            </Card>
-          {/if}
-        </div>
-      {/if}
-    </section>
-  </div>
+              {/if}
+            </form>
+          </div>
+        </Card>
 
-  {#if config.isAdmin}
-    <Card>
-      <div class="grid gap-4">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-lg font-semibold">{t("locks")}</h2>
-        </div>
-        {#if locks.length === 0}
-          <p class="text-sm text-neutral-500">{t("noLocks")}</p>
-        {:else}
-          <ul class="grid gap-2">
-            {#each locks as lock (lock.id)}
-              <li
-                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700"
-              >
-                <span>
-                  {#if !lock.scope && !lock.role && !lock.subject}
-                    {t("globalLockdown")}
-                  {:else}
-                    {lockScopeLabel(lock.scope)} · {lockRoleLabel(lock.role)} · {lock.subject
-                      ? subjectLabel(lock.subject)
-                      : t("anySubject")}
-                  {/if}
-                </span>
+        <Card>
+          <div class="grid gap-3">
+            <h3 class="text-lg font-semibold">{t("whoHasAccess")}</h3>
+            {#if loadingGrants}
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                {t("loading")}
+              </p>
+            {:else if grants.length === 0}
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                {t("noGrants")}
+              </p>
+            {:else}
+              <div class="grid gap-3">
+                {#each grants as row (keyOf(row))}
+                  {const key = $derived(keyOf(row))}
+                  <article
+                    class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+                  >
+                    <div
+                      class="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div class="min-w-0">
+                        <p class="truncate font-medium">
+                          {subjectLabel(row.subject)}
+                        </p>
+                      </div>
+                      <div class="flex flex-wrap gap-1">
+                        <Badge>
+                          {row.level === "admin"
+                            ? t("adminLevel")
+                            : t("ordinary")}
+                        </Badge>
+                        {#if row.scope !== selectedScope}
+                          <a
+                            href={`/auth/access/${encodeURIComponent(row.scope)}`}
+                            class="rounded-full underline decoration-neutral-400 underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100"
+                          >
+                            <Badge>
+                              {t("inheritedFromScope", {
+                                scope: scopeLabel(row.scope),
+                              })}
+                            </Badge>
+                          </a>
+                        {/if}
+                        {#if row.lockedRoles?.length}<Badge>
+                            {t("inactiveByLock")}
+                          </Badge>{/if}
+                        {#if row.partiallyLockedRoles?.length}<Badge>
+                            {t("partiallyInactiveByLock")}
+                          </Badge>{/if}
+                      </div>
+                    </div>
+                    {#if row.inheritedRoles?.length}
+                      <p class="text-xs text-neutral-500 dark:text-neutral-400">
+                        {t("inheritedAccess", {
+                          roles: row.inheritedRoles
+                            .map((role) => roleLabel(currentScope, role))
+                            .join(", "),
+                        })}
+                      </p>
+                    {/if}
+                    {#if currentScope.orderedRoles.length > 0}
+                      <div class="flex flex-wrap gap-2">
+                        {#each orderedRolesForSubject(currentScope, row.subject) as role (role)}
+                          {const descriptor = $derived(
+                            currentScope.roles.find(
+                              (candidate) => candidate.role === role,
+                            ),
+                          )}
+                          <label
+                            class={`rounded-lg border px-3 py-2 text-sm ${orderedRoleFor(key) === role ? "border-brand-500 bg-brand-50 dark:bg-brand-950" : "border-neutral-200 dark:border-neutral-700"} ${row.lockedRoles?.includes(role) ? "opacity-55 line-through" : row.partiallyLockedRoles?.includes(role) ? "opacity-75" : ""}`}
+                          >
+                            <input
+                              class="sr-only"
+                              aria-label={descriptor?.label ?? role}
+                              type="radio"
+                              name={`grant-tier-${key}`}
+                              value={role}
+                              disabled={!canEditGrantRow(row)}
+                              checked={orderedRoleFor(key) === role}
+                              onchange={() => setOrderedRole(key, role)}
+                            />
+                            {descriptor?.label ?? role}
+                          </label>
+                        {/each}
+                      </div>
+                    {/if}
+                    {#if currentScope.flatRoles.length > 0}
+                      <div class="flex flex-wrap gap-3 text-sm">
+                        {#each flatRolesForSubject(currentScope, row.subject) as role (role)}
+                          {const descriptor = $derived(
+                            currentScope.roles.find(
+                              (candidate) => candidate.role === role,
+                            ),
+                          )}
+                          <label
+                            class={`flex items-center gap-2 text-sm ${row.lockedRoles?.includes(role) ? "opacity-55 line-through" : row.partiallyLockedRoles?.includes(role) ? "opacity-75" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!canEditGrantRow(row)}
+                              checked={(roleEdits[key] ?? []).includes(role)}
+                              onchange={() => toggleFlatRole(key, role)}
+                            />
+                            <span>
+                              {descriptor?.label ?? role}
+                              {#if descriptor?.implies?.length}
+                                <span
+                                  class="block text-xs text-neutral-500 dark:text-neutral-400"
+                                >
+                                  {t("includesRoles", {
+                                    roles: descriptor.implies.join(", "),
+                                  })}
+                                </span>
+                              {/if}
+                            </span>
+                          </label>
+                        {/each}
+                      </div>
+                    {/if}
+                    {#if canEditGrantRow(row)}
+                      <div class="flex flex-wrap gap-2">
+                        {#if dirty[key]}
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onclick={() => void saveGrant(row)}
+                          >
+                            {t("save")}
+                          </Button>
+                        {/if}
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onclick={() => void removeGrant(row)}
+                        >
+                          {t("remove")}
+                        </Button>
+                      </div>
+                    {/if}
+                  </article>
+                {/each}
+              </div>
+            {/if}
+            <p class="text-xs text-neutral-500 dark:text-neutral-400">
+              {t("inheritedNotice")}
+            </p>
+          </div>
+        </Card>
+
+        {#if currentScope.roles.some((role) => role.passAllowed)}
+          <Card>
+            <div class="grid gap-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-lg font-semibold">{t("temporaryAccess")}</h3>
                 <Button
                   size="sm"
-                  variant="danger"
-                  onclick={() => void removeLock(lock.id)}
+                  variant="secondary"
+                  onclick={() =>
+                    (window.location.href = `/auth/temporary-access?scope=${encodeURIComponent(selectedScope)}`)}
                 >
-                  {t("remove")}
+                  {t("createTemporaryAccess")}
                 </Button>
-              </li>
-            {/each}
-          </ul>
+              </div>
+              {#if passes.length === 0}
+                <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                  {t("noTemporaryAccess")}
+                </p>
+              {:else}
+                <ul class="grid gap-2">
+                  {#each passes as pass (pass.id)}
+                    <li>
+                      <a
+                        href={`/auth/temporary-access/${encodeURIComponent(pass.id)}`}
+                        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 text-sm transition hover:border-brand-300 dark:border-neutral-700"
+                      >
+                        <div class="min-w-0">
+                          <p class="truncate font-medium">{pass.label}</p>
+                          <p
+                            class="text-xs text-neutral-500 dark:text-neutral-400"
+                          >
+                            {t("expires")}: {pass.expires
+                              ? formatAuthUiDate(pass.expires, locale)
+                              : ""}
+                          </p>
+                        </div>
+                        {#if pass.disabled}<Badge>{t("paused")}</Badge>{/if}
+                      </a>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          </Card>
         {/if}
-        <form
-          class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
-          onsubmit={addLock}
-        >
-          <h3 class="font-medium">{t("addLock")}</h3>
-          <div class="grid gap-3 md:grid-cols-3">
-            <Field label={`${t("scope")} (${t("optional")})`}>
-              <select class={inputClass} bind:value={lockScope}>
-                <option value="">{t("anyScope")}</option>
-                {#each lockScopeOptions as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
-            </Field>
-            <Field label={`${t("role")} (${t("optional")})`}>
-              <select class={inputClass} bind:value={lockRole}>
-                <option value="">{t("anyRole")}</option>
-                {#each lockRoleOptions as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
-            </Field>
-            <Field label={`${t("subject")} (${t("optional")})`}>
-              <SubjectPicker
-                label={t("anySubject")}
-                bind:selectedSubject={lockSubject}
-                onSelect={() => undefined}
-                {t}
-              />
-            </Field>
-          </div>
-          {#if lockConfirming}
-            <Alert variant="error">{t("globalLockdownWarning")}</Alert>
-            <div class="flex gap-2">
-              <Button variant="danger" type="submit">
-                {t("createGlobalLockdown")}
-              </Button>
-              <Button
-                variant="secondary"
-                type="button"
-                onclick={() => (lockConfirming = false)}
-              >
-                {t("cancel")}
-              </Button>
-            </div>
-          {:else}
-            <div>
-              <Button variant="secondary" type="submit">
-                {lockIsGlobal ? t("createGlobalLockdown") : t("addLock")}
-              </Button>
-            </div>
-          {/if}
-        </form>
       </div>
-    </Card>
+    {/if}
   {/if}
 </div>

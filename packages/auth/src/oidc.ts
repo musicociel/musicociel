@@ -65,6 +65,7 @@ interface SignedPendingState {
   redirectUri: string;
   returnTo: string;
   linkUserId?: string;
+  reauthUserId?: string;
   inviteSecret?: string;
   expiresAt: number;
 }
@@ -129,6 +130,7 @@ export interface OidcManager {
     redirectUri: string;
     returnTo?: string;
     linkUserId?: string;
+    reauthUserId?: string;
     inviteSecret?: string;
     secureCookie?: boolean;
   }): Promise<{ authorizationUrl: string; stateCookie: string }>;
@@ -142,6 +144,7 @@ export interface OidcManager {
     providerId: string;
     returnTo: string;
     linkUserId?: string;
+    reauthUserId?: string;
     inviteSecret?: string;
     clearStateCookie: string;
   }>;
@@ -401,6 +404,7 @@ export function createOidcManager(
       redirectUri,
       returnTo,
       linkUserId,
+      reauthUserId,
       inviteSecret,
       secureCookie,
     }) {
@@ -419,6 +423,7 @@ export function createOidcManager(
         redirectUri,
         returnTo: safeReturnTo,
         ...(linkUserId ? { linkUserId } : {}),
+        ...(reauthUserId ? { reauthUserId } : {}),
         ...(inviteSecret ? { inviteSecret } : {}),
         expiresAt: now() + STATE_TTL_MS,
       };
@@ -437,6 +442,10 @@ export function createOidcManager(
       url.searchParams.set("nonce", nonce);
       url.searchParams.set("code_challenge", pkceChallenge(codeVerifier));
       url.searchParams.set("code_challenge_method", "S256");
+      if (reauthUserId || linkUserId) {
+        url.searchParams.set("prompt", "login");
+        url.searchParams.set("max_age", "0");
+      }
 
       const cookieParts = [
         `${OIDC_STATE_COOKIE_NAME}=${encodeURIComponent(signedCookie)}`,
@@ -560,6 +569,7 @@ export function createOidcManager(
         providerId: config.id,
         returnTo: safeSameOriginUrl(entry.returnTo) ?? "/",
         ...(entry.linkUserId ? { linkUserId: entry.linkUserId } : {}),
+        ...(entry.reauthUserId ? { reauthUserId: entry.reauthUserId } : {}),
         ...(entry.inviteSecret ? { inviteSecret: entry.inviteSecret } : {}),
         clearStateCookie: clearStateCookie(secureCookie),
       };

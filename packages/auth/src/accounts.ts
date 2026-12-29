@@ -16,6 +16,7 @@ import {
   readJsonEntities,
 } from "./store.js";
 import {
+  ELEVATION_TTL_MS,
   normalizePasswordPolicy,
   validatePasswordPolicy,
   type AccountUserInfo,
@@ -47,6 +48,7 @@ interface StatelessSessionPayload {
   iat: number;
   exp: number;
   jti: string;
+  ele?: number;
 }
 
 function encodeSessionPayload(payload: StatelessSessionPayload): string {
@@ -79,6 +81,7 @@ function decodeSessionPayload(
       iat: parsed.iat,
       exp: parsed.exp,
       jti: parsed.jti,
+      ...(typeof parsed.ele === "number" ? { ele: parsed.ele } : {}),
     };
   } catch {
     return undefined;
@@ -193,6 +196,16 @@ export function normalizeUsername(raw: string): string {
 
 export function isValidUsername(username: string): boolean {
   return VALID_USERNAME.test(username);
+}
+
+function validatedUsername(raw: string): string {
+  const username = normalizeUsername(raw);
+  if (!isValidUsername(username)) {
+    throw new Error(
+      "Username must be 1–63 lowercase letters, digits, '.', '_' or '-'",
+    );
+  }
+  return username;
 }
 
 function cloneIdentities(
@@ -367,6 +380,7 @@ export interface AccountStore {
     userId: string;
     purpose: UserTokenPurpose;
     expiresInMs: number;
+    email?: string;
     bindEmail?: boolean;
     replaceExisting?: boolean;
   }): Promise<CreatedUserToken | undefined>;
@@ -398,6 +412,7 @@ export interface AccountStore {
     username: string,
     password: string,
   ): Promise<AccountUserInfo>;
+  setLocalUsername(userId: string, username: string): Promise<AccountUserInfo>;
   verifyLocalCredentials(
     username: string,
     password: string,
@@ -417,7 +432,12 @@ export interface AccountStore {
     user: UserInfo,
     provider: string,
     ttlMs?: number,
+    options?: { elevated?: boolean; elevatedUntilMs?: number },
   ): Promise<{ token: string; expiresAt: string }>;
+  elevateSession(
+    token: string,
+    elevationMs: number,
+  ): Promise<{ token: string; elevatedUntil: string } | undefined>;
   resolveSession(token: string): Promise<UserInfo | undefined>;
   isSessionActive(tokenHash: string): boolean;
   revokeSession(token: string): Promise<void>;
@@ -605,7 +625,9 @@ export async function createAccountStore(
       candidate.used ||
       Date.parse(candidate.expiresAt) <= now() ||
       (purpose === "password-reset" && !owner.localUsername) ||
-      (candidate.email !== undefined && owner.email !== candidate.email) ||
+      (purpose === "password-reset" &&
+        candidate.email !== undefined &&
+        owner.email !== candidate.email) ||
       (purpose === "email-verify" && !candidate.email)
     ) {
       return undefined;
@@ -663,12 +685,7 @@ export async function createAccountStore(
     },
 
     async createUser(input) {
-      const username = normalizeUsername(input.username);
-      if (!isValidUsername(username)) {
-        throw new Error(
-          "Username must be 1–63 lowercase letters, digits, '.', '_' or '-'",
-        );
-      }
+      const username = validatedUsername(input.username);
       const passwordHash =
         input.password === undefined
           ? undefined
@@ -708,15 +725,18 @@ export async function createAccountStore(
           !owner ||
           owner.disabled ||
           (input.purpose === "password-reset" && !owner.localUsername) ||
-          (input.purpose === "email-verify" && !owner.email)
+          (input.purpose === "email-verify" &&
+            !input.email?.trim() &&
+            !owner.email)
         ) {
           return undefined;
         }
         const expiresAt = new Date(now() + input.expiresInMs).toISOString();
         const email =
-          owner.email && (input.bindEmail || input.purpose === "email-verify")
+          input.email?.trim() ||
+          (owner.email && (input.bindEmail || input.purpose === "email-verify")
             ? owner.email
-            : undefined;
+            : undefined);
         if (input.replaceExisting !== false) {
           userTokens = userTokens.filter(
             (entry) =>
@@ -782,6 +802,7 @@ export async function createAccountStore(
         if (!found) return undefined;
         const updated: UserRecord = {
           ...found.owner,
+          email: found.token.email!,
           emailVerified: true,
           updated: new Date(now()).toISOString(),
         };
@@ -789,6 +810,11 @@ export async function createAccountStore(
           user.id === found.owner.id ? updated : user,
         );
         found.token.used = true;
+        userTokens = userTokens.filter(
+          (entry) =>
+            entry.userId !== found.owner.id ||
+            entry.purpose !== "password-reset",
+        );
         await saveEntities(`Verify email for ${found.owner.id}`);
         await saveUserTokens();
         return publicUser(updated);
@@ -977,15 +1003,7 @@ export async function createAccountStore(
     },
 
     async setLocalCredential(userId, rawUsername, password) {
-      const username = normalizeUsername(rawUsername);
-      if (!isValidUsername(username)) {
-        throw Object.assign(
-          new Error(
-            "Username must be 1–63 lowercase letters, digits, '.', '_' or '-'",
-          ),
-          { status: 400 },
-        );
-      }
+      const username = validatedUsername(rawUsername);
       const passwordHash = await hashPassword(password, passwordPolicy());
       return serialize(async () => {
         const target = findById(userId);
@@ -1010,6 +1028,30 @@ export async function createAccountStore(
         users = users.map((u) => (u.id === userId ? updated : u));
         await saveEntities(`Set local credential for ${userId}`);
         await clearPasswordResetTokens(userId);
+        return publicUser(updated);
+      });
+    },
+
+    async setLocalUsername(userId, rawUsername) {
+      const username = validatedUsername(rawUsername);
+      return serialize(async () => {
+        const target = findById(userId);
+        if (!target || target.disabled) {
+          throw Object.assign(new Error("not_found"), { status: 404 });
+        }
+        const conflict = users.find(
+          (u) => u.localUsername === username && u.id !== userId,
+        );
+        if (conflict) {
+          throw Object.assign(new Error("username_taken"), { status: 409 });
+        }
+        const updated: UserRecord = {
+          ...target,
+          localUsername: username,
+          updated: new Date(now()).toISOString(),
+        };
+        users = users.map((u) => (u.id === userId ? updated : u));
+        await saveEntities(`Set local username for ${userId}`);
         return publicUser(updated);
       });
     },
@@ -1113,7 +1155,12 @@ export async function createAccountStore(
       });
     },
 
-    async createSession(user, provider, ttlMs = DEFAULT_SESSION_TTL_MS) {
+    async createSession(
+      user,
+      provider,
+      ttlMs = DEFAULT_SESSION_TTL_MS,
+      sessionOptions = {},
+    ) {
       const owner = findById(user.id);
       if (!owner || owner.disabled) {
         throw new Error("Account is no longer active");
@@ -1128,10 +1175,34 @@ export async function createAccountStore(
         iat: current,
         exp,
         jti: randomBytes(9).toString("base64url"),
+        ...(sessionOptions.elevatedUntilMs !== undefined
+          ? { ele: Math.min(sessionOptions.elevatedUntilMs, exp) }
+          : sessionOptions.elevated
+            ? { ele: current + ELEVATION_TTL_MS }
+            : {}),
       };
       return {
         token: encodeSessionPayload(payload),
         expiresAt: new Date(exp).toISOString(),
+      };
+    },
+
+    async elevateSession(token, elevationMs) {
+      const payload = decodeSessionPayload(token);
+      if (!payload || payload.exp <= now() || revokedJtis.has(payload.jti)) {
+        return undefined;
+      }
+      const owner = findById(payload.uid);
+      if (!owner || owner.disabled) return undefined;
+      if ((owner.sessionVersion ?? 1) !== payload.ver) return undefined;
+      const elevatedUntilMs = Math.min(now() + elevationMs, payload.exp);
+      const elevated: StatelessSessionPayload = {
+        ...payload,
+        ele: elevatedUntilMs,
+      };
+      return {
+        token: encodeSessionPayload(elevated),
+        elevatedUntil: new Date(elevatedUntilMs).toISOString(),
       };
     },
 
@@ -1146,6 +1217,9 @@ export async function createAccountStore(
       return {
         ...toUserInfo(owner, payload.prv, payload.grp),
         sessionHash: encodeSessionRef(payload),
+        ...(payload.ele !== undefined && payload.ele > now()
+          ? { elevatedUntil: new Date(payload.ele).toISOString() }
+          : {}),
       };
     },
 

@@ -26,8 +26,12 @@ import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
 import { sections } from "@musicociel/chordpro";
 import {
+  AUTH_LOCAL_PASSWORD_ROLE,
+  AUTH_METHOD_SCOPE,
+  AUTH_OIDC_SIGN_IN_ROLE,
   defaultPasswordPolicy,
   normalizePasswordPolicy,
+  isElevatedUser,
   oidcSignInScope,
   deviceSubject,
   userSubject,
@@ -160,7 +164,6 @@ export interface LibraryConfig {
 
 interface ManagedLibrary {
   name: string;
-  public: boolean;
   createdAt: string;
 }
 
@@ -175,7 +178,6 @@ interface DisplaysFile {
 
 interface LibraryMetadata {
   source: "cli" | "managed";
-  public: boolean;
   createdAt?: string;
 }
 
@@ -317,8 +319,6 @@ async function loadManagedLibraries(store: AdminFileStore): Promise<{
       !("name" in item) ||
       typeof item.name !== "string" ||
       !validLibraryName(item.name) ||
-      !("public" in item) ||
-      typeof item.public !== "boolean" ||
       !("createdAt" in item) ||
       typeof item.createdAt !== "string" ||
       !Number.isFinite(Date.parse(item.createdAt))
@@ -326,7 +326,6 @@ async function loadManagedLibraries(store: AdminFileStore): Promise<{
       throw new Error("Managed library file contains an invalid library");
     libraries.push({
       name: item.name,
-      public: item.public,
       createdAt: item.createdAt,
     });
   }
@@ -798,11 +797,10 @@ export async function startServer(
   assertUniqueLibraryNames(libraryConfigs);
   const libraryMetadata = new Map<string, LibraryMetadata>();
   for (const library of cliLibraryConfigs)
-    libraryMetadata.set(library.name, { source: "cli", public: true });
+    libraryMetadata.set(library.name, { source: "cli" });
   for (const library of openedManagedLibraries)
     libraryMetadata.set(library.name, {
       source: "managed",
-      public: library.public,
       createdAt: library.createdAt,
     });
   await restoreLibraryFolders(
@@ -948,6 +946,14 @@ export async function startServer(
       : {}),
     store: adminStore,
     oidcProviders: (config.oidc ?? []).map((provider) => provider.id),
+    initialAccessLocks: [{ subject: "anonymous" }],
+    initialGrants: [
+      {
+        subject: "user",
+        scope: AUTH_METHOD_SCOPE,
+        roles: [AUTH_LOCAL_PASSWORD_ROLE],
+      },
+    ],
     policy: createMusicocielAuthPolicy({
       isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
       isGitAccessAllowed: () => serverSettings.allowGitAccess,
@@ -993,39 +999,19 @@ export async function startServer(
       return accounts.resolveSession(token);
     },
     onAccessChanged: (subject, scope) => {
-      const syncPublicLibrary = (libraryScopeName: string) => {
-        const libName = libraryScopeName.slice("library:".length);
-        const meta = libraryMetadata.get(libName);
-        if (!meta || meta.source !== "managed") return;
-        const isPublic = auth.can({}, libraryScopeName, "viewer");
-        if (meta.public === isPublic) return;
-        libraryMetadata.set(libName, { ...meta, public: isPublic });
-        managedLibraries = managedLibraries.map((lib) =>
-          lib.name === libName ? { ...lib, public: isPublic } : lib,
-        );
-        void withLibraryMutationLock(async () => {
-          savedManagedLibraries = await saveManagedLibraries(
-            adminStore,
-            savedManagedLibraries,
-            managedLibraries,
-          );
-        }).catch(() => undefined);
-      };
-      if (subject === "anonymous" && scope.startsWith("library:")) {
-        syncPublicLibrary(scope);
-      }
-      if (subject === "*" && scope === "*") {
-        for (const name of libraryMetadata.keys()) {
-          syncPublicLibrary(libraryScope(name));
-        }
-      }
       if (subject.startsWith("device:") && scope.startsWith("display:")) {
         const clientId = subject.slice("device:".length);
-        if (!auth.can({ device: auth.getDevice(clientId)! }, scope, "output")) {
+        if (
+          !auth.can(
+            { device: auth.getDevice(clientId)! },
+            displayScope(clientId),
+            "output",
+          )
+        ) {
           void displayGroups.removeDisplay(clientId).catch(() => undefined);
         }
       }
-      if (scope.startsWith("session:")) {
+      if (scope.startsWith("session:") && scope.length > "session:".length) {
         void liveServerRef.current?.refreshAccess(
           scope.slice("session:".length),
         );
@@ -1222,6 +1208,13 @@ export async function startServer(
     resolveJoinRedirect: resolveMusicocielJoinRedirect,
   });
 
+  function anonymousLibraryViewer(name: string): boolean {
+    const metadata = libraryMetadata.get(name);
+    return (
+      metadata?.source === "cli" || auth.can({}, libraryScope(name), "viewer")
+    );
+  }
+
   function libraryRightsFor(
     principal: Principal,
     name: string,
@@ -1250,8 +1243,7 @@ export async function startServer(
     }
     const scope = libraryScope(name);
     const viewer =
-      (metadata.source === "cli" && metadata.public) ||
-      auth.can(principal, scope, "viewer");
+      metadata.source === "cli" || auth.can(principal, scope, "viewer");
     const editor = auth.can(principal, scope, "editor");
     const owner = auth.can(principal, scope, "owner");
     const git_pull = auth.can(principal, scope, "git_pull");
@@ -1267,6 +1259,15 @@ export async function startServer(
       admin: owner,
     };
   }
+  function writeElevationRequired(
+    res: ServerResponse,
+    principal: Principal,
+  ): boolean {
+    if (!principal.user || isElevatedUser(principal.user)) return false;
+    writeJson(res, 403, { error: "elevation_required" });
+    return true;
+  }
+
   function apiCommitAuthor(principal: Principal): {
     name: string;
     email: string;
@@ -1768,7 +1769,7 @@ export async function startServer(
       managedLibraries,
       libraryFolderOptions,
     );
-    for (const { name, public: isPublic, createdAt } of managedLibraries) {
+    for (const { name, createdAt } of managedLibraries) {
       if (hiddenByCliLibrary(name)) continue;
       if (!libraries.has(name)) {
         const path = join(librariesRoot, name);
@@ -1790,7 +1791,6 @@ export async function startServer(
       }
       libraryMetadata.set(name, {
         source: "managed",
-        public: isPublic,
         createdAt,
       });
     }
@@ -2026,7 +2026,6 @@ export async function startServer(
           libEntries.push({
             name,
             head: await lib.head(),
-            public: metadata?.public ?? false,
             ...(metadata?.createdAt ? { createdAt: metadata.createdAt } : {}),
           });
         }
@@ -2101,6 +2100,7 @@ export async function startServer(
         return;
       }
       if (url.pathname === "/api/auth/settings" && req.method === "PATCH") {
+        if (writeElevationRequired(res, principal)) return;
         if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
           writeJson(res, 403, { error: "forbidden" });
           return;
@@ -2213,7 +2213,16 @@ export async function startServer(
         ...(principal.passes ? { passes: principal.passes } : {}),
         hasLocalUsers: accounts.hasLocalUsers(),
         mail: mailEnabled,
-        oidcProviders: oidc.listProviders(),
+        oidcProviders: oidc.listProviders().map((provider) => ({
+          ...provider,
+          signInAllowed: principal.user
+            ? auth.can(
+                { user: principal.user },
+                oidcSignInScope(provider.id),
+                AUTH_OIDC_SIGN_IN_ROLE,
+              )
+            : false,
+        })),
         allowPublicLibraries: serverSettings.allowPublicLibraries,
         allowGitAccess: serverSettings.allowGitAccess,
         needsBootstrap: !auth.hasAnyAdminUser(),
@@ -2295,6 +2304,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/display-groups" && req.method === "POST") {
       const principal = await resolveRequestPrincipal(req);
+      if (writeElevationRequired(res, principal)) return;
       if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
         writeJson(res, 403, { error: "forbidden" });
         return;
@@ -2377,6 +2387,7 @@ export async function startServer(
         return;
       }
       if (!isSessionSubroute && req.method === "PATCH") {
+        if (writeElevationRequired(res, principal)) return;
         if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
           writeJson(res, 403, { error: "forbidden" });
           return;
@@ -2408,6 +2419,7 @@ export async function startServer(
         return;
       }
       if (!isSessionSubroute && req.method === "DELETE") {
+        if (writeElevationRequired(res, principal)) return;
         if (!auth.isAuthActor(principal) || !auth.isAdmin(principal)) {
           writeJson(res, 403, { error: "forbidden" });
           return;
@@ -2529,7 +2541,7 @@ export async function startServer(
               name,
               head: await library.head(),
               source: metadata.source,
-              public: metadata.public,
+              public: anonymousLibraryViewer(name),
               rights: libraryRightsFor(principal, name),
             };
           }),
@@ -2539,6 +2551,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/libraries" && req.method === "POST") {
       const principal = await resolveRequestPrincipal(req);
+      if (writeElevationRequired(res, principal)) return;
       if (principal.patId) {
         writeJson(res, 403, { error: "pat_forbidden" });
         return;
@@ -2559,13 +2572,13 @@ export async function startServer(
         !payload ||
         Object.keys(payload).some((key) => !["name", "public"].includes(key)) ||
         typeof payload.name !== "string" ||
-        typeof payload.public !== "boolean"
+        ("public" in payload && typeof payload.public !== "boolean")
       ) {
         writeJson(res, 400, { error: "invalid_request" });
         return;
       }
       const name = payload.name;
-      const isPublic = payload.public;
+      const isPublic = payload.public === true;
       if (
         isPublic &&
         !auth.isAdmin(principal) &&
@@ -2611,7 +2624,6 @@ export async function startServer(
           });
           const record: ManagedLibrary = {
             name,
-            public: isPublic,
             createdAt: new Date().toISOString(),
           };
           await markLibraryFolder(libraryPath, record.createdAt);
@@ -2637,7 +2649,6 @@ export async function startServer(
           libraries.set(record.name, library);
           libraryMetadata.set(record.name, {
             source: "managed",
-            public: record.public,
             createdAt: record.createdAt,
           });
           if (principal.user) {
@@ -2647,7 +2658,7 @@ export async function startServer(
               ["owner"],
             );
           }
-          if (record.public) {
+          if (isPublic) {
             await auth.grantSystem("anonymous", libraryScope(record.name), [
               "viewer",
             ]);
@@ -2681,6 +2692,7 @@ export async function startServer(
         return;
       }
       const principal = await resolveRequestPrincipal(req);
+      if (writeElevationRequired(res, principal)) return;
       if (principal.patId) {
         writeJson(res, 403, { error: "pat_forbidden" });
         return;
@@ -2728,26 +2740,16 @@ export async function startServer(
           return;
         }
         if (req.method === "PATCH") {
-          const previous = managedLibraries;
-          const next = previous.map((library) =>
-            library.name === name
-              ? { ...library, public: requestedPublic! }
-              : library,
-          );
-          savedManagedLibraries = await saveManagedLibraries(
-            adminStore,
-            savedManagedLibraries,
-            next,
-          );
-          managedLibraries = next;
-          libraryMetadata.set(name, { ...metadata, public: requestedPublic! });
           await auth.setSubjectGrant(
             principal,
             "anonymous",
             libraryScope(name),
             requestedPublic ? ["viewer"] : [],
           );
-          writeJson(res, 200, { name, public: requestedPublic });
+          writeJson(res, 200, {
+            name,
+            public: anonymousLibraryViewer(name),
+          });
           return;
         }
         const library = libraries.get(name);

@@ -3,6 +3,7 @@
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
+  import { elevatedFetch } from "#lib/elevation";
   import * as m from "#lib/paraglide/messages.js";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import { confirmAction } from "#lib/confirm.svelte";
@@ -83,7 +84,7 @@
   async function createDisplayGroup(event: Event) {
     event.preventDefault();
     error = "";
-    const response = await fetch("/api/display-groups", {
+    const response = await elevatedFetch("/api/display-groups", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: createName.trim() }),
@@ -98,7 +99,7 @@
 
   async function setDisplays(group: DisplayGroupRow, ids: string[]) {
     error = "";
-    const response = await fetch(
+    const response = await elevatedFetch(
       `/api/display-groups/${encodeURIComponent(group.id)}`,
       {
         method: "PATCH",
@@ -121,7 +122,7 @@
     });
     if (!confirmed) return;
     error = "";
-    const response = await fetch(
+    const response = await elevatedFetch(
       `/api/display-groups/${encodeURIComponent(group.id)}`,
       { method: "DELETE" },
     );
@@ -227,7 +228,7 @@
                 <div class="flex flex-wrap gap-2">
                   <a
                     class="inline-flex min-h-9 items-center rounded-lg border border-neutral-200 px-3 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
-                    href={`/auth/access?scope=${encodeURIComponent(`displayGroup:${group.id}`)}`}
+                    href={`/auth/access/${encodeURIComponent(`displayGroup:${group.id}`)}`}
                   >
                     {m.whoCanCast()}
                   </a>

@@ -9,12 +9,15 @@ import {
   oidcSignInScope,
   validRolesForScope,
   expandScopeRoles,
+  isAuthMethodScope,
+  isElevatedUser,
   normalizePasswordPolicy,
   type AuthPolicy,
   type PasswordPolicy,
   type Principal,
 } from "@musicociel/auth";
 import type { AuthEngine, OidcManager } from "@musicociel/auth/server";
+import { authMutationRequiresElevation } from "@musicociel/auth/server";
 import type {
   AuthUiLocalizedMessageOverrides,
   AuthUiMessages,
@@ -211,7 +214,23 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
 
   async function uiConfig(principal: Principal, locale: string) {
     const catalog = await options.scopeCatalog(principal, locale);
-    const scopes = catalog
+    const withFamilyScopes = [...catalog];
+    const families = Object.keys(auth.policy.roles).filter(
+      (scope) => scope.endsWith(":") && !isAuthMethodScope(scope),
+    );
+    for (const family of families) {
+      if (withFamilyScopes.some((descriptor) => descriptor.scope === family)) {
+        continue;
+      }
+      const firstConcrete = withFamilyScopes.findIndex((descriptor) =>
+        descriptor.scope.startsWith(family),
+      );
+      const descriptor = { scope: family };
+      if (firstConcrete >= 0)
+        withFamilyScopes.splice(firstConcrete, 0, descriptor);
+      else withFamilyScopes.push(descriptor);
+    }
+    const scopes = withFamilyScopes
       .map((descriptor) =>
         scopeConfig(auth.policy, principal, descriptor, options, locale),
       )
@@ -232,14 +251,17 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       passes: principal.passes ?? [],
       providers: options.oidc.listProviders().map((provider) => ({
         ...provider,
-        signInAllowed: principal.user
-          ? auth.can(
-              { user: principal.user },
-              oidcSignInScope(provider.id),
-              AUTH_OIDC_SIGN_IN_ROLE,
-            )
-          : true,
+        signInAllowed: auth.can(
+          principal.user ? { user: principal.user } : {},
+          oidcSignInScope(provider.id),
+          AUTH_OIDC_SIGN_IN_ROLE,
+        ),
       })),
+      publicLocalSignup: auth.can(
+        {},
+        AUTH_METHOD_SCOPE,
+        AUTH_LOCAL_PASSWORD_ROLE,
+      ),
       passwordResetAvailable: options.passwordResetAvailable === true,
       passwordPolicy: normalizePasswordPolicy(options.passwordPolicy?.()),
       canUseLocalPassword: principal.user
@@ -346,6 +368,15 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       jsonResponse(res, 200, await uiConfig(principal, configLocale));
       return true;
     }
+    if (
+      authMutationRequiresElevation(method, pathname) &&
+      principal.user &&
+      !isElevatedUser(principal.user)
+    ) {
+      jsonResponse(res, 403, { error: "elevation_required" });
+      return true;
+    }
+
     if (pathname === "/api/auth/ui/password-policy" && method === "PATCH") {
       if (!auth.isAdmin(principal)) {
         jsonResponse(res, 403, { error: "forbidden" });
@@ -440,7 +471,7 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       return true;
     }
     const pageMatch =
-      /^\/auth\/(login|join|account|access|users|groups|devices|invites|temporary-access)(?:\/[^/]+)?\/?$/u.exec(
+      /^\/auth\/(login|join|account|access|access-locks|users|groups|devices|invites|temporary-access)(?:\/[^/]+)?\/?$/u.exec(
         pathname,
       );
     if (method === "GET" && pageMatch) {

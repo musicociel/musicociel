@@ -1,6 +1,7 @@
 export const AUTH_METHOD_SCOPE = "auth";
 export const AUTH_LOCAL_PASSWORD_ROLE = "localPassword";
 export const AUTH_OIDC_SIGN_IN_ROLE = "signIn";
+export const ELEVATION_TTL_MS = 10 * 60 * 1000;
 
 export function oidcSignInScope(providerId: string): string {
   return `auth:oidc:${providerId}`;
@@ -8,6 +9,13 @@ export function oidcSignInScope(providerId: string): string {
 
 export function isAuthMethodScope(scope: string): boolean {
   return scope === AUTH_METHOD_SCOPE || scope.startsWith("auth:oidc:");
+}
+
+export function isElevatedUser(
+  user: Pick<UserInfo, "elevatedUntil"> | undefined,
+  nowMs = Date.now(),
+): boolean {
+  return Boolean(user?.elevatedUntil && Date.parse(user.elevatedUntil) > nowMs);
 }
 
 export interface LinkedOidcIdentity {
@@ -28,6 +36,7 @@ export interface UserInfo {
   groups: string[];
   provider?: string;
   sessionHash?: string;
+  elevatedUntil?: string;
 }
 
 export interface AccountUserInfo {
@@ -282,6 +291,16 @@ export function validSubject(subject: string): boolean {
     isUserSubject(subject) ||
     isDeviceSubject(subject) ||
     isGroupSubject(subject)
+  );
+}
+
+/** Whether a grant stored for `grantScope` applies to `scope`. Family scopes end in ':' and cover their concrete descendants. */
+export function grantScopeMatches(grantScope: string, scope: string): boolean {
+  if (grantScope === scope) return true;
+  return (
+    grantScope.endsWith(":") &&
+    scope.length > grantScope.length &&
+    scope.startsWith(grantScope)
   );
 }
 

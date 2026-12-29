@@ -33,6 +33,8 @@
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import { menuItemClass } from "@musicociel/ui/menu-classes.js";
   import { confirmState } from "#lib/confirm.svelte";
+  import ElevationDialog from "#lib/ElevationDialog.svelte";
+  import { replayElevatedRequest } from "#lib/elevation";
   import { watchTheme } from "#lib/theme";
 
   let { children } = $props();
@@ -90,6 +92,9 @@
     }
   });
   onMount(() => {
+    void replayElevatedRequest().then((replayed) => {
+      if (replayed) window.location.reload();
+    });
     const handlePreloadError = (event: Event) => {
       event.preventDefault();
       if (window.sessionStorage.getItem(preloadReloadKey) === "1") return;
@@ -319,3 +324,5 @@
     onCancel={() => confirmState.pending?.settle(false)}
   />
 {/if}
+
+<ElevationDialog />

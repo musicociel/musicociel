@@ -68,6 +68,8 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   empty_invite: () => m.emptyInvite(),
   empty_pass: () => m.emptyPass(),
   email_not_verified: () => m.emailNotVerified(),
+  email_verification_unavailable: () => m.emailVerificationUnavailable(),
+  elevation_required: () => m.elevationRequired(),
   error: () => m.error(),
   exists: () => m.resourceExists(),
   forbidden: () => m.forbidden(),
@@ -128,6 +130,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   oidc_failed: () => m.error(),
   pass_disabled: () => m.guestPassDisabled(),
   pat_auth_mutation_forbidden: () => m.patAuthMutationForbidden(),
+  password_unavailable: () => m.passwordUnavailable(),
   pat_forbidden: () => m.patForbidden(),
   protected: () => m.protected(),
   rate_limited: () => m.rateLimited(),
@@ -147,6 +150,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   too_many_subjects: () => m.tooManySubjects(),
   unauthorized: () => m.unauthorized(),
   unknown_provider: () => m.unknownProvider(),
+  username_required: () => m.usernameRequired(),
   username_taken: () => m.usernameTaken(),
 };
 

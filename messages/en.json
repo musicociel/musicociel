@@ -232,6 +232,10 @@
   "scope": "Scope",
   "grantScopes": "Access scopes",
   "scopeServer": "Server",
+  "scopeAllLibraries": "All libraries",
+  "scopeAllSessions": "All sessions",
+  "scopeAllDisplays": "All displays",
+  "scopeAllDisplayGroups": "All display groups",
   "scopeLibraryName": "Library: {name}",
   "scopeSessionName": "Session: {name}",
   "scopeDisplayName": "Display: {name}",
@@ -832,5 +836,15 @@
   "setLiveScorePosition": "Set live score position",
   "formatABC": "ABC notation",
   "formatNWCTXT": "NWCTXT",
-  "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong"
+  "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong",
+  "elevationRequiredTitle": "Confirm your identity",
+  "elevationRequiredDescription": "This security-sensitive action requires recent authentication.",
+  "reauthenticate": "Confirm",
+  "reauthenticateWithProvider": "Continue with {provider}",
+  "noReauthenticationMethod": "No password or linked sign-in provider can confirm your identity.",
+  "elevationFailed": "Could not confirm your identity.",
+  "elevationRequired": "Confirm your identity again to continue.",
+  "passwordUnavailable": "This account does not have a local password.",
+  "usernameRequired": "Choose a local username before setting a password.",
+  "emailVerificationUnavailable": "E-mail verification is unavailable because no public URL or mail server is configured."
 }

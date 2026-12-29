@@ -8,7 +8,7 @@
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { ChevronLeft, Plus, UserRound } from "@lucide/svelte";
   import type { AdminUserInfo, GroupInfo } from "@musicociel/auth/client";
-  import { authClient, type UiConfig } from "./api";
+  import { authClient, authUiFetch, type UiConfig } from "./api";
   import GrantEditor from "./GrantEditor.svelte";
   import GroupSelector from "./GroupSelector.svelte";
   import PasswordFields, {
@@ -34,6 +34,7 @@
   let users = $state<AdminUserInfo[]>([]);
   let total = $state(0);
   let query = $state("");
+  let listRequest = 0;
   let loading = $state(true);
   let error = $state("");
   let notice = $state("");
@@ -49,6 +50,7 @@
   let user = $state<AdminUserInfo | undefined>();
   let editName = $state("");
   let editEmail = $state("");
+  let editUsername = $state("");
   let originalGrants = $state<
     Array<{ scope: string; roles: string[]; level: "ordinary" | "admin" }>
   >([]);
@@ -91,19 +93,20 @@
   }
 
   async function loadList(append = false) {
-    loading = true;
+    const request = ++listRequest;
     try {
       const result = await authClient.listUsers({
         q: query,
         offset: append ? users.length : 0,
         limit: pageSize,
       });
+      if (request !== listRequest) return;
       users = append ? [...users, ...result.items] : result.items;
       total = result.total;
     } catch (cause) {
-      fail(cause);
+      if (request === listRequest) fail(cause);
     } finally {
-      loading = false;
+      if (request === listRequest) loading = false;
     }
   }
 
@@ -118,9 +121,12 @@
       user = loadedUser;
       editName = loadedUser.name;
       editEmail = loadedUser.email ?? "";
-      originalGrants = loadedUser.grants.filter(
-        (grant) => !grant.scope.startsWith("auth"),
-      );
+      editUsername = loadedUser.localUsername ?? "";
+      originalGrants = loadedUser.grants.map((grant) => ({
+        scope: grant.scope,
+        roles: [...grant.roles],
+        level: grant.level,
+      }));
       editedGrants = originalGrants.map((grant) => ({
         scope: grant.scope,
         roles: [...grant.roles],
@@ -162,11 +168,15 @@
     event.preventDefault();
     if (!user) return;
     await run(async () => {
-      user = await authClient.updateUser(user!.id, {
+      const updated = await authClient.updateUser(user!.id, {
         name: editName.trim(),
-        email: editEmail.trim(),
+        email: editEmail.trim() || null,
+        ...(editUsername.trim() ? { localUsername: editUsername.trim() } : {}),
       });
-      notice = t("profileSaved");
+      user = updated;
+      notice = updated.emailVerificationSent
+        ? t("verificationSent")
+        : t("profileSaved");
     });
   }
 
@@ -246,7 +256,7 @@
   async function savePolicy(event: Event) {
     event.preventDefault();
     await run(async () => {
-      const response = await fetch("/api/auth/ui/password-policy", {
+      const response = await authUiFetch("/api/auth/ui/password-policy", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ passwordPolicy: policy }),
@@ -285,7 +295,7 @@
             {user?.name ?? t("users")}
           </h1>
           {#if user}
-            <p class="truncate text-sm text-neutral-500">
+            <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
               {user.localUsername ?? user.email ?? user.id}
             </p>
           {/if}
@@ -307,7 +317,7 @@
         </div>
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("users")}</h1>
-          <p class="text-sm text-neutral-500">
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
             {total}
             {t("users").toLowerCase()}
           </p>
@@ -381,7 +391,9 @@
       <Card>
         <div class="grid justify-items-center gap-2 py-8 text-center">
           <UserRound class="text-neutral-400" size={32} aria-hidden="true" />
-          <p class="text-sm text-neutral-500">{t("noUsers")}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {t("noUsers")}
+          </p>
         </div>
       </Card>
     {:else}
@@ -398,7 +410,9 @@
             </div>
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{item.name}</p>
-              <p class="truncate text-sm text-neutral-500">
+              <p
+                class="truncate text-sm text-neutral-500 dark:text-neutral-400"
+              >
                 {item.localUsername ?? item.email ?? item.id}
               </p>
             </div>
@@ -413,7 +427,9 @@
           </a>
         {/each}
       </div>
-      <div class="flex items-center justify-between text-sm text-neutral-500">
+      <div
+        class="flex items-center justify-between text-sm text-neutral-500 dark:text-neutral-400"
+      >
         <span>{t("showingCount", { shown: users.length, total })}</span>
         {#if users.length < total}
           <Button
@@ -477,6 +493,13 @@
               <Field label={t("displayName")}>
                 <input class={inputClass} bind:value={editName} required />
               </Field>
+              <Field label={t("username")}>
+                <input
+                  class={inputClass}
+                  bind:value={editUsername}
+                  autocomplete="off"
+                />
+              </Field>
               <Field label={t("email")}>
                 <input class={inputClass} type="email" bind:value={editEmail} />
               </Field>
@@ -497,6 +520,16 @@
         <Card>
           <div class="grid gap-3">
             <h2 class="font-semibold">{t("authenticationMethods")}</h2>
+            <div class="flex flex-wrap gap-2" aria-label={t("localPassword")}>
+              <Badge variant={user.hasPassword ? "success" : "neutral"}>
+                {user.hasPassword ? t("passwordSet") : t("noPasswordSet")}
+              </Badge>
+              <Badge variant={user.canUseLocalPassword ? "success" : "danger"}>
+                {user.canUseLocalPassword
+                  ? t("passwordSignInAllowed")
+                  : t("passwordSignInNotAllowed")}
+              </Badge>
+            </div>
             <div class="flex flex-wrap gap-2">
               {#if config.passwordResetAvailable && user.emailVerified === true}
                 <Button
@@ -530,7 +563,7 @@
               <div class="grid gap-2">
                 <h3 class="text-sm font-medium">{t("linkedIdentities")}</h3>
                 {#if user.identities.length === 0}
-                  <p class="text-sm text-neutral-500">
+                  <p class="text-sm text-neutral-500 dark:text-neutral-400">
                     {t("noLinkedIdentities")}
                   </p>
                 {:else}

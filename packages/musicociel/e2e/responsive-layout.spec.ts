@@ -174,6 +174,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add a library" }).click();
   const addLibraryDialog = page.getByRole("dialog");
+  await expect(addLibraryDialog.getByLabel(/Public \(anyone/u)).toHaveCount(0);
   await addLibraryDialog.getByLabel("Library name").fill("small-phone");
   await addLibraryDialog
     .getByRole("button", { name: "Create library" })
@@ -182,12 +183,34 @@ test("small-phone routes fit at 320px and 360px", async ({
     has: page.getByRole("heading", { name: "small-phone", exact: true }),
   });
   await expect(libraryCard).toBeVisible();
+  await expect(
+    libraryCard.getByText("Private library", { exact: true }),
+  ).toHaveCount(1);
+  const classViewer = await page.request.put(
+    `${server.localUrl}/api/auth/grants`,
+    {
+      data: {
+        subject: "anonymous",
+        scope: "library:",
+        roles: ["viewer"],
+        level: "admin",
+      },
+    },
+  );
+  expect(classViewer.status()).toBe(200);
+  await page.reload();
+  await expect(
+    page
+      .locator("section section")
+      .filter({ hasText: "small-phone" })
+      .getByText("Private library", { exact: true }),
+  ).toHaveCount(0);
   await libraryCard
     .getByRole("button", { name: "Actions for small-phone" })
     .click();
   await libraryCard.getByRole("menuitem", { name: "Access" }).click();
   await expect(
-    page.getByRole("heading", { name: "Access management", exact: true }),
+    page.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
   await capture("library-access");
   await page.goBack();

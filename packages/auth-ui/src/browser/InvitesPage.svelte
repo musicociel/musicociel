@@ -29,6 +29,7 @@
   let invites = $state<InviteInfo[]>([]);
   let total = $state(0);
   let query = $state("");
+  let listRequest = 0;
   let loading = $state(true);
   let error = $state("");
   let notice = $state("");
@@ -74,19 +75,20 @@
   }
 
   async function loadList(append = false) {
-    loading = true;
+    const request = ++listRequest;
     try {
       const result = await authClient.listInvites({
         q: query,
         offset: append ? invites.length : 0,
         limit: pageSize,
       });
+      if (request !== listRequest) return;
       invites = append ? [...invites, ...result.items] : result.items;
       total = result.total;
     } catch (cause) {
-      fail(cause);
+      if (request === listRequest) fail(cause);
     } finally {
-      loading = false;
+      if (request === listRequest) loading = false;
     }
   }
 
@@ -215,7 +217,7 @@
             {invite?.label ?? t("invites")}
           </h1>
           {#if invite}
-            <p class="truncate text-sm text-neutral-500">
+            <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
               {t("inviteUsage", {
                 uses: invite.uses,
                 max: invite.maxUses ?? t("unlimited"),
@@ -245,7 +247,7 @@
         </div>
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("invites")}</h1>
-          <p class="text-sm text-neutral-500">
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
             {total}
             {t("invites").toLowerCase()}
           </p>
@@ -344,7 +346,9 @@
       <Card>
         <div class="grid justify-items-center gap-2 py-8 text-center">
           <MailPlus class="text-neutral-400" size={32} aria-hidden="true" />
-          <p class="text-sm text-neutral-500">{t("noInvites")}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {t("noInvites")}
+          </p>
         </div>
       </Card>
     {:else}
@@ -361,7 +365,9 @@
             </div>
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{item.label}</p>
-              <p class="truncate text-sm text-neutral-500">
+              <p
+                class="truncate text-sm text-neutral-500 dark:text-neutral-400"
+              >
                 {t("inviteUsage", {
                   uses: item.uses,
                   max: item.maxUses ?? t("unlimited"),
@@ -382,7 +388,9 @@
           </a>
         {/each}
       </div>
-      <div class="flex items-center justify-between text-sm text-neutral-500">
+      <div
+        class="flex items-center justify-between text-sm text-neutral-500 dark:text-neutral-400"
+      >
         <span>{t("showingCount", { shown: invites.length, total })}</span>
         {#if invites.length < total}
           <Button
@@ -455,7 +463,7 @@
         <Card>
           <div class="grid gap-3">
             <h2 class="font-semibold">{t("inviteGrants")}</h2>
-            <p class="text-xs text-neutral-500">
+            <p class="text-xs text-neutral-500 dark:text-neutral-400">
               {t("editGrantsFutureRedemptions")}
             </p>
             {#if config.isAdmin}<GrantLevelPicker

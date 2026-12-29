@@ -4,6 +4,7 @@ import {
   STATIC_UI_CONFIG,
 } from "../../protocol/ui-config.js";
 import type { UiConfig } from "../../protocol/ui-config.js";
+import { elevatedFetch } from "./elevation.js";
 
 export { appLink, appLinkParams } from "../../core/app-link.js";
 
@@ -111,6 +112,7 @@ export interface AuthPassSummary {
 export interface OidcProviderSummary {
   id: string;
   name: string;
+  signInAllowed?: boolean;
 }
 
 export interface DisplayGroupSummary {
@@ -177,7 +179,7 @@ export async function renameDevice(
       };
     };
     const renameUser = async () => {
-      const res = await fetch("/api/auth/me", {
+      const res = await elevatedFetch("/api/auth/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed }),

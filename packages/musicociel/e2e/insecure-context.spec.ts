@@ -70,7 +70,7 @@ test("access pickers work without secure-context-only browser APIs", async ({
   await gotoApp(page, `${server.localUrl}/auth/groups`);
   await page.getByRole("link", { name: new RegExp(groupName, "u") }).click();
   const memberPicker = page.getByRole("combobox", { name: "Add member" });
-  await memberPicker.click();
+  await memberPicker.fill("admin");
   await expect(page.getByRole("listbox", { name: "Add member" })).toBeVisible();
   await expectNoPageErrors();
 
@@ -102,7 +102,7 @@ test("access pickers work without secure-context-only browser APIs", async ({
   await openLibraryActions(page, "e2e");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Access management", exact: true }),
+    page.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
   const picker = page.getByPlaceholder("Search users, groups or devices", {
     exact: true,

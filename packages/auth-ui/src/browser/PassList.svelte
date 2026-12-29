@@ -27,7 +27,7 @@
         >
           <span class="min-w-0">
             <span class="block truncate font-medium">{pass.label}</span>
-            <span class="text-xs text-neutral-500">
+            <span class="text-xs text-neutral-500 dark:text-neutral-400">
               {t("expires")}: {formatAuthUiDate(pass.expires, locale)}
             </span>
           </span>

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import {
 } from "../src/server/start.js";
 import { loadServerConfig } from "../src/server/config.js";
 import type { MailMessage, Mailer } from "../src/server/mailer.js";
+import { createCookieSigner } from "@musicociel/auth/server";
 
 const directories: string[] = [];
 const runningServers: RunningServer[] = [];
@@ -36,6 +38,18 @@ function tokenFromMail(
   )?.[1];
   if (!token) throw new Error(`Missing ${purpose} token in test mail`);
   return decodeURIComponent(token);
+}
+
+function signTestJwt(
+  header: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  privateKey: KeyObject,
+): string {
+  const head = Buffer.from(JSON.stringify(header)).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${head}.${body}`);
+  return `${head}.${body}.${signer.sign(privateKey).toString("base64url")}`;
 }
 
 async function createLibrary(): Promise<string> {
@@ -73,6 +87,21 @@ async function bootstrapAdmin(
   const cookie = res.headers.get("set-cookie")?.split(";")[0];
   if (!cookie) throw new Error("Missing session cookie");
   return { cookie };
+}
+
+function cookieWithoutElevation(cookie: string, secretHex: string): string {
+  const signer = createCookieSigner(Buffer.from(secretHex, "hex"));
+  const signed = decodeURIComponent(cookie.slice(cookie.indexOf("=") + 1));
+  const encodedPayload = signed.split(".")[1];
+  if (!encodedPayload) throw new Error("Invalid signed session cookie");
+  const payload = JSON.parse(
+    Buffer.from(encodedPayload, "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+  delete payload.ele;
+  const token = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url",
+  );
+  return `musicociel_session=${encodeURIComponent(signer.sign("musicociel_session", token))}`;
 }
 
 async function postLoginAttempt(
@@ -210,6 +239,178 @@ describe("Musicociel server", () => {
     }
   });
 
+  it("uses effective anonymous rights for public OIDC provisioning while invites remain additive", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-oidc-public-"));
+    directories.push(dataDir);
+    const issuer = "https://auth.example.com";
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const publicJwk = {
+      ...publicKey.export({ format: "jwk" }),
+      kid: "key-1",
+      use: "sig",
+      alg: "RS256",
+    };
+    let currentNonce = "";
+    let currentSubject = "";
+    const realFetch = globalThis.fetch;
+    const discovery = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === `${issuer}/.well-known/openid-configuration`) {
+          return Response.json({
+            issuer,
+            authorization_endpoint: `${issuer}/authorize`,
+            token_endpoint: `${issuer}/token`,
+            jwks_uri: `${issuer}/jwks`,
+          });
+        }
+        if (url === `${issuer}/jwks`) {
+          return Response.json({ keys: [publicJwk] });
+        }
+        if (url === `${issuer}/token`) {
+          const idToken = signTestJwt(
+            { alg: "RS256", kid: "key-1", typ: "JWT" },
+            {
+              iss: issuer,
+              sub: currentSubject,
+              aud: "musicociel",
+              exp: Math.floor(Date.now() / 1000) + 300,
+              nonce: currentNonce,
+              preferred_username: currentSubject,
+              name: currentSubject,
+            },
+            privateKey,
+          );
+          return Response.json({ id_token: idToken, access_token: "at" });
+        }
+        return realFetch(input, init);
+      });
+
+    try {
+      const server = await startServer({
+        dataDir,
+        port: 0,
+        host: "127.0.0.1",
+        oidc: [{ id: "authelia", clientId: "musicociel", issuer }],
+      });
+      runningServers.push(server);
+      const base = `http://127.0.0.1:${server.port}`;
+      const bootstrapUrl = await server.getBootstrapUrl();
+      const bootstrapSecret = bootstrapUrl
+        ? (new URL(bootstrapUrl).searchParams.get("i") ?? undefined)
+        : undefined;
+      const bootstrap = await fetch(`${base}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: "oidc-public-admin",
+          password: "admin-password-123",
+          inviteSecret: bootstrapSecret,
+        }),
+      });
+      expect(bootstrap.status).toBe(201);
+      const adminCookie = bootstrap.headers.get("set-cookie")!.split(";")[0]!;
+      const headers = {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      };
+
+      const attemptOidc = async (subject: string, invite?: string) => {
+        const start = await fetch(
+          `${base}/auth/oidc/start?provider=authelia${invite ? `&invite=${encodeURIComponent(invite)}` : ""}`,
+          { redirect: "manual" },
+        );
+        expect(start.status).toBe(302);
+        const authorization = new URL(start.headers.get("location") ?? "");
+        const state = authorization.searchParams.get("state") ?? "";
+        currentNonce = authorization.searchParams.get("nonce") ?? "";
+        currentSubject = subject;
+        const stateCookie = start.headers.get("set-cookie")!.split(";")[0]!;
+        return fetch(
+          `${base}/auth/oidc/callback?code=code&state=${encodeURIComponent(state)}`,
+          { headers: { Cookie: stateCookie }, redirect: "manual" },
+        );
+      };
+      const expectSignInRefused = async (response: Response) => {
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toContain(
+          "error=oidc_signin_not_allowed",
+        );
+        expect(response.headers.get("set-cookie") ?? "").not.toContain(
+          "musicociel_session=",
+        );
+      };
+
+      const userOnlyGrant = await fetch(`${base}/api/auth/grants`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          subject: "user",
+          scope: "auth:oidc:authelia",
+          roles: ["signIn"],
+        }),
+      });
+      expect(userOnlyGrant.status).toBe(200);
+      await expectSignInRefused(await attemptOidc("user-only-person"));
+
+      const inviteResponse = await fetch(`${base}/api/auth/invites`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          label: "OIDC invite",
+          grants: [{ scope: "auth:oidc:authelia", roles: ["signIn"] }],
+        }),
+      });
+      expect(inviteResponse.status).toBe(201);
+      const { invite } = (await inviteResponse.json()) as {
+        invite: { secret: string };
+      };
+      const invited = await attemptOidc("invited-person", invite.secret);
+      expect(invited.status).toBe(302);
+      expect(invited.headers.get("set-cookie") ?? "").toContain(
+        "musicociel_session=",
+      );
+
+      const publicGrant = await fetch(`${base}/api/auth/grants`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          subject: "anonymous",
+          scope: "auth:oidc:authelia",
+          roles: ["signIn"],
+        }),
+      });
+      expect(publicGrant.status).toBe(200);
+      await expectSignInRefused(await attemptOidc("locked-public-person"));
+
+      const locksResponse = await fetch(`${base}/api/auth/locks`, {
+        headers: { Cookie: adminCookie },
+      });
+      const { locks } = (await locksResponse.json()) as {
+        locks: Array<{ id: string; subject?: string; scope?: string }>;
+      };
+      const anonymousLock = locks.find(
+        (lock) => lock.subject === "anonymous" && lock.scope === undefined,
+      );
+      expect(anonymousLock).toBeDefined();
+      const removeLock = await fetch(
+        `${base}/api/auth/locks/${encodeURIComponent(anonymousLock!.id)}`,
+        { method: "DELETE", headers: { Cookie: adminCookie } },
+      );
+      expect(removeLock.status).toBe(204);
+      const publicSignup = await attemptOidc("public-person");
+      expect(publicSignup.status).toBe(302);
+      expect(publicSignup.headers.get("set-cookie") ?? "").toContain(
+        "musicociel_session=",
+      );
+    } finally {
+      discovery.mockRestore();
+    }
+  });
+
   it("paginates users and resolves named directory entries for scope owners", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-directory-"));
     directories.push(dataDir);
@@ -332,6 +533,7 @@ describe("Musicociel server", () => {
         subject: `user:${owner.id}`,
         kind: "user",
         name: "Library Owner",
+        details: { stableId: "owner" },
       },
       {
         subject: "anonymous",
@@ -453,11 +655,20 @@ describe("Musicociel server", () => {
       join(tmpdir(), "musicociel-verify-throttle-"),
     );
     directories.push(dataDir);
+    const messages: MailMessage[] = [];
     const server = await startServer({
       dataDir,
       port: 0,
       host: "127.0.0.1",
-    });
+      publicUrl: "https://musicociel.example/base",
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        secure: false,
+        from: "Musicociel <no-reply@example.test>",
+      },
+      testMailer: makeTestMailer(messages),
+    } as Parameters<typeof startServer>[0]);
     runningServers.push(server);
     const baseUrl = `http://127.0.0.1:${server.port}`;
     const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
@@ -828,10 +1039,110 @@ describe("Musicociel server", () => {
     expect(patLocalCredential.status).toBe(403);
   });
 
+  it("requires elevation for auth, library, display-group, and settings mutations", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-elevation-gate-"));
+    directories.push(dataDir);
+    const secretHex = "01".repeat(32);
+    const cookieSecretFile = join(dataDir, "cookie-secret");
+    await writeFile(cookieSecretFile, secretHex, "utf8");
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      cookieSecretFile,
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+    const unelevatedCookie = cookieWithoutElevation(cookie, secretHex);
+    const unelevatedHeaders = {
+      "Content-Type": "application/json",
+      Cookie: unelevatedCookie,
+    };
+
+    for (const [method, path, body] of [
+      ["POST", "/api/auth/groups", { name: "Stage" }],
+      ["POST", "/api/libraries", { name: "protected-library" }],
+      ["POST", "/api/display-groups", { name: "Screens" }],
+      ["PATCH", "/api/auth/settings", { passwordPolicy: { minLength: 10 } }],
+    ] as const) {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: unelevatedHeaders,
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "elevation_required" });
+    }
+
+    const signedOut = await fetch(`${baseUrl}/api/auth/me`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Guest" }),
+    });
+    expect(signedOut.status).toBe(401);
+    expect(await signedOut.json()).toEqual({ error: "sign_in_required" });
+
+    const readOnly = await fetch(`${baseUrl}/api/libraries`, {
+      headers: { Cookie: unelevatedCookie },
+    });
+    expect(readOnly.status).toBe(200);
+
+    const elevate = await fetch(`${baseUrl}/api/auth/me/elevate`, {
+      method: "POST",
+      headers: unelevatedHeaders,
+      body: JSON.stringify({ password: "admin-password-123" }),
+    });
+    expect(elevate.status).toBe(200);
+    const elevatedCookie = elevate.headers.get("set-cookie")?.split(";")[0];
+    expect(elevatedCookie).toBeTruthy();
+    const createGroup = await fetch(`${baseUrl}/api/auth/groups`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: elevatedCookie!,
+      },
+      body: JSON.stringify({ name: "Stage" }),
+    });
+    expect(createGroup.status).toBe(201);
+  });
+
+  it("re-authenticates a session for elevated actions with the current password", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-elevation-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+
+    const wrong = await fetch(`${baseUrl}/api/auth/me/elevate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ password: "wrong-password" }),
+    });
+    expect(wrong.status).toBe(401);
+    expect(await wrong.json()).toEqual({ error: "invalid_credentials" });
+
+    const elevated = await fetch(`${baseUrl}/api/auth/me/elevate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ password: "admin-password-123" }),
+    });
+    expect(elevated.status).toBe(200);
+    const body = (await elevated.json()) as { elevatedUntil: string };
+    expect(Date.parse(body.elevatedUntil)).toBeGreaterThan(Date.now());
+    expect(elevated.headers.get("set-cookie")).toContain("musicociel_session=");
+  });
+
   it("supports verified-email password resets and one-time set-password links", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-reset-routes-"));
     directories.push(dataDir);
     const messages: MailMessage[] = [];
+    const fixedNow = Date.now();
     const serverConfig = {
       dataDir,
       port: 0,
@@ -843,7 +1154,7 @@ describe("Musicociel server", () => {
         secure: false,
         from: "Musicociel <no-reply@example.test>",
       },
-      testNow: () => Date.parse("2026-01-01T00:00:00Z"),
+      testNow: () => fixedNow,
       testMailer: makeTestMailer(messages),
     } as Parameters<typeof startServer>[0];
     const server = await startServer(serverConfig);
@@ -985,9 +1296,7 @@ describe("Musicociel server", () => {
     expect(linkData.url).toContain(
       "https://musicociel.example/base/auth/login?reset=",
     );
-    expect(
-      Date.parse(linkData.expiresAt) - Date.parse("2026-01-01T00:00:00Z"),
-    ).toBe(24 * 60 * 60 * 1000);
+    expect(Date.parse(linkData.expiresAt) - fixedNow).toBe(24 * 60 * 60 * 1000);
     const setupToken = new URL(linkData.url).searchParams.get("reset");
     expect(setupToken).toBeTruthy();
     const setup = await fetch(`${baseUrl}/api/auth/password/reset`, {
@@ -1006,8 +1315,50 @@ describe("Musicociel server", () => {
       body: JSON.stringify({ email: "admin@example.test" }),
     });
     expect(changedEmail.status).toBe(200);
-    expect((await changedEmail.json()).user.emailVerified).toBe(false);
+    const changedEmailBody = (await changedEmail.json()) as {
+      verificationSent: boolean;
+    };
+    expect(changedEmailBody.verificationSent).toBe(true);
     await vi.waitFor(() => expect(messages).toHaveLength(4));
+    const changeVerifyToken = tokenFromMail(messages[3]!, "verify");
+    const verifyChangedEmail = await fetch(`${baseUrl}/api/auth/email/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: changeVerifyToken }),
+    });
+    expect(verifyChangedEmail.status).toBe(200);
+    const verifiedForgot = await fetch(`${baseUrl}/api/auth/password/forgot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "admin@example.test" }),
+    });
+    expect(verifiedForgot.status).toBe(202);
+    await vi.waitFor(() => expect(messages).toHaveLength(5));
+
+    const secondEmailChange = await fetch(`${baseUrl}/api/auth/me/email`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ email: "new-admin@example.test" }),
+    });
+    expect(secondEmailChange.status).toBe(200);
+    await vi.waitFor(() => expect(messages).toHaveLength(7));
+    const newAddressMessage = messages.find(
+      (message) => message.to === "new-admin@example.test",
+    );
+    const oldAddressNotice = messages.find(
+      (message) =>
+        message.to === "admin@example.test" &&
+        message.subject.includes("e-mail change"),
+    );
+    expect(newAddressMessage).toBeDefined();
+    expect(oldAddressNotice).toBeDefined();
+    const secondVerifyToken = tokenFromMail(newAddressMessage!, "verify");
+    const verifySecondEmail = await fetch(`${baseUrl}/api/auth/email/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: secondVerifyToken }),
+    });
+    expect(verifySecondEmail.status).toBe(200);
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const response = await fetch(`${baseUrl}/api/auth/password/forgot`, {
@@ -1228,7 +1579,7 @@ describe("Musicociel server", () => {
     const created = await fetch(`${baseUrl}/api/libraries`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "worship", public: false }),
+      body: JSON.stringify({ name: "worship" }),
     });
     expect(created.status).toBe(201);
 
@@ -1243,6 +1594,28 @@ describe("Musicociel server", () => {
       headers: { Cookie: cookie },
     }).then((r) => r.json())) as Array<{ name: string }>;
     expect(adminList.map((l) => l.name).sort()).toEqual(["choir", "worship"]);
+
+    const initialLocksResponse = await fetch(`${baseUrl}/api/auth/locks`, {
+      headers: { Cookie: cookie },
+    });
+    expect(initialLocksResponse.status).toBe(200);
+    const initialLocks = (await initialLocksResponse.json()) as {
+      locks: Array<{
+        id: string;
+        scope?: string;
+        role?: string;
+        subject?: string;
+      }>;
+    };
+    const defaultAnonymousLock = initialLocks.locks.find(
+      (lock) => lock.subject === "anonymous" && !lock.scope && !lock.role,
+    );
+    expect(defaultAnonymousLock).toBeDefined();
+    const removeDefaultLock = await fetch(
+      `${baseUrl}/api/auth/locks/${encodeURIComponent(defaultAnonymousLock!.id)}`,
+      { method: "DELETE", headers: { Cookie: cookie } },
+    );
+    expect(removeDefaultLock.status).toBe(204);
 
     const anonymousViewer = await fetch(`${baseUrl}/api/auth/grants`, {
       method: "PUT",
@@ -1278,11 +1651,69 @@ describe("Musicociel server", () => {
     expect(unlockResponse.status).toBe(204);
     const unlockedList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
       r.json(),
-    )) as Array<{ name: string }>;
+    )) as Array<{ name: string; public: boolean }>;
     expect(unlockedList.map((l) => l.name).sort()).toEqual([
       "choir",
       "worship",
     ]);
+    expect(unlockedList.find((l) => l.name === "worship")?.public).toBe(true);
+
+    const removeExactViewer = await fetch(`${baseUrl}/api/auth/grants`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        subject: "anonymous",
+        scope: "library:worship",
+        roles: [],
+      }),
+    });
+    expect(removeExactViewer.status).toBe(200);
+    const privateAgain = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
+      r.json(),
+    )) as Array<{ name: string; public: boolean }>;
+    expect(privateAgain.map((l) => l.name)).toEqual(["choir"]);
+
+    const classViewer = await fetch(`${baseUrl}/api/auth/grants`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        subject: "anonymous",
+        scope: "library:",
+        roles: ["viewer"],
+      }),
+    });
+    expect(classViewer.status).toBe(200);
+    const classPublicList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
+      r.json(),
+    )) as Array<{ name: string; public: boolean }>;
+    expect(classPublicList.map((l) => l.name).sort()).toEqual([
+      "choir",
+      "worship",
+    ]);
+    expect(classPublicList.find((l) => l.name === "worship")?.public).toBe(
+      true,
+    );
+
+    const classLockResponse = await fetch(`${baseUrl}/api/auth/locks`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ scope: "library:", subject: "anonymous" }),
+    });
+    expect(classLockResponse.status).toBe(201);
+    const { lock: classLock } = (await classLockResponse.json()) as {
+      lock: { id: string };
+    };
+    const classLockedList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
+      r.json(),
+    )) as Array<{ name: string; public: boolean }>;
+    expect(classLockedList.map((l) => l.name)).toEqual(["choir"]);
+    await fetch(
+      `${baseUrl}/api/auth/locks/${encodeURIComponent(classLock.id)}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: cookie },
+      },
+    );
 
     // Delete & archive
     const delRes = await fetch(`${baseUrl}/api/libraries/worship`, {

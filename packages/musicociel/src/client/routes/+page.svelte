@@ -44,6 +44,7 @@
   } from "#lib/local-sessions";
   import { BrowserPublicationStore } from "#lib/storage";
   import { labelValue } from "#lib/label-value";
+  import { elevatedFetch } from "#lib/elevation";
   import * as m from "#lib/paraglide/messages.js";
   import { formatDateTime } from "#lib/format-date";
   import { connectivityState } from "#lib/connectivity.svelte";
@@ -68,7 +69,6 @@
   let apiConfig = $state<ApiConfig>();
   let addLibraryOpen = $state(false);
   let newLibraryName = $state("");
-  let newLibraryPublic = $state(false);
   let libraryActionBusy = $state(false);
   let libraryActionError = $state("");
   let libraryToRemove = $state<LibraryHead>();
@@ -432,12 +432,11 @@
     libraryActionBusy = true;
     libraryActionError = "";
     try {
-      const response = await fetch("/api/libraries", {
+      const response = await elevatedFetch("/api/libraries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: newLibraryName.trim(),
-          public: newLibraryPublic,
         }),
       });
       if (response.status === 409) {
@@ -455,7 +454,6 @@
       if (!response.ok) throw new Error("Could not create library");
       addLibraryOpen = false;
       newLibraryName = "";
-      newLibraryPublic = false;
       await refresh();
     } catch {
       libraryActionError = m.libraryCreateFailed();
@@ -474,7 +472,7 @@
     libraryActionBusy = true;
     libraryActionError = "";
     try {
-      const response = await fetch(
+      const response = await elevatedFetch(
         `/api/libraries/${encodeURIComponent(library.name)}`,
         {
           method: "PATCH",
@@ -508,7 +506,7 @@
     libraryActionBusy = true;
     libraryActionError = "";
     try {
-      const response = await fetch(
+      const response = await elevatedFetch(
         `/api/libraries/${encodeURIComponent(library.name)}`,
         { method: "DELETE", headers: {} },
       );
@@ -538,7 +536,7 @@
 
   function openLibraryAccess(library: LibraryHead) {
     window.location.assign(
-      `/auth/access?scope=${encodeURIComponent(`library:${library.name}`)}`,
+      `/auth/access/${encodeURIComponent(`library:${library.name}`)}`,
     );
   }
 
@@ -810,7 +808,6 @@
           ariaLabel={m.addLibrary()}
           onclick={() => {
             newLibraryName = "";
-            newLibraryPublic = false;
             libraryActionError = "";
             addLibraryOpen = true;
           }}
@@ -977,14 +974,6 @@
         autocomplete="off"
         class="min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-950"
       />
-    </label>
-    <label class="flex min-w-0 items-start gap-3 text-sm">
-      <input
-        type="checkbox"
-        bind:checked={newLibraryPublic}
-        class="mt-1 h-4 w-4 shrink-0 accent-brand-700"
-      />
-      <span class="min-w-0">{m.publicLibrary()}</span>
     </label>
     {#if libraryActionError}
       <p role="alert" class="text-sm text-red-700 dark:text-red-300">

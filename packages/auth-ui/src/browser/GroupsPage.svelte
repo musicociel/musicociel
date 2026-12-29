@@ -30,6 +30,7 @@
   let groups = $state<ListedGroupInfo[]>([]);
   let total = $state(0);
   let query = $state("");
+  let listRequest = 0;
   let loading = $state(true);
   let error = $state("");
   let notice = $state("");
@@ -86,20 +87,21 @@
   }
 
   async function loadList(append = false) {
-    loading = true;
+    const request = ++listRequest;
     try {
       const result = await authClient.listGroups({
         q: query,
         offset: append ? groups.length : 0,
         limit: pageSize,
       });
+      if (request !== listRequest) return;
       groups = append ? [...groups, ...result.items] : result.items;
       total = result.total;
       await resolveMemberNames(groups);
     } catch (cause) {
-      fail(cause);
+      if (request === listRequest) fail(cause);
     } finally {
-      loading = false;
+      if (request === listRequest) loading = false;
     }
   }
 
@@ -216,7 +218,7 @@
             {group?.name ?? t("groups")}
           </h1>
           {#if group}
-            <p class="text-sm text-neutral-500">
+            <p class="text-sm text-neutral-500 dark:text-neutral-400">
               {group.members.length}
               {t("members").toLowerCase()}
             </p>
@@ -234,7 +236,7 @@
         </div>
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("groups")}</h1>
-          <p class="text-sm text-neutral-500">
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
             {total}
             {t("groups").toLowerCase()}
           </p>
@@ -282,7 +284,9 @@
       <Card>
         <div class="grid justify-items-center gap-2 py-8 text-center">
           <UsersRound class="text-neutral-400" size={32} aria-hidden="true" />
-          <p class="text-sm text-neutral-500">{t("noGroups")}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {t("noGroups")}
+          </p>
         </div>
       </Card>
     {:else}
@@ -299,7 +303,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{item.name}</p>
-              <p class="text-sm text-neutral-500">
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
                 {item.members.length}
                 {t("members").toLowerCase()}
               </p>
@@ -307,7 +311,9 @@
           </a>
         {/each}
       </div>
-      <div class="flex items-center justify-between text-sm text-neutral-500">
+      <div
+        class="flex items-center justify-between text-sm text-neutral-500 dark:text-neutral-400"
+      >
         <span>{t("showingCount", { shown: groups.length, total })}</span>
         {#if groups.length < total}
           <Button
@@ -340,7 +346,9 @@
           <div class="grid gap-3">
             <h2 class="font-semibold">{t("members")}</h2>
             {#if group.members.length === 0}
-              <p class="text-sm text-neutral-500">{t("empty")}</p>
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                {t("empty")}
+              </p>
             {:else}
               <div class="flex flex-wrap gap-1.5">
                 {#each group.members as subject (subject)}

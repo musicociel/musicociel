@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
-  import { Monitor, Save, Trash2, Users } from "@lucide/svelte";
+  import { KeyRound, Monitor, Save, Trash2, Users } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
   import SongListEditor from "#lib/SongListEditor.svelte";
   import Button from "@musicociel/ui/Button.svelte";
@@ -31,6 +31,7 @@
     onOpenProjector: () => void;
     onSaveAsSetlist?: () => void;
     onManage?: () => void;
+    accessHref?: string;
     onEndSession?: () => void;
   }
 
@@ -42,6 +43,7 @@
     onOpenProjector,
     onSaveAsSetlist,
     onManage,
+    accessHref,
     onEndSession,
     canEdit,
     onAddSong,
@@ -81,6 +83,18 @@
       >
         {m.actions()}
       </h2>
+      {#if accessHref}
+        <!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
+        <!-- eslint-disable svelte/no-navigation-without-resolve -->
+        <a
+          class="inline-flex min-h-11 min-w-10 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-800 shadow-sm transition-colors hover:border-brand-300 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
+          href={accessHref}
+        >
+          <KeyRound size={18} strokeWidth={2} aria-hidden="true" />
+          {m.manageAccess()}
+        </a>
+        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+      {/if}
       {#if onManage}
         <Button variant="secondary" icon={Users} onclick={onManage}>
           {m.sessionManage()}

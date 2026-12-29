@@ -37,6 +37,9 @@ test("empty sessions reset key and capo before the first song", async ({
   await waitForConnection(page, true);
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Manage access", exact: true }),
+  ).toHaveAttribute("href", /^\/auth\/access\/session%3A[^/]+$/u);
   const key = page.getByRole("combobox", { name: "Key", exact: true });
   const capo = page.locator('[data-control-value="capo"]');
   await page.getByRole("button", { name: "Key +1", exact: true }).click();
@@ -1417,7 +1420,7 @@ test("canonical session access layout stays stable while grants load", async ({
 
   try {
     await page.goto(
-      `${server.localUrl}/auth/access?scope=${encodeURIComponent(`session:${roomId}`)}`,
+      `${server.localUrl}/auth/access/${encodeURIComponent(`session:${roomId}`)}`,
     );
     const heading = page.getByRole("heading", {
       name: "Who has access?",

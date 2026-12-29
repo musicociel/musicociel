@@ -150,9 +150,6 @@ test("user access management shows named scope and role labels", async ({
     userPage.getByRole("heading", { name: "Server", exact: true }),
   ).toBeVisible();
   const firstGrant = userPage.locator("article").first();
-  await firstGrant
-    .getByText("Show advanced permissions", { exact: true })
-    .click();
   await expect(
     firstGrant.getByText("Administer server", { exact: true }),
   ).toBeVisible();

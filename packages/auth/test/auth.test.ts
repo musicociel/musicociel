@@ -91,11 +91,104 @@ function makePolicy(options?: {
 
 function userPrincipal(id: string, groups: string[] = []): Principal {
   return {
-    user: { id, name: id, identities: [], groups },
+    user: {
+      id,
+      name: id,
+      identities: [],
+      groups,
+      elevatedUntil: "2099-01-01T00:00:00.000Z",
+    },
   };
 }
 
 describe("@musicociel/auth generic engine", () => {
+  it("uses deterministic ids for initial access locks", async () => {
+    const createWithInitialLock = async () => {
+      const auth = await createAuth({
+        dataDir: await tempDir(),
+        policy: makePolicy(),
+        initialAccessLocks: [{ subject: "anonymous" }],
+      });
+      await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+      return auth.listAccessLocks(userPrincipal("alice"));
+    };
+
+    const [first, second] = await Promise.all([
+      createWithInitialLock(),
+      createWithInitialLock(),
+    ]);
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first[0]).toMatchObject({ subject: "anonymous" });
+    expect(first[0]!.id).toBe(second[0]!.id);
+  });
+
+  it("requires an elevated session for authorization mutations", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const unelevated: Principal = {
+      user: { id: "alice", name: "alice", identities: [], groups: [] },
+    };
+    let requestPrincipal = unelevated;
+    const server = createServer(async (req, res) => {
+      await auth.handle(req, res, requestPrincipal);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}/api/auth`;
+    try {
+      const mutation = await fetch(`${base}/grants`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: userSubject("bob"),
+          scope: "server",
+          roles: ["createLibraries"],
+        }),
+      });
+      expect(mutation.status).toBe(403);
+      expect(await mutation.json()).toEqual({ error: "elevation_required" });
+
+      const read = await fetch(`${base}/locks`);
+      expect(read.status).toBe(200);
+
+      requestPrincipal = admin;
+      const elevatedMutation = await fetch(`${base}/grants`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: userSubject("bob"),
+          scope: "server",
+          roles: ["createLibraries"],
+        }),
+      });
+      expect(elevatedMutation.status).toBe(200);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("initializes wildcard user grants as ordinary rights", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+      initialGrants: [
+        { subject: "user", scope: "auth", roles: ["localPassword"] },
+      ],
+    });
+    expect(auth.can(userPrincipal("bob"), "auth", "localPassword")).toBe(true);
+    expect(auth.listSubjectGrants("user")).toEqual([
+      { scope: "auth", roles: ["localPassword"], level: "ordinary" },
+    ]);
+  });
+
   it("reports flat scope manageability for global admins", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
@@ -896,6 +989,85 @@ describe("@musicociel/auth generic engine", () => {
     }
   });
 
+  it("deletes pending pairing links", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("admin");
+    await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+    const server = createServer(async (req, res) => {
+      await auth.handle(req, res, admin);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      const createdDevice = await fetch(`${base}/api/auth/devices`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Stage display" }),
+      });
+      expect(createdDevice.status).toBe(201);
+      const { device } = (await createdDevice.json()) as {
+        device: { id: string };
+      };
+      const createdPairing = await fetch(`${base}/api/auth/devices/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: device.id,
+          reconnectDeviceId: device.id,
+        }),
+      });
+      expect(createdPairing.status).toBe(201);
+      const { pairing } = (await createdPairing.json()) as {
+        pairing: { id: string; secret: string };
+      };
+      const before = (await fetch(
+        `${base}/api/auth/devices/${encodeURIComponent(device.id)}`,
+      ).then((response) => response.json())) as {
+        pairings: Array<{ id: string; status: string }>;
+      };
+      expect(before.pairings).toEqual([
+        expect.objectContaining({ id: pairing.id, status: "pending" }),
+      ]);
+
+      const deleted = await fetch(
+        `${base}/api/auth/devices/pair/${encodeURIComponent(pairing.id)}`,
+        { method: "DELETE" },
+      );
+      expect(deleted.status).toBe(204);
+      const after = (await fetch(
+        `${base}/api/auth/devices/${encodeURIComponent(device.id)}`,
+      ).then((response) => response.json())) as {
+        pairings: Array<{ id: string }>;
+      };
+      expect(after.pairings).toEqual([]);
+      const preview = await fetch(`${base}/api/auth/devices/pair/preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: pairing.secret }),
+      });
+      expect(preview.status).toBe(404);
+      expect(
+        (
+          await fetch(
+            `${base}/api/auth/devices/pair/${encodeURIComponent(pairing.id)}`,
+            { method: "DELETE" },
+          )
+        ).status,
+      ).toBe(404);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+
   it("returns uniform Page shapes for admin group, invite, and device lists", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
@@ -1104,6 +1276,80 @@ describe("@musicociel/auth generic engine", () => {
     ).toBeUndefined();
   });
 
+  it("applies class-wide grants to concrete scopes and lists them as inherited rows", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    await auth.setSubjectGrant(admin, "anonymous", "library:", ["viewer"]);
+    await auth.setSubjectGrant(
+      admin,
+      userSubject("bob"),
+      "library:",
+      ["editor"],
+      "admin",
+    );
+
+    expect(auth.can({}, "library:hymns", "viewer")).toBe(true);
+    expect(auth.can({}, "library:psalms", "viewer")).toBe(true);
+    expect(auth.can(userPrincipal("bob"), "library:hymns", "editor")).toBe(
+      true,
+    );
+    expect(auth.can(userPrincipal("bob"), "library:hymns", "owner")).toBe(
+      false,
+    );
+
+    const lock = await auth.createAccessLock(admin, {
+      subject: "anonymous",
+      scope: "library:hymns",
+    });
+    expect(auth.can({}, "library:hymns", "viewer")).toBe(false);
+    expect(auth.can({}, "library:psalms", "viewer")).toBe(true);
+    expect(auth.can(userPrincipal("bob"), "library:hymns", "editor")).toBe(
+      true,
+    );
+    await auth.deleteAccessLock(admin, lock.id);
+
+    await auth.setSubjectGrant(admin, "anonymous", "library:hymns", ["viewer"]);
+    const rows = auth.listScopeGrants(admin, "library:hymns");
+    const inherited = rows.filter(
+      (row) => row.subject === "anonymous" && row.scope === "library:",
+    );
+    const exact = rows.filter(
+      (row) => row.subject === "anonymous" && row.scope === "library:hymns",
+    );
+    expect(inherited).toHaveLength(1);
+    expect(exact).toHaveLength(1);
+
+    const exactRestriction: Principal = {
+      patId: "pat",
+      patScopes: [{ scope: "library:hymns", rights: ["viewer"] }],
+    };
+    const classRestriction: Principal = {
+      patId: "pat",
+      patScopes: [{ scope: "library:", rights: ["viewer"] }],
+    };
+    expect(auth.can(exactRestriction, "library:psalms", "viewer")).toBe(false);
+    expect(auth.can(classRestriction, "library:psalms", "viewer")).toBe(true);
+  });
+
+  it("uses consistent UUID-shaped group and device ids", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const group = await auth.createGroup(admin, "Team");
+    const device = await auth.createDevice(admin, "Display");
+    const uuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+    expect(group.id).toMatch(uuid);
+    expect(device.id).toMatch(uuid);
+  });
+
   it("filters ordinary grants through principal-aware access locks while admin grants remain active", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
@@ -1306,7 +1552,7 @@ describe("@musicociel/auth generic engine", () => {
       );
     }
   });
-  it("models local-password and provider-specific OIDC sign-in rights as user-only rights", async () => {
+  it("models local-password and provider-specific OIDC sign-in rights for people and anonymous signup", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
       policy: makePolicy(),
@@ -1352,13 +1598,24 @@ describe("@musicociel/auth generic engine", () => {
     expect(auth.can(bob, "auth:oidc:authelia", "signIn")).toBe(true);
     expect(auth.can(bob, "auth:oidc:other", "signIn")).toBe(false);
 
-    await expect(
-      auth.setSubjectGrant(admin, "anonymous", "auth", ["localPassword"]),
-    ).rejects.toThrow("invalid_subject");
+    await auth.setSubjectGrant(admin, "user", "auth", ["localPassword"]);
     expect(auth.can({}, "auth", "localPassword")).toBe(false);
-    expect(auth.can({ passes: [] }, "auth:oidc:authelia", "signIn")).toBe(
-      false,
-    );
+    await auth.setSubjectGrant(admin, "anonymous", "auth", ["localPassword"]);
+    await auth.setSubjectGrant(admin, "anonymous", "auth:oidc:authelia", [
+      "signIn",
+    ]);
+    expect(auth.can({}, "auth", "localPassword")).toBe(true);
+    expect(auth.can({}, "auth:oidc:authelia", "signIn")).toBe(true);
+    expect(auth.can({}, "auth:oidc:other", "signIn")).toBe(false);
+
+    const anonymousPasswordLock = await auth.createAccessLock(admin, {
+      subject: "anonymous",
+      scope: "auth",
+      role: "localPassword",
+    });
+    expect(auth.can({}, "auth", "localPassword")).toBe(false);
+    await auth.deleteAccessLock(admin, anonymousPasswordLock.id);
+    expect(auth.can({}, "auth", "localPassword")).toBe(true);
     await expect(
       auth.createPass(admin, {
         grants: [{ scope: "auth", roles: ["localPassword"] }],

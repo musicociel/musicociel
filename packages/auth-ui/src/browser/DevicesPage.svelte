@@ -8,7 +8,7 @@
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { ChevronLeft, MonitorSmartphone, Plus } from "@lucide/svelte";
   import type { GroupInfo, ListedDeviceInfo } from "@musicociel/auth/client";
-  import { authClient, type UiConfig } from "./api";
+  import { authClient, formatAuthUiDateTime, type UiConfig } from "./api";
   import ExpirationInput from "./ExpirationInput.svelte";
   import GrantEditor from "./GrantEditor.svelte";
   import GroupSelector from "./GroupSelector.svelte";
@@ -32,6 +32,7 @@
   let devices = $state<ListedDeviceInfo[]>([]);
   let total = $state(0);
   let query = $state("");
+  let listRequest = 0;
   let loading = $state(true);
   let error = $state("");
   let notice = $state("");
@@ -52,7 +53,17 @@
     new Date(Date.now() + 15 * 60_000).toISOString(),
   );
   let pairingLink = $state("");
+  let pairingLinkId = $state("");
   let pendingDelete = $state(false);
+  const visiblePairings = $derived(
+    [...(row?.pairings ?? [])]
+      .filter((pairing) => pairing.status !== "redeemed")
+      .sort(
+        (a, b) =>
+          Number(b.status === "pending") - Number(a.status === "pending") ||
+          Date.parse(b.created) - Date.parse(a.created),
+      ),
+  );
   let pendingDisconnect = $state(false);
 
   function fail(cause: unknown) {
@@ -73,19 +84,20 @@
   }
 
   async function loadList(append = false) {
-    loading = true;
+    const request = ++listRequest;
     try {
       const result = await authClient.listDevices({
         q: query,
         offset: append ? devices.length : 0,
         limit: pageSize,
       });
+      if (request !== listRequest) return;
       devices = append ? [...devices, ...result.items] : result.items;
       total = result.total;
     } catch (cause) {
-      fail(cause);
+      if (request === listRequest) fail(cause);
     } finally {
-      loading = false;
+      if (request === listRequest) loading = false;
     }
   }
 
@@ -181,8 +193,28 @@
         expiresInMinutes: minutes,
       });
       pairingLink = `${window.location.origin}/auth/join?c=${encodeURIComponent(result.pairing.secret)}`;
+      pairingLinkId = result.pairing.id;
       notice = t("pairingCreated");
+      await loadDetail();
     });
+  }
+
+  async function deletePairingLink(id: string) {
+    await run(async () => {
+      await authClient.deletePairing(id);
+      if (pairingLinkId === id) {
+        pairingLink = "";
+        pairingLinkId = "";
+      }
+      notice = t("pairingLinkDeleted");
+      await loadDetail();
+    });
+  }
+
+  function pairingStatusLabel(status: "pending" | "expired" | "redeemed") {
+    if (status === "pending") return t("pending");
+    if (status === "redeemed") return t("used");
+    return t("expired");
   }
 
   async function disconnectDevice() {
@@ -226,7 +258,7 @@
             {row?.device.label ?? t("devices")}
           </h1>
           {#if row}
-            <p class="text-sm text-neutral-500">
+            <p class="text-sm text-neutral-500 dark:text-neutral-400">
               {row.device.code || row.device.id}
             </p>
           {/if}
@@ -248,7 +280,7 @@
         </div>
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("devices")}</h1>
-          <p class="text-sm text-neutral-500">
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
             {total}
             {t("devices").toLowerCase()}
           </p>
@@ -276,7 +308,9 @@
       <Card>
         <form class="grid gap-3" onsubmit={createDevice}>
           <h2 class="font-semibold">{t("createDevice")}</h2>
-          <p class="text-sm text-neutral-500">{t("unpairedDeviceHelp")}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {t("unpairedDeviceHelp")}
+          </p>
           <Field label={t("deviceLabel")}>
             <input class={inputClass} bind:value={newLabel} required />
           </Field>
@@ -301,7 +335,9 @@
             size={32}
             aria-hidden="true"
           />
-          <p class="text-sm text-neutral-500">{t("noDevices")}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {t("noDevices")}
+          </p>
         </div>
       </Card>
     {:else}
@@ -318,7 +354,9 @@
             </div>
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{item.device.label}</p>
-              <p class="truncate text-sm text-neutral-500">
+              <p
+                class="truncate text-sm text-neutral-500 dark:text-neutral-400"
+              >
                 {item.device.code || item.device.id}
               </p>
             </div>
@@ -328,7 +366,9 @@
           </a>
         {/each}
       </div>
-      <div class="flex items-center justify-between text-sm text-neutral-500">
+      <div
+        class="flex items-center justify-between text-sm text-neutral-500 dark:text-neutral-400"
+      >
         <span>{t("showingCount", { shown: devices.length, total })}</span>
         {#if devices.length < total}
           <Button
@@ -381,6 +421,49 @@
                 onCopied={() => (notice = t("copied"))}
                 onCopyFailed={() => (error = t("copyFailed"))}
               />
+            {/if}
+            {#if visiblePairings.length > 0}
+              <div class="grid gap-2">
+                <h3 class="text-sm font-medium">{t("pairingLinks")}</h3>
+                <ul class="grid gap-2">
+                  {#each visiblePairings as pairing (pairing.id)}
+                    <li
+                      class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700"
+                    >
+                      <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <Badge
+                            variant={pairing.status === "pending"
+                              ? "brand"
+                              : pairing.status === "redeemed"
+                                ? "success"
+                                : "neutral"}
+                          >
+                            {pairingStatusLabel(pairing.status)}
+                          </Badge>
+                          <span
+                            class="text-xs text-neutral-500 dark:text-neutral-400"
+                          >
+                            {t("expires")}: {formatAuthUiDateTime(
+                              pairing.expires,
+                              locale,
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={busy}
+                        ariaLabel={t("deletePairingLink")}
+                        onclick={() => void deletePairingLink(pairing.id)}
+                      >
+                        {t("delete")}
+                      </Button>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
             {/if}
           </div>
         </Card>

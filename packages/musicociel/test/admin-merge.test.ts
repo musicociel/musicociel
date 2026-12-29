@@ -24,7 +24,6 @@ const merge = (base: Entities, ours: Entities, theirs: Entities) =>
   );
 const library = (createdAt: string, name = "songs") => ({
   name,
-  public: false,
   createdAt,
 });
 const grants = (scope: string, subject: string) => ({
@@ -69,7 +68,7 @@ describe("mergeAdminRepositories", () => {
   it("keeps old rights and settings away from a recreated library", () => {
     const old = { "libraries/songs.json": library("2026-01-01") };
     const venue = {
-      "libraries/songs.json": { ...library("2026-01-01"), public: true },
+      "libraries/songs.json": library("2026-01-01"),
       ...grants("library:songs", "user:x"),
     };
     const recreated = {

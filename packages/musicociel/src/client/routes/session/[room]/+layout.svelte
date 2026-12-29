@@ -2328,6 +2328,17 @@
                 : sessionMaxSlideLines(snapshot.state)}
             </output>
           </StepperControl>
+          {#if canManageRights && !sessionEnded && sessionScope}
+            <!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
+            <!-- eslint-disable svelte/no-navigation-without-resolve -->
+            <a
+              class="inline-flex min-h-10 items-center justify-center rounded-lg border border-neutral-200 px-3 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+              href={`/auth/access/${encodeURIComponent(sessionScope)}`}
+            >
+              {m.manageAccess()}
+            </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          {/if}
         </div>
       </section>
     {/if}
@@ -2514,6 +2525,9 @@
       onManage={(canShare || canListParticipants) && !sessionEnded
         ? () =>
             void goto(resolve("/session/[room]/manage", { room: routeRoom }))
+        : undefined}
+      accessHref={canManageRights && !sessionEnded && sessionScope
+        ? `/auth/access/${encodeURIComponent(sessionScope)}`
         : undefined}
       onEndSession={canManageRights && !sessionEnded ? endSession : undefined}
     />

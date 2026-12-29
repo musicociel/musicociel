@@ -72,9 +72,12 @@
     error = "";
     try {
       await authClient.updateProfile({ name: name.trim() });
-      if (email.trim() !== (user?.email ?? ""))
-        await authClient.updateEmail(email.trim());
-      notice = t("accessGranted");
+      let verificationSent = false;
+      if (email.trim() !== (user?.email ?? "")) {
+        verificationSent = (await authClient.updateEmail(email.trim()))
+          .verificationSent;
+      }
+      notice = verificationSent ? t("verificationSent") : t("profileSaved");
       await onChanged();
     } catch (cause) {
       error = errorText(cause);
@@ -97,16 +100,28 @@
     }
   }
 
+  async function saveUsername(event: Event) {
+    event.preventDefault();
+    busy = true;
+    error = "";
+    try {
+      await authClient.setLocalCredentials({ username: username.trim() });
+      notice = t("profileSaved");
+      await onChanged();
+    } catch (cause) {
+      error = errorText(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function saveLocal(event: Event) {
     event.preventDefault();
     if (!passwordValid) return;
     busy = true;
     error = "";
     try {
-      await authClient.setLocalCredentials({
-        username: username.trim(),
-        password,
-      });
+      await authClient.setLocalCredentials({ password });
       password = "";
       confirmPassword = "";
       notice = t("accessGranted");
@@ -285,6 +300,25 @@
         {#if config.canUseLocalPassword !== false}
           <form
             class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+            onsubmit={saveUsername}
+          >
+            <h3 class="font-medium">{t("username")}</h3>
+            <div class="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <Field label={t("username")}>
+                <input
+                  class={inputClass}
+                  bind:value={username}
+                  autocomplete="username"
+                  required
+                />
+              </Field>
+              <Button variant="secondary" type="submit" disabled={busy}>
+                {t("saveUsername")}
+              </Button>
+            </div>
+          </form>
+          <form
+            class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
             onsubmit={saveLocal}
           >
             <h3 class="font-medium">
@@ -292,14 +326,11 @@
                 ? t("changeLocalPassword")
                 : t("setLocalPassword")}
             </h3>
-            <Field label={t("username")}>
-              <input
-                class={inputClass}
-                bind:value={username}
-                autocomplete="username"
-                required
-              />
-            </Field>
+            {#if !user.localUsername}
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                {t("usernameRequiredForPassword")}
+              </p>
+            {/if}
             <PasswordFields
               bind:password
               bind:confirm={confirmPassword}
@@ -311,7 +342,7 @@
               <Button
                 variant="secondary"
                 type="submit"
-                disabled={busy || !passwordValid}
+                disabled={busy || !passwordValid || !user.localUsername}
               >
                 {t("savePassword")}
               </Button>
@@ -322,7 +353,9 @@
           <section class="grid gap-2">
             <h3 class="font-medium">{t("linkedIdentities")}</h3>
             {#if user.identities.length === 0}
-              <p class="text-sm text-neutral-500">{t("noLinkedIdentities")}</p>
+              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+                {t("noLinkedIdentities")}
+              </p>
             {:else}
               <ul class="grid gap-2">
                 {#each user.identities as identity (`${identity.provider}:${identity.subject}`)}
@@ -384,7 +417,7 @@
             class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
             onsubmit={createToken}
           >
-            <div class="grid gap-3 sm:grid-cols-2">
+            <div class="grid items-start gap-3 sm:grid-cols-2">
               <Field label={t("tokenLabel")}>
                 <input class={inputClass} bind:value={tokenLabel} required />
               </Field>
@@ -430,7 +463,9 @@
             </div>
           </form>
           {#if tokens.length === 0}
-            <p class="text-sm text-neutral-500">{t("noTokens")}</p>
+            <p class="text-sm text-neutral-500 dark:text-neutral-400">
+              {t("noTokens")}
+            </p>
           {:else}
             <ul class="grid gap-2">
               {#each tokens as token (token.id)}
@@ -439,7 +474,7 @@
                 >
                   <div class="min-w-0">
                     <p class="truncate font-medium">{token.label}</p>
-                    <p class="text-xs text-neutral-500">
+                    <p class="text-xs text-neutral-500 dark:text-neutral-400">
                       {token.prefix}… · {t("created")}
                       {formatAuthUiDate(token.created, locale)}{token.expiresAt
                         ? ` · ${t("expires")} ${formatAuthUiDate(token.expiresAt, locale)}`

@@ -1,17 +1,21 @@
 <script lang="ts">
+  import { House } from "@lucide/svelte";
   import Login from "./Login.svelte";
   import Join from "./Join.svelte";
   import Account from "./Account.svelte";
   import Access from "./Access.svelte";
+  import AccessLocksPage from "./AccessLocksPage.svelte";
   import UsersPage from "./UsersPage.svelte";
   import GroupsPage from "./GroupsPage.svelte";
   import DevicesPage from "./DevicesPage.svelte";
   import InvitesPage from "./InvitesPage.svelte";
   import TemporaryAccessPage from "./TemporaryAccessPage.svelte";
+  import ElevationDialog from "./ElevationDialog.svelte";
   import {
     bootstrap,
     loadUiConfig,
     preferredLocale,
+    replayElevatedRequest,
     type UiConfig,
   } from "./api";
   import { mergeMessages, translate, type AuthUiMessages } from "./messages";
@@ -43,10 +47,66 @@
     }
   }
 
-  void refresh();
+  void (async () => {
+    await refresh();
+    if (await replayElevatedRequest()) await refresh();
+  })();
+
+  type ThemePreference = "system" | "light" | "dark";
+
+  function storedTheme(): ThemePreference {
+    const key = boot.branding.themeStorageKey;
+    const value = key ? localStorage.getItem(key) : null;
+    return value === "light" || value === "dark" ? value : "system";
+  }
+
+  let theme = $state<ThemePreference>(storedTheme());
+
+  function applyTheme(preference = theme) {
+    const dark =
+      preference === "dark" ||
+      (preference === "system" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", dark);
+  }
+
+  function chooseTheme(event: Event) {
+    theme = (event.currentTarget as HTMLSelectElement).value as ThemePreference;
+    if (boot.branding.themeStorageKey) {
+      localStorage.setItem(boot.branding.themeStorageKey, theme);
+    }
+    applyTheme();
+  }
+
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", () => {
+      if (theme === "system") applyTheme();
+    });
+
+  function localeName(value: string): string {
+    if (value === "en") return "English";
+    if (value === "fr") return "Français";
+    return value;
+  }
+
+  function chooseLocale(event: Event) {
+    const value = event.currentTarget as HTMLSelectElement;
+    if (boot.branding.localeStorageKey) {
+      localStorage.setItem(boot.branding.localeStorageKey, value.value);
+    }
+    window.location.reload();
+  }
 
   type ManagementPage =
-    "access" | "users" | "groups" | "devices" | "invites" | "temporary-access";
+    | "account"
+    | "access"
+    | "access-locks"
+    | "users"
+    | "groups"
+    | "devices"
+    | "invites"
+    | "temporary-access";
 
   function navItems(current: UiConfig): Array<{
     page: ManagementPage;
@@ -54,7 +114,7 @@
     label: string;
   }> {
     const items: Array<{ page: ManagementPage; href: string; label: string }> =
-      [];
+      [{ page: "account", href: "/auth/account", label: t("accountTitle") }];
     if (current.canManageAnyScope || current.isAdmin) {
       items.push({
         page: "access",
@@ -64,6 +124,11 @@
     }
     if (current.isAdmin) {
       items.push(
+        {
+          page: "access-locks",
+          href: "/auth/access-locks",
+          label: t("locks"),
+        },
         { page: "users", href: "/auth/users", label: t("users") },
         { page: "groups", href: "/auth/groups", label: t("groups") },
         { page: "devices", href: "/auth/devices", label: t("devices") },
@@ -87,7 +152,9 @@
   }
 
   const managementPages = new Set<ManagementPage>([
+    "account",
     "access",
+    "access-locks",
     "users",
     "groups",
     "devices",
@@ -109,11 +176,11 @@
     class="sticky top-0 z-30 border-b border-neutral-200 bg-white/90 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/90"
   >
     <div
-      class="mx-auto flex min-h-14 max-w-6xl items-center justify-between gap-3 px-4"
+      class="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2"
     >
       <a
         href="/auth/account"
-        class="flex min-w-0 items-center gap-2 font-semibold"
+        class="flex shrink-0 items-center gap-2 font-semibold"
       >
         {#if boot.branding.logoUrl}
           <img src={boot.branding.logoUrl} alt="" class="h-7 w-7 rounded" />
@@ -121,23 +188,50 @@
         <span class="truncate">{boot.branding.name}</span>
       </a>
       <nav
-        class="flex items-center gap-2 text-sm"
+        class="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm"
         aria-label={t("accountTitle")}
       >
-        {#if config?.user}
-          <a
-            class="rounded-md px-2 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-            href="/auth/account"
-            aria-current={boot.page === "account" ? "page" : undefined}
+        {#if boot.branding.themeStorageKey}
+          <label class="sr-only" for="auth-ui-theme">{t("theme")}</label>
+          <select
+            id="auth-ui-theme"
+            class="min-h-8 rounded-md border border-neutral-200 bg-white px-2 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            aria-label={t("theme")}
+            onchange={chooseTheme}
           >
-            {t("accountTitle")}
-          </a>
+            <option value="system" selected={theme === "system"}>
+              {t("themeSystem")}
+            </option>
+            <option value="light" selected={theme === "light"}>
+              {t("themeLight")}
+            </option>
+            <option value="dark" selected={theme === "dark"}>
+              {t("themeDark")}
+            </option>
+          </select>
+        {/if}
+        {#if (boot.locales ?? []).length > 1}
+          <label class="sr-only" for="auth-ui-language">{t("language")}</label>
+          <select
+            id="auth-ui-language"
+            class="min-h-8 rounded-md border border-neutral-200 bg-white px-2 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            aria-label={t("language")}
+            onchange={chooseLocale}
+          >
+            {#each boot.locales ?? [] as option (option)}
+              <option value={option} selected={option === locale}>
+                {localeName(option)}
+              </option>
+            {/each}
+          </select>
         {/if}
         <a
-          class="rounded-md px-2 py-1 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          class="inline-flex items-center gap-1 rounded-md px-2 py-1 whitespace-nowrap text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
           href={boot.branding.homeUrl ?? "/"}
+          aria-label={t("backToApp")}
         >
-          {t("backToApp")}
+          <House size={16} aria-hidden="true" />
+          <span class="hidden sm:inline">{t("backToApp")}</span>
         </a>
       </nav>
     </div>
@@ -205,7 +299,9 @@
       {:else if boot.page === "account"}
         <Account {config} {t} {locale} onChanged={refresh} />
       {:else if boot.page === "access"}
-        <Access {config} {t} {locale} query={boot.query} />
+        <Access {config} {t} {locale} query={boot.query} id={detailId} />
+      {:else if boot.page === "access-locks"}
+        <AccessLocksPage {config} {t} />
       {:else if boot.page === "users"}
         <UsersPage {config} {t} id={detailId} />
       {:else if boot.page === "groups"}
@@ -219,4 +315,7 @@
       {/if}
     </main>
   </div>
+  {#if config}
+    <ElevationDialog {config} {t} />
+  {/if}
 </div>

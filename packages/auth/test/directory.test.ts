@@ -68,7 +68,7 @@ function account(
 }
 
 describe("auth permission directory", () => {
-  it("shows only names to scope managers and details to admins", async () => {
+  it("shows stable identifiers to scope managers and full details to admins", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
       policy: makeTestPolicy(),
@@ -121,6 +121,7 @@ describe("auth permission directory", () => {
       subject: "user:owner",
       kind: "user",
       name: "Library Owner",
+      details: { stableId: "owner" },
     });
     expect(
       ownerPage.items.find((entry) => entry.subject === `group:${group.id}`),
@@ -128,9 +129,11 @@ describe("auth permission directory", () => {
     expect(
       ownerPage.items.find((entry) => entry.subject === `device:${device.id}`),
     ).toMatchObject({ name: "Front Screen", kind: "device" });
-    expect(ownerPage.items.every((entry) => entry.details === undefined)).toBe(
-      true,
-    );
+    expect(
+      ownerPage.items
+        .filter((entry) => entry.kind !== "user")
+        .every((entry) => entry.details === undefined),
+    ).toBe(true);
 
     const adminPage = directory.list(
       admin,
@@ -139,7 +142,11 @@ describe("auth permission directory", () => {
     );
     expect(
       adminPage.items.find((entry) => entry.subject === "user:owner")?.details,
-    ).toEqual({ localUsername: "owner", providers: ["oidc-example"] });
+    ).toEqual({
+      stableId: "owner",
+      localUsername: "owner",
+      providers: ["oidc-example"],
+    });
     expect(
       adminPage.items.find((entry) => entry.subject === `group:${group.id}`)
         ?.details,
@@ -189,6 +196,7 @@ describe("auth permission directory", () => {
         subject: "user:owner",
         kind: "user",
         name: "Library Owner",
+        details: { stableId: "…owner" },
       },
       {
         subject: "user",
@@ -206,7 +214,12 @@ describe("auth permission directory", () => {
         "device:missing",
       ]),
     ).toEqual([
-      { subject: "user:disabled", kind: "user", name: "Former Member" },
+      {
+        subject: "user:disabled",
+        kind: "user",
+        name: "Former Member",
+        details: { stableId: "…disabled" },
+      },
       {
         subject: "anonymous",
         kind: "anonymous",

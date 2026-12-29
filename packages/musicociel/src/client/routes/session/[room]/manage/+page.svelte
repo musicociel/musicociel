@@ -134,7 +134,7 @@
           <!-- eslint-disable svelte/no-navigation-without-resolve -->
           <a
             class="inline-flex min-h-10 items-center justify-center rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"
-            href={`/auth/access?scope=${encodeURIComponent(session.scope)}`}
+            href={`/auth/access/${encodeURIComponent(session.scope)}`}
           >
             {m.manageAccess()}
           </a>

@@ -48,6 +48,10 @@ export function includedIn(role: string, scope = ""): string {
 export function scopeLabel(scope: string, name = ""): string {
   if (scope === "server") return m.scopeServer();
   if (scope === "auth") return m.scopeAuthentication();
+  if (scope === "library:") return m.scopeAllLibraries();
+  if (scope === "session:") return m.scopeAllSessions();
+  if (scope === "display:") return m.scopeAllDisplays();
+  if (scope === "displayGroup:") return m.scopeAllDisplayGroups();
   if (scope.startsWith("auth:oidc:"))
     return m.scopeOidcProviderName({
       name: name || scope.slice("auth:oidc:".length),

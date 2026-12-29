@@ -74,6 +74,7 @@
   let latencyMs = $state<number | undefined>(undefined);
   let canRecord = $state(false);
   let loadGeneration = 0;
+  let arrangementLoading: Promise<void> = Promise.resolve();
 
   const songSectionItems = $derived.by<SectionItem[]>(() => {
     if (!source) return [];
@@ -387,10 +388,12 @@
   }
 
   async function handleImportFiles(files: FileList) {
+    const importedFiles = Array.from(files);
+    await arrangementLoading;
     rehearsalError = "";
     let count = mtState.tracks.length;
     let addedAny = false;
-    for (const file of Array.from(files)) {
+    for (const file of importedFiles) {
       count += 1;
       const baseName = file.name.replace(/\.[^.]+$/, "");
       const config: TrackConfig = {
@@ -654,7 +657,9 @@
     if (library && path) {
       const generation = ++loadGeneration;
       void loadSongMetadata(library, path, generation);
-      void loadLocalTracks(library, path, generation);
+      arrangementLoading = loadLocalTracks(library, path, generation).catch(
+        () => undefined,
+      );
     }
   });
 </script>

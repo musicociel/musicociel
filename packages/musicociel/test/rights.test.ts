@@ -18,7 +18,10 @@ describe("musicociel role policy & scopes", () => {
     expect(scopeKind("session:room")).toBe("session");
     expect(scopeKind("display:client-1")).toBe("display");
     expect(scopeKind("displayGroup:sanctuary")).toBe("displayGroup");
-    expect(scopeKind("library:")).toBeUndefined();
+    expect(scopeKind("library:")).toBe("library");
+    expect(scopeKind("session:")).toBe("session");
+    expect(scopeKind("display:")).toBe("display");
+    expect(scopeKind("displayGroup:")).toBe("displayGroup");
     expect(scopeKind("other:scope")).toBeUndefined();
 
     expect(rolesForScope("server")).toEqual(SERVER_ROLES);
@@ -28,6 +31,7 @@ describe("musicociel role policy & scopes", () => {
     expect(rolesForScope("displayGroup:sanctuary")).toEqual(
       DISPLAY_GROUP_ROLES,
     );
+    expect(rolesForScope("library:")).toEqual(LIBRARY_ROLES);
     expect(rolesForScope("other:scope")).toEqual([]);
   });
 

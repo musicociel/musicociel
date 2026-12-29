@@ -60,32 +60,57 @@ describe("musicociel server access model & Display Groups", () => {
       }),
     });
     expect(createUser.status).toBe(201);
-    const created = (await createUser.json()) as { id: string };
+    const created = (await createUser.json()) as {
+      id: string;
+      canUseLocalPassword: boolean;
+      grants: Array<{ scope: string; roles: string[]; level: string }>;
+    };
+    expect(created.canUseLocalPassword).toBe(true);
+    expect(
+      created.grants.find((grant) => grant.scope === "auth"),
+    ).toBeUndefined();
 
-    const login = () =>
+    const login = (username = "local-user", password = "user-password-123") =>
       fetch(`${base}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: "local-user",
-          password: "user-password-123",
-        }),
+        body: JSON.stringify({ username, password }),
       });
+    const expectGenericLoginFailure = async (response: Response) => {
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: "invalid_credentials" });
+    };
     const initialLogin = await login();
     expect(initialLogin.status).toBe(200);
     const userCookie = cookieFrom(initialLogin);
 
-    const revoke = await fetch(`${base}/api/auth/grants`, {
-      method: "PUT",
+    const revoke = await fetch(`${base}/api/auth/locks`, {
+      method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie },
       body: JSON.stringify({
         subject: `user:${created.id}`,
         scope: "auth",
-        roles: [],
+        role: "localPassword",
       }),
     });
-    expect(revoke.status).toBe(200);
-    expect((await login()).status).toBe(403);
+    expect(revoke.status).toBe(201);
+    const revokeLock = (await revoke.json()) as { lock: { id: string } };
+    const lockedUser = await fetch(
+      `${base}/api/auth/users/${encodeURIComponent(created.id)}`,
+      { headers: { Cookie: adminCookie } },
+    );
+    expect(lockedUser.status).toBe(200);
+    expect(
+      ((await lockedUser.json()) as { canUseLocalPassword: boolean })
+        .canUseLocalPassword,
+    ).toBe(false);
+    await expectGenericLoginFailure(await login());
+    await expectGenericLoginFailure(
+      await login("local-user", "wrong-password-123"),
+    );
+    await expectGenericLoginFailure(
+      await login("missing-user", "user-password-123"),
+    );
     const change = await fetch(`${base}/api/auth/me/local`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: userCookie },
@@ -99,17 +124,96 @@ describe("musicociel server access model & Display Groups", () => {
       error: "local_password_not_allowed",
     });
 
-    const restore = await fetch(`${base}/api/auth/grants`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+    const restore = await fetch(
+      `${base}/api/auth/locks/${encodeURIComponent(revokeLock.lock.id)}`,
+      { method: "DELETE", headers: { Cookie: adminCookie } },
+    );
+    expect(restore.status).toBe(204);
+    const restoredUser = await fetch(
+      `${base}/api/auth/users/${encodeURIComponent(created.id)}`,
+      { headers: { Cookie: adminCookie } },
+    );
+    expect(restoredUser.status).toBe(200);
+    expect(
+      ((await restoredUser.json()) as { canUseLocalPassword: boolean })
+        .canUseLocalPassword,
+    ).toBe(true);
+    expect((await login()).status).toBe(200);
+
+    const disable = await fetch(
+      `${base}/api/auth/users/${encodeURIComponent(created.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ disabled: true }),
+      },
+    );
+    expect(disable.status).toBe(200);
+    await expectGenericLoginFailure(await login());
+  });
+
+  it("uses effective anonymous rights for public local-password signup", async () => {
+    const dataDir = await makeTempDir();
+    const running = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    servers.push(running);
+    const base = `http://127.0.0.1:${running.port}`;
+    const bootstrapUrl = await running.getBootstrapUrl();
+    const bootstrapSecret = bootstrapUrl
+      ? (new URL(bootstrapUrl).searchParams.get("i") ?? undefined)
+      : undefined;
+    const bootstrap = await fetch(`${base}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        subject: `user:${created.id}`,
+        username: "public-signup-admin",
+        password: "admin-password-123",
+        inviteSecret: bootstrapSecret,
+      }),
+    });
+    expect(bootstrap.status).toBe(201);
+    const adminCookie = cookieFrom(bootstrap);
+    const headers = { "Content-Type": "application/json", Cookie: adminCookie };
+
+    const signup = (username: string) =>
+      fetch(`${base}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password: "public-password-123" }),
+      });
+    expect((await signup("before-public")).status).toBe(403);
+
+    const ordinaryPublic = await fetch(`${base}/api/auth/grants`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        subject: "anonymous",
         scope: "auth",
         roles: ["localPassword"],
       }),
     });
-    expect(restore.status).toBe(200);
-    expect((await login()).status).toBe(200);
+    expect(ordinaryPublic.status).toBe(200);
+    expect((await signup("locked-public")).status).toBe(403);
+
+    const locksResponse = await fetch(`${base}/api/auth/locks`, {
+      headers: { Cookie: adminCookie },
+    });
+    const { locks } = (await locksResponse.json()) as {
+      locks: Array<{ id: string; subject?: string; scope?: string }>;
+    };
+    const anonymousLock = locks.find(
+      (lock) => lock.subject === "anonymous" && lock.scope === undefined,
+    );
+    expect(anonymousLock).toBeDefined();
+    const removeLock = await fetch(
+      `${base}/api/auth/locks/${encodeURIComponent(anonymousLock!.id)}`,
+      { method: "DELETE", headers: { Cookie: adminCookie } },
+    );
+    expect(removeLock.status).toBe(204);
+    expect((await signup("public-user")).status).toBe(201);
   });
 
   it("marks paired client cookies Secure when publicUrl is HTTPS", async () => {

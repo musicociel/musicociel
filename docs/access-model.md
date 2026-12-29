@@ -91,6 +91,16 @@ All authentication cookies (`musicociel_session`, `musicociel_device`, `musicoci
 
 `localhost` receives **no implicit privileges**.
 
+### Elevated authentication
+
+Access-changing operations require more than merely having an active session. The server maintains a 10-minute elevated-authentication window inside the signed user-session payload; client-side state is never trusted. A fresh local-password or OIDC sign-in starts elevated. After the window expires, sensitive mutations from a signed-in user return `elevation_required`, and the auth UI asks for the current password or fresh OIDC re-authentication before retrying the original request. Signed-out users still receive the ordinary sign-in/permission failure first.
+
+This applies to account credential/profile changes, PAT creation and revocation, grant and access-lock changes, invite and temporary-access administration, group membership, device pairing/reconnection/disconnection/deletion, user administration, server security settings, and destructive library or Display Group administration. Read-only pages, ordinary content editing, casting, and non-security preferences do not require elevation. A paired device may still rename or forget only itself because possession of that device credential is already proof for that self-service action.
+
+Local sign-in usernames can be changed independently from passwords. Changing a username or display name does not invalidate sessions because sessions are bound to immutable user IDs. User pickers display a stable secondary identifier (local username, otherwise an OIDC identity summary, otherwise a short stable user-ID suffix) rather than relying on display names as identity.
+
+E-mail addresses are optional. When an address is changed, the new address becomes active only after its verification link is used; the old address is notified when present. Password-reset e-mails are sent only to the verified current address. Reset/setup links remain account-recovery proof, but they are not a routine step-up mechanism for access administration.
+
 ---
 
 ## 2. Musicociel role policy
@@ -100,9 +110,9 @@ All authentication cookies (`musicociel_session`, `musicociel_device`, `musicoci
   - `createLibraries` — create managed libraries (auto-grants `owner` on the created library).
   - `createSessions` — create live sessions (auto-grants `host` on the created session).
 - **`auth`**:
-  - `localPassword` — use, set, change, and reset a local password.
+  - `localPassword` — use, set, change, and reset a local password. An effective `anonymous` grant also enables public username/password account creation.
 - **`auth:oidc:<provider>`**:
-  - `signIn` — use that configured OIDC provider for sign-in, invite-based signup, and account linking.
+  - `signIn` — use that configured OIDC provider for sign-in, invite-based signup, and account linking. An effective `anonymous` grant also enables public first-login self-provisioning. The wildcard `user` subject never applies before an account exists; invites remain additive when public signup is disabled.
 - **`library:<name>`** (ordered tiers: `viewer < editor < owner`):
   - `viewer` — browse and view songs and setlists.
   - `editor` — edit songs and setlists (implies `viewer`).
@@ -116,6 +126,8 @@ All authentication cookies (`musicociel_session`, `musicociel_device`, `musicoci
   - `output` — allows a paired `device:<id>` to show sessions on a screen (not implied by `server:admin`).
 - **`displayGroup:<id>`**:
   - `cast` — cast sessions to all displays in the group and blank/uncast them (implied by `server:admin`).
+
+Scope families use the trailing-colon form (`library:`, `session:`, `display:`, and `displayGroup:`). A grant stored on a family applies to every concrete scope in that family: for example, `library:` + `viewer` applies to `library:hymns`, and `display:` + `output` applies to every display. Family grants are managed on their own “All …” access pages. Concrete scope pages show applicable family grants as inherited read-only rows; editing them requires permission to manage the family scope itself (or server administration). Deleting or replacing one concrete resource does not delete family-wide grants.
 
 ### Policy predicates
 
@@ -158,6 +170,8 @@ Consequently, a user-specific lock cannot be bypassed through group membership o
 
 Role implications are considered when matching locks. For example, locking `editor` also prevents ordinary `owner` grants from bypassing it, because `owner` implies `editor`.
 
+A first-run Musicociel server initializes one default lock for the `anonymous` subject. Public ordinary rights therefore do not apply until an administrator removes that lock; admin-level public rights remain possible. It also initializes an ordinary `auth:localPassword` grant for the wildcard `user` subject, so local-password sign-in is available to users by default without adding a per-user grant to every account.
+
 ---
 
 ## 4. Display Groups and booth operator rule
@@ -167,7 +181,7 @@ Any paired device with `display:<id>:output` may belong to a **Display Group** (
 - Casting a session to a Display Group requires `session:<room>:host` and `displayGroup:<id>:cast`, and switches every screen in the group to that session while each display keeps its own independent layout/view options.
 - **Booth operator rule:** any actor holding `displayGroup:<id>:cast` automatically receives temporary **`operator`** (never `host`) on whichever session is currently cast to that Display Group, plus the ability to blank/uncast the group. The moment the session is uncast, that operator control ends immediately.
 
-Display Groups are managed in the application at `/#/display-groups`; their access is managed through the canonical `/auth/access?scope=displayGroup:<id>` page.
+Display Groups are managed in the application at `/#/display-groups`; their access is managed through the canonical `/auth/access/displayGroup%3A<id>` page.
 
 ---
 
@@ -178,7 +192,7 @@ Canonical join links are server URLs, not application hash routes:
 1. **Bootstrap invite (`/auth/join?i=<secret>`):** generated when zero admin users exist. Creates the first admin account through local signup or an allowed OIDC provider.
 2. **User invite (`/auth/join?i=<secret>`):** created by server administrators. It can grant scopes and group memberships, and offers local signup only when the rights it confers include `auth:localPassword`; provider signup/linking is controlled by the corresponding `auth:oidc:<provider>:signIn` right. New invites default to one use and a seven-day expiration; administrators can explicitly change use limits, expiration, rights, groups, and disabled state for future redemptions.
 3. **Guest pass (`/auth/join?p=<secret>`):** a finite temporary bearer link constrained by `passAllowed`. Its label, expiration, rights, and paused state can be edited centrally; changes apply immediately to every browser using the link. It can be deleted centrally and forgotten locally.
-4. **Device pairing / reconnect (`/auth/join?c=<secret>`):** a one-use, short-lived link created by administrators. It either pairs a new device or rotates the credential of an existing device while preserving its identity and grants. Administrators may create an unpaired device first, assign its label, rights, and groups, and generate a pairing link later.
+4. **Device pairing / reconnect (`/auth/join?c=<secret>`):** a one-use, short-lived link created by administrators. It either pairs a new device or rotates the credential of an existing device while preserving its identity and grants. Administrators may create an unpaired device first, assign its label, rights, and groups, and generate a pairing link later. Pending or stale pairing links can be deleted from the device details page; deletion invalidates the secret immediately without affecting an already paired device.
 
 ---
 
@@ -209,16 +223,17 @@ Canonical server-served pages are:
 - `/auth/login` — sign-in, email verification, password reset;
 - `/auth/join` — invite, temporary-access, and device-pairing redemption;
 - `/auth/account` — profile, authentication methods, linked identities, PATs, temporary passes, and self-service device rename/forget;
-- `/auth/access` — scope access and administrator access locks;
+- `/auth/access` — searchable list of manageable concrete scopes and “All …” scope-family entries;
+- `/auth/access-locks` — administrator access-lock management;
 - `/auth/users` — user search, creation, password-policy settings, and user detail management;
 - `/auth/groups` — group search, creation, membership, and group detail management;
 - `/auth/devices` — device inventory, pairing/reconnect, credential disconnect, rights, groups, and deletion;
 - `/auth/invites` — invite creation and editable usage, expiration, rights, groups, and status;
 - `/auth/temporary-access` — temporary bearer-link creation and editable expiration, rights, and status;
-- `/auth/access?scope=<encoded>` — direct access management for one scope.
+- `/auth/access/<encoded-scope>` — direct access management for one scope.
 
 There are no compatibility application routes for `/login` or `/join`.
 
 Entity lists use server-side filtering and pagination, and entity rows open dedicated detail pages. Permission forms select named users, groups, devices, and wildcard subjects through autocomplete rather than raw subject IDs. Non-admin scope managers can discover minimal directory entries needed for assignment, but subjects hidden by applicable locks are not offered for ordinary assignments.
 
-The scoped access UI presents ordered roles as simple access levels and places flat capabilities behind advanced permissions. Inactive and partially inactive ordinary grants caused by locks are visually distinguished. Admin-level grants are read-only for non-admin scope managers. Password creation and change forms require confirmation, show password strength, and enforce the server-configured minimum length and character-class policy.
+The scoped access UI presents ordered roles as simple access levels and displays all flat capabilities directly. Inactive and partially inactive ordinary grants caused by locks are visually distinguished. Admin-level grants are read-only for non-admin scope managers. Password creation and change forms require confirmation, show password strength, and enforce the server-configured minimum length and character-class policy.

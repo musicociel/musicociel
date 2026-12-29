@@ -24,7 +24,6 @@ export type PeerSyncOutcome =
 export interface PeerManifestLibrary {
   name: string;
   head: string;
-  public: boolean;
   /** Tells a managed library from an earlier one of that name; absent for a `--lib` one. */
   createdAt?: string;
 }

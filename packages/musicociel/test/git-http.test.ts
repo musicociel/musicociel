@@ -293,6 +293,38 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         }),
       });
       expect(anonPullRes.status).toBe(200);
+
+      const initialLocksRes = await fetch(`${baseUrl}/api/auth/locks`, {
+        headers: { Cookie: adminCookie },
+      });
+      expect(initialLocksRes.status).toBe(200);
+      const initialLocks = (await initialLocksRes.json()) as {
+        locks: Array<{
+          id: string;
+          scope?: string;
+          role?: string;
+          subject?: string;
+        }>;
+      };
+      const defaultAnonymousLock = initialLocks.locks.find(
+        (lock) => lock.subject === "anonymous" && !lock.scope && !lock.role,
+      );
+      expect(defaultAnonymousLock).toBeDefined();
+      const lockedCloneDir = join(
+        await tempDir("musicociel-locked-clone-"),
+        "hymns",
+      );
+      await expect(
+        exec("git", ["clone", `${baseUrl}/git/hymns`, lockedCloneDir], {
+          env: gitEnvWithAuth(),
+        }),
+      ).rejects.toThrow();
+      const removeDefaultLock = await fetch(
+        `${baseUrl}/api/auth/locks/${encodeURIComponent(defaultAnonymousLock!.id)}`,
+        { method: "DELETE", headers: { Cookie: adminCookie } },
+      );
+      expect(removeDefaultLock.status).toBe(204);
+
       const anonCloneDir = join(
         await tempDir("musicociel-anon-clone-"),
         "hymns",
@@ -321,7 +353,7 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({
-          subject: "client:device-1",
+          subject: "device:device-1",
           scope: "library:hymns",
           roles: ["git_pull"],
         }),

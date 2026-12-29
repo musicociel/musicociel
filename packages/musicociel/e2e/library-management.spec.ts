@@ -34,7 +34,7 @@ test("private library links, song and setlist deletion, author, and removal", as
     .getByRole("button", { name: "Add a library", exact: true })
     .click();
   const addDialog = page.getByRole("dialog", { name: "Add a library" });
-  await expect(addDialog.getByRole("checkbox")).not.toBeChecked();
+  await expect(addDialog.getByRole("checkbox")).toHaveCount(0);
   await addDialog.getByLabel("Library name", { exact: true }).fill("private");
   await addDialog
     .getByRole("button", { name: "Create library", exact: true })
@@ -68,7 +68,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   await openLibraryActions(page, "private");
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Access management", exact: true }),
+    page.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
   const readPass = await createGuestPass(page, {
     label: "Private library read",
@@ -231,7 +231,7 @@ test("captures library-management sheets and the private plus CLI home", async (
     .click();
   const addDialog = page.getByRole("dialog", { name: "Add a library" });
   await expect(addDialog).toBeVisible();
-  await expect(addDialog.getByRole("checkbox")).not.toBeChecked();
+  await expect(addDialog.getByRole("checkbox")).toHaveCount(0);
   for (const [size, filename] of [
     [phoneViewport, "add-library-390x844.png"],
     [desktopViewport, "add-library-1280x800.png"],

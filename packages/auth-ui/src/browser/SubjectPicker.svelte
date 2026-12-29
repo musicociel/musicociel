@@ -7,6 +7,9 @@
     subject: string;
     kind: string;
     name: string;
+    details?: {
+      stableId?: string;
+    };
   }
 
   interface Props {
@@ -35,8 +38,18 @@
   let searching = $state(false);
   let open = $state(false);
   let activeIndex = $state(-1);
+  let searchRequest = 0;
 
   async function search() {
+    const text = query.trim();
+    if (!text) {
+      searchRequest += 1;
+      results = [];
+      open = false;
+      activeIndex = -1;
+      return;
+    }
+    const request = ++searchRequest;
     searching = true;
     try {
       const result = await authClient.directory({
@@ -45,13 +58,14 @@
         ...(scope ? { scope } : {}),
         limit: 8,
       });
+      if (request !== searchRequest) return;
       results = result.items;
       activeIndex = -1;
       open = true;
     } catch {
-      results = [];
+      if (request === searchRequest) results = [];
     } finally {
-      searching = false;
+      if (request === searchRequest) searching = false;
     }
   }
 
@@ -104,7 +118,9 @@
       onSelect(undefined);
       void search();
     }}
-    onfocus={() => void search()}
+    onfocus={() => {
+      if (query.trim()) void search();
+    }}
     onkeydown={keydown}
   />
   {#if open && results.length > 0}
@@ -123,13 +139,17 @@
           onclick={() => choose(item)}
         >
           <span class="block truncate">{subjectDisplayName(item, t)}</span>
-          <span class="block text-xs text-neutral-500">{item.kind}</span>
+          <span class="block text-xs text-neutral-500 dark:text-neutral-400">
+            {item.details?.stableId
+              ? `${item.details.stableId} · ${item.kind}`
+              : item.kind}
+          </span>
         </button>
       {/each}
     </div>
   {:else if open && query && !searching}
     <div
-      class="absolute z-20 mt-1 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+      class="absolute z-20 mt-1 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-500 dark:text-neutral-400 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
     >
       {t("noResults")}
     </div>

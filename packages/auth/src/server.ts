@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -29,12 +29,14 @@ import {
   deviceCode,
   deviceSubject,
   expandScopeRoles,
+  grantScopeMatches,
   groupSubject,
   isAdminGrant,
   isAnyDeviceSubject,
   isAuthMethodScope,
   isDeviceSubject,
   isGroupSubject,
+  isElevatedUser,
   isUserSubject,
   isValidRole,
   manageRoleForScope,
@@ -53,6 +55,7 @@ import {
   type Principal,
 } from "./index.js";
 import { paginate, parsePageParams } from "./pagination.js";
+import { authMutationRequiresElevation } from "./elevation.js";
 
 export * from "./cookies.js";
 export {
@@ -63,6 +66,7 @@ export {
 export * from "./account-routes.js";
 export * from "./accounts.js";
 export * from "./directory.js";
+export * from "./elevation.js";
 export * from "./merge.js";
 export * from "./oidc.js";
 export * from "./pagination.js";
@@ -143,10 +147,23 @@ interface DeviceRecord {
   lastSeen: string;
 }
 
+export type PairingStatus = "pending" | "expired" | "redeemed";
+
+export interface PairingInfo {
+  id: string;
+  label: string;
+  reconnectDeviceId?: string;
+  redeemedDeviceId?: string;
+  expires: string;
+  status: PairingStatus;
+  created: string;
+}
+
 export interface ListedDevice {
   device: DeviceInfo;
   grants: LeveledPassGrant[];
   groups: string[];
+  pairings: PairingInfo[];
 }
 
 export interface ListedGroup extends GroupInfo {
@@ -155,6 +172,7 @@ export interface ListedGroup extends GroupInfo {
 
 export interface ScopeGrantEntry {
   subject: string;
+  scope: string;
   roles: string[];
   level: GrantLevel;
   lockedRoles?: string[];
@@ -206,6 +224,13 @@ export interface CreatePairingOptions {
   expiresInMinutes?: number;
 }
 
+export interface InitialGrantInput {
+  subject: string;
+  scope: string;
+  roles: readonly string[];
+  level?: GrantLevel;
+}
+
 export interface AuthOptions {
   dataDir: string;
   policy: AuthPolicy;
@@ -220,6 +245,10 @@ export interface AuthOptions {
   onAccessChanged?: (subject: string, scope: string) => void | Promise<void>;
   onDeviceChanged?: (device: DeviceInfo) => void | Promise<void>;
   validatePairingExtra?: (extra: unknown) => void | Promise<void>;
+  /** Locks written only when initializing a completely empty auth store. */
+  initialAccessLocks?: readonly AccessLockInput[];
+  /** Grants written only when initializing a completely empty auth store. */
+  initialGrants?: readonly InitialGrantInput[];
   onDevicePaired?: (device: DeviceInfo, extra: unknown) => void | Promise<void>;
   isSecureRequest?: (req: IncomingMessage) => boolean;
   now?: () => number;
@@ -334,6 +363,7 @@ export interface AuthEngine {
   >;
   // Paired devices
   listDevices(actor: Principal): ListedDevice[];
+  deletePairing(actor: Principal, id: string): Promise<boolean>;
   listDevicesAsSystem(): DeviceInfo[];
   getDevice(id: string): DeviceInfo | undefined;
   createDevice(actor: Principal, label: string): Promise<DeviceInfo>;
@@ -383,7 +413,7 @@ function sha256(value: string): string {
 }
 
 function randomId(): string {
-  return randomBytes(12).toString("base64url");
+  return randomUUID();
 }
 
 function randomSecret(): string {
@@ -510,7 +540,7 @@ function patAllows(
     ) {
       patAdmin = true;
     }
-    if (entry.scope === scope) {
+    if (grantScopeMatches(entry.scope, scope)) {
       for (const r of entry.rights) direct.add(r);
     }
   }
@@ -709,6 +739,23 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   }
 
   let saveQueue: Promise<void> = Promise.resolve();
+
+  if (
+    (options.initialAccessLocks?.length || options.initialGrants?.length) &&
+    devices.length === 0 &&
+    grants.length === 0 &&
+    accessLocks.length === 0 &&
+    groups.length === 0 &&
+    invites.length === 0 &&
+    passes.length === 0 &&
+    pairings.length === 0
+  ) {
+    accessLocks = (options.initialAccessLocks ?? []).map((input) =>
+      buildAccessLock(input, "system", initialAccessLockId(input)),
+    );
+    grants = buildInitialGrants(options.initialGrants ?? []);
+    if (accessLocks.length > 0 || grants.length > 0) await save();
+  }
 
   function isExpired(iso: string | undefined): boolean {
     return iso !== undefined && Date.parse(iso) <= nowMs();
@@ -967,7 +1014,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const result = new Set<string>();
     const subjectSet = new Set(subjects);
     for (const grant of grants) {
-      if (grant.scope !== scope || !subjectSet.has(grant.subject)) continue;
+      if (
+        !grantScopeMatches(grant.scope, scope) ||
+        !subjectSet.has(grant.subject)
+      ) {
+        continue;
+      }
       if (grantLevel(grant) === "admin") {
         for (const role of grant.roles) result.add(role);
         continue;
@@ -1085,7 +1137,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       const passDirect = new Set<string>();
       for (const live of activePassesFor(principal)) {
         for (const g of live.grants) {
-          if (g.scope !== scope) continue;
+          if (!grantScopeMatches(g.scope, scope)) continue;
           for (const r of g.roles) {
             if (
               policy.passAllowed(scope, r) &&
@@ -1384,7 +1436,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   ): boolean {
     const direct = new Set<string>();
     for (const grant of templates) {
-      if (grant.scope !== scope) continue;
+      if (!grantScopeMatches(grant.scope, scope)) continue;
       for (const granted of grant.roles) direct.add(granted);
     }
     return expandScopeRoles(policy, scope, direct, false).has(role);
@@ -1442,18 +1494,22 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       : false;
   }
 
+  function validAuthMethodSubject(subject: string): boolean {
+    return (
+      subject === "anonymous" ||
+      subject === "user" ||
+      isUserSubject(subject) ||
+      isGroupSubject(subject)
+    );
+  }
+
   async function grantSystem(
     subject: string,
     scope: string,
     roles: string[],
   ): Promise<void> {
     if (!validSubject(subject)) throw httpError(400, "invalid_subject");
-    if (
-      isAuthMethodScope(scope) &&
-      subject !== "user" &&
-      !isUserSubject(subject) &&
-      !isGroupSubject(subject)
-    ) {
+    if (isAuthMethodScope(scope) && !validAuthMethodSubject(subject)) {
       throw httpError(400, "invalid_subject");
     }
     const valid = roles.filter((r) => isValidRole(policy, scope, r));
@@ -1508,12 +1564,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     level: GrantLevel = "ordinary",
   ): Promise<void> {
     if (!validSubject(subject)) throw httpError(400, "invalid_subject");
-    if (
-      isAuthMethodScope(scope) &&
-      subject !== "user" &&
-      !isUserSubject(subject) &&
-      !isGroupSubject(subject)
-    ) {
+    if (isAuthMethodScope(scope) && !validAuthMethodSubject(subject)) {
       throw httpError(400, "invalid_subject");
     }
     if (!canManageScope(actor, scope)) throw httpError(403, "forbidden");
@@ -1645,6 +1696,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   function roleLockImpact(
     grant: GrantRecord,
     role: string,
+    evaluationScope = grant.scope,
   ): "active" | "inactive" | "partially-inactive" {
     if (grantLevel(grant) === "admin") return "active";
     let cases: Array<{ principal: Principal; channel: AccessChannel }>;
@@ -1669,8 +1721,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     } else if (grant.subject === "user" || grant.subject === "device") {
       const matching = accessLocks.filter(
         (lock) =>
-          lockScopeMatches(lock.scope, grant.scope) &&
-          roleContributesToLockedRole(grant.scope, role, lock.role),
+          lockScopeMatches(lock.scope, evaluationScope) &&
+          roleContributesToLockedRole(evaluationScope, role, lock.role),
       );
       if (
         matching.some((lock) => !lock.subject || lock.subject === grant.subject)
@@ -1694,14 +1746,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     }
     if (cases.length === 0) return "active";
     const blocked = cases.filter(({ principal, channel }) =>
-      ordinaryRoleLocked(principal, channel, grant.scope, role),
+      ordinaryRoleLocked(principal, channel, evaluationScope, role),
     ).length;
     if (blocked === cases.length) return "inactive";
     if (blocked > 0) return "partially-inactive";
     return "active";
   }
 
-  function inheritedGrantRoles(grant: GrantRecord): string[] {
+  function inheritedGrantRoles(
+    grant: GrantRecord,
+    evaluationScope = grant.scope,
+  ): string[] {
     let principal: Principal | undefined;
     if (grant.subject === "anonymous") principal = {};
     else if (isUserSubject(grant.subject)) {
@@ -1716,7 +1771,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       new Set(grant.roles),
       false,
     );
-    return [...effectiveRoles(principal, grant.scope)].filter(
+    return [...effectiveRoles(principal, evaluationScope)].filter(
       (role) => !directExpanded.has(role),
     );
   }
@@ -1724,21 +1779,30 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   function listScopeGrants(actor: Principal, scope: string): ScopeGrantEntry[] {
     if (!canManageScope(actor, scope)) throw httpError(403, "forbidden");
     return grants
-      .filter((g) => g.scope === scope && g.roles.length > 0)
+      .filter(
+        (g) =>
+          g.roles.length > 0 &&
+          (g.scope === scope ||
+            (!scope.endsWith(":") && grantScopeMatches(g.scope, scope))),
+      )
       .map((g) => {
         const lockedRoles =
           grantLevel(g) === "ordinary"
-            ? g.roles.filter((role) => roleLockImpact(g, role) === "inactive")
+            ? g.roles.filter(
+                (role) => roleLockImpact(g, role, scope) === "inactive",
+              )
             : [];
         const partiallyLockedRoles =
           grantLevel(g) === "ordinary"
             ? g.roles.filter(
-                (role) => roleLockImpact(g, role) === "partially-inactive",
+                (role) =>
+                  roleLockImpact(g, role, scope) === "partially-inactive",
               )
             : [];
-        const inheritedRoles = inheritedGrantRoles(g);
+        const inheritedRoles = inheritedGrantRoles(g, scope);
         return {
           subject: g.subject,
+          scope: g.scope,
           roles: [...g.roles],
           level: grantLevel(g),
           ...(lockedRoles.length ? { lockedRoles } : {}),
@@ -1871,11 +1935,68 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return accessLocks.map((lock) => ({ ...lock }));
   }
 
-  async function createAccessLock(
-    actor: Principal,
+  function initialGrantId(
+    subject: string,
+    scope: string,
+    level: GrantLevel,
+  ): string {
+    const selector = JSON.stringify([subject, scope, level]);
+    return `initial-${sha256(selector).slice(0, 24)}`;
+  }
+
+  function buildInitialGrants(
+    inputs: readonly InitialGrantInput[],
+  ): GrantRecord[] {
+    const timestamp = new Date(nowMs()).toISOString();
+    const byKey = new Map<string, GrantRecord>();
+    for (const input of inputs) {
+      const subject = input.subject.trim();
+      const scope = input.scope.trim();
+      if (!validSubject(subject)) throw httpError(400, "invalid_subject");
+      if (isAuthMethodScope(scope) && !validAuthMethodSubject(subject)) {
+        throw httpError(400, "invalid_subject");
+      }
+      const level = inputGrantLevel(input.level);
+      const valid = [...new Set(input.roles)].filter((role) =>
+        isValidRole(policy, scope, role),
+      );
+      if (valid.length === 0) continue;
+      if (isAnyDeviceSubject(subject)) {
+        validateDeviceGrants([{ scope, roles: valid }]);
+      }
+      const key = JSON.stringify([subject, scope, level]);
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.roles = [...new Set([...existing.roles, ...valid])];
+        continue;
+      }
+      byKey.set(key, {
+        id: initialGrantId(subject, scope, level),
+        subject,
+        scope,
+        roles: valid,
+        level,
+        grantedBy: "system",
+        created: timestamp,
+      });
+    }
+    return [...byKey.values()];
+  }
+
+  function initialAccessLockId(input: AccessLockInput): string {
+    const selector = JSON.stringify([
+      input.scope ?? "",
+      input.role ?? "",
+      input.subject ?? "",
+    ]);
+    return `initial-${sha256(selector).slice(0, 24)}`;
+  }
+
+  function buildAccessLock(
     input: AccessLockInput,
-  ): Promise<AccessLock> {
-    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    createdBy: string,
+    id = randomId(),
+  ): AccessLock {
     const scope = typeof input.scope === "string" ? input.scope.trim() : "";
     const role = typeof input.role === "string" ? input.role.trim() : "";
     const subject =
@@ -1889,14 +2010,22 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         throw httpError(400, "invalid_role");
       }
     }
-    const lock: AccessLock = {
-      id: randomId(),
+    return {
+      id,
       ...(scope ? { scope } : {}),
       ...(role ? { role } : {}),
       ...(subject ? { subject } : {}),
       created: new Date(nowMs()).toISOString(),
-      createdBy: actorIdOf(actor),
+      createdBy,
     };
+  }
+
+  async function createAccessLock(
+    actor: Principal,
+    input: AccessLockInput,
+  ): Promise<AccessLock> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const lock = buildAccessLock(input, actorIdOf(actor));
     accessLocks = [...accessLocks, lock];
     await save();
     await notify("*", "*");
@@ -2273,7 +2402,9 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   function listPasses(actor: Principal, scope?: string): PassLinkRecord[] {
     if (isPat(actor)) throw httpError(403, "forbidden");
     return passes.filter((p) => {
-      if (scope && !p.grants.some((g) => g.scope === scope)) return false;
+      if (scope && !p.grants.some((g) => grantScopeMatches(g.scope, scope))) {
+        return false;
+      }
       return p.grants.every((g) => canManageScope(actor, g.scope));
     });
   }
@@ -2438,6 +2569,27 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   }
 
   // --- Paired Devices ---
+  function pairingStatus(pairing: PairingRecord): PairingStatus {
+    if (pairing.redeemedDeviceId) return "redeemed";
+    return pairing.used || isExpired(pairing.expires) ? "expired" : "pending";
+  }
+
+  function publicPairing(pairing: PairingRecord): PairingInfo {
+    return {
+      id: pairing.id,
+      label: pairing.label,
+      ...(pairing.reconnectDeviceId
+        ? { reconnectDeviceId: pairing.reconnectDeviceId }
+        : {}),
+      ...(pairing.redeemedDeviceId
+        ? { redeemedDeviceId: pairing.redeemedDeviceId }
+        : {}),
+      expires: pairing.expires,
+      status: pairingStatus(pairing),
+      created: pairing.created,
+    };
+  }
+
   function listDevices(actor: Principal): ListedDevice[] {
     if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
     return devices.map((c) => {
@@ -2446,8 +2598,24 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         device: publicDevice(c),
         grants: listSubjectGrants(sub),
         groups: groups.filter((g) => g.members.includes(sub)).map((g) => g.id),
+        pairings: pairings
+          .filter(
+            (pairing) =>
+              pairing.reconnectDeviceId === c.id ||
+              pairing.redeemedDeviceId === c.id,
+          )
+          .map(publicPairing),
       };
     });
+  }
+
+  async function deletePairing(actor: Principal, id: string): Promise<boolean> {
+    if (!isAuthAdmin(actor)) throw httpError(403, "forbidden");
+    const existing = pairings.find((pairing) => pairing.id === id);
+    if (!existing) return false;
+    pairings = pairings.filter((pairing) => pairing.id !== id);
+    await save();
+    return true;
   }
 
   function listDevicesAsSystem(): DeviceInfo[] {
@@ -2783,6 +2951,14 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       principalOverride ? Promise.resolve(principalOverride) : principalOf(req);
 
     try {
+      if (authMutationRequiresElevation(method, pathname)) {
+        const principal = await getPrincipal();
+        if (principal.user && !isElevatedUser(principal.user)) {
+          writeJson(res, 403, { error: "elevation_required" });
+          return true;
+        }
+      }
+
       // --- Invites ---
       if (pathname === "/api/auth/invites" && method === "GET") {
         const principal = await getPrincipal();
@@ -3155,11 +3331,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           writeJson(res, 404, { error: "not_found" });
           return true;
         }
-        const status = pairing.redeemedDeviceId
-          ? "redeemed"
-          : pairing.used || isExpired(pairing.expires)
-            ? "expired"
-            : "pending";
+        const status = pairingStatus(pairing);
         const device = pairing.redeemedDeviceId
           ? getDevice(pairing.redeemedDeviceId)
           : undefined;
@@ -3172,6 +3344,17 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           },
           { "Cache-Control": "no-store" },
         );
+        return true;
+      }
+      if (pairingStatusMatch && method === "DELETE") {
+        const principal = await getPrincipal();
+        const id = decodeURIComponent(pairingStatusMatch[1]!);
+        const deleted = await deletePairing(principal, id);
+        if (!deleted) {
+          writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        res.writeHead(204, { "Cache-Control": "no-store" }).end();
         return true;
       }
       if (pathname === "/api/auth/devices/pair/preview" && method === "POST") {
@@ -3549,6 +3732,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     createPairing,
     previewPairing,
     redeemPairing,
+    deletePairing,
     updateDevice,
     updateDeviceSelf,
     disconnectDevice,

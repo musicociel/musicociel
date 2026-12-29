@@ -232,6 +232,10 @@
   "scope": "Portée",
   "grantScopes": "Portées d’accès",
   "scopeServer": "Serveur",
+  "scopeAllLibraries": "Toutes les bibliothèques",
+  "scopeAllSessions": "Toutes les sessions",
+  "scopeAllDisplays": "Tous les écrans",
+  "scopeAllDisplayGroups": "Tous les groupes d’écrans",
   "scopeLibraryName": "Bibliothèque : {name}",
   "scopeSessionName": "Session : {name}",
   "scopeDisplayName": "Écran : {name}",
@@ -832,5 +836,15 @@
   "setLiveScorePosition": "Définir la position en direct sur la partition",
   "formatABC": "Notation ABC",
   "formatNWCTXT": "NWCTXT",
-  "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong"
+  "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong",
+  "elevationRequiredTitle": "Confirmez votre identité",
+  "elevationRequiredDescription": "Cette action sensible nécessite une authentification récente.",
+  "reauthenticate": "Confirmer",
+  "reauthenticateWithProvider": "Continuer avec {provider}",
+  "noReauthenticationMethod": "Aucun mot de passe ou fournisseur de connexion lié ne peut confirmer votre identité.",
+  "elevationFailed": "Impossible de confirmer votre identité.",
+  "elevationRequired": "Confirmez à nouveau votre identité pour continuer.",
+  "passwordUnavailable": "Ce compte n’a pas de mot de passe local.",
+  "usernameRequired": "Choisissez un nom d’utilisateur local avant de définir un mot de passe.",
+  "emailVerificationUnavailable": "La vérification des e-mails est indisponible car aucune URL publique ou aucun serveur de messagerie n’est configuré."
 }

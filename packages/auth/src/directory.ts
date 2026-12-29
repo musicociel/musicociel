@@ -14,18 +14,26 @@ export interface DirectoryEntry {
     code?: string;
     localUsername?: string;
     providers?: string[];
+    stableId?: string;
   };
 }
 
 function userDetails(
   user: AccountUserInfo,
-): DirectoryEntry["details"] | undefined {
+  includeDetails: boolean,
+): NonNullable<DirectoryEntry["details"]> {
   const localUsername = user.localUsername;
   const providers = user.identities.map((identity) => identity.provider);
-  if (!localUsername && providers.length === 0) return undefined;
+  const providerSummary = user.identities
+    .map(
+      (identity) =>
+        `${identity.provider}:${identity.username ?? identity.subject.slice(-8)}`,
+    )
+    .join(", ");
   return {
-    ...(localUsername ? { localUsername } : {}),
-    ...(providers.length > 0 ? { providers } : {}),
+    stableId: localUsername ?? (providerSummary || `…${user.id.slice(-8)}`),
+    ...(includeDetails && localUsername ? { localUsername } : {}),
+    ...(includeDetails && providers.length > 0 ? { providers } : {}),
   };
 }
 
@@ -33,12 +41,11 @@ function userEntry(
   user: AccountUserInfo,
   includeDetails: boolean,
 ): DirectoryEntry {
-  const details = includeDetails ? userDetails(user) : undefined;
   return {
     subject: `user:${user.id}`,
     kind: "user",
     name: user.name || user.localUsername || "Unknown",
-    ...(details ? { details } : {}),
+    details: userDetails(user, includeDetails),
   };
 }
 
@@ -83,6 +90,7 @@ function searchText(entry: DirectoryEntry): string {
       ? `${details.memberCount} members`
       : undefined,
     details?.code,
+    details?.stableId,
     details?.localUsername ? `local:${details.localUsername}` : undefined,
     ...(details?.providers ?? []),
   ]

@@ -29,6 +29,7 @@
   let passes = $state<ManagedPassInfo[]>([]);
   let total = $state(0);
   let query = $state("");
+  let listRequest = 0;
   let loading = $state(true);
   let error = $state("");
   let notice = $state("");
@@ -77,19 +78,20 @@
   }
 
   async function loadList(append = false) {
-    loading = true;
+    const request = ++listRequest;
     try {
       const result = await authClient.listPasses({
         q: query,
         offset: append ? passes.length : 0,
         limit: pageSize,
       });
+      if (request !== listRequest) return;
       passes = append ? [...passes, ...result.items] : result.items;
       total = result.total;
     } catch (cause) {
-      fail(cause);
+      if (request === listRequest) fail(cause);
     } finally {
-      loading = false;
+      if (request === listRequest) loading = false;
     }
   }
 
@@ -201,7 +203,7 @@
             {pass?.label ?? t("temporaryAccess")}
           </h1>
           {#if pass}
-            <p class="truncate text-sm text-neutral-500">
+            <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
               {t("expiresAt", {
                 date: formatAuthUiDateTime(pass.expires, locale),
               })}
@@ -230,7 +232,7 @@
           <h1 class="text-2xl font-bold tracking-tight">
             {t("temporaryAccess")}
           </h1>
-          <p class="text-sm text-neutral-500">{total}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">{total}</p>
         </div>
       </div>
       <Button icon={Plus} onclick={() => (showCreate = !showCreate)}>
@@ -292,7 +294,9 @@
       <Card>
         <div class="grid justify-items-center gap-2 py-8 text-center">
           <Clock3 class="text-neutral-400" size={32} aria-hidden="true" />
-          <p class="text-sm text-neutral-500">{t("noTemporaryAccess")}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {t("noTemporaryAccess")}
+          </p>
         </div>
       </Card>
     {:else}
@@ -309,7 +313,9 @@
             </div>
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{item.label}</p>
-              <p class="truncate text-sm text-neutral-500">
+              <p
+                class="truncate text-sm text-neutral-500 dark:text-neutral-400"
+              >
                 {formatAuthUiDateTime(item.expires, locale)}
               </p>
             </div>
@@ -324,7 +330,9 @@
           </a>
         {/each}
       </div>
-      <div class="flex items-center justify-between text-sm text-neutral-500">
+      <div
+        class="flex items-center justify-between text-sm text-neutral-500 dark:text-neutral-400"
+      >
         <span>{t("showingCount", { shown: passes.length, total })}</span>
         {#if passes.length < total}
           <Button

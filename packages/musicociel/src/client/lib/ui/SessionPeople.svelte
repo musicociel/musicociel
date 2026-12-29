@@ -59,7 +59,7 @@
   {#if canManageRights && active && !ended}
     <a
       class="inline-flex min-h-10 items-center justify-center rounded-lg border border-neutral-200 px-4 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900"
-      href={`/auth/access?scope=${encodeURIComponent(scope)}`}
+      href={`/auth/access/${encodeURIComponent(scope)}`}
     >
       {m.manageAccess()}
     </a>

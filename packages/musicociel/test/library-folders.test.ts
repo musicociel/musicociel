@@ -107,7 +107,6 @@ describe("Library folders", () => {
     const path = "libraries/songs.json";
     const content = JSON.stringify({
       name: "songs",
-      public: true,
       createdAt: OLD,
     });
     await store.commit([{ path, content }], "Add library");
@@ -141,7 +140,6 @@ describe("Library folders", () => {
       const store = await createGitAdminStore(dataDir);
       const content = JSON.stringify({
         name: "songs",
-        public: true,
         createdAt,
       });
       await store.commit([{ path, content }], "Set library");

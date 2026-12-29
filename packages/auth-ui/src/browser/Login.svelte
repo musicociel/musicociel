@@ -26,12 +26,17 @@
     query.reset ? ("reset" as const) : ("login" as const);
   const initialError = () => query.error ?? "";
   let username = $state(initialUsername());
+  let displayName = $state("");
   let password = $state("");
   let identifier = $state("");
   let newPassword = $state("");
   let newConfirm = $state("");
   let newPasswordValid = $state(false);
-  let mode = $state<"login" | "forgot" | "sent" | "reset">(initialMode());
+  let signupConfirm = $state("");
+  let signupPasswordValid = $state(false);
+  let mode = $state<"login" | "signup" | "forgot" | "sent" | "reset">(
+    initialMode(),
+  );
   let busy = $state(false);
   let error = $state(initialError());
   let notice = $state("");
@@ -61,6 +66,26 @@
     error = "";
     try {
       await authClient.login(username.trim(), password);
+      await onChanged();
+      window.location.assign(returnTo);
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : "";
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function submitSignup(event: Event) {
+    event.preventDefault();
+    if (!signupPasswordValid) return;
+    busy = true;
+    error = "";
+    try {
+      await authClient.signup({
+        username: username.trim(),
+        password,
+        name: displayName.trim() || username.trim(),
+      });
       await onChanged();
       window.location.assign(returnTo);
     } catch (cause) {
@@ -155,6 +180,50 @@
         </div>
       </div>
     </Card>
+  {:else if mode === "signup"}
+    <Card>
+      <form class="grid gap-4" onsubmit={submitSignup}>
+        <h2 class="text-lg font-semibold">{t("createAccount")}</h2>
+        <Field label={t("username")}>
+          <input
+            class={inputClass}
+            bind:value={username}
+            autocomplete="username"
+            required
+          />
+        </Field>
+        <Field label={t("displayName")}>
+          <input
+            class={inputClass}
+            bind:value={displayName}
+            autocomplete="name"
+          />
+        </Field>
+        <PasswordFields
+          bind:password
+          bind:confirm={signupConfirm}
+          bind:valid={signupPasswordValid}
+          policy={config.passwordPolicy}
+          {t}
+        />
+        <div class="flex flex-wrap gap-2">
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={busy || !signupPasswordValid}
+          >
+            {t("createAccount")}
+          </Button>
+          <Button
+            variant="secondary"
+            type="button"
+            onclick={() => (mode = "login")}
+          >
+            {t("cancel")}
+          </Button>
+        </div>
+      </form>
+    </Card>
   {:else if mode === "forgot" || mode === "sent"}
     <Card>
       <form class="grid gap-4" onsubmit={submitForgot}>
@@ -237,13 +306,22 @@
             </button>
           {/if}
         </div>
+        {#if config.publicLocalSignup}
+          <button
+            type="button"
+            class="justify-self-start text-sm font-medium text-brand-700 underline dark:text-brand-300"
+            onclick={() => (mode = "signup")}
+          >
+            {t("createAccount")}
+          </button>
+        {/if}
       </form>
     </Card>
   {/if}
 
   {#if config.providers.length > 0 && !config.user}
     <div class="grid gap-2">
-      {#each config.providers as provider (provider.id)}
+      {#each config.providers.filter((provider) => provider.signInAllowed !== false) as provider (provider.id)}
         <a
           class="flex min-h-11 items-center justify-center rounded-lg border border-neutral-300 bg-white px-4 text-sm font-medium shadow-sm hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:bg-neutral-800"
           href={providerUrl(provider.id)}

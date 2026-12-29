@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   createDirFileStore,
@@ -46,7 +46,7 @@ export interface DisplayGroupStore {
 }
 
 function randomId(): string {
-  return randomBytes(8).toString("base64url");
+  return randomUUID();
 }
 
 function sanitizeName(raw: string, fallback: string): string {

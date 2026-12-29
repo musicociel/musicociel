@@ -1,8 +1,9 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { answerConfirmDialog, openAccessPage, gotoApp } from "./helpers.js";
+import { createCookieSigner } from "@musicociel/auth/server";
 
 const screenshots = process.env.MUSICOCIEL_UI_SHOTS;
 
@@ -12,6 +13,95 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: join(screenshots, name) });
 }
 
+async function removeCookieElevation(page: Page, dataDir: string, url: string) {
+  const cookie = (await page.context().cookies(url)).find(
+    (candidate) => candidate.name === "musicociel_session",
+  );
+  if (!cookie) throw new Error("Missing session cookie");
+  const secret = await readFile(join(dataDir, "auth", "cookie-secret"), "utf8");
+  const signer = createCookieSigner(Buffer.from(secret, "hex"));
+  const encodedPayload = cookie.value.split(".")[1];
+  if (!encodedPayload) throw new Error("Invalid signed session cookie");
+  const payload = JSON.parse(
+    Buffer.from(encodedPayload, "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+  delete payload.ele;
+  const token = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url",
+  );
+  await page.context().clearCookies();
+  await page.context().addCookies([
+    {
+      ...cookie,
+      value: signer.sign("musicociel_session", token),
+    },
+  ]);
+}
+
+test("opens reauthentication and retries an access mutation after elevation", async ({
+  page,
+  server,
+}) => {
+  await openAccessPage(page, server);
+  await removeCookieElevation(page, server.dataDir, server.localUrl);
+  await gotoApp(page, `${server.localUrl}/auth/groups`);
+  await page.getByRole("button", { name: "New group", exact: true }).click();
+  await page
+    .getByPlaceholder("Group name", { exact: true })
+    .fill("Elevated Team");
+  await page
+    .locator("form")
+    .first()
+    .getByRole("button", { name: "Create", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("heading", { name: "Confirm your identity", exact: true }),
+  ).toBeVisible();
+  await capture(page, "elevation-dialog.png");
+  await dialog
+    .getByLabel("Password", { exact: true })
+    .fill("e2e-admin-password");
+  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Elevated Team/u }),
+  ).toBeVisible();
+});
+
+test("opens reauthentication in the app and retries library creation", async ({
+  page,
+  server,
+}) => {
+  await openAccessPage(page, server);
+  await removeCookieElevation(page, server.dataDir, server.localUrl);
+  await gotoApp(page, server.localUrl);
+  await page
+    .getByRole("button", { name: "Add a library", exact: true })
+    .click();
+  await page
+    .getByLabel("Library name", { exact: true })
+    .fill("elevated-library");
+  await page
+    .getByRole("button", { name: "Create library", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Confirm your identity",
+    exact: true,
+  });
+  await expect(dialog).toBeVisible();
+  await capture(page, "app-elevation-dialog.png");
+  await dialog
+    .getByLabel("Password", { exact: true })
+    .fill("e2e-admin-password");
+  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "elevated-library", exact: true }),
+  ).toBeVisible();
+});
+
 test("entity management pages, pagination, and device pairing", async ({
   browser,
   page,
@@ -19,6 +109,12 @@ test("entity management pages, pagination, and device pairing", async ({
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openAccessPage(page, server);
+  await gotoApp(page, `${server.localUrl}/auth/account`);
+  const tokenLabelBox = await page
+    .getByLabel("Token label", { exact: true })
+    .boundingBox();
+  expect(tokenLabelBox?.height ?? 0).toBeLessThanOrEqual(48);
+  await capture(page, "account.png");
 
   await gotoApp(page, `${server.localUrl}/auth/users`);
   await page.getByRole("button", { name: "Create user", exact: true }).click();
@@ -46,6 +142,44 @@ test("entity management pages, pagination, and device pairing", async ({
   ).json()) as { items: Array<{ id: string; name: string }> };
   const owner = ownerUsers.items.find((user) => user.name === "Access Owner");
   expect(owner).toBeDefined();
+
+  const ownerPasswordRight = await page.request.put(
+    `${server.localUrl}/api/auth/grants`,
+    {
+      data: {
+        subject: `user:${owner!.id}`,
+        scope: "auth",
+        roles: ["localPassword"],
+      },
+    },
+  );
+  expect(ownerPasswordRight.status()).toBe(200);
+  await page.getByRole("link", { name: /Access Owner/u }).click();
+  await expect(page.getByText("Password set", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Password sign-in allowed", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Local password", { exact: true })).toBeVisible();
+  const ownerLock = await page.request.post(
+    `${server.localUrl}/api/auth/locks`,
+    {
+      data: {
+        subject: `user:${owner!.id}`,
+        scope: "auth",
+        role: "localPassword",
+      },
+    },
+  );
+  expect(ownerLock.status()).toBe(201);
+  const ownerLockBody = (await ownerLock.json()) as { lock: { id: string } };
+  await page.reload();
+  await expect(
+    page.getByText("Password sign-in not allowed", { exact: true }),
+  ).toBeVisible();
+  const removeOwnerLock = await page.request.delete(
+    `${server.localUrl}/api/auth/locks/${encodeURIComponent(ownerLockBody.lock.id)}`,
+  );
+  expect(removeOwnerLock.status()).toBe(204);
 
   await gotoApp(page, `${server.localUrl}/auth/groups`);
   await page.getByRole("button", { name: "New group", exact: true }).click();
@@ -116,6 +250,43 @@ test("entity management pages, pagination, and device pairing", async ({
   await expect(
     page.getByText("Access Page User 38", { exact: true }),
   ).toHaveCount(0);
+
+  const noPasswordResponse = await page.request.post(
+    `${server.localUrl}/api/auth/users`,
+    {
+      data: { username: "no-password-user", name: "No Password User" },
+    },
+  );
+  expect(noPasswordResponse.status()).toBe(201);
+  const noPasswordUser = (await noPasswordResponse.json()) as { id: string };
+  await gotoApp(
+    page,
+    `${server.localUrl}/auth/users/${encodeURIComponent(noPasswordUser.id)}`,
+  );
+  await expect(
+    page.getByText("No password set", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Password sign-in allowed", { exact: true }),
+  ).toBeVisible();
+  const noPasswordLock = await page.request.post(
+    `${server.localUrl}/api/auth/locks`,
+    {
+      data: {
+        subject: `user:${noPasswordUser.id}`,
+        scope: "auth",
+        role: "localPassword",
+      },
+    },
+  );
+  expect(noPasswordLock.status()).toBe(201);
+  await page.reload();
+  await expect(
+    page.getByText("No password set", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Password sign-in not allowed", { exact: true }),
+  ).toBeVisible();
 
   for (const [width, height, suffix] of [
     [1280, 800, "1280x800"],
@@ -229,6 +400,22 @@ test("entity management pages, pagination, and device pairing", async ({
   expect(reconnectUrl).toContain("/auth/join?c=");
   expect(reconnectUrl).not.toBe(pairingUrl);
 
+  const pendingPairing = page
+    .locator("li")
+    .filter({ hasText: "Pending" })
+    .filter({ hasText: "Expires" });
+  await expect(pendingPairing).toBeVisible();
+  await pendingPairing
+    .getByRole("button", { name: "Delete pairing link", exact: true })
+    .click();
+  await expect(pendingPairing).toHaveCount(0);
+  const reconnectSecret = new URL(reconnectUrl).searchParams.get("c");
+  const deletedPreview = await page.request.post(
+    `${server.localUrl}/api/auth/devices/pair/preview`,
+    { data: { secret: reconnectSecret } },
+  );
+  expect(deletedPreview.status()).toBe(404);
+
   const ownerContext = await browser.newContext();
   try {
     const login = await ownerContext.request.post(
@@ -253,17 +440,14 @@ test("entity management pages, pagination, and device pairing", async ({
       name: "Access Page User 38",
       kind: "user",
       subject: expect.any(String),
+      details: { stableId: "access-page-38" },
     });
-    expect(directory.items[0]).not.toHaveProperty("details");
 
     await ownerPage.goto(
-      `${server.localUrl}/auth/access?scope=${encodeURIComponent("library:e2e")}`,
+      `${server.localUrl}/auth/access/${encodeURIComponent("library:e2e")}`,
     );
     await expect(
-      ownerPage.getByRole("heading", {
-        name: "Access management",
-        exact: true,
-      }),
+      ownerPage.getByRole("heading", { name: "Add access", exact: true }),
     ).toBeVisible();
     const picker = ownerPage.getByPlaceholder(
       "Search users, groups or devices",
@@ -289,6 +473,121 @@ test("entity management pages, pagination, and device pairing", async ({
   } finally {
     await ownerContext.close();
   }
+});
+
+test("scope details, autocomplete filtering, theme, and language controls", async ({
+  page,
+  server,
+}) => {
+  await openAccessPage(page, server);
+  const classGrant = await page.request.put(
+    `${server.localUrl}/api/auth/grants`,
+    {
+      data: {
+        subject: "anonymous",
+        scope: "library:",
+        roles: ["viewer"],
+      },
+    },
+  );
+  expect(classGrant.status()).toBe(200);
+  await expect(
+    page.getByRole("heading", { name: "Access management", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /All libraries/u }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: /Library: e2e/u }).click();
+  await expect(page).toHaveURL(/\/auth\/access\/library%3Ae2e$/u);
+  await expect(
+    page.getByRole("heading", { name: "Add access", exact: true }),
+  ).toBeVisible();
+  const inheritedLink = page.getByRole("link", {
+    name: /Inherited from All libraries/u,
+  });
+  await expect(inheritedLink).toBeVisible();
+  const inheritedRow = page
+    .locator("article")
+    .filter({ hasText: "Inherited from All libraries" })
+    .first();
+  await expect(inheritedRow.getByRole("radio").first()).toBeDisabled();
+  await inheritedLink.click();
+  await expect(page).toHaveURL(/\/auth\/access\/library%3A$/u);
+  await expect(
+    page.getByRole("heading", { name: "All libraries", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Inherited from All libraries", { exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: /Back to list/u }).click();
+  await page.getByRole("link", { name: /Library: e2e/u }).click();
+
+  const subjectPicker = page.getByRole("combobox", {
+    name: "Search users, groups or devices",
+    exact: true,
+  });
+  await subjectPicker.click();
+  await expect(page.locator("#subject-picker-listbox")).toHaveCount(0);
+  await subjectPicker.fill("Guest");
+  await expect(
+    page.locator("#subject-picker-listbox").getByRole("option", {
+      name: /Guest/u,
+    }),
+  ).toBeVisible();
+
+  await gotoApp(page, `${server.localUrl}/auth/users`);
+  const userSearch = page.getByPlaceholder("Search users", { exact: true });
+  await userSearch.click();
+  for (const key of "GuestX") {
+    await userSearch.press(key);
+    await expect(userSearch).toBeFocused();
+  }
+  await expect(userSearch).toHaveValue("GuestX");
+
+  const theme = page.getByLabel("Theme", { exact: true });
+  await theme.selectOption("dark");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/u);
+  const darkColors = await page.locator("body").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { background: style.backgroundColor, color: style.color };
+  });
+  expect(darkColors).toEqual({
+    background: "rgb(16, 13, 22)",
+    color: "rgb(245, 241, 250)",
+  });
+  await theme.selectOption("light");
+  await expect(page.locator("html")).not.toHaveClass(/\bdark\b/u);
+
+  await gotoApp(page, `${server.localUrl}/auth/access`);
+  await page.getByLabel("Language", { exact: true }).selectOption("fr");
+  await expect(
+    page.getByRole("heading", { name: "Gestion des accès", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByPlaceholder("Rechercher des ressources", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Thème", { exact: true })).toBeVisible();
+  await expect(
+    page.getByLabel("Thème", { exact: true }).getByRole("option", {
+      name: "Système",
+      exact: true,
+    }),
+  ).toBeAttached();
+  await expect(
+    page.getByLabel("Thème", { exact: true }).getByRole("option", {
+      name: "Clair",
+      exact: true,
+    }),
+  ).toBeAttached();
+  await expect(
+    page.getByLabel("Thème", { exact: true }).getByRole("option", {
+      name: "Sombre",
+      exact: true,
+    }),
+  ).toBeAttached();
+  await expect(
+    page.getByRole("link", { name: "Compte", exact: true }).first(),
+  ).toBeVisible();
 });
 
 test("invite and temporary access details can be edited", async ({
@@ -559,6 +858,7 @@ test("server admins manage access locks with guided selectors", async ({
   server,
 }) => {
   await openAccessPage(page, server);
+  await gotoApp(page, `${server.localUrl}/auth/access-locks`);
   await expect(
     page.getByRole("heading", { name: "Access locks", exact: true }),
   ).toBeVisible();
@@ -723,4 +1023,49 @@ test("server admins manage display groups from the app", async ({
   await groupRow.getByRole("button", { name: "Delete", exact: true }).click();
   await answerConfirmDialog(page, "Front displays", "Delete");
   await expect(groupRow).toHaveCount(0);
+});
+test("effective public local-password signup is exposed on the login page", async ({
+  browser,
+  page,
+  server,
+}) => {
+  await openAccessPage(page, server);
+  const grant = await page.request.put(`${server.localUrl}/api/auth/grants`, {
+    data: {
+      subject: "anonymous",
+      scope: "auth",
+      roles: ["localPassword"],
+      level: "admin",
+    },
+  });
+  expect(grant.status()).toBe(200);
+
+  const context = await browser.newContext();
+  try {
+    const signupPage = await context.newPage();
+    await signupPage.goto(`${server.localUrl}/auth/login`);
+    await signupPage
+      .getByRole("button", { name: "Create an account", exact: true })
+      .click();
+    await signupPage
+      .getByLabel("Username", { exact: true })
+      .fill("public-signup-user");
+    await signupPage
+      .getByLabel("Display name", { exact: true })
+      .fill("Public Signup User");
+    await signupPage
+      .getByLabel("New password", { exact: true })
+      .fill("public-signup-password");
+    await signupPage
+      .getByLabel("Confirm password", { exact: true })
+      .fill("public-signup-password");
+    await signupPage
+      .getByRole("button", { name: "Create an account", exact: true })
+      .click();
+    await signupPage.waitForURL(
+      (url) => !url.pathname.startsWith("/auth/login"),
+    );
+  } finally {
+    await context.close();
+  }
 });

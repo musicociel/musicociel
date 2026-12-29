@@ -502,11 +502,11 @@ export async function openAuthAccessPage(
   scope: string,
 ): Promise<void> {
   const origin = new URL(page.url()).origin;
-  await page.goto(`${origin}/auth/access?scope=${encodeURIComponent(scope)}`, {
+  await page.goto(`${origin}/auth/access/${encodeURIComponent(scope)}`, {
     waitUntil: "domcontentloaded",
   });
   await expect(
-    page.getByRole("heading", { name: "Access management", exact: true }),
+    page.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
 }
 
@@ -519,9 +519,12 @@ export async function createGuestPassFromUi(
   const sessionMatch = /\/session\/([^/]+)(?:\/manage)?(?:$|[?#])/u.exec(
     currentUrl.pathname + currentUrl.hash,
   );
+  const accessMatch = /\/auth\/access\/([^/]+)/u.exec(currentUrl.pathname);
   const scope = sessionMatch
     ? `session:${decodeURIComponent(sessionMatch[1]!)}`
-    : (currentUrl.searchParams.get("scope") ?? "");
+    : accessMatch
+      ? decodeURIComponent(accessMatch[1]!)
+      : (currentUrl.searchParams.get("scope") ?? "");
   if (!scope.startsWith("session:"))
     throw new Error(`Not on a session or session access page: ${current}`);
   const origin = new URL(page.url()).origin;

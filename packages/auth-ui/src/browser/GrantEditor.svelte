@@ -62,14 +62,16 @@
   }
 
   const availableScopes = $derived(
-    config.scopes.filter(
-      (scope) =>
-        !grants.some((grant) => grant.scope === scope.scope) &&
-        hasUsableRoles(scope) &&
-        `${scope.label} ${scope.scope}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
-    ),
+    !query.trim()
+      ? []
+      : config.scopes.filter(
+          (scope) =>
+            !grants.some((grant) => grant.scope === scope.scope) &&
+            hasUsableRoles(scope) &&
+            `${scope.label} ${scope.scope}`
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()),
+        ),
   );
 
   function roleLabel(scope: UiScope | undefined, role: string): string {
@@ -123,6 +125,7 @@
     const options = availableScopes.slice(0, 8);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      if (!query.trim()) return;
       open = true;
       if (options.length === 0) return;
       const delta = event.key === "ArrowDown" ? 1 : -1;
@@ -178,7 +181,11 @@
                 {scope?.label ?? grant.scope}
               </h4>
               {#if scope?.scope !== scope?.label}
-                <p class="truncate text-xs text-neutral-500">{grant.scope}</p>
+                <p
+                  class="truncate text-xs text-neutral-500 dark:text-neutral-400"
+                >
+                  {grant.scope}
+                </p>
               {/if}
             </div>
             <Button
@@ -228,34 +235,27 @@
               </div>
             {/if}
             {#if flat.length > 0}
-              <details class="grid gap-2">
-                <summary
-                  class="cursor-pointer text-xs font-medium text-neutral-600 dark:text-neutral-300"
-                >
-                  {t("advancedPermissions")}
-                </summary>
-                <div class="mt-2 flex flex-wrap gap-1.5">
-                  {#each flat as role (role)}
-                    {const checked = $derived(grant.roles.includes(role))}
-                    <label
-                      class={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium ${
-                        checked
-                          ? "border-brand-600 bg-brand-50 text-brand-800 dark:bg-brand-950 dark:text-brand-100"
-                          : "border-neutral-200 text-neutral-700 hover:border-brand-300 dark:border-neutral-700 dark:text-neutral-200"
-                      } ${disabled ? "opacity-60" : ""}`}
-                    >
-                      <input
-                        class="sr-only"
-                        type="checkbox"
-                        {checked}
-                        {disabled}
-                        onchange={() => toggleFlat(scope, grant, role)}
-                      />
-                      {roleLabel(scope, role)}
-                    </label>
-                  {/each}
-                </div>
-              </details>
+              <div class="flex flex-wrap gap-1.5">
+                {#each flat as role (role)}
+                  {const checked = $derived(grant.roles.includes(role))}
+                  <label
+                    class={`cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium ${
+                      checked
+                        ? "border-brand-600 bg-brand-50 text-brand-800 dark:bg-brand-950 dark:text-brand-100"
+                        : "border-neutral-200 text-neutral-700 hover:border-brand-300 dark:border-neutral-700 dark:text-neutral-200"
+                    } ${disabled ? "opacity-60" : ""}`}
+                  >
+                    <input
+                      class="sr-only"
+                      type="checkbox"
+                      {checked}
+                      {disabled}
+                      onchange={() => toggleFlat(scope, grant, role)}
+                    />
+                    {roleLabel(scope, role)}
+                  </label>
+                {/each}
+              </div>
             {/if}
           {:else}
             <Badge>{grant.roles.join(", ")}</Badge>
@@ -274,7 +274,9 @@
       aria-controls="grant-scope-listbox"
       placeholder={t("searchScopes")}
       bind:value={query}
-      onfocus={() => (open = true)}
+      onfocus={() => {
+        if (query.trim()) open = true;
+      }}
       oninput={() => {
         open = true;
         activeScopeIndex = -1;
@@ -282,14 +284,16 @@
       onkeydown={scopeKeydown}
       {disabled}
     />
-    {#if open && !disabled}
+    {#if open && !disabled && query.trim()}
       <div
         class="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
         role="listbox"
         id="grant-scope-listbox"
       >
         {#if availableScopes.length === 0}
-          <p class="px-3 py-2 text-sm text-neutral-500">{t("noResults")}</p>
+          <p class="px-3 py-2 text-sm text-neutral-500 dark:text-neutral-400">
+            {t("noResults")}
+          </p>
         {:else}
           {#each availableScopes.slice(0, 8) as scope (scope.scope)}
             <button
@@ -302,7 +306,9 @@
             >
               <span class="text-sm font-medium">{scope.label}</span>
               {#if scope.label !== scope.scope}
-                <span class="truncate text-xs text-neutral-500">
+                <span
+                  class="truncate text-xs text-neutral-500 dark:text-neutral-400"
+                >
                   {scope.scope}
                 </span>
               {/if}

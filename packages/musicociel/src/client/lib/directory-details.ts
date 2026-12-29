@@ -22,5 +22,6 @@ export function formatDirectoryDetails(
       }),
     );
   }
-  return parts.length ? parts.join(" · ") : undefined;
+  if (parts.length) return parts.join(" · ");
+  return details.stableId;
 }

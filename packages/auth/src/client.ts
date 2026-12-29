@@ -22,10 +22,20 @@ export type {
 } from "./index.js";
 export { MemoryTokenStore } from "./index.js";
 
+export interface AuthRequestReplay {
+  method: string;
+  path: string;
+  body?: unknown | undefined;
+  query?: Record<string, string | number | undefined> | undefined;
+}
+
 export interface AuthClientOptions {
   apiBase?: string;
   fetchImpl?: typeof fetch;
   tokenStore?: TokenStore;
+  onElevationRequired?: (
+    details: AuthRequestReplay,
+  ) => Promise<boolean> | boolean;
 }
 
 export interface AuthApiError extends Error {
@@ -77,13 +87,25 @@ export interface DirectoryEntryInfo {
     code?: string;
     localUsername?: string;
     providers?: string[];
+    stableId?: string;
   };
+}
+
+export interface PairingInfo {
+  id: string;
+  label: string;
+  reconnectDeviceId?: string;
+  redeemedDeviceId?: string;
+  expires: string;
+  status: "pending" | "expired" | "redeemed";
+  created: string;
 }
 
 export interface ListedDeviceInfo {
   device: DeviceInfo;
   grants: Array<{ scope: string; roles: string[]; level: GrantLevel }>;
   groups: string[];
+  pairings: PairingInfo[];
 }
 
 export interface ListedGroupInfo extends GroupInfo {
@@ -93,6 +115,7 @@ export interface ListedGroupInfo extends GroupInfo {
 export interface AdminUserInfo extends AccountUserInfo {
   local: boolean;
   hasPassword: boolean;
+  canUseLocalPassword: boolean;
   grants: Array<{ scope: string; roles: string[]; level: GrantLevel }>;
 }
 
@@ -124,6 +147,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     path: string,
     body?: unknown,
     query?: Record<string, string | number | undefined>,
+    retried = false,
   ): Promise<T> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -140,7 +164,18 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       credentials: "same-origin",
     });
-    if (!response.ok) throw await errorFrom(response);
+    if (!response.ok) {
+      const error = await errorFrom(response);
+      if (
+        error.code === "elevation_required" &&
+        !retried &&
+        options.onElevationRequired &&
+        (await options.onElevationRequired({ method, path, body, query }))
+      ) {
+        return request<T>(method, path, body, query, true);
+      }
+      throw error;
+    }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
@@ -156,12 +191,25 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       username: string;
       name: string;
       password: string;
-      inviteSecret: string;
+      inviteSecret?: string;
     }) {
       return request<{ user: AccountUserInfo }>("POST", "/signup", input);
     },
     logout() {
       return request<{ ok: true }>("POST", "/logout", {});
+    },
+    elevate(password: string) {
+      return request<{ elevatedUntil: string }>("POST", "/me/elevate", {
+        password,
+      });
+    },
+    replay(details: AuthRequestReplay) {
+      return request<unknown>(
+        details.method,
+        details.path,
+        details.body,
+        details.query,
+      );
     },
     forgotPassword(identifier: string) {
       return request<{ ok: true }>("POST", "/password/forgot", { identifier });
@@ -178,15 +226,15 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     updateProfile(input: { name?: string }) {
       return request<{ user: AccountUserInfo }>("PATCH", "/me", input);
     },
-    setLocalCredentials(input: {
-      username: string;
-      password?: string;
-      currentPassword?: string;
-    }) {
-      return request<{ ok: true }>("POST", "/me/local", input);
+    setLocalCredentials(input: { username?: string; password?: string }) {
+      return request<{ user: AccountUserInfo }>("POST", "/me/local", input);
     },
     updateEmail(email: string) {
-      return request<{ ok: true }>("POST", "/me/email", { email });
+      return request<{ user: AccountUserInfo; verificationSent: boolean }>(
+        "POST",
+        "/me/email",
+        { email },
+      );
     },
     unlinkIdentity(provider: string, subject: string) {
       return request<{ ok: true }>(
@@ -225,12 +273,17 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       id: string,
       input: {
         name?: string;
-        email?: string;
+        email?: string | null;
         disabled?: boolean;
         password?: string;
+        localUsername?: string;
       },
     ) {
-      return request<AdminUserInfo>("PATCH", `/users/${encode(id)}`, input);
+      return request<AdminUserInfo & { emailVerificationSent?: boolean }>(
+        "PATCH",
+        `/users/${encode(id)}`,
+        input,
+      );
     },
     deleteUser(id: string) {
       return request<void>("DELETE", `/users/${encode(id)}`);
@@ -397,6 +450,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         secret,
       });
     },
+    deletePairing(id: string) {
+      return request<void>("DELETE", `/devices/pair/${encode(id)}`);
+    },
     updateDevice(
       id: string,
       input: { label?: string; revoked?: boolean; grants?: unknown },
@@ -420,6 +476,7 @@ export function createAuthClient(options: AuthClientOptions = {}) {
       return request<{
         grants: Array<{
           subject: string;
+          scope: string;
           roles: string[];
           level: GrantLevel;
           lockedRoles?: string[];

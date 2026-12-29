@@ -136,6 +136,69 @@ describe("local accounts, sessions, and PATs", () => {
     expect(await store.resolveSession(session3.token)).toBeUndefined();
   });
 
+  it("validates and changes local usernames without invalidating sessions", async () => {
+    const dir = await makeTempDir();
+    const store = await createAccountStore(dir);
+    const alice = await store.createUser({
+      username: "alice",
+      password: "secret-password-1",
+    });
+    await store.createUser({ username: "bob", password: "secret-password-1" });
+    const sessionUser = { ...alice, groups: [] };
+    const session = await store.createSession(sessionUser, "local");
+
+    const renamed = await store.setLocalUsername(alice.id, "Alice-2");
+    expect(renamed.localUsername).toBe("alice-2");
+    expect(await store.resolveSession(session.token)).toBeDefined();
+    await expect(store.setLocalUsername(alice.id, "BOB")).rejects.toThrow(
+      /username_taken/u,
+    );
+    await expect(
+      store.setLocalUsername(alice.id, "not valid!"),
+    ).rejects.toThrow(/lowercase letters/iu);
+  });
+
+  it("binds elevated authentication to the session and expires it independently", async () => {
+    const dir = await makeTempDir();
+    let clock = Date.parse("2026-01-01T00:00:00Z");
+    const store = await createAccountStore(dir, { now: () => clock });
+    const user = await store.createUser({
+      username: "alice",
+      password: "secret-password-1",
+    });
+
+    const sessionUser = { ...user, groups: [] };
+    const plain = await store.createSession(sessionUser, "local", 20 * 60_000);
+    expect(
+      (await store.resolveSession(plain.token))?.elevatedUntil,
+    ).toBeUndefined();
+
+    const elevated = await store.elevateSession(plain.token, 10 * 60 * 1000);
+    expect(elevated).toBeDefined();
+    expect(elevated!.token).not.toBe(plain.token);
+    const resolved = await store.resolveSession(elevated!.token);
+    expect(resolved?.elevatedUntil).toBe(
+      new Date(clock + 10 * 60 * 1000).toISOString(),
+    );
+
+    clock += 10 * 60 * 1000 + 1;
+    expect(
+      (await store.resolveSession(elevated!.token))?.elevatedUntil,
+    ).toBeUndefined();
+    expect(await store.resolveSession(elevated!.token)).toBeDefined();
+
+    const fresh = await store.createSession(sessionUser, "local", 20 * 60_000, {
+      elevated: true,
+    });
+    expect(
+      (await store.resolveSession(fresh.token))?.elevatedUntil,
+    ).toBeDefined();
+    await store.revokeSession(fresh.token);
+    expect(
+      await store.elevateSession(fresh.token, 10 * 60 * 1000),
+    ).toBeUndefined();
+  });
+
   it("supports passwordless users and hash-only single-use tokens", async () => {
     const dir = await makeTempDir();
     let clock = Date.parse("2026-01-01T00:00:00Z");
@@ -777,5 +840,31 @@ describe("OIDC confidential client with PKCE and JWKS verification", () => {
       ],
     });
     expect(result.identity.emailVerified).toBeUndefined();
+
+    const startedReauth = await oidc.startLogin({
+      providerId: "authelia",
+      redirectUri: "https://music.example.test/auth/callback",
+      returnTo: "/auth/account",
+      reauthUserId: "user-1",
+    });
+    const reauthUrl = new URL(startedReauth.authorizationUrl);
+    expect(reauthUrl.searchParams.get("prompt")).toBe("login");
+    expect(reauthUrl.searchParams.get("max_age")).toBe("0");
+    capturedNonce = reauthUrl.searchParams.get("nonce") ?? "";
+    const reauthResult = await oidc.handleCallback({
+      code: "code-reauth",
+      state: reauthUrl.searchParams.get("state") ?? "",
+      cookieHeader: startedReauth.stateCookie.split(";")[0],
+    });
+    expect(reauthResult.reauthUserId).toBe("user-1");
+
+    const startedLink = await oidc.startLogin({
+      providerId: "authelia",
+      redirectUri: "https://music.example.test/auth/callback",
+      linkUserId: "user-1",
+    });
+    const linkUrl = new URL(startedLink.authorizationUrl);
+    expect(linkUrl.searchParams.get("prompt")).toBe("login");
+    expect(linkUrl.searchParams.get("max_age")).toBe("0");
   });
 });

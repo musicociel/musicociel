@@ -510,7 +510,6 @@ describe("Two-way peer sync", () => {
           path: "libraries/songs.json",
           content: JSON.stringify({
             name: "songs",
-            public: false,
             createdAt: "2026-01-01T00:00:00.000Z",
           }),
         },
@@ -626,7 +625,6 @@ describe("Two-way peer sync", () => {
       const path = "libraries/songs.json";
       const content = JSON.stringify({
         name: "songs",
-        public: false,
         createdAt: "2026-01-01T00:00:00.000Z",
       });
       await store.commit([{ path, content }], "Sync");

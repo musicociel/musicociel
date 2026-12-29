@@ -1,5 +1,10 @@
 export interface AuthUiMessages {
   loading: string;
+  language: string;
+  theme: string;
+  themeSystem: string;
+  themeLight: string;
+  themeDark: string;
   loadMore: string;
   searchDevices: string;
   searchPasses: string;
@@ -34,8 +39,15 @@ export interface AuthUiMessages {
   accountDisabled: string;
   continue: string;
   cancel: string;
+  elevationRequiredTitle: string;
+  elevationRequiredDescription: string;
+  reauthenticate: string;
+  reauthenticateWithProvider: string;
+  noReauthenticationMethod: string;
   save: string;
   savePassword: string;
+  saveUsername: string;
+  usernameRequiredForPassword: string;
   close: string;
   remove: string;
   create: string;
@@ -106,7 +118,6 @@ export interface AuthUiMessages {
   searchSubjects: string;
   accessLevel: string;
   advancedInviteOptions: string;
-  advancedPermissions: string;
   ordinary: string;
   administratorControlled: string;
   adminLevel: string;
@@ -115,6 +126,7 @@ export interface AuthUiMessages {
   partiallyInactiveByLock: string;
   inheritedNotice: string;
   inheritedAccess: string;
+  inheritedFromScope: string;
   includesRoles: string;
   locks: string;
   addLock: string;
@@ -128,8 +140,6 @@ export interface AuthUiMessages {
   forbidden: string;
   requestFailed: string;
   empty: string;
-  showAdvanced: string;
-  hideAdvanced: string;
   role: string;
   scope: string;
   subject: string;
@@ -167,6 +177,11 @@ export interface AuthUiMessages {
   pairDevice: string;
   reconnectDevice: string;
   pairingCreated: string;
+  pairingLinks: string;
+  pairingLinkDeleted: string;
+  deletePairingLink: string;
+  pending: string;
+  used: string;
   verificationCode: string;
   uses: string;
   unlimited: string;
@@ -203,6 +218,10 @@ export interface AuthUiMessages {
   confirmPassword: string;
   passwordsDoNotMatch: string;
   passwordStrength: string;
+  passwordSet: string;
+  noPasswordSet: string;
+  passwordSignInAllowed: string;
+  passwordSignInNotAllowed: string;
   passwordWeak: string;
   passwordFair: string;
   passwordGood: string;
