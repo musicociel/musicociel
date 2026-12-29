@@ -118,6 +118,151 @@ describe("publication sync", () => {
     expect(fileDownloads).toBe(1);
   });
 
+  it("sends the stored version as a validator and skips synchronization on 304", async () => {
+    const version = "a".repeat(40);
+    const store = new MemoryPublicationStore();
+    await store.putMeta("publicationVersion:v2", version);
+    const inits: Array<RequestInit | undefined> = [];
+    const fetcher = (async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      inits.push(init);
+      return new Response(null, { status: 304 });
+    }) as typeof fetch;
+
+    const result = await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+
+    expect(result).toEqual({ downloaded: [], deleted: [], version });
+    expect(inits).toHaveLength(1);
+    expect((inits[0]?.headers as Record<string, string>)["If-None-Match"]).toBe(
+      `"${version}"`,
+    );
+  });
+
+  it("does not scan cached files when the manifest version is unchanged", async () => {
+    const version = "a".repeat(40);
+    const manifest = buildPublication(
+      [{ path: "a.cho", content: "song" }],
+      version,
+    );
+    const store = new MemoryPublicationStore();
+    await store.putMeta("publicationVersion:v2", version);
+    const get = vi.spyOn(store, "get");
+    const list = vi.spyOn(store, "list");
+    const listMetadata = vi.spyOn(store, "listMetadata");
+    const fetcher = (async () =>
+      new Response(JSON.stringify(manifest))) as typeof fetch;
+
+    const result = await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+
+    expect(result).toEqual({ downloaded: [], deleted: [], version });
+    expect(get).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(listMetadata).not.toHaveBeenCalled();
+  });
+
+  it("updates unchanged file revisions without rewriting their bytes", async () => {
+    const firstVersion = "a".repeat(40);
+    const secondVersion = "b".repeat(40);
+    let manifest = buildPublication(
+      [{ path: "a.cho", content: "song" }],
+      firstVersion,
+    );
+    const store = new MemoryPublicationStore();
+    const writeBatch = vi.spyOn(store, "writeBatch");
+    let fileDownloads = 0;
+    const fetcher = (async (input: string | URL | Request) => {
+      if (String(input).endsWith("publication.json"))
+        return new Response(JSON.stringify(manifest));
+      fileDownloads += 1;
+      return new Response("song");
+    }) as typeof fetch;
+
+    await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+    manifest = buildPublication(
+      [{ path: "a.cho", content: "song" }],
+      secondVersion,
+    );
+    writeBatch.mockClear();
+    await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+
+    expect(writeBatch).toHaveBeenCalledWith({
+      writes: [],
+      versionUpdates: [{ path: "a.cho", version: secondVersion }],
+      removals: [],
+      meta: { "publicationVersion:v2": secondVersion },
+    });
+    expect(fileDownloads).toBe(1);
+  });
+
+  it("downloads changed files with bounded concurrency", async () => {
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      path: `song-${index}.cho`,
+      content: "song",
+    }));
+    const manifest = buildPublication(entries, "a".repeat(40));
+    const bytes = new TextEncoder().encode("song");
+    let started = 0;
+    let active = 0;
+    let maxActive = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetcher = (async (input: string | URL | Request) => {
+      if (String(input).endsWith("publication.json"))
+        return new Response(JSON.stringify(manifest));
+      started += 1;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => {
+          await gate;
+          active -= 1;
+          return bytes.buffer.slice(
+            bytes.byteOffset,
+            bytes.byteOffset + bytes.byteLength,
+          );
+        },
+      } as Response;
+    }) as typeof fetch;
+
+    const sync = syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store: new MemoryPublicationStore(),
+    });
+    await vi.waitFor(() => expect(started).toBe(6), {
+      interval: 1,
+      timeout: 1000,
+    });
+    expect(maxActive).toBe(6);
+    release();
+    const result = await sync;
+
+    expect(result.downloaded).toHaveLength(12);
+    expect(maxActive).toBeLessThanOrEqual(6);
+  });
+
   it("leaves the store unchanged when a later file download fails", async () => {
     const manifest = buildPublication(
       [
@@ -133,7 +278,7 @@ describe("publication sync", () => {
       new TextEncoder().encode("stale"),
       "stale-hash",
     );
-    await store.putMeta("publicationVersion", "old-version");
+    await store.putMeta("publicationVersion:v2", "old-version");
     const requestedFiles: string[] = [];
     const fetcher = (async (input: string | URL | Request) => {
       const url = String(input);
@@ -162,7 +307,90 @@ describe("publication sync", () => {
     expect(
       new TextDecoder().decode((await store.get("stale.cho"))?.bytes),
     ).toBe("stale");
-    expect(await store.getMeta("publicationVersion")).toBe("old-version");
+    expect(await store.getMeta("publicationVersion:v2")).toBe("old-version");
+  });
+
+  it("keeps the completion marker unset after a partial batch and recovers on retry", async () => {
+    const version = "a".repeat(40);
+    const manifest = buildPublication(
+      [
+        { path: "a.cho", content: "new a" },
+        { path: "b.cho", content: "new b" },
+      ],
+      version,
+    );
+    class PartiallyFailingStore extends MemoryPublicationStore {
+      private failed = false;
+      override async writeBatch(
+        batch: Parameters<MemoryPublicationStore["writeBatch"]>[0],
+      ) {
+        if (!this.failed) {
+          this.failed = true;
+          const first = batch.writes[0];
+          if (first) await this.put(first.path, first.bytes, first.sha256);
+          throw new Error("batch interrupted");
+        }
+        await super.writeBatch(batch);
+      }
+    }
+    const store = new PartiallyFailingStore();
+    await store.put(
+      "stale.cho",
+      new TextEncoder().encode("stale"),
+      "stale-hash",
+    );
+    const fetcher = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("publication.json"))
+        return new Response(JSON.stringify(manifest));
+      return new Response(url.endsWith("a.cho") ? "new a" : "new b");
+    }) as typeof fetch;
+
+    await expect(
+      syncPublication({
+        fetch: fetcher,
+        baseUrl: "https://example.test/library/",
+        store,
+      }),
+    ).rejects.toThrow("batch interrupted");
+    expect(await store.getMeta("publicationVersion:v2")).toBeUndefined();
+    expect(await store.get("b.cho")).toBeUndefined();
+    expect(await store.get("stale.cho")).toBeDefined();
+
+    const recovered = await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+    });
+    expect(recovered.downloaded).toEqual(["b.cho"]);
+    expect(recovered.deleted).toEqual(["stale.cho"]);
+    expect(await store.getMeta("publicationVersion:v2")).toBe(version);
+    expect((await store.get("a.cho"))?.version).toBe(version);
+  });
+
+  it("tracks default and LFS synchronization completion separately", async () => {
+    const version = "a".repeat(40);
+    const manifest = buildPublication(
+      [{ path: "audio.opus", content: "audio" }],
+      version,
+    );
+    manifest.files[0]!.lfs = true;
+    const store = new MemoryPublicationStore();
+    await store.putMeta("publicationVersion:v2", version);
+    const fetcher = (async (input: string | URL | Request) =>
+      String(input).endsWith("publication.json")
+        ? new Response(JSON.stringify(manifest))
+        : new Response("audio")) as typeof fetch;
+
+    const result = await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store,
+      includeLfs: true,
+    });
+
+    expect(result.downloaded).toEqual(["audio.opus"]);
+    expect(await store.getMeta("publicationVersion:v2:lfs")).toBe(version);
   });
 
   it("resolves file URLs against the manifest's pinned base", async () => {

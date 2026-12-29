@@ -14,7 +14,11 @@ import {
   type RepositoryWriteResult,
 } from "@musicociel/repository";
 import { sha256 } from "@musicociel/publication/client";
-import { libraryFileUrl, librarySnapshotUrl } from "./api.js";
+import {
+  commitFromWriteResponse,
+  libraryFileUrl,
+  librarySnapshotUrl,
+} from "./api.js";
 import { syncLibraryPublication } from "./library.js";
 import {
   isLocalLibraryId,
@@ -40,6 +44,23 @@ function normalizeWriteOptions(
   options?: string | RepositoryWriteOptions,
 ): RepositoryWriteOptions {
   return typeof options === "string" ? { message: options } : (options ?? {});
+}
+
+function commitFromEtag(etag: string | null): string | undefined {
+  const commit = etag?.replace(/^"|"$/gu, "");
+  return commit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit)
+    ? commit
+    : undefined;
+}
+
+async function writeResponseCommit(
+  response: Response,
+): Promise<string | undefined> {
+  try {
+    return await commitFromWriteResponse(response);
+  } catch {
+    return undefined;
+  }
 }
 
 export class RemoteRepository implements RepositoryBackend {
@@ -68,7 +89,8 @@ export class RemoteRepository implements RepositoryBackend {
       sync: true,
       watch: false,
     };
-    this.fetcher = options?.fetcher ?? ((input, init) => fetch(input, init));
+    const fetcher = options?.fetcher ?? fetch;
+    this.fetcher = (input, init) => fetcher(input, init);
     if (options?.origin !== undefined) this.origin = options.origin;
     if (options?.pageUrl !== undefined) this.pageUrl = options.pageUrl;
     if (options?.preferOpfs !== undefined) this.preferOpfs = options.preferOpfs;
@@ -126,12 +148,10 @@ export class RemoteRepository implements RepositoryBackend {
     if (response) {
       if (response.ok) {
         const bytes = new Uint8Array(await response.arrayBuffer());
-        const head = response.headers.get("X-Library-Head");
+        const version = commitFromEtag(response.headers.get("ETag"));
         await this.withStore(async (store) => {
-          await store.put(path, bytes, sha256(bytes));
-          if (head && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(head)) {
-            await store.putSnapshot(head, path, bytes);
-          }
+          await store.put(path, bytes, sha256(bytes), version);
+          if (version) await store.putSnapshot(version, path, bytes);
         }).catch(() => {});
         return bytes;
       }
@@ -239,7 +259,7 @@ export class RemoteRepository implements RepositoryBackend {
         if (!response.ok) {
           throw new Error(`Delete failed (${response.status}): ${path}`);
         }
-        const nextHead = response.headers.get("X-Library-Head");
+        const nextHead = await writeResponseCommit(response);
         if (nextHead) currentHead = nextHead;
         await this.withStore((store) => store.delete(path)).catch(() => {});
       } else {
@@ -257,13 +277,15 @@ export class RemoteRepository implements RepositoryBackend {
         if (!response.ok) {
           throw new Error(`Write failed (${response.status}): ${path}`);
         }
-        const nextHead = response.headers.get("X-Library-Head");
+        const nextHead = await writeResponseCommit(response);
         if (nextHead) currentHead = nextHead;
         await this.withStore(async (store) => {
-          await store.put(path, bytes, sha256(bytes));
-          if (nextHead && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(nextHead)) {
-            await store.putSnapshot(nextHead, path, bytes);
-          }
+          const version =
+            nextHead && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(nextHead)
+              ? nextHead
+              : undefined;
+          await store.put(path, bytes, sha256(bytes), version);
+          if (version) await store.putSnapshot(version, path, bytes);
         }).catch(() => {});
       }
     }

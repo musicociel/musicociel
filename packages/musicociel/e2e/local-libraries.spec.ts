@@ -16,7 +16,7 @@ test("browser-local library creates, edits, persists, and deletes a song", async
   await localCard.getByRole("link", { name: "Local" }).click();
   await page.getByRole("button", { name: "New song", exact: true }).click();
 
-  await page.getByLabel("Path").fill("local-song.cho");
+  await page.getByRole("textbox", { name: "File path" }).fill("local-song.cho");
   await page
     .getByRole("textbox", { name: "Source" })
     .fill(
@@ -101,7 +101,9 @@ test("browser-local library falls back to IndexedDB when OPFS is disabled", asyn
   await localCard.getByRole("link", { name: "Local" }).click();
   await page.getByRole("button", { name: "New song", exact: true }).click();
 
-  await page.getByLabel("Path").fill("idb-fallback.cho");
+  await page
+    .getByRole("textbox", { name: "File path" })
+    .fill("idb-fallback.cho");
   await page
     .getByRole("textbox", { name: "Source" })
     .fill("{title: IndexedDB Fallback Song}\n\n[D]Saved in IndexedDB\n");

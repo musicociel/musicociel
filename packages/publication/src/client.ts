@@ -2,6 +2,23 @@ import type { Publication } from "./index.js";
 import { sha256 } from "./sha256.js";
 export { sha256 };
 
+export interface PublicationFileMetadata {
+  sha256: string;
+  version?: string;
+}
+
+export interface PublicationFileWrite extends PublicationFileMetadata {
+  path: string;
+  bytes: Uint8Array;
+}
+
+export interface PublicationBatch {
+  writes: PublicationFileWrite[];
+  versionUpdates: Array<{ path: string; version: string }>;
+  removals: string[];
+  meta?: Record<string, string>;
+}
+
 export interface PublicationStore {
   get(
     path: string,
@@ -18,6 +35,8 @@ export interface PublicationStore {
   list(): Promise<string[]>;
   getMeta(key: string): Promise<string | undefined>;
   putMeta(key: string, value: string): Promise<void>;
+  listMetadata?(): Promise<Array<{ path: string } & PublicationFileMetadata>>;
+  writeBatch?(batch: PublicationBatch): Promise<void>;
 }
 
 export class MemoryPublicationStore implements PublicationStore {
@@ -56,6 +75,29 @@ export class MemoryPublicationStore implements PublicationStore {
   async putMeta(key: string, value: string) {
     this.meta.set(key, value);
   }
+  async listMetadata() {
+    return [...this.files].map(([path, file]) => ({
+      path,
+      sha256: file.sha256,
+      ...(file.version ? { version: file.version } : {}),
+    }));
+  }
+  async writeBatch(batch: PublicationBatch): Promise<void> {
+    for (const file of batch.writes) {
+      this.files.set(file.path, {
+        bytes: new Uint8Array(file.bytes),
+        sha256: file.sha256,
+        ...(file.version ? { version: file.version } : {}),
+      });
+    }
+    for (const update of batch.versionUpdates) {
+      const file = this.files.get(update.path);
+      if (file) file.version = update.version;
+    }
+    for (const path of batch.removals) this.files.delete(path);
+    for (const [key, value] of Object.entries(batch.meta ?? {}))
+      this.meta.set(key, value);
+  }
 }
 
 function validFilePath(path: string): boolean {
@@ -88,6 +130,74 @@ async function digestSha256(bytes: Uint8Array): Promise<string> {
   );
 }
 
+async function listMetadata(
+  store: PublicationStore,
+): Promise<Array<{ path: string } & PublicationFileMetadata>> {
+  if (store.listMetadata) return store.listMetadata();
+  const result: Array<{ path: string } & PublicationFileMetadata> = [];
+  for (const path of await store.list()) {
+    const file = await store.get(path);
+    if (file) {
+      result.push({
+        path,
+        sha256: file.sha256,
+        ...(file.version ? { version: file.version } : {}),
+      });
+    }
+  }
+  return result;
+}
+
+async function writeBatch(
+  store: PublicationStore,
+  batch: PublicationBatch,
+): Promise<void> {
+  if (store.writeBatch) return store.writeBatch(batch);
+  for (const file of batch.writes) {
+    await store.put(file.path, file.bytes, file.sha256, file.version);
+  }
+  for (const update of batch.versionUpdates) {
+    const file = await store.get(update.path);
+    if (file)
+      await store.put(update.path, file.bytes, file.sha256, update.version);
+  }
+  for (const path of batch.removals) await store.delete(path);
+  for (const [key, value] of Object.entries(batch.meta ?? {}))
+    await store.putMeta(key, value);
+}
+
+async function mapConcurrent<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  let failure: unknown;
+  async function worker(): Promise<void> {
+    while (!failed) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      try {
+        results[index] = await mapper(items[index]!, index);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          failure = error;
+        }
+        return;
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, () => worker()),
+  );
+  if (failed) throw failure;
+  return results;
+}
+
 export async function syncPublication(options: {
   fetch: typeof fetch;
   baseUrl: string;
@@ -99,7 +209,21 @@ export async function syncPublication(options: {
     ? options.baseUrl
     : `${options.baseUrl}/`;
   const manifestUrl = new URL("publication.json", manifestBase);
-  const response = await fetcher(manifestUrl);
+  const versionMetaKey = options.includeLfs
+    ? "publicationVersion:v2:lfs"
+    : "publicationVersion:v2";
+  const cachedVersion = await options.store.getMeta(versionMetaKey);
+  const conditional =
+    cachedVersion && /^[0-9a-f]{40}([0-9a-f]{24})?$/u.test(cachedVersion)
+      ? { "If-None-Match": `"${cachedVersion}"` }
+      : undefined;
+  const response = await fetcher(manifestUrl, {
+    cache: "no-cache",
+    ...(conditional ? { headers: conditional } : {}),
+  });
+  if (response.status === 304 && cachedVersion) {
+    return { downloaded: [], deleted: [], version: cachedVersion };
+  }
   if (!response.ok)
     throw new Error(`Could not fetch publication: HTTP ${response.status}`);
   const finalManifestUrl = response.url
@@ -131,6 +255,9 @@ export async function syncPublication(options: {
   ) {
     throw new Error("Invalid publication file entry");
   }
+  if (cachedVersion === publication.version) {
+    return { downloaded: [], deleted: [], version: publication.version };
+  }
   const publicationBase =
     publication.base && !publication.base.endsWith("/")
       ? `${publication.base}/`
@@ -144,22 +271,25 @@ export async function syncPublication(options: {
     ? publication.files
     : publication.files.filter((file) => !file.lfs);
   const available = new Set(filesToSync.map((file) => file.path));
-  const downloaded: string[] = [];
-  const deleted: string[] = [];
-  const staged: Array<{ path: string; bytes: Uint8Array; sha256: string }> = [];
-  const unchanged: Array<{ path: string; bytes: Uint8Array; sha256: string }> =
-    [];
+  const metadata = await listMetadata(options.store);
+  const metadataByPath = new Map(metadata.map((file) => [file.path, file]));
+  const changed: typeof filesToSync = [];
+  const versionUpdates: Array<{ path: string; version: string }> = [];
   for (const file of filesToSync) {
-    const existing = await options.store.get(file.path);
+    const existing = metadataByPath.get(file.path);
     if (existing?.sha256 === file.sha256) {
       if (existing.version !== publication.version)
-        unchanged.push({
-          path: file.path,
-          bytes: existing.bytes,
-          sha256: existing.sha256,
-        });
-      continue;
+        versionUpdates.push({ path: file.path, version: publication.version });
+    } else {
+      changed.push(file);
     }
+  }
+  const deleted: string[] = [];
+  for (const file of metadata) {
+    if (!available.has(file.path)) deleted.push(file.path);
+  }
+
+  const staged = await mapConcurrent(changed, 6, async (file) => {
     const encodedPath = file.path.split("/").map(encodeURIComponent).join("/");
     const fileUrl = new URL(
       `${publicationBase}${encodedPath}`,
@@ -178,22 +308,23 @@ export async function syncPublication(options: {
       (await digestSha256(bytes)) !== file.sha256
     )
       throw new Error(`Integrity check failed for ${file.path}`);
-    staged.push({ path: file.path, bytes, sha256: file.sha256 });
-    downloaded.push(file.path);
-  }
-  for (const file of [...unchanged, ...staged])
-    await options.store.put(
-      file.path,
-      file.bytes,
-      file.sha256,
-      publication.version,
-    );
-  for (const path of await options.store.list()) {
-    if (!available.has(path)) {
-      await options.store.delete(path);
-      deleted.push(path);
-    }
-  }
-  await options.store.putMeta("publicationVersion", publication.version);
-  return { downloaded, deleted, version: publication.version };
+    return {
+      path: file.path,
+      bytes,
+      sha256: file.sha256,
+      version: publication.version,
+    };
+  });
+
+  await writeBatch(options.store, {
+    writes: staged,
+    versionUpdates,
+    removals: deleted,
+    meta: { [versionMetaKey]: publication.version },
+  });
+  return {
+    downloaded: staged.map((file) => file.path),
+    deleted,
+    version: publication.version,
+  };
 }

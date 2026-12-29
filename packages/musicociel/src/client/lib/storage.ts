@@ -1,4 +1,7 @@
-import type { PublicationStore } from "@musicociel/publication/client";
+import type {
+  PublicationBatch,
+  PublicationStore,
+} from "@musicociel/publication/client";
 import {
   OpfsRepository,
   supportsOpfs,
@@ -10,8 +13,6 @@ interface StoredFile {
   library: string;
   path: string;
   bytes: ArrayBuffer;
-  sha256: string;
-  version?: string;
 }
 
 interface StoredMeta {
@@ -22,6 +23,13 @@ interface StoredMeta {
 interface StoredSnapshot {
   key: string;
   bytes: ArrayBuffer;
+}
+
+interface StoredFileMetadata {
+  key: string;
+  path: string;
+  sha256: string;
+  version?: string;
 }
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
@@ -74,15 +82,21 @@ export class IndexedDbPublicationStore implements PublicationStore {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(databaseName, 1);
+      const request = indexedDB.open(databaseName, 2);
       request.onupgradeneeded = () => {
         const database = request.result;
-        if (!database.objectStoreNames.contains("files"))
-          database.createObjectStore("files", { keyPath: "key" });
-        if (!database.objectStoreNames.contains("meta"))
-          database.createObjectStore("meta", { keyPath: "key" });
-        if (!database.objectStoreNames.contains("snapshots"))
-          database.createObjectStore("snapshots", { keyPath: "key" });
+        for (
+          let index = database.objectStoreNames.length - 1;
+          index >= 0;
+          index -= 1
+        ) {
+          const name = database.objectStoreNames.item(index);
+          if (name) database.deleteObjectStore(name);
+        }
+        database.createObjectStore("files", { keyPath: "key" });
+        database.createObjectStore("meta", { keyPath: "key" });
+        database.createObjectStore("snapshots", { keyPath: "key" });
+        database.createObjectStore("fileMetadata", { keyPath: "key" });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () =>
@@ -92,17 +106,28 @@ export class IndexedDbPublicationStore implements PublicationStore {
 
   async get(path: string) {
     const database = await this.databasePromise;
-    const transaction = database.transaction("files", "readonly");
-    const record = await transactionResult(
-      transaction,
-      transaction.objectStore("files").get(this.fileKey(path)),
+    const transaction = database.transaction(
+      ["files", "fileMetadata"],
+      "readonly",
     );
-    const file = record as StoredFile | undefined;
-    return file
+    const fileRequest = transaction
+      .objectStore("files")
+      .get(this.fileKey(path));
+    const metadataRequest = transaction
+      .objectStore("fileMetadata")
+      .get(this.fileKey(path));
+    const results = await Promise.all([
+      requestResult(fileRequest),
+      requestResult(metadataRequest),
+      transactionComplete(transaction),
+    ]);
+    const file = results[0] as StoredFile | undefined;
+    const metadata = results[1] as StoredFileMetadata | undefined;
+    return file && metadata
       ? {
           bytes: new Uint8Array(file.bytes),
-          sha256: file.sha256,
-          ...(file.version ? { version: file.version } : {}),
+          sha256: metadata.sha256,
+          ...(metadata.version ? { version: metadata.version } : {}),
         }
       : undefined;
   }
@@ -114,39 +139,100 @@ export class IndexedDbPublicationStore implements PublicationStore {
     version?: string,
   ): Promise<void> {
     const database = await this.databasePromise;
-    const transaction = database.transaction("files", "readwrite");
-    await transactionResult(
-      transaction,
-      transaction.objectStore("files").put({
-        key: this.fileKey(path),
-        library: this.library,
-        path,
-        bytes: copyBuffer(bytes),
-        sha256,
-        ...(version ? { version } : {}),
-      } satisfies StoredFile),
+    const transaction = database.transaction(
+      ["files", "fileMetadata"],
+      "readwrite",
     );
+    transaction.objectStore("files").put({
+      key: this.fileKey(path),
+      library: this.library,
+      path,
+      bytes: copyBuffer(bytes),
+    } satisfies StoredFile);
+    transaction.objectStore("fileMetadata").put({
+      key: this.fileKey(path),
+      path,
+      sha256,
+      ...(version ? { version } : {}),
+    } satisfies StoredFileMetadata);
+    await transactionComplete(transaction);
   }
 
   async delete(path: string): Promise<void> {
     const database = await this.databasePromise;
-    const transaction = database.transaction("files", "readwrite");
-    await transactionResult(
-      transaction,
-      transaction.objectStore("files").delete(this.fileKey(path)),
+    const transaction = database.transaction(
+      ["files", "fileMetadata"],
+      "readwrite",
     );
+    transaction.objectStore("files").delete(this.fileKey(path));
+    transaction.objectStore("fileMetadata").delete(this.fileKey(path));
+    await transactionComplete(transaction);
   }
 
   async list(): Promise<string[]> {
+    return this.listFilePaths();
+  }
+
+  async listMetadata() {
+    const [stored, paths] = await Promise.all([
+      this.listStoredMetadata(),
+      this.listFilePaths(),
+    ]);
+    const byPath = new Map(stored.map((file) => [file.path, file]));
+    const metadata = stored.map((file) => ({
+      path: file.path,
+      sha256: file.sha256,
+      ...(file.version ? { version: file.version } : {}),
+    }));
+    for (const path of paths) {
+      if (!byPath.has(path)) metadata.push({ path, sha256: "" });
+    }
+    return metadata;
+  }
+
+  async writeBatch(batch: PublicationBatch): Promise<void> {
     const database = await this.databasePromise;
-    const transaction = database.transaction("files", "readonly");
-    const records = (await transactionResult(
-      transaction,
-      transaction.objectStore("files").getAll(),
-    )) as StoredFile[];
-    return records
-      .filter((file) => file.library === this.library)
-      .map((file) => file.path);
+    const transaction = database.transaction(
+      ["files", "meta", "fileMetadata"],
+      "readwrite",
+    );
+    const fileStore = transaction.objectStore("files");
+    const metadataStore = transaction.objectStore("fileMetadata");
+    for (const file of batch.writes) {
+      fileStore.put({
+        key: this.fileKey(file.path),
+        library: this.library,
+        path: file.path,
+        bytes: copyBuffer(file.bytes),
+      } satisfies StoredFile);
+      metadataStore.put({
+        key: this.fileKey(file.path),
+        path: file.path,
+        sha256: file.sha256,
+        ...(file.version ? { version: file.version } : {}),
+      } satisfies StoredFileMetadata);
+    }
+    for (const update of batch.versionUpdates) {
+      const request = metadataStore.get(this.fileKey(update.path));
+      request.onsuccess = () => {
+        const existing = request.result as StoredFileMetadata | undefined;
+        if (existing) {
+          metadataStore.put({
+            ...existing,
+            version: update.version,
+          } satisfies StoredFileMetadata);
+        }
+      };
+    }
+    for (const path of batch.removals) {
+      fileStore.delete(this.fileKey(path));
+      metadataStore.delete(this.fileKey(path));
+    }
+    const metaStore = transaction.objectStore("meta");
+    for (const [key, value] of Object.entries(batch.meta ?? {})) {
+      metaStore.put({ key: this.metaKey(key), value } satisfies StoredMeta);
+    }
+    await transactionComplete(transaction);
   }
 
   async getMeta(key: string): Promise<string | undefined> {
@@ -203,6 +289,37 @@ export class IndexedDbPublicationStore implements PublicationStore {
 
   async close(): Promise<void> {
     (await this.databasePromise).close();
+  }
+
+  private async listFilePaths(): Promise<string[]> {
+    const database = await this.databasePromise;
+    const transaction = database.transaction("files", "readonly");
+    const keys = await transactionResult(
+      transaction,
+      transaction.objectStore("files").getAllKeys(),
+    );
+    const prefix = `${this.library}\0`;
+    return keys.flatMap((key) =>
+      typeof key === "string" && key.startsWith(prefix)
+        ? [key.slice(prefix.length)]
+        : [],
+    );
+  }
+
+  private async listStoredMetadata(): Promise<StoredFileMetadata[]> {
+    const database = await this.databasePromise;
+    const transaction = database.transaction("fileMetadata", "readonly");
+    const records = (await transactionResult(
+      transaction,
+      transaction.objectStore("fileMetadata").getAll(),
+    )) as StoredFileMetadata[];
+    const prefix = `${this.library}\0`;
+    return records.filter(
+      (record) =>
+        record.key.startsWith(prefix) &&
+        typeof record.path === "string" &&
+        typeof record.sha256 === "string",
+    );
   }
 
   private fileKey(path: string): string {
@@ -346,6 +463,57 @@ export class OpfsPublicationStore implements ClientPublicationStore {
     });
   }
 
+  async listMetadata() {
+    return this.enqueue(async () => {
+      const index = await this.readIndex();
+      return Object.entries(index.files).map(([path, info]) => ({
+        path,
+        sha256: info.sha256,
+        ...(info.version ? { version: info.version } : {}),
+      }));
+    });
+  }
+
+  async writeBatch(batch: PublicationBatch): Promise<void> {
+    return this.enqueue(async () => {
+      const changes = [
+        ...batch.writes.map((file) => ({
+          path: this.filePath(file.path),
+          content: file.bytes,
+        })),
+        ...batch.removals.map((path) => ({
+          path: this.filePath(path),
+          delete: true as const,
+        })),
+      ];
+      if (changes.length) {
+        const lanes: (typeof changes)[] = Array.from(
+          { length: Math.min(6, changes.length) },
+          () => [],
+        );
+        changes.forEach((change, index) =>
+          lanes[index % lanes.length]!.push(change),
+        );
+        await Promise.all(lanes.map((lane) => this.repo.write(lane)));
+      }
+      const index = await this.readIndex();
+      for (const file of batch.writes) {
+        index.files[file.path] = {
+          sha256: file.sha256,
+          ...(file.version ? { version: file.version } : {}),
+        };
+      }
+      for (const update of batch.versionUpdates) {
+        const info = index.files[update.path];
+        if (info) info.version = update.version;
+      }
+      for (const path of batch.removals) delete index.files[path];
+      for (const [key, value] of Object.entries(batch.meta ?? {}))
+        index.meta[key] = value;
+      await this.writeIndex(index);
+    });
+  }
+
   async getMeta(key: string): Promise<string | undefined> {
     return this.enqueue(async () => {
       const index = await this.readIndex();
@@ -457,6 +625,14 @@ export class BrowserPublicationStore implements ClientPublicationStore {
 
   async list(): Promise<string[]> {
     return (await this.delegatePromise).list();
+  }
+
+  async listMetadata() {
+    return (await this.delegatePromise).listMetadata();
+  }
+
+  async writeBatch(batch: PublicationBatch): Promise<void> {
+    return (await this.delegatePromise).writeBatch(batch);
   }
 
   async getMeta(key: string): Promise<string | undefined> {

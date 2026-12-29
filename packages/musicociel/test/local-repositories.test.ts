@@ -235,6 +235,35 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
     );
 
     expect(await store.list()).toEqual(["amazing.cho"]);
+    expect(await store.listMetadata()).toEqual([
+      { path: "amazing.cho", sha256: "sha1", version: "v1" },
+    ]);
+    await store.writeBatch({
+      writes: [
+        {
+          path: "batched.cho",
+          bytes: new TextEncoder().encode("{title: Batched}\n"),
+          sha256: "sha2",
+          version: "v2",
+        },
+      ],
+      versionUpdates: [{ path: "amazing.cho", version: "v2" }],
+      removals: [],
+    });
+    expect(await store.listMetadata()).toEqual([
+      { path: "amazing.cho", sha256: "sha1", version: "v2" },
+      { path: "batched.cho", sha256: "sha2", version: "v2" },
+    ]);
+    expect(
+      new TextDecoder().decode((await store.get("batched.cho"))?.bytes),
+    ).toBe("{title: Batched}\n");
+    expect((await store.get("amazing.cho"))?.version).toBe("v2");
+    await store.writeBatch({
+      writes: [],
+      versionUpdates: [],
+      removals: ["batched.cho"],
+    });
+    expect(await store.list()).toEqual(["amazing.cho"]);
     expect(await store.getMeta("head")).toBe("abc123");
     expect(
       new TextDecoder().decode((await store.get("amazing.cho"))?.bytes),
@@ -305,6 +334,18 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
       "cached.cho",
     ]);
 
+    // Online reads keep the publication revision in the cache metadata
+    const version = "a".repeat(40);
+    const onlineRepo = new RemoteRepository("remote-lib", "remote-lib", {
+      store,
+      fetcher: (async () =>
+        new Response("versioned song", {
+          headers: { ETag: `"${version}"` },
+        })) as typeof fetch,
+    });
+    expect(await onlineRepo.readText("versioned.cho")).toBe("versioned song");
+    expect((await store.get("versioned.cho"))?.version).toBe(version);
+
     // 409 throws RepositoryConflictError
     const conflictRepo = new RemoteRepository("remote-lib", "remote-lib", {
       access: "write",
@@ -319,20 +360,37 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
     ).rejects.toBeInstanceOf(RepositoryConflictError);
 
     // Successful delete evicts from OPFS cache
+    const nextVersion = "b".repeat(40);
     const deleteRepo = new RemoteRepository("remote-lib", "remote-lib", {
       access: "write",
       store,
       fetcher: (async () =>
-        new Response(null, {
-          status: 204,
-          headers: { "X-Library-Head": "head2" },
+        new Response(JSON.stringify({ commit: nextVersion }), {
+          status: 200,
         })) as typeof fetch,
     });
     const res = await deleteRepo.delete("cached.cho", {
       expectedHead: "head1",
     });
-    expect(res.head).toBe("head2");
-    expect(await store.list()).toEqual([]);
+    expect(res.head).toBe(nextVersion);
+    expect(await store.list()).toEqual(["versioned.cho"]);
+  });
+
+  it("invokes a passed fetcher without a repository receiver", async () => {
+    const root = createMockOpfsRoot();
+    const store = new OpfsPublicationStore("remote-lib", {
+      getDirectory: async () => root,
+    });
+    const strictFetcher = function (this: unknown) {
+      if (this !== undefined) throw new TypeError("Illegal invocation");
+      return Promise.resolve(new Response("song text"));
+    } as typeof fetch;
+    const repo = new RemoteRepository("remote-lib", "remote-lib", {
+      store,
+      fetcher: strictFetcher,
+    });
+    await expect(repo.readText("song.cho")).resolves.toBe("song text");
+    await store.close();
   });
 
   it("saves, loads, and reads audio tracks for arrangements in a local library without hitting the server", async () => {

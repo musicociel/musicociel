@@ -634,6 +634,7 @@ describe("client helpers", () => {
     );
     expect(fetcher).toHaveBeenCalledWith(
       new URL("http://musicociel.test/api/libraries/demo/publication.json"),
+      { cache: "no-cache" },
     );
     expect(await store.getMeta("head")).toBe(head);
   });
@@ -1176,9 +1177,38 @@ describe("client helpers", () => {
       version: "a".repeat(40),
     });
     expect(await reopened.list()).toEqual(["song.cho"]);
+    expect(await reopened.listMetadata()).toEqual([
+      { path: "song.cho", sha256: "abc", version: "a".repeat(40) },
+    ]);
     expect(await reopened.getSnapshot("a".repeat(40), "song.cho")).toEqual(
       bytes,
     );
+    await reopened.writeBatch({
+      writes: [
+        {
+          path: "batched.cho",
+          bytes,
+          sha256: "def",
+          version: "b".repeat(40),
+        },
+      ],
+      versionUpdates: [{ path: "song.cho", version: "b".repeat(40) }],
+      removals: [],
+    });
+    const batchMetadata = (await reopened.listMetadata()).sort((a, b) =>
+      a.path.localeCompare(b.path),
+    );
+    expect(batchMetadata).toEqual([
+      { path: "batched.cho", sha256: "def", version: "b".repeat(40) },
+      { path: "song.cho", sha256: "abc", version: "b".repeat(40) },
+    ]);
+    expect((await reopened.get("song.cho"))?.version).toBe("b".repeat(40));
+    await reopened.writeBatch({
+      writes: [],
+      versionUpdates: [],
+      removals: ["batched.cho"],
+    });
+    expect(await reopened.list()).toEqual(["song.cho"]);
     await reopened.delete("song.cho");
     expect(await reopened.list()).toEqual([]);
     await reopened.close();

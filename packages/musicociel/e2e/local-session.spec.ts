@@ -135,7 +135,9 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
   await authenticateAsAdmin(page, server);
 
   await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit/new"));
-  await page.getByLabel("Path").fill("remote-choice-song.cho");
+  await page
+    .getByRole("textbox", { name: "File path" })
+    .fill("remote-choice-song.cho");
   await page
     .getByRole("textbox", { name: "Source" })
     .fill("{title: Remote Choice Song}\n[C]Copied from the local library");
@@ -148,7 +150,9 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
     page,
     appUrl(server.localUrl, "/lib/local:library/setlist/new"),
   );
-  await page.getByLabel("Path").fill("remote-choice.musicociel");
+  await page
+    .getByRole("textbox", { name: "File path" })
+    .fill("remote-choice.musicociel");
   await page.getByRole("button", { name: "Add song", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   await search.getByRole("searchbox").fill("Remote Choice");
