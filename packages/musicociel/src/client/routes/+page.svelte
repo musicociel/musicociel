@@ -48,6 +48,10 @@
   import * as m from "#lib/paraglide/messages.js";
   import { formatDateTime } from "#lib/format-date";
   import { connectivityState } from "#lib/connectivity.svelte";
+  import {
+    canStartLocalSessions,
+    canStartRemoteSessions,
+  } from "#lib/session-availability";
   import Badge from "#lib/ui/Badge.svelte";
   import Button from "#lib/ui/Button.svelte";
   import Drawer from "#lib/ui/Drawer.svelte";
@@ -83,13 +87,6 @@
   const actionClass =
     "inline-flex min-h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 font-medium shadow-sm hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:bg-neutral-800";
   const stores = new SvelteMap<string, BrowserPublicationStore>();
-  const canCreateSession = $derived(
-    Boolean(
-      apiConfig?.features.sessions &&
-      (apiConfig.superuser ||
-        apiConfig.rights.server.includes("createSessions")),
-    ),
-  );
   const canManageLibraries = $derived(
     Boolean(
       apiConfig?.features.account &&
@@ -128,10 +125,10 @@
   const canUseBrowserLibraries = $derived(
     apiConfig?.features.browserLibraries ?? true,
   );
-  const canUseLocalSessions = $derived(
-    apiConfig?.features.localSessions ?? true,
+  const canUseLocalSessions = $derived(canStartLocalSessions(apiConfig));
+  const canCreateRemoteSession = $derived(
+    canStartRemoteSessions(apiConfig, connectivityState.server),
   );
-  const canCreateRemoteSession = $derived(canCreateSession && !offline);
   const canStartAnySession = $derived(
     canCreateRemoteSession || canUseLocalSessions,
   );
@@ -1022,6 +1019,8 @@
 {#if sessionRequest}
   <NewSessionDialog
     request={sessionRequest}
+    canStartRemote={canCreateRemoteSession}
+    canStartLocal={canUseLocalSessions}
     onClose={() => (sessionRequest = undefined)}
   />
 {/if}

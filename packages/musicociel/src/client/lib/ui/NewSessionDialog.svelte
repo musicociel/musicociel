@@ -1,24 +1,44 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { appBaseUrl } from "../api.js";
+  import { isLocalLibraryId } from "../local-repositories.js";
   import * as m from "../paraglide/messages.js";
   import { newSessionLink, type NewSessionRequest } from "../session-links.js";
   import Button from "./Button.svelte";
   import Field from "./Field.svelte";
   import { inputClass } from "./field-classes.js";
   import Modal from "./Modal.svelte";
+  import SegmentedControl from "./SegmentedControl.svelte";
 
   interface Props {
     request: NewSessionRequest;
+    canStartRemote: boolean;
+    canStartLocal: boolean;
     onClose: () => void;
   }
 
-  let { request, onClose }: Props = $props();
-  let title = $derived(request.title ?? "");
+  let { request, canStartRemote, canStartLocal, onClose }: Props = $props();
+  const initialTitle = () => request.title ?? "";
+  const initialLocal = () => request.local;
+  let title = $state(initialTitle());
+  let local = $state(initialLocal());
+  const chooseType = $derived(canStartRemote && canStartLocal);
+  const effectiveLocal = $derived(
+    chooseType ? local : canStartLocal ? true : false,
+  );
+  const copiesLocalSongs = $derived(
+    !effectiveLocal &&
+      Boolean(request.setlist) &&
+      isLocalLibraryId(request.library),
+  );
 
   function create(event: Event) {
     event.preventDefault();
-    const target = newSessionLink(appBaseUrl(), { ...request, title });
+    const target = newSessionLink(appBaseUrl(), {
+      ...request,
+      local: effectiveLocal,
+      title,
+    });
     onClose();
     // eslint-disable-next-line svelte/no-navigation-without-resolve
     void goto(target);
@@ -27,6 +47,29 @@
 
 <Modal title={m.newSession()} {onClose}>
   <form class="grid gap-4" onsubmit={create}>
+    {#if chooseType}
+      <div class="grid min-w-0 gap-1">
+        <span
+          class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+        >
+          {m.sessionType()}
+        </span>
+        <SegmentedControl
+          ariaLabel={m.sessionType()}
+          options={[
+            { value: "remote", label: m.remoteSession() },
+            { value: "local", label: m.localSession() },
+          ]}
+          value={local ? "local" : "remote"}
+          onChange={(value) => (local = value === "local")}
+        />
+      </div>
+    {/if}
+    {#if copiesLocalSongs}
+      <p class="text-sm text-neutral-600 dark:text-neutral-300">
+        {m.remoteSessionCopiesLocalSetlist()}
+      </p>
+    {/if}
     <Field label={m.sessionName()}>
       <input
         class={inputClass}
@@ -38,7 +81,13 @@
     </Field>
     <div class="flex flex-wrap justify-end gap-2">
       <Button variant="secondary" onclick={onClose}>{m.cancel()}</Button>
-      <Button type="submit" variant="primary">{m.createSession()}</Button>
+      <Button
+        type="submit"
+        variant="primary"
+        disabled={!canStartRemote && !canStartLocal}
+      >
+        {m.createSession()}
+      </Button>
     </div>
   </form>
 </Modal>

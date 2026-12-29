@@ -132,12 +132,20 @@ export function parseSetlistDraft(source: string): Setlist {
   return setlist;
 }
 
-export function canStartSetlistSession(
-  creating: boolean,
-  dirty: boolean,
-  parseError: string,
-): boolean {
-  return !creating && !dirty && !parseError;
+export function canStartSetlistSession(options: {
+  creating: boolean;
+  dirty: boolean;
+  parseError: string;
+  loading: boolean;
+  loadError: string;
+}): boolean {
+  return (
+    !options.creating &&
+    !options.dirty &&
+    !options.parseError &&
+    !options.loading &&
+    !options.loadError
+  );
 }
 
 export function renameSetlist(source: string, title: string): string {

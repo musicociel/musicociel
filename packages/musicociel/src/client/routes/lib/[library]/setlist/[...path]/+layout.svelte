@@ -5,6 +5,11 @@
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
   import type { NewSessionRequest } from "#lib/session-links";
   import { storedChordNameStyle } from "#lib/chord-style";
+  import { connectivityState } from "#lib/connectivity.svelte";
+  import {
+    canStartLocalSessions,
+    canStartRemoteSessions,
+  } from "#lib/session-availability";
   import ConfirmDialog from "#lib/ui/ConfirmDialog.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
@@ -107,7 +112,6 @@
   import Button from "#lib/ui/Button.svelte";
   import CopyToLibraryDrawer from "#lib/ui/CopyToLibraryDrawer.svelte";
   import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
-  import Drawer from "#lib/ui/Drawer.svelte";
   import IconButton from "#lib/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import StatusOverlay from "#lib/ui/StatusOverlay.svelte";
@@ -243,21 +247,24 @@
     }
   }
 
-  // Start session menu
+  // Start session
   let sessionRequest = $state<NewSessionRequest>();
-  let startSessionMenuOpen = $state(false);
 
   const referencePath = $derived(isNew ? pathInput : routePath);
 
   const canCreateRemoteSession = $derived(
-    Boolean(
-      !isLocalLib &&
-      (apiConfig?.superuser ||
-        apiConfig?.rights.server.includes("createSessions")),
-    ),
+    canStartRemoteSessions(apiConfig, connectivityState.server),
   );
+  const canUseLocalSessions = $derived(canStartLocalSessions(apiConfig));
   const canStartSession = $derived(
-    canStartSetlistSession(isNew, dirty, parseError),
+    canStartSetlistSession({
+      creating: isNew,
+      dirty,
+      parseError,
+      loading,
+      loadError,
+    }) &&
+      (canCreateRemoteSession || canUseLocalSessions),
   );
 
   const activeEntryIndex = $derived(
@@ -856,24 +863,14 @@
     songPage = next;
   }
 
-  function openSession(local: boolean) {
-    startSessionMenuOpen = false;
+  function handleStartSessionClick() {
     if (!canStartSession) return;
     sessionRequest = {
-      local,
+      local: false,
       library,
       setlist: routePath,
       title: setlist.title,
     };
-  }
-
-  function handleStartSessionClick() {
-    if (!canStartSession) return;
-    if (canCreateRemoteSession) {
-      startSessionMenuOpen = !startSessionMenuOpen;
-    } else {
-      openSession(true);
-    }
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -1228,24 +1225,11 @@
     onSave={saveEntryOptions}
   />
 
-  <Drawer
-    open={startSessionMenuOpen}
-    title={m.startSession()}
-    onClose={() => (startSessionMenuOpen = false)}
-  >
-    <div class="grid gap-2">
-      <Button variant="primary" icon={Play} onclick={() => openSession(false)}>
-        {m.remoteSession()}
-      </Button>
-      <Button variant="secondary" icon={Play} onclick={() => openSession(true)}>
-        {m.localSession()}
-      </Button>
-    </div>
-  </Drawer>
-
   {#if sessionRequest}
     <NewSessionDialog
       request={sessionRequest}
+      canStartRemote={canCreateRemoteSession}
+      canStartLocal={canUseLocalSessions}
       onClose={() => (sessionRequest = undefined)}
     />
   {/if}

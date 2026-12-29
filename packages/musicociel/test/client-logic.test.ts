@@ -2683,10 +2683,27 @@ describe("client helpers", () => {
       parseSetlistDraft(source.replace("capo: -3", "capo: 1.5")),
     ).toThrow();
     expect(() => parseSetlistDraft("entries: [")).toThrow();
-    expect(canStartSetlistSession(true, false, "")).toBe(false);
-    expect(canStartSetlistSession(false, true, "")).toBe(false);
-    expect(canStartSetlistSession(false, false, "parse error")).toBe(false);
-    expect(canStartSetlistSession(false, false, "")).toBe(true);
+    const startState = {
+      creating: false,
+      dirty: false,
+      parseError: "",
+      loading: false,
+      loadError: "",
+    };
+    expect(canStartSetlistSession(startState)).toBe(true);
+    expect(canStartSetlistSession({ ...startState, creating: true })).toBe(
+      false,
+    );
+    expect(canStartSetlistSession({ ...startState, dirty: true })).toBe(false);
+    expect(
+      canStartSetlistSession({ ...startState, parseError: "parse error" }),
+    ).toBe(false);
+    expect(canStartSetlistSession({ ...startState, loading: true })).toBe(
+      false,
+    );
+    expect(
+      canStartSetlistSession({ ...startState, loadError: "load error" }),
+    ).toBe(false);
   });
 
   it("preloads pinned songs once and retains state when disconnected", async () => {

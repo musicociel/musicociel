@@ -1,8 +1,11 @@
 import { expect, test } from "./fixtures.js";
 import {
+  appPath,
+  appUrl,
   authenticateAsAdmin,
   gotoApp,
   openSessionPanel,
+  setPseudo,
   startSession,
   answerConfirmDialog,
 } from "./helpers.js";
@@ -123,6 +126,64 @@ test("drives a local projector over BroadcastChannel, persists across operator c
     .click();
   await answerConfirmDialog(reopened, "End session", "End session");
   await expect(projector.getByText(/ended/iu)).toBeVisible();
+});
+
+test("offers remote sessions from a local setlist and copies its songs inline", async ({
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+
+  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit/new"));
+  await page.getByLabel("Path").fill("remote-choice-song.cho");
+  await page
+    .getByRole("textbox", { name: "Source" })
+    .fill("{title: Remote Choice Song}\n[C]Copied from the local library");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Remote Choice Song" }),
+  ).toBeVisible();
+
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/local:library/setlist/new"),
+  );
+  await page.getByLabel("Path").fill("remote-choice.musicociel");
+  await page.getByRole("button", { name: "Add song", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.getByRole("searchbox").fill("Remote Choice");
+  const addToPlan = search.getByRole("button", { name: "Add to plan" });
+  await expect(addToPlan).toBeVisible();
+  await addToPlan.click();
+  await expect(search).toHaveCount(0);
+  await expect(page.locator("[data-setlist-entry]")).toContainText(
+    "Remote Choice Song",
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/remote-choice\.musicociel/u);
+
+  await page.getByRole("button", { name: "Start session" }).click();
+  const dialog = page.getByRole("dialog", { name: "New session" });
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Remote session", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    dialog.getByText(/Songs from this local setlist will be copied/u),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Create session" }).click();
+
+  await setPseudo(page, "Remote choice leader");
+  await expect(page.locator("body")).toContainText("Remote Choice Song");
+  expect(appPath(page.url())).toMatch(/^\/session\/(?!local)/u);
+  expect(appPath(page.url())).not.toBe("/session/new");
+
+  await openSessionPanel(page);
+  await expect(
+    page
+      .locator('[data-inline="true"]')
+      .filter({ hasText: "Remote Choice Song" }),
+  ).toBeVisible();
 });
 
 test("mirrors remote session updates over BroadcastChannel when disconnected on the same device", async ({

@@ -28,6 +28,10 @@
     searchGlobalSongs,
   } from "#lib/global-search";
   import { sessionSongActions } from "#lib/session-state";
+  import {
+    canStartLocalSessions,
+    canStartRemoteSessions,
+  } from "#lib/session-availability";
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import type { NewSessionRequest } from "#lib/session-links";
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
@@ -85,16 +89,9 @@
   let sessionRequest = $state<NewSessionRequest>();
   let apiConfig = $state<ApiConfig>();
   const canStartRemoteSession = $derived(
-    Boolean(
-      apiConfig?.features.sessions &&
-      (apiConfig.superuser ||
-        apiConfig.rights.server.includes("createSessions")) &&
-      connectivityState.server !== "offline",
-    ),
+    canStartRemoteSessions(apiConfig, connectivityState.server),
   );
-  const canStartLocalSession = $derived(
-    apiConfig?.features.localSessions ?? true,
-  );
+  const canStartLocalSession = $derived(canStartLocalSessions(apiConfig));
   const loading = $derived(globalSearchIndex.loading);
   const error = $derived(
     globalSearchIndex.cacheUnavailable ? m.searchCacheUnavailable() : "",
@@ -212,7 +209,7 @@
 
   function startSession(library: string, path: string, title: string) {
     sessionRequest = {
-      local: isLocalLibraryId(library) || !canStartRemoteSession,
+      local: false,
       library,
       setlist: path,
       title,
@@ -496,7 +493,7 @@
                   {setlist.library} · {setlist.path}
                 </span>
               </a>
-              {#if canStartLocalSession || (canStartRemoteSession && !isLocalLibraryId(setlist.library))}
+              {#if canStartLocalSession || canStartRemoteSession}
                 <IconButton
                   icon={CirclePlay}
                   label={m.startSession()}
@@ -613,6 +610,8 @@
 {#if open && sessionRequest}
   <NewSessionDialog
     request={sessionRequest}
+    canStartRemote={canStartRemoteSession}
+    canStartLocal={canStartLocalSession}
     onClose={() => (sessionRequest = undefined)}
   />
 {/if}
