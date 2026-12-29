@@ -5,6 +5,7 @@
     chordNameStyleFromStorage,
     notationForChordNameStyle,
     type ChordNameStyle,
+    type SongDisplayMode,
   } from "./song-layout.js";
   import CapoControl from "./CapoControl.svelte";
   import KeyTransposeControl from "./KeyTransposeControl.svelte";
@@ -13,7 +14,7 @@
   import Stepper from "@musicociel/ui/Stepper.svelte";
 
   interface Props {
-    showChords: boolean;
+    mode: SongDisplayMode;
     chordNames: ChordNameStyle;
     sourceKey?: string;
     semitones: number;
@@ -23,7 +24,7 @@
     keyResetLabel: string;
     capoResetLabel: string;
     editHref?: string;
-    onModeChange: (showChords: boolean) => void;
+    onModeChange: (mode: SongDisplayMode) => void;
     onChordNamesChange: (chordNames: ChordNameStyle) => void;
     onTransposeChange: (semitones: number) => void;
     onTransposeReset?: () => void;
@@ -33,7 +34,7 @@
   }
 
   let {
-    showChords,
+    mode,
     chordNames,
     sourceKey,
     semitones,
@@ -54,6 +55,7 @@
   const modeOptions = [
     { value: "lyrics", label: m.lyrics() },
     { value: "chords", label: m.lyricsAndChords() },
+    { value: "score", label: m.score() },
   ];
 </script>
 
@@ -62,8 +64,8 @@
     <SegmentedControl
       ariaLabel={m.displayMode()}
       options={modeOptions}
-      value={showChords ? "chords" : "lyrics"}
-      onChange={(value) => onModeChange(value === "chords")}
+      value={mode}
+      onChange={(value) => onModeChange(value as SongDisplayMode)}
     />
     {#if editHref}
       <a
@@ -111,7 +113,7 @@
         onChange={onFontSizeChange}
       />
     </div>
-    {#if showChords}
+    {#if mode !== "lyrics"}
       <label class="flex min-w-0 items-center gap-2">
         <span
           class="truncate text-[10px] font-medium leading-3 text-neutral-600 dark:text-neutral-300 sm:text-xs"

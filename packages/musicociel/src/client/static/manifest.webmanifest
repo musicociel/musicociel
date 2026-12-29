@@ -27,7 +27,7 @@
     {
       "action": "./",
       "accept": {
-        "text/plain": [".cho", ".chordpro", ".chopro", ".crd", ".pro"]
+        "text/plain": [".cho", ".chordpro", ".chopro", ".crd", ".pro", ".abc"]
       }
     },
     {

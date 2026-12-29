@@ -89,7 +89,7 @@
 <Modal title={m.download()} {onClose}>
   <form class="grid gap-3" onsubmit={(event) => void download(event)}>
     <p class="break-all text-sm">{path}</p>
-    {#if original}
+    {#if original && original !== "abc"}
       <SongFormatSelect value={format} onChange={(value) => (format = value)} />
     {/if}
     {#if setlist}

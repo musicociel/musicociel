@@ -5,6 +5,7 @@ WORKDIR /src
 
 # Copy manifests first for dependency layer caching
 COPY package.json package-lock.json ./
+COPY packages/abc/package.json packages/abc/
 COPY packages/auth/package.json packages/auth/
 COPY packages/auth-ui/package.json packages/auth-ui/
 COPY packages/chordpro/package.json packages/chordpro/

@@ -1,5 +1,6 @@
+import { extractAbcLyrics } from "@musicociel/abc";
 import { metadata, sectionLines, sections } from "@musicociel/chordpro";
-import { parseSong, songTitleFromPath } from "../../core/index.js";
+import { parseSong, songFormat, songTitleFromPath } from "../../core/index.js";
 import { normalizeSearch } from "./search.js";
 
 export const GLOBAL_SEARCH_PAGE_SIZE = 50;
@@ -52,15 +53,20 @@ export function extractGlobalSearchSong(
         .filter((section) => section.type === "grid" || section.type === "tab")
         .flatMap((section) => sectionLines(song, section)),
     );
-    lyricLines = song.lines
-      .filter((line) => line.type === "lyrics" && !nonLyricLines.has(line))
-      .map((line) =>
-        (line.segments ?? [])
-          .map((segment) => segment.lyrics)
-          .join("")
-          .trim(),
-      )
-      .filter(Boolean);
+    lyricLines =
+      songFormat(path, text) === "abc"
+        ? extractAbcLyrics(text)
+        : song.lines
+            .filter(
+              (line) => line.type === "lyrics" && !nonLyricLines.has(line),
+            )
+            .map((line) =>
+              (line.segments ?? [])
+                .map((segment) => segment.lyrics)
+                .join("")
+                .trim(),
+            )
+            .filter(Boolean);
   } catch {
     details = {};
     lyricLines = [];

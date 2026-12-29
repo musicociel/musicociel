@@ -10,6 +10,7 @@
   import {
     notationForChordNameStyle,
     type ChordNameStyle,
+    type SongDisplayMode,
   } from "#lib/song-layout";
   import * as m from "#lib/paraglide/messages.js";
   import SongText from "#lib/SongText.svelte";
@@ -20,7 +21,7 @@
     comment: string | undefined;
     song: ChordProSong | undefined;
     error: string;
-    showChords: boolean;
+    displayMode: SongDisplayMode;
     semitones: number;
     capo: number;
     chordNames: ChordNameStyle;
@@ -41,7 +42,7 @@
     comment,
     song,
     error,
-    showChords,
+    displayMode,
     semitones,
     capo,
     chordNames,
@@ -76,7 +77,8 @@
     {#if song}
       <SongText
         {song}
-        {showChords}
+        showChords={displayMode !== "lyrics"}
+        showScore={displayMode === "score"}
         {semitones}
         {capo}
         displayNotation={notationForChordNameStyle(chordNames)}

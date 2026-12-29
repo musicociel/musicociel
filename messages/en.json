@@ -827,5 +827,7 @@
   "rightLocalPassword": "Local password",
   "rightOidcSignIn": "Sign in with {provider}",
   "scopeAuthentication": "Authentication",
-  "scopeOidcProviderName": "OIDC provider “{name}”"
+  "scopeOidcProviderName": "OIDC provider “{name}”",
+  "score": "Score",
+  "formatABC": "ABC notation"
 }

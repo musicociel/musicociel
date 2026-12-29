@@ -10,7 +10,11 @@ import {
   updateEntry,
   updateSetlistTitle,
 } from "@musicociel/format";
-import type { Setlist, SetlistEntry } from "@musicociel/format";
+import type {
+  InlineLeadsheet,
+  Setlist,
+  SetlistEntry,
+} from "@musicociel/format";
 import { parse } from "@musicociel/plain-yaml";
 import {
   isInlinePlanEntry,
@@ -157,10 +161,7 @@ export function setlistFromSessionPlan(options: {
   targetLibrary: string;
   targetSetlistPath: string;
   plan: readonly SessionPlanEntry[];
-  inlineForLocal?: Record<
-    string,
-    { type: "chordpro" | "opensong"; content: string }
-  >;
+  inlineForLocal?: Record<string, InlineLeadsheet>;
 }): string {
   const normalizedTarget = normalizeSetlistPath(options.targetSetlistPath);
   const entries: Array<Omit<SetlistEntry, "id"> & { id?: string }> = [];

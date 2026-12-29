@@ -13,7 +13,7 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 - **Generic packages** (`@musicociel/plain-yaml`, `@musicociel/git-server`, `@musicociel/publication`, `@musicociel/auth`, `@musicociel/live`, `@musicociel/repository`): must remain framework-agnostic with zero Musicociel domain knowledge. Do not import `@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/format`, `musicociel`, `svelte`, `@sveltejs/*`, or `$app/*`.
 - **Shared UI package** (`@musicociel/ui`): generic Svelte primitives and theme tokens with zero auth or Musicociel domain knowledge and no built-in user-facing messages.
 - **Auth UI package** (`@musicociel/auth-ui`): generic server-served authentication and access-management UI; no Musicociel application or SvelteKit dependencies.
-- **Domain packages** (`@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/opensong`, `@musicociel/format`, `@musicociel/paginate`, `@musicociel/multitrack`): pure TypeScript libraries reusable outside the app.
+- **Domain packages** (`@musicociel/chords`, `@musicociel/chordpro`, `@musicociel/opensong`, `@musicociel/abc`, `@musicociel/format`, `@musicociel/paginate`, `@musicociel/multitrack`): pure TypeScript libraries reusable outside the app.
 - **Browser-safe app logic** (`packages/musicociel/src/core/`, `src/protocol/`, `src/client/lib/`): no `node:*`, no server packages (`@musicociel/git-server`, `@musicociel/auth/server`, `@musicociel/live/server`), and no `svelte` / `@sveltejs/*` / `$app/*` imports. Only Svelte components and routes depend on SvelteKit.
 - **Server & CLI** (`packages/musicociel/src/server/`, `packages/musicociel/bin/musicociel.js`): composes the generic and domain packages.
 

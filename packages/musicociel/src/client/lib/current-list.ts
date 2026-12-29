@@ -358,7 +358,8 @@ function inlineLeadsheetTypeFor(
   path: string,
   text: string,
 ): InlineLeadsheetType {
-  return songFormat(path, text) === "opensong" ? "opensong" : "chordpro";
+  const format = songFormat(path, text);
+  return format === "opensong" || format === "abc" ? format : "chordpro";
 }
 
 export async function buildSetlistEntryForSong(

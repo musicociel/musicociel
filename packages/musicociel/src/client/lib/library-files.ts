@@ -54,7 +54,7 @@ export function isValidEntryName(name: string): boolean {
 export function fileKind(path: string): "song" | "setlist" | "other" {
   const lower = path.toLowerCase();
   if (lower.endsWith(".musicociel")) return "setlist";
-  return /\.(cho|chordpro|chopro|crd|pro|opensong)$/u.test(lower)
+  return /\.(cho|chordpro|chopro|crd|pro|abc|opensong)$/u.test(lower)
     ? "song"
     : "other";
 }

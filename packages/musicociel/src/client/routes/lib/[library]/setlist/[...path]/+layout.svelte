@@ -95,8 +95,10 @@
     effectiveSourceKey,
     keyTransposition,
     notationForChordNameStyle,
+    songDisplayModeFromStorage,
     songFontSizeFromStorage,
     type ChordNameStyle,
+    type SongDisplayMode,
   } from "#lib/song-layout";
   import {
     RepositoryAccessError,
@@ -165,7 +167,7 @@
   let viewMode = $state<"list" | "song">("list");
   let activeEntryId = $state<string | undefined>(undefined);
   let settingsOpen = $state(false);
-  let showChords = $state(true);
+  let displayMode = $state<SongDisplayMode>("chords");
   let chordNames = $state<ChordNameStyle>("source");
   let transpose = $state(0);
   let capo = $state(0);
@@ -958,7 +960,9 @@
 
   onMount(() => {
     chordNames = storedChordNameStyle();
-    showChords = localStorage.getItem("musicociel.songMode") !== "lyrics";
+    displayMode = songDisplayModeFromStorage(
+      localStorage.getItem("musicociel.songMode"),
+    );
     fontSize = songFontSizeFromStorage(
       localStorage.getItem("musicociel.fontSize"),
       defaultSongFontSize(window.innerWidth),
@@ -1123,7 +1127,7 @@
 
     {#if viewMode === "song" && activeEntry && settingsOpen}
       <SetlistSongSettings
-        bind:showChords
+        bind:displayMode
         bind:chordNames
         bind:transpose
         bind:capo
@@ -1153,7 +1157,7 @@
           comment={activeEntry.comment}
           song={activeSong}
           error={songLoadError}
-          {showChords}
+          {displayMode}
           semitones={activeKeyShift + transpose}
           {capo}
           {chordNames}

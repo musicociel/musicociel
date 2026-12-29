@@ -1,14 +1,6 @@
-<script module lang="ts">
-  let abcjsPromise: Promise<typeof import("abcjs")> | undefined;
-
-  function loadAbcjs() {
-    abcjsPromise ??= import("abcjs");
-    return abcjsPromise;
-  }
-</script>
-
 <script lang="ts">
   import { prepareAbcForRender, rewriteAbcTuneChords } from "./abc.js";
+  import { loadAbcjs } from "./abcjs-loader.js";
   import type { Notation } from "./song-layout.js";
   import * as m from "./paraglide/messages.js";
 

@@ -7,6 +7,15 @@ import type {
   SongSection,
 } from "@musicociel/chordpro";
 
+export type SongDisplayMode = "lyrics" | "chords" | "score";
+
+export function songDisplayModeFromStorage(
+  value: string | null | undefined,
+): SongDisplayMode {
+  if (value === "lyrics" || value === "score") return value;
+  return value == null ? "score" : "chords";
+}
+
 export interface LayoutSegment {
   chord?: string;
   lyrics: string;

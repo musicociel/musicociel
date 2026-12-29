@@ -1,3 +1,4 @@
+import { abcToChordPro } from "@musicociel/abc";
 import {
   parse as parseChordPro,
   metadata as chordProMetadata,
@@ -20,9 +21,10 @@ const chordProExtensions = new Set([
 ]);
 const opensongExtension = ".opensong";
 const xmlExtension = ".xml";
+const abcExtension = ".abc";
 const setlistExtension = ".musicociel";
 
-export type SongFormat = "chordpro" | "opensong";
+export type SongFormat = "chordpro" | "opensong" | "abc";
 
 interface CoreSong {
   source: string;
@@ -95,6 +97,7 @@ export function songFormat(
   const dot = lower.lastIndexOf(".");
   const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
   if (chordProExtensions.has(extension)) return "chordpro";
+  if (extension === abcExtension) return "abc";
   if (extension === opensongExtension) return "opensong";
   if (
     (extension === xmlExtension || isExtensionless(path)) &&
@@ -111,9 +114,9 @@ export function parseSong(
   text: string,
   format: SongFormat | undefined = songFormat(path, text),
 ): CoreSong {
-  return format === "opensong"
-    ? toChordPro(parseOpenSong(text))
-    : parseChordPro(text);
+  if (format === "opensong") return toChordPro(parseOpenSong(text));
+  if (format === "abc") return parseChordPro(abcToChordPro(text));
+  return parseChordPro(text);
 }
 
 export function parseSongOrEmpty(

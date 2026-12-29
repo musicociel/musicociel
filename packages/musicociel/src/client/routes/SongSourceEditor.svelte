@@ -155,11 +155,19 @@
   {#if canEdit}
     <div class="grid shrink-0 gap-2 px-3 pt-2 md:px-4">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <SongFormatSelect
-          value={format}
-          onChange={convert}
-          disabled={loading}
-        />
+        {#if format === "abc"}
+          <span
+            class="inline-flex min-h-8 items-center rounded-md border border-neutral-200 px-2 text-xs font-medium text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
+          >
+            {m.formatABC()}
+          </span>
+        {:else}
+          <SongFormatSelect
+            value={format}
+            onChange={convert}
+            disabled={loading}
+          />
+        {/if}
         {#if notice}
           <p class="text-xs text-neutral-500" role="status">{notice}</p>
         {/if}
@@ -227,6 +235,7 @@
             </div>
             <SongText
               {song}
+              showScore
               displayNotation={notationForChordNameStyle(chordNames)}
             />
           </div>

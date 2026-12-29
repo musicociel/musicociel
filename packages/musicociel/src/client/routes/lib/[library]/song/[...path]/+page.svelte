@@ -20,9 +20,11 @@
     clampKeyTranspose,
     defaultSongFontSize,
     notationForChordNameStyle,
+    songDisplayModeFromStorage,
     songFontSizeFromStorage,
     transposeForKeyAndCapo,
     type ChordNameStyle,
+    type SongDisplayMode,
   } from "#lib/song-layout";
   import { capoFromInput } from "#lib/capo";
   import {
@@ -72,7 +74,7 @@
   let downloadOpen = $state(false);
   let transferMessage = $state("");
 
-  let showChords = $state(true);
+  let displayMode = $state<SongDisplayMode>("chords");
   let chordNames = $state<ChordNameStyle>("source");
   let semitones = $state(0);
   let capo = $state(0);
@@ -188,8 +190,9 @@
         source = parseSong(requestedPath, text);
         songMetadata = metadata(source);
         capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
-        const savedMode = localStorage.getItem("musicociel.songMode");
-        showChords = savedMode !== "lyrics";
+        displayMode = songDisplayModeFromStorage(
+          localStorage.getItem("musicociel.songMode"),
+        );
         semitones = 0;
         const savedFontSize = localStorage.getItem("musicociel.fontSize");
         fontSize = songFontSizeFromStorage(
@@ -248,8 +251,9 @@
       source = parseSong(requestedPath, content.text);
       songMetadata = metadata(source);
       capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
-      const savedMode = localStorage.getItem("musicociel.songMode");
-      showChords = savedMode !== "lyrics";
+      displayMode = songDisplayModeFromStorage(
+        localStorage.getItem("musicociel.songMode"),
+      );
       semitones = 0;
       const savedFontSize = localStorage.getItem("musicociel.fontSize");
       fontSize = songFontSizeFromStorage(
@@ -271,9 +275,9 @@
     }
   }
 
-  function changeMode(value: boolean) {
-    showChords = value;
-    localStorage.setItem("musicociel.songMode", value ? "chords" : "lyrics");
+  function changeMode(value: SongDisplayMode) {
+    displayMode = value;
+    localStorage.setItem("musicociel.songMode", value);
   }
 
   function changeChordNames(value: ChordNameStyle) {
@@ -495,7 +499,7 @@
     >
       <div class="min-w-0 flex-1">
         <SongControls
-          {showChords}
+          mode={displayMode}
           {chordNames}
           sourceKey={songMetadata.key}
           {semitones}
@@ -532,7 +536,8 @@
     {#if source}
       <SongText
         song={source}
-        {showChords}
+        showChords={displayMode !== "lyrics"}
+        showScore={displayMode === "score"}
         sourceKey={songMetadata.key}
         {semitones}
         {capo}

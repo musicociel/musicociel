@@ -6,6 +6,7 @@
     defaultSongFontSize,
     songFontSizeFromStorage,
     type ChordNameStyle,
+    type SongDisplayMode,
   } from "#lib/song-layout";
   import { storeChordNameStyle } from "#lib/chord-style";
   import * as m from "#lib/paraglide/messages.js";
@@ -13,7 +14,7 @@
   import IconButton from "@musicociel/ui/IconButton.svelte";
 
   interface Props {
-    showChords: boolean;
+    displayMode: SongDisplayMode;
     chordNames: ChordNameStyle;
     transpose: number;
     capo: number;
@@ -25,7 +26,7 @@
   }
 
   let {
-    showChords = $bindable(),
+    displayMode = $bindable(),
     chordNames = $bindable(),
     transpose = $bindable(),
     capo = $bindable(),
@@ -43,7 +44,7 @@
   <div class="flex items-start justify-between gap-2">
     <div class="min-w-0 flex-1">
       <SongControls
-        {showChords}
+        mode={displayMode}
         {chordNames}
         {sourceKey}
         semitones={transpose}
@@ -54,11 +55,8 @@
         capoResetLabel={m.resetSongCapo()}
         {editHref}
         onModeChange={(value) => {
-          showChords = value;
-          localStorage.setItem(
-            "musicociel.songMode",
-            value ? "chords" : "lyrics",
-          );
+          displayMode = value;
+          localStorage.setItem("musicociel.songMode", value);
         }}
         onChordNamesChange={(value) => {
           chordNames = value;

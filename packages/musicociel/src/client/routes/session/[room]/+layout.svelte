@@ -104,8 +104,10 @@
     effectiveSourceKey,
     displayedSongKey as displayedKeyForChords,
     notationForChordNameStyle,
+    songDisplayModeFromStorage,
     songFontSizeFromStorage,
     type ChordNameStyle,
+    type SongDisplayMode,
   } from "#lib/song-layout";
   import { capoFromInput } from "#lib/capo";
   import {
@@ -226,7 +228,7 @@
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
   let transpose = $state(0);
   let capo = $state(0);
-  let showChords = $state(true);
+  let displayMode = $state<SongDisplayMode>("chords");
   let chordNames = $state<ChordNameStyle>("source");
   let fontSize = $state(20);
   const viewSettingsByEntry = new Map<
@@ -1347,9 +1349,9 @@
     if (targetPage !== undefined) songPage = targetPage;
   }
 
-  function changeMode(value: boolean) {
-    showChords = value;
-    localStorage.setItem("musicociel.songMode", value ? "chords" : "lyrics");
+  function changeMode(value: SongDisplayMode) {
+    displayMode = value;
+    localStorage.setItem("musicociel.songMode", value);
   }
 
   function changeChordNames(value: ChordNameStyle) {
@@ -1455,9 +1457,10 @@
       `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let entry: SessionPlanEntry;
     if (!isLocalSession && isLocalLibraryId(song.library)) {
+      const detectedFormat = songFormat(song.path, song.source);
       const type =
-        songFormat(song.path, song.source) === "opensong"
-          ? "opensong"
+        detectedFormat === "opensong" || detectedFormat === "abc"
+          ? detectedFormat
           : "chordpro";
       const parsedMeta = metadata(
         parseSongOrEmpty(song.path, song.source, type).song,
@@ -1650,7 +1653,9 @@
 
   function applySettingsFromStorage() {
     settingsOpen = localStorage.getItem("musicociel.settingsOpen") === "true";
-    showChords = localStorage.getItem("musicociel.songMode") !== "lyrics";
+    displayMode = songDisplayModeFromStorage(
+      localStorage.getItem("musicociel.songMode"),
+    );
     chordNames = storedChordNameStyle();
     const savedFontSize = localStorage.getItem("musicociel.fontSize");
     fontSize = songFontSizeFromStorage(
@@ -2179,7 +2184,7 @@
         <div class="flex items-start gap-2">
           <div class="min-w-0 flex-1">
             <SongControls
-              {showChords}
+              mode={displayMode}
               {chordNames}
               sourceKey={sessionDefaultKey}
               semitones={transpose}
@@ -2291,7 +2296,8 @@
               showPager={false}
               sourceKey={currentMetadata?.key}
               targetKey={sessionDefaultKey}
-              {showChords}
+              showChords={displayMode !== "lyrics"}
+              showScore={displayMode === "score"}
               semitones={transpose}
               {capo}
               displayNotation={notationForChordNameStyle(chordNames)}

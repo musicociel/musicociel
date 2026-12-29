@@ -133,6 +133,14 @@ describe("current-list store & setlist drafts", () => {
           },
           comment: "Softly",
         },
+        {
+          id: "inline-abc",
+          title: "Instrumental",
+          leadsheet: {
+            type: "abc",
+            content: "X:1\nT:Instrumental\nK:C\nC4",
+          },
+        },
       ],
     });
 
@@ -160,6 +168,14 @@ describe("current-list store & setlist drafts", () => {
           content: "{title: Closing Prayer}\n[G]Amen",
         },
         comment: "Softly",
+      },
+      {
+        id: "inline-abc",
+        title: "Instrumental",
+        leadsheet: {
+          type: "abc",
+          content: "X:1\nT:Instrumental\nK:C\nC4",
+        },
       },
     ]);
 

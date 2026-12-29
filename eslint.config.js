@@ -222,6 +222,7 @@ export default tseslint.config(
           patterns: [
             "@musicociel/chords",
             "@musicociel/chordpro",
+            "@musicociel/abc",
             "@musicociel/format",
             "musicociel",
             "svelte",

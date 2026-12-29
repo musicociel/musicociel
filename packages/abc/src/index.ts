@@ -1,0 +1,456 @@
+import { parseChord } from "@musicociel/chords";
+
+export interface AbcMetadata {
+  title?: string;
+  artist?: string;
+  key?: string;
+  tempo?: string;
+}
+
+function normalizeLineEndings(source: string): string {
+  return source.replace(/\r\n|\r/g, "\n");
+}
+
+function headerValue(line: string): string {
+  return stripAbcComment(line.slice(2)).replaceAll("\\%", "%").trim();
+}
+
+function parseTempo(value: string): string | undefined {
+  const explicit = /=\s*(\d+(?:\.\d+)?)/u.exec(value)?.[1];
+  const fallback = /\d+(?:\.\d+)?/u.exec(value)?.[0];
+  return explicit ?? fallback;
+}
+
+function parseKey(value: string): string | undefined {
+  const match = /^([A-G])([#♯]|b|♭)?([A-Za-z]*)/u.exec(value.trim());
+  if (!match) return undefined;
+  const accidental =
+    match[2] === "♯" ? "#" : match[2] === "♭" ? "b" : (match[2] ?? "");
+  const minor = /^(?:m|min|minor)$/iu.test(match[3] ?? "");
+  return `${match[1]}${accidental}${minor ? "m" : ""}`;
+}
+
+export function abcMetadata(source: string): AbcMetadata {
+  const metadata: AbcMetadata = {};
+  for (const line of normalizeLineEndings(source).split("\n")) {
+    const trimmed = line.trim();
+    const field = /^([TCKQ]):/u.exec(trimmed)?.[1];
+    if (!field) continue;
+    const value = headerValue(trimmed);
+    if (!value) continue;
+    if (field === "T" && metadata.title === undefined) metadata.title = value;
+    if (field === "C" && metadata.artist === undefined) metadata.artist = value;
+    if (field === "K" && metadata.key === undefined) {
+      const key = parseKey(value);
+      if (key) metadata.key = key;
+    }
+    if (field === "Q" && metadata.tempo === undefined) {
+      const tempo = parseTempo(value);
+      if (tempo) metadata.tempo = tempo;
+    }
+  }
+  return metadata;
+}
+
+const abcHeaderLinePattern = /^[A-Za-z]:/;
+
+function stripAbcComment(line: string): string {
+  for (let index = 0; index < line.length; index += 1) {
+    if (line[index] === "\\" && index + 1 < line.length) {
+      index += 1;
+      continue;
+    }
+    if (line[index] === "%") return line.slice(0, index);
+  }
+  return line;
+}
+
+function cleanAbcAlignedLyrics(text: string): string {
+  return text
+    .replaceAll("\\-", "\0")
+    .replaceAll("\\%", "%")
+    .replaceAll("~", " ")
+    .replace(/[*_|]/g, " ")
+    .replace(/\s*-\s*/g, "")
+    .replaceAll("\0", "-")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+export function extractAbcLyrics(abcSource: string): string[] {
+  const rawLines = normalizeLineEndings(abcSource).split("\n");
+  const verseGroups: string[][] = [];
+  const endLyrics: string[] = [];
+  let verseIndex = 0;
+  let pendingAligned: string | undefined;
+
+  const flushAligned = () => {
+    if (pendingAligned === undefined) return;
+    const cleaned = cleanAbcAlignedLyrics(pendingAligned);
+    pendingAligned = undefined;
+    if (cleaned) {
+      const group = (verseGroups[verseIndex] ??= []);
+      group.push(cleaned);
+    }
+    verseIndex += 1;
+  };
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (pendingAligned !== undefined) {
+      const body = stripAbcComment(trimmed);
+      if (body.endsWith("\\")) {
+        pendingAligned += ` ${body.slice(0, -1)}`;
+        continue;
+      }
+      pendingAligned += ` ${body}`;
+      flushAligned();
+      continue;
+    }
+
+    if (/^w:/u.test(trimmed)) {
+      const body = stripAbcComment(trimmed.slice(2));
+      if (body.endsWith("\\")) {
+        pendingAligned = body.slice(0, -1);
+      } else {
+        pendingAligned = body;
+        flushAligned();
+      }
+      continue;
+    }
+
+    if (/^W:/u.test(trimmed)) {
+      const body = stripAbcComment(trimmed.slice(2))
+        .replaceAll("\\%", "%")
+        .trim();
+      if (body) endLyrics.push(body);
+      continue;
+    }
+
+    if (!trimmed || trimmed.startsWith("%")) continue;
+    if (abcHeaderLinePattern.test(trimmed)) continue;
+    verseIndex = 0;
+  }
+
+  flushAligned();
+  return [...verseGroups.flat(), ...endLyrics];
+}
+
+export interface AbcLeadsheetSegment {
+  chord?: string;
+  lyrics: string;
+}
+
+export interface AbcLeadsheetLine {
+  segments: AbcLeadsheetSegment[];
+}
+
+interface AbcMusicEvent {
+  bar: number;
+  chord?: string;
+}
+
+function validChordName(value: string): string | undefined {
+  const unpositioned = value.trim().replace(/^[\^_<>@]/u, "");
+  for (const part of unpositioned.split("\\n")) {
+    const chord = part.trim();
+    if (
+      chord &&
+      (parseChord(chord) ??
+        parseChord(chord, { notation: "latin" }) ??
+        parseChord(chord, { notation: "german" }))
+    )
+      return chord;
+  }
+  return undefined;
+}
+
+function scanMusicEvents(line: string): AbcMusicEvent[] {
+  const events: AbcMusicEvent[] = [];
+  let bar = 0;
+  let pendingChord: string | undefined;
+  let index = 0;
+
+  const pushEvent = () => {
+    events.push({ bar, ...(pendingChord ? { chord: pendingChord } : {}) });
+    pendingChord = undefined;
+  };
+
+  while (index < line.length) {
+    const character = line[index]!;
+    if (/\s/u.test(character)) {
+      index += 1;
+      continue;
+    }
+    if (character === "%") break;
+    if (character === '"') {
+      const end = line.indexOf('"', index + 1);
+      if (end < 0) break;
+      const chord = validChordName(line.slice(index + 1, end));
+      if (chord) pendingChord = chord;
+      index = end + 1;
+      continue;
+    }
+    if (character === "{") {
+      const end = line.indexOf("}", index + 1);
+      index = end < 0 ? line.length : end + 1;
+      continue;
+    }
+    if (character === "!") {
+      const end = line.indexOf("!", index + 1);
+      index = end < 0 ? index + 1 : end + 1;
+      continue;
+    }
+    if (character === "[") {
+      const end = line.indexOf("]", index + 1);
+      if (end > index) {
+        const content = line.slice(index + 1, end);
+        if (
+          !content.includes(":") &&
+          /^\s*(?:\^{1,2}|_{1,2}|=)?[A-Ga-g]/u.test(content)
+        )
+          pushEvent();
+        index = end + 1;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+    if (character === "|") {
+      if (line[index - 1] !== "|") bar += 1;
+      index += 1;
+      continue;
+    }
+
+    const rest = /^(?<rest>[zxZX])(?<duration>\d*(?:\/\d*)?|\/+\d*)?/u.exec(
+      line.slice(index),
+    );
+    if (rest) {
+      pushEvent();
+      index += rest[0].length;
+      continue;
+    }
+
+    const note =
+      /^(?<accidental>\^{1,2}|_{1,2}|=)?(?<note>[A-Ga-g])(?<octave>[,']*)(?<duration>\d*(?:\/\d*)?|\/+\d*)?/u.exec(
+        line.slice(index),
+      );
+    if (note) {
+      pushEvent();
+      index += note[0].length;
+      continue;
+    }
+    index += 1;
+  }
+  return events;
+}
+
+interface AbcLyricToken {
+  text: string;
+  eventIndex: number;
+  trailingSpace: boolean;
+}
+
+function splitLyricHyphens(word: string): string[] {
+  return word
+    .replaceAll("\\-", "\0")
+    .split("-")
+    .map((piece) => piece.replaceAll("\0", "-"));
+}
+
+function parseLyricTokens(
+  text: string,
+  events: readonly AbcMusicEvent[],
+): AbcLyricToken[] {
+  const tokens: AbcLyricToken[] = [];
+  let eventIndex = 0;
+  const words = [...text.matchAll(/\S+/gu)];
+  for (const wordMatch of words) {
+    const word = wordMatch[0].replaceAll("\\%", "%").replaceAll("~", " ");
+    if (word === "|") {
+      const currentBar = eventIndex > 0 ? events[eventIndex - 1]?.bar : -1;
+      const nextEvent = events.findIndex(
+        (event, index) => index >= eventIndex && event.bar > (currentBar ?? -1),
+      );
+      eventIndex = nextEvent >= 0 ? nextEvent : events.length;
+      continue;
+    }
+
+    const underscoreCount = (word.match(/_/gu) ?? []).length;
+    const withoutUnderscores = word.replaceAll("_", "");
+    const pieces = splitLyricHyphens(withoutUnderscores);
+    const tokenCountBefore = tokens.length;
+    for (const piece of pieces) {
+      if (piece === "*") {
+        eventIndex += 1;
+        continue;
+      }
+      if (piece) {
+        tokens.push({
+          text: piece,
+          eventIndex,
+          trailingSpace: false,
+        });
+      }
+      eventIndex += 1;
+    }
+    eventIndex += underscoreCount;
+    if (tokens.length > tokenCountBefore) {
+      const end = (wordMatch.index ?? 0) + wordMatch[0].length;
+      tokens[tokens.length - 1]!.trailingSpace = /\s/u.test(text[end] ?? "");
+    }
+  }
+  return tokens;
+}
+
+function leadsheetLine(
+  events: readonly AbcMusicEvent[],
+  text: string,
+): AbcLeadsheetLine | undefined {
+  const tokens = parseLyricTokens(text, events);
+  const segments: AbcLeadsheetSegment[] = [];
+  let current: AbcLeadsheetSegment | undefined;
+  let scanIndex = 0;
+  let latestChord: string | undefined;
+  let activeChord: string | undefined;
+
+  for (const token of tokens) {
+    while (scanIndex <= token.eventIndex && scanIndex < events.length) {
+      latestChord = events[scanIndex]?.chord ?? latestChord;
+      scanIndex += 1;
+    }
+    if (latestChord && latestChord !== activeChord) {
+      if (current?.lyrics) segments.push(current);
+      current = { chord: latestChord, lyrics: "" };
+      activeChord = latestChord;
+    }
+    current ??= { lyrics: "" };
+    current.lyrics += `${token.text}${token.trailingSpace ? " " : ""}`;
+  }
+  if (current?.lyrics) segments.push(current);
+  return segments.length ? { segments } : undefined;
+}
+
+function chordOnlyLine(
+  events: readonly AbcMusicEvent[],
+): AbcLeadsheetLine | undefined {
+  const segments: AbcLeadsheetSegment[] = [];
+  for (const event of events) {
+    if (!event.chord || event.chord === segments.at(-1)?.chord) continue;
+    segments.push({ chord: event.chord, lyrics: "" });
+  }
+  return segments.length ? { segments } : undefined;
+}
+
+interface AlignedLyrics {
+  events: readonly AbcMusicEvent[];
+  text: string;
+}
+
+/**
+ * Extracts a lightweight textual leadsheet from single-voice ABC notation.
+ * Chord annotations are aligned to `w:` lyrics by their note positions. Music
+ * rows without lyrics become chord-only rows. This is intentionally heuristic
+ * rather than a full ABC engraving parser.
+ */
+export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
+  const rawLines = normalizeLineEndings(abcSource).split("\n");
+  const lines: AbcLeadsheetLine[] = [];
+  let inTuneHeader = false;
+  let pendingMusic: { events: AbcMusicEvent[]; used: boolean } | undefined;
+  let pendingAligned: AlignedLyrics | undefined;
+
+  const flushUnusedMusic = () => {
+    if (!pendingMusic || pendingMusic.used) return;
+    const line = chordOnlyLine(pendingMusic.events);
+    if (line) lines.push(line);
+  };
+  const flushPending = () => {
+    if (!pendingAligned) return;
+    const line = leadsheetLine(pendingAligned.events, pendingAligned.text);
+    if (line) lines.push(line);
+    pendingAligned = undefined;
+  };
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (pendingAligned) {
+      const body = stripAbcComment(trimmed);
+      if (body.endsWith("\\")) {
+        pendingAligned.text += ` ${body.slice(0, -1)}`;
+        continue;
+      }
+      pendingAligned.text += ` ${body}`;
+      flushPending();
+      continue;
+    }
+
+    if (/^X:/u.test(trimmed)) {
+      flushUnusedMusic();
+      pendingMusic = undefined;
+      inTuneHeader = true;
+      continue;
+    }
+    if (/^w:/u.test(trimmed)) {
+      if (!pendingMusic) continue;
+      pendingMusic.used = true;
+      const body = stripAbcComment(trimmed.slice(2));
+      if (body.endsWith("\\")) {
+        pendingAligned = {
+          events: pendingMusic.events,
+          text: body.slice(0, -1),
+        };
+      } else {
+        const line = leadsheetLine(pendingMusic.events, body);
+        if (line) lines.push(line);
+      }
+      continue;
+    }
+    if (/^W:/u.test(trimmed)) {
+      flushUnusedMusic();
+      pendingMusic = undefined;
+      const body = stripAbcComment(trimmed.slice(2))
+        .replaceAll("\\%", "%")
+        .trim();
+      if (body) lines.push({ segments: [{ lyrics: body }] });
+      continue;
+    }
+    if (/^K:/u.test(trimmed)) {
+      inTuneHeader = false;
+      continue;
+    }
+    if (inTuneHeader || abcHeaderLinePattern.test(trimmed)) continue;
+
+    const music = stripAbcComment(trimmed).trim();
+    if (music) {
+      flushUnusedMusic();
+      pendingMusic = { events: scanMusicEvents(music), used: false };
+    }
+  }
+  flushPending();
+  flushUnusedMusic();
+  return lines;
+}
+
+function chordProValue(value: string): string {
+  return value.replace(/[{}]/gu, "").trim();
+}
+
+function directive(name: string, value: string | undefined): string[] {
+  return value ? [`{${name}: ${chordProValue(value)}}`] : [];
+}
+
+export function abcToChordPro(source: string): string {
+  const metadata = abcMetadata(source);
+  return [
+    ...directive("title", metadata.title),
+    ...directive("artist", metadata.artist),
+    ...directive("key", metadata.key),
+    ...directive("tempo", metadata.tempo),
+    "",
+    "{start_of_abc}",
+    normalizeLineEndings(source).trim(),
+    "{end_of_abc}",
+    "",
+  ].join("\n");
+}

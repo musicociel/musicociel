@@ -62,6 +62,7 @@ describe("library scanning", () => {
       songFormat("large.xml", `<song>${"x".repeat(1024 * 1024)}</song>`),
     ).toBeUndefined();
     expect(songFormat("song.cho")).toBe("chordpro");
+    expect(songFormat("song.abc")).toBe("abc");
     expect(parseSong("quiet.xml", openSongXml).lines).toContainEqual(
       expect.objectContaining({ type: "directive", name: "start_of_verse" }),
     );
@@ -70,9 +71,11 @@ describe("library scanning", () => {
     ).toThrow("Invalid OpenSong XML");
   });
 
-  it("scans chordpro and sniffed OpenSong files but ignores unrelated XML", async () => {
+  it("scans chordpro, ABC, and sniffed OpenSong files but ignores unrelated XML", async () => {
+    const abc = "X:1\nT:ABC Title\nC:ABC Composer\nM:4/4\nK:G\nG4\n";
     const contents = new Map([
       ["known.cho", "{title: ChordPro Title}\nLyrics\n"],
+      ["tune.abc", abc],
       ["quiet.opensong", openSongXml],
       ["quiet.xml", openSongXml],
       ["extensionless", openSongXml],
@@ -90,6 +93,7 @@ describe("library scanning", () => {
 
     expect(scan.songs.map(({ path, title }) => ({ path, title }))).toEqual([
       { path: "known.cho", title: "ChordPro Title" },
+      { path: "tune.abc", title: "ABC Title" },
       { path: "quiet.opensong", title: "Quiet Beacon" },
       { path: "quiet.xml", title: "Quiet Beacon" },
       { path: "extensionless", title: "Quiet Beacon" },

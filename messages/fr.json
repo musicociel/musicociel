@@ -827,5 +827,7 @@
   "rightLocalPassword": "Mot de passe local",
   "rightOidcSignIn": "Connexion avec {provider}",
   "scopeAuthentication": "Authentification",
-  "scopeOidcProviderName": "Fournisseur OIDC « {name} »"
+  "scopeOidcProviderName": "Fournisseur OIDC « {name} »",
+  "score": "Partition",
+  "formatABC": "Notation ABC"
 }

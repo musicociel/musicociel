@@ -18,6 +18,7 @@ export function contentFormat(content: string): SongFormat {
 }
 
 export function convertSong(content: string, format: SongFormat): Conversion {
+  if (format === "abc") throw new Error("ABC conversion is not supported");
   if (contentFormat(content) === format)
     return { content, format, warnings: [] };
   if (format === "opensong") {
@@ -30,7 +31,7 @@ export function convertSong(content: string, format: SongFormat): Conversion {
 
 export function ensureSongExtension(path: string, format: SongFormat): string {
   if (songFormat(path) === format) return path;
-  return `${path}.${format === "opensong" ? "opensong" : "cho"}`;
+  return `${path}.${format === "opensong" ? "opensong" : format === "abc" ? "abc" : "cho"}`;
 }
 
 export function convertedPath(path: string, format: SongFormat): string {

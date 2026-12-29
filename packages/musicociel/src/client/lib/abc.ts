@@ -1,91 +1,11 @@
 import { parseChord, transposeChord, type Notation } from "@musicociel/chords";
 import { clampKeyTranspose, keyTransposition } from "./song-layout.js";
 
+export { extractAbcLeadsheet, extractAbcLyrics } from "@musicociel/abc";
+
 const abcHeaderLinePattern = /^[A-Za-z]:/;
 const abcPositionalAnnotationPattern = /^[\^_<>@]/;
 const abcQuotedPattern = /"([^"\r\n]*)"/g;
-
-function stripAbcComment(line: string): string {
-  for (let index = 0; index < line.length; index += 1) {
-    if (line[index] === "\\" && index + 1 < line.length) {
-      index += 1;
-      continue;
-    }
-    if (line[index] === "%") return line.slice(0, index);
-  }
-  return line;
-}
-
-function cleanAbcAlignedLyrics(text: string): string {
-  return text
-    .replaceAll("\\-", "\0")
-    .replaceAll("\\%", "%")
-    .replaceAll("~", " ")
-    .replace(/[*_|]/g, " ")
-    .replace(/\s*-\s*/g, "")
-    .replaceAll("\0", "-")
-    .replace(/\s+/gu, " ")
-    .trim();
-}
-
-export function extractAbcLyrics(abcSource: string): string[] {
-  const rawLines = abcSource.split(/\r\n|\n\r|\r|\n/);
-  const verseGroups: string[][] = [];
-  const endLyrics: string[] = [];
-  let verseIndex = 0;
-  let pendingAligned: string | undefined;
-
-  const flushAligned = () => {
-    if (pendingAligned === undefined) return;
-    const cleaned = cleanAbcAlignedLyrics(pendingAligned);
-    pendingAligned = undefined;
-    if (cleaned) {
-      const group = (verseGroups[verseIndex] ??= []);
-      group.push(cleaned);
-    }
-    verseIndex += 1;
-  };
-
-  for (const rawLine of rawLines) {
-    const trimmed = rawLine.trim();
-    if (pendingAligned !== undefined) {
-      const body = stripAbcComment(trimmed);
-      if (body.endsWith("\\")) {
-        pendingAligned += ` ${body.slice(0, -1)}`;
-        continue;
-      }
-      pendingAligned += ` ${body}`;
-      flushAligned();
-      continue;
-    }
-
-    if (/^w:/u.test(trimmed)) {
-      const body = stripAbcComment(trimmed.slice(2));
-      if (body.endsWith("\\")) {
-        pendingAligned = body.slice(0, -1);
-      } else {
-        pendingAligned = body;
-        flushAligned();
-      }
-      continue;
-    }
-
-    if (/^W:/u.test(trimmed)) {
-      const body = stripAbcComment(trimmed.slice(2))
-        .replaceAll("\\%", "%")
-        .trim();
-      if (body) endLyrics.push(body);
-      continue;
-    }
-
-    if (!trimmed || trimmed.startsWith("%")) continue;
-    if (abcHeaderLinePattern.test(trimmed)) continue;
-    verseIndex = 0;
-  }
-
-  flushAligned();
-  return [...verseGroups.flat(), ...endLyrics];
-}
 
 export function abcTransposition(
   sourceKey: string | undefined,

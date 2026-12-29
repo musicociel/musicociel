@@ -1,6 +1,9 @@
 import { LiveClient } from "@musicociel/live/client";
 import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
-import type { SessionPlanEntry } from "../../protocol/index.js";
+import type {
+  InlineLeadsheet,
+  SessionPlanEntry,
+} from "../../protocol/index.js";
 import { apiErrorMessage } from "./api-errors.js";
 import * as m from "./paraglide/messages.js";
 import {
@@ -482,7 +485,7 @@ export async function addToCurrentSession(
         artist?: string;
       }
     | {
-        leadsheet: { type: "chordpro" | "opensong"; content: string };
+        leadsheet: InlineLeadsheet;
         title?: string;
         artist?: string;
       },

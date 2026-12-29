@@ -18,6 +18,7 @@
   import Drawer from "@musicociel/ui/Drawer.svelte";
   import {
     isLibraryPlanEntry,
+    type InlineLeadsheet,
     type SessionPlanEntry,
   } from "../../../../protocol/index.js";
 
@@ -75,10 +76,7 @@
     saving = true;
     try {
       const targetIsLocal = isLocalLibraryId(library);
-      const inlineForLocal: Record<
-        string,
-        { type: "chordpro" | "opensong"; content: string }
-      > = {};
+      const inlineForLocal: Record<string, InlineLeadsheet> = {};
       if (!targetIsLocal) {
         for (const entry of plan) {
           if (isLibraryPlanEntry(entry) && isLocalLibraryId(entry.library)) {

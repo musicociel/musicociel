@@ -1,4 +1,4 @@
-export type InlineLeadsheetType = "chordpro" | "opensong";
+export type InlineLeadsheetType = "chordpro" | "opensong" | "abc";
 
 export interface InlineLeadsheet {
   type: InlineLeadsheetType;
@@ -9,7 +9,9 @@ function isInlineLeadsheet(value: unknown): value is InlineLeadsheet {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Record<string, unknown>;
   return (
-    (candidate.type === "chordpro" || candidate.type === "opensong") &&
+    (candidate.type === "chordpro" ||
+      candidate.type === "opensong" ||
+      candidate.type === "abc") &&
     typeof candidate.content === "string"
   );
 }

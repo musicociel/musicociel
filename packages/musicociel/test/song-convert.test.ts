@@ -23,6 +23,9 @@ describe("song conversion", () => {
     expect(convertedPath("a.d/b", "chordpro")).toBe("a.d/b.cho");
     expect(convertedPath("a/", "opensong")).toBe("a/");
     expect(convertedPath("b.cho", "chordpro")).toBe("b.cho");
+    expect(() => convertSong("X:1\nK:C\nC4\n", "abc")).toThrow("not supported");
+    expect(convertedPath("b", "abc")).toBe("b.abc");
+    expect(convertedPath("b.abc", "abc")).toBe("b.abc");
   });
 });
 

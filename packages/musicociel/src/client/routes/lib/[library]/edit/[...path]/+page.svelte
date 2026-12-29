@@ -35,6 +35,9 @@
   const startFolder = appLinkParams(page.url.hash).get("folder");
   let path = $state(startFolder ? `${startFolder}/` : "");
   const initialSource = `{title: ${m.newSong()}}\n\n`;
+  const initialAbcSource = `X:1\nT: ${m.newSong()}\nM:4/4\nL:1/4\nK:C\n`;
+  const templateForFormat = (format: SongFormat | undefined) =>
+    format === "abc" ? initialAbcSource : initialSource;
   let source = $state(initialSource);
   let baselineSource = $state(initialSource);
   let baselinePath = $state("");
@@ -132,6 +135,19 @@
     }
   }
 
+  $effect(() => {
+    if (!creating || !loaded) return;
+    const pathFormat = songFormat(path);
+    if (pathFormat !== "abc" && sourceFormat !== "abc") return;
+    if (pathFormat === sourceFormat) return;
+    const nextFormat = pathFormat === "abc" ? "abc" : "chordpro";
+    if (source === templateForFormat(sourceFormat)) {
+      source = templateForFormat(nextFormat);
+    }
+    sourceFormat = nextFormat;
+    song = parsePreview(path, source, sourceFormat);
+  });
+
   function updateSource(value: string) {
     source = value;
     song = parsePreview(path, source);
@@ -190,9 +206,11 @@
       return;
     }
     const newFile = creating || converted;
-    const savePath = newFile
-      ? ensureSongExtension(path, sourceFormat ?? "chordpro")
-      : path;
+    const saveFormat =
+      creating && songFormat(path) === "abc"
+        ? "abc"
+        : (sourceFormat ?? "chordpro");
+    const savePath = newFile ? ensureSongExtension(path, saveFormat) : path;
     path = savePath;
     const sentSource = source;
     const sentPath = savePath;

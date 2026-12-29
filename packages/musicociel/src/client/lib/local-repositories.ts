@@ -22,7 +22,7 @@ export const OPENED_FILES_LIBRARY_ID = "local:files";
 export const LOCAL_FOLDER_PREFIX = "local:folder:";
 
 export const LOCAL_FILE_ACCEPT =
-  ".cho,.chordpro,.chopro,.crd,.pro,.opensong,.xml,.musicociel,.txt";
+  ".cho,.chordpro,.chopro,.crd,.pro,.abc,.opensong,.xml,.musicociel,.txt";
 
 export interface LocalLibraryDescriptor {
   id: string;
@@ -304,7 +304,7 @@ export class LocalRepositoryManager {
       multiple: true,
       types: [
         {
-          description: "Musicociel, ChordPro, OpenSong",
+          description: "Musicociel, ChordPro, ABC, OpenSong",
           accept: {
             "text/plain": [
               ".cho",
@@ -312,6 +312,7 @@ export class LocalRepositoryManager {
               ".chopro",
               ".crd",
               ".pro",
+              ".abc",
               ".opensong",
               ".musicociel",
               ".txt",

@@ -182,7 +182,7 @@
         />
       </label>
 
-      {#if original}
+      {#if original && original !== "abc"}
         <SongFormatSelect value={format} onChange={chooseFormat} />
         <ConversionWarnings warnings={conversion?.warnings ?? []} />
         {#if conversion === null}

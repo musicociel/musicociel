@@ -102,6 +102,14 @@ describe("session protocol", () => {
     };
 
     expect(isSessionPlan([inlineEntry, libraryEntry])).toBe(true);
+    expect(
+      isSessionPlan([
+        {
+          id: "inline-abc",
+          leadsheet: { type: "abc", content: "X:1\nK:C\nC4" },
+        },
+      ]),
+    ).toBe(true);
     expect(isInlinePlanEntry(inlineEntry)).toBe(true);
     expect(isLibraryPlanEntry(inlineEntry)).toBe(false);
     expect(isInlinePlanEntry(libraryEntry)).toBe(false);
