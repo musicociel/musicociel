@@ -1474,6 +1474,64 @@ describe("Musicociel server", () => {
     }
   });
 
+  it("compresses immutable static assets with content negotiation", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-compress-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    const html = await (await fetch(`${baseUrl}/`)).text();
+    const assetPath = html.match(
+      /href="\.\/(_app\/immutable\/[^"]+\.js)"/,
+    )?.[1];
+    expect(assetPath).toBeDefined();
+    const assetUrl = `${baseUrl}/${assetPath}`;
+    const identity = await fetch(assetUrl, {
+      headers: { "Accept-Encoding": "identity" },
+    });
+    expect(identity.status).toBe(200);
+    expect(identity.headers.get("content-encoding")).toBeNull();
+    const uncompressedLength = Number(identity.headers.get("content-length"));
+    expect(uncompressedLength).toBeGreaterThan(512);
+
+    const brotli = await fetch(assetUrl, {
+      headers: { "Accept-Encoding": "gzip;q=0.5, br;q=1" },
+    });
+    expect(brotli.status).toBe(200);
+    expect(brotli.headers.get("content-encoding")).toBe("br");
+    expect(brotli.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(brotli.headers.get("vary")).toBe("Accept-Encoding");
+    expect(Number(brotli.headers.get("content-length"))).toBeLessThan(
+      uncompressedLength,
+    );
+    expect(await brotli.text()).toBe(await identity.text());
+
+    const gzip = await fetch(assetUrl, {
+      headers: { "Accept-Encoding": "gzip" },
+    });
+    expect(gzip.headers.get("content-encoding")).toBe("gzip");
+
+    const cachedBrotli = await fetch(assetUrl, {
+      headers: { "Accept-Encoding": "br" },
+    });
+    expect(cachedBrotli.headers.get("content-encoding")).toBe("br");
+    expect(cachedBrotli.headers.get("content-length")).toBe(
+      brotli.headers.get("content-length"),
+    );
+
+    const noCompression = await fetch(assetUrl, {
+      headers: { "Accept-Encoding": "br;q=0, gzip;q=0" },
+    });
+    expect(noCompression.headers.get("content-encoding")).toBeNull();
+  });
+
   it("serves generated ui.yml and applies strict --ui feature overrides", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-ui-config-"));
     directories.push(dataDir);

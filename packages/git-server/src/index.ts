@@ -26,6 +26,16 @@ import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { promisify } from "node:util";
 import { createGunzip } from "node:zlib";
+import {
+  compressContent,
+  negotiateContentEncoding,
+} from "./content-encoding.js";
+
+export {
+  compressContent,
+  negotiateContentEncoding,
+} from "./content-encoding.js";
+export type { ContentEncoding } from "./content-encoding.js";
 
 const exec = promisify(execFile);
 const gitEnv = {
@@ -1049,25 +1059,33 @@ export function createReadApi(
           .writeHead(304, {
             ETag: etag,
             "Cache-Control": "no-cache",
+            Vary: "Accept-Encoding",
           })
           .end();
         return true;
       }
       const files = await library.listFiles(commit);
+      const json = JSON.stringify({
+        format: 1,
+        version: commit,
+        generated: new Date().toISOString(),
+        base: `at/${commit}/`,
+        files,
+      });
+      const encoding =
+        json.length >= 512
+          ? negotiateContentEncoding(req.headers["accept-encoding"])
+          : undefined;
+      const body = encoding ? await compressContent(json, encoding) : json;
       res.writeHead(200, {
         "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(body),
         ETag: etag,
         "Cache-Control": "no-cache",
+        Vary: "Accept-Encoding",
+        ...(encoding ? { "Content-Encoding": encoding } : {}),
       });
-      res.end(
-        JSON.stringify({
-          format: 1,
-          version: commit,
-          generated: new Date().toISOString(),
-          base: `at/${commit}/`,
-          files,
-        }),
-      );
+      res.end(body);
       return true;
     }
     const isReadMethod = req.method === "GET" || req.method === "HEAD";

@@ -48,6 +48,7 @@ import {
 import { createAuthUiHandler } from "@musicociel/auth-ui/server";
 import { authUiAssets } from "./auth-ui-assets.js";
 import {
+  compressContent,
   ConflictError,
   createReadApi,
   DirtyError,
@@ -55,11 +56,15 @@ import {
   IgnoredPathError,
   IsDirectoryError,
   isGitObjectId,
+  negotiateContentEncoding,
   NotFoundError,
   openWorkingCopy,
   ProtectedPathError,
 } from "@musicociel/git-server";
-import type { WorkingCopy as GitWorkingCopy } from "@musicociel/git-server";
+import type {
+  ContentEncoding,
+  WorkingCopy as GitWorkingCopy,
+} from "@musicociel/git-server";
 import {
   ensureGitattributesLfs,
   formatLfsPointer,
@@ -598,6 +603,54 @@ function validLibraryName(name: string): boolean {
   return /^[a-z0-9](?:[a-z0-9_-]{0,62})$/i.test(name);
 }
 
+type StaticContentEncoding = ContentEncoding;
+
+interface StaticFileCacheEntry {
+  size: number;
+  mtimeMs: number;
+  encodings: Partial<Record<StaticContentEncoding, Buffer>>;
+}
+
+const staticFileCache = new Map<string, StaticFileCacheEntry>();
+
+function compressibleStaticType(contentType: string): boolean {
+  return (
+    contentType.startsWith("text/") ||
+    contentType.includes("json") ||
+    contentType === "image/svg+xml"
+  );
+}
+
+async function compressStaticFile(
+  path: string,
+  fileStat: { size: number; mtimeMs: number },
+  encoding: StaticContentEncoding,
+): Promise<Buffer> {
+  const cached = staticFileCache.get(path);
+  const current =
+    cached?.size === fileStat.size && cached.mtimeMs === fileStat.mtimeMs
+      ? cached
+      : undefined;
+  const hit = current?.encodings[encoding];
+  if (hit) return hit;
+  const bytes = await readFile(path);
+  const compressed = await compressContent(bytes, encoding);
+  const latest = staticFileCache.get(path);
+  const latestCurrent =
+    latest?.size === fileStat.size && latest.mtimeMs === fileStat.mtimeMs
+      ? latest
+      : undefined;
+  staticFileCache.set(path, {
+    size: fileStat.size,
+    mtimeMs: fileStat.mtimeMs,
+    encodings: {
+      ...latestCurrent?.encodings,
+      [encoding]: compressed,
+    },
+  });
+  return compressed;
+}
+
 async function serveStatic(
   req: IncomingMessage,
   res: ServerResponse,
@@ -651,11 +704,27 @@ async function serveStatic(
     return;
   }
   try {
-    const bytes = await readFile(resolved);
+    const fileStat = await stat(resolved);
+    if (!fileStat.isFile()) throw new Error("Not a file");
+    const contentType = mimeType(resolved);
+    const encoding =
+      fileStat.size >= 512 && compressibleStaticType(contentType)
+        ? negotiateContentEncoding(req.headers["accept-encoding"])
+        : undefined;
+    const bytes = encoding
+      ? await compressStaticFile(resolved, fileStat, encoding)
+      : await readFile(resolved);
+    const immutable = requested.startsWith("_app/immutable/");
     res
       .writeHead(200, {
-        "Content-Type": mimeType(resolved),
+        "Content-Type": contentType,
+        "Content-Length": bytes.byteLength,
         "X-Content-Type-Options": "nosniff",
+        Vary: "Accept-Encoding",
+        ...(encoding ? { "Content-Encoding": encoding } : {}),
+        ...(immutable
+          ? { "Cache-Control": "public, max-age=31536000, immutable" }
+          : {}),
       })
       .end(bytes);
   } catch {

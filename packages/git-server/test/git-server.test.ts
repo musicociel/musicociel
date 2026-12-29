@@ -27,6 +27,7 @@ import {
   GitError,
   handleSmartHttp,
   IsDirectoryError,
+  negotiateContentEncoding,
   NotFoundError,
   openWorkingCopy,
   ProtectedPathError,
@@ -172,6 +173,74 @@ describe("git working copies", () => {
       expect(notModified.headers.get("cache-control")).toBe(
         "private, max-age=31536000, immutable",
       );
+    } finally {
+      await close();
+    }
+  });
+
+  it("negotiates Brotli and gzip qualities explicitly", () => {
+    expect(negotiateContentEncoding(undefined)).toBeUndefined();
+    expect(negotiateContentEncoding("gzip, br")).toBe("br");
+    expect(negotiateContentEncoding("br;q=0.1, gzip;q=0.9")).toBe("gzip");
+    expect(negotiateContentEncoding("br;q=0, *")).toBe("gzip");
+    expect(negotiateContentEncoding("gzip;q=0, *")).toBe("br");
+    expect(negotiateContentEncoding("br;q=0, gzip;q=0")).toBeUndefined();
+  });
+
+  it("compresses large publication manifests with content negotiation", async () => {
+    const dir = await tempDir();
+    for (let index = 0; index < 12; index += 1) {
+      await writeFile(join(dir, `song-${index}.cho`), `song ${index}`);
+    }
+    const repo = await openWorkingCopy(dir, { init: true });
+    const { url, close } = await startReadApiServer(
+      createReadApi(new Map([["choir", repo]])),
+    );
+    const head = await repo.head();
+    try {
+      const manifestUrl = `${url}/api/libraries/choir/publication.json`;
+      const identity = await fetch(manifestUrl, {
+        headers: { "Accept-Encoding": "identity" },
+      });
+      expect(identity.status).toBe(200);
+      expect(identity.headers.get("content-encoding")).toBeNull();
+      const uncompressedLength = Number(identity.headers.get("content-length"));
+      expect(uncompressedLength).toBeGreaterThan(512);
+
+      const brotli = await fetch(manifestUrl, {
+        headers: { "Accept-Encoding": "gzip;q=0.5, br;q=1" },
+      });
+      expect(brotli.status).toBe(200);
+      expect(brotli.headers.get("content-encoding")).toBe("br");
+      expect(brotli.headers.get("vary")).toBe("Accept-Encoding");
+      expect(brotli.headers.get("cache-control")).toBe("no-cache");
+      expect(Number(brotli.headers.get("content-length"))).toBeLessThan(
+        uncompressedLength,
+      );
+      const identityJson = (await identity.json()) as {
+        version: string;
+        files: unknown[];
+      };
+      const brotliJson = (await brotli.json()) as {
+        version: string;
+        files: unknown[];
+      };
+      expect(brotliJson.version).toBe(identityJson.version);
+      expect(brotliJson.files).toEqual(identityJson.files);
+
+      const gzip = await fetch(manifestUrl, {
+        headers: { "Accept-Encoding": "gzip" },
+      });
+      expect(gzip.headers.get("content-encoding")).toBe("gzip");
+
+      const notModified = await fetch(manifestUrl, {
+        headers: {
+          "Accept-Encoding": "br",
+          "If-None-Match": `"${head}"`,
+        },
+      });
+      expect(notModified.status).toBe(304);
+      expect(notModified.headers.get("vary")).toBe("Accept-Encoding");
     } finally {
       await close();
     }
