@@ -80,6 +80,40 @@ w:la * la la
     ]);
   });
 
+  it("does not count rests as lyric anchors", () => {
+    expect(
+      extractAbcLeadsheet(`X:1
+K:C
+"C"C z "G"D E |
+w:la la la
+`),
+    ).toEqual([
+      {
+        segments: [
+          { chord: "C", lyrics: "la " },
+          { chord: "G", lyrics: "la la" },
+        ],
+      },
+    ]);
+  });
+
+  it("matches abcjs explicit-skip behavior across rests", () => {
+    expect(
+      extractAbcLeadsheet(`X:1
+K:C
+"C"C z "G"D E |
+w:one * * two
+`),
+    ).toEqual([
+      {
+        segments: [
+          { chord: "C", lyrics: "one " },
+          { chord: "G", lyrics: "two" },
+        ],
+      },
+    ]);
+  });
+
   it("accepts latin and german chord spellings", () => {
     expect(
       extractAbcLeadsheet(`X:1
@@ -119,6 +153,20 @@ w:la la
           { chord: "G", lyrics: "la " },
           { chord: "C", lyrics: "la" },
         ],
+      },
+    ]);
+  });
+
+  it("keeps words joined across trailing hyphens and skipped notes", () => {
+    expect(
+      extractAbcLeadsheet(`X:1
+K:C
+"C"C D E F |
+w:Ag- * neau com-plet
+`),
+    ).toEqual([
+      {
+        segments: [{ chord: "C", lyrics: "Agneau complet" }],
       },
     ]);
   });

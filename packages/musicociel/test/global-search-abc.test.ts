@@ -33,7 +33,10 @@ describe("extractGlobalSearchSong with NWCTXT", () => {
 |Clef|Type:Treble
 |Key|Signature:F#|Tonic:G
 |TimeSig|Signature:4/4
-|Note|Dur:Whole|Pos:-6
+|Note|Dur:4th|Pos:-6
+|Note|Dur:4th|Pos:-6
+|Note|Dur:4th|Pos:-6
+|Note|Dur:4th|Pos:-6
 !NoteWorthyComposer-End
 `,
     );

@@ -15,6 +15,11 @@ interface NWCTXTPosition {
   tie: boolean;
 }
 
+interface NWCTXTNoteOptions {
+  Lyric?: string | boolean;
+  [key: string]: unknown;
+}
+
 interface NWCTXTDuration {
   Base: "Whole" | "Half" | "4th" | "8th" | "16th" | "32nd" | "64th";
   Dotted?: boolean;
@@ -60,24 +65,33 @@ type NWCTXTTimeSigFields = {
 type NWCTXTMusicItem =
   | {
       name: "Note";
-      fields: { Dur: NWCTXTDuration; Pos: NWCTXTPosition };
+      fields: {
+        Dur: NWCTXTDuration;
+        Pos: NWCTXTPosition;
+        Opts?: NWCTXTNoteOptions;
+      };
     }
   | {
       name: "Chord";
       fields: {
         Dur: NWCTXTDuration;
         Pos: NWCTXTPosition[];
+        Opts?: NWCTXTNoteOptions;
         Dur2?: NWCTXTDuration;
         Pos2?: NWCTXTPosition[];
       };
     }
-  | { name: "Rest"; fields: { Dur: NWCTXTDuration } }
+  | {
+      name: "Rest";
+      fields: { Dur: NWCTXTDuration; Opts?: NWCTXTNoteOptions };
+    }
   | {
       name: "RestChord";
       fields: {
         Dur: NWCTXTDuration;
         Dur2: NWCTXTDuration;
         Pos2: NWCTXTPosition[];
+        Opts?: NWCTXTNoteOptions;
       };
     }
   | { name: "Bar"; fields: NWCTXTBarFields }
@@ -105,6 +119,7 @@ type NWCTXTMusicItem =
 interface NWCTXTStaff {
   properties: {
     AddStaff?: { Name?: string; Label?: string };
+    StaffProperties?: { Visible?: boolean };
   };
   music: NWCTXTMusicItem[];
   lyrics: { Text: string }[];
@@ -301,18 +316,32 @@ function abcBar(bar: NWCTXTBarFields): string {
   }
 }
 
+type LyricSlot = "lyric" | "skip";
+
+type LyricLayer = "main" | "overlay";
+
 interface MeasureItem {
   start: number;
   duration: number;
   content: string;
   overlayContent?: string;
   overlayDuration?: number;
+  lyricSlot?: LyricSlot;
+  overlayLyricSlot?: LyricSlot;
+}
+
+interface LyricLayerState {
+  slurOpen: boolean;
+  ties: Map<number, number>;
 }
 
 interface StaffState {
   parts: string[];
   measureItems: MeasureItem[];
+  measures: MeasureItem[][];
   measureCursor: number;
+  staffCursor: number;
+  lyricLayers: Record<LyricLayer, LyricLayerState>;
 }
 
 function finishMeasure(state: StaffState, bar: string): void {
@@ -335,6 +364,8 @@ function finishMeasure(state: StaffState, bar: string): void {
   }
   if (measure.trim()) state.parts.push(measure);
   state.parts.push(bar);
+  state.measures.push([...state.measureItems]);
+  state.staffCursor += state.measureCursor;
   state.measureItems = [];
   state.measureCursor = 0;
 }
@@ -344,15 +375,18 @@ function pushMeasureItem(
   durationTicksValue: number,
   content: string,
   overlay?: { durationTicks: number; content: string },
+  lyricSlots?: { main?: LyricSlot; overlay?: LyricSlot },
 ): void {
   const item: MeasureItem = {
     start: state.measureCursor,
     duration: durationTicksValue,
     content,
+    ...(lyricSlots?.main ? { lyricSlot: lyricSlots.main } : {}),
   };
   if (overlay) {
     item.overlayContent = overlay.content;
     item.overlayDuration = overlay.durationTicks;
+    if (lyricSlots?.overlay) item.overlayLyricSlot = lyricSlots.overlay;
   }
   state.measureItems.push(item);
   state.measureCursor += durationTicksValue;
@@ -390,23 +424,192 @@ function firstMusicValue<Name extends NWCTXTMusicItem["name"]>(
   return undefined;
 }
 
-function staffLyrics(staff: NWCTXTStaff): string[] {
-  return staff.lyrics.flatMap((lyric) =>
-    lyric.Text.replace(/\r\n|\r/g, "\n")
-      .split(/\n[ \t]*\n/u)
-      .map((verse) =>
-        verse
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .join(" ")
-          .replaceAll("_", "~")
-          .replaceAll("%", "\\%")
-          .replace(/\s+/gu, " ")
-          .trim(),
-      )
-      .filter(Boolean),
+interface LyricToken {
+  text: string;
+  wordEnd: boolean;
+}
+
+function lyricTokens(text: string): LyricToken[] {
+  return text
+    .replace(/\r\n|\r/g, "\n")
+    .replace(/-\s*\n\s*/gu, "-")
+    .split(/\s+/u)
+    .filter(Boolean)
+    .flatMap((sourceWord) => {
+      if (/^_+$/u.test(sourceWord)) {
+        return Array.from({ length: sourceWord.length }, () => ({
+          text: "*",
+          wordEnd: true,
+        }));
+      }
+      const word = sourceWord.replaceAll("\\-", "\0");
+      const parts = word.split("-");
+      return parts
+        .map((part, index) => ({ part, index }))
+        .filter(({ part }) => part)
+        .map(({ part, index }) => ({
+          text: part
+            .replaceAll("\0", "-")
+            .replaceAll("_", "~")
+            .replaceAll("%", "\\%"),
+          wordEnd: index === parts.length - 1,
+        }));
+    });
+}
+
+function joinLyricTokens(tokens: LyricToken[]): string {
+  let result = "";
+  for (const token of tokens) {
+    if (
+      result &&
+      (token.text === "*" || result.endsWith("*") || !result.endsWith("-"))
+    )
+      result += " ";
+    result += token.text;
+    if (!token.wordEnd && token.text !== "*") result += "-";
+  }
+  return result;
+}
+
+interface MeasureLyricEvent {
+  rest: boolean;
+  slot?: LyricSlot;
+}
+
+function measureLyricEvents(
+  measure: MeasureItem[],
+  layer: LyricLayer,
+): MeasureLyricEvent[] {
+  if (layer === "main") {
+    return measure
+      .filter((item) => item.duration > 0)
+      .map((item) => ({
+        rest: item.lyricSlot === undefined,
+        ...(item.lyricSlot ? { slot: item.lyricSlot } : {}),
+      }));
+  }
+
+  const events: MeasureLyricEvent[] = [];
+  let overlayCursor = 0;
+  for (const item of measure) {
+    if (!item.overlayContent || item.overlayDuration === undefined) continue;
+    if (item.start > overlayCursor) events.push({ rest: true });
+    events.push({
+      rest: false,
+      ...(item.overlayLyricSlot ? { slot: item.overlayLyricSlot } : {}),
+    });
+    overlayCursor = Math.max(overlayCursor, item.start + item.overlayDuration);
+  }
+  return events;
+}
+
+// Ordinary ABC syllables skip rests automatically, but explicit abcjs `*`
+// skips are consumed by rests too. Emit one skip for each intervening rest.
+function pushLyricSkip(output: LyricToken[], restCount: number): void {
+  for (let index = 0; index <= restCount; index += 1) {
+    output.push({ text: "*", wordEnd: true });
+  }
+}
+
+function staffLyrics(staff: NWCTXTStaff, measures: MeasureItem[][]): string[] {
+  return staff.lyrics
+    .map((lyric) => {
+      const tokens = lyricTokens(lyric.Text);
+      const output: LyricToken[] = [];
+      let tokenIndex = 0;
+      let restCount = 0;
+      measureLoop: for (const measure of measures) {
+        for (const layer of ["main", "overlay"] as const) {
+          for (const event of measureLyricEvents(measure, layer)) {
+            if (tokenIndex >= tokens.length) break measureLoop;
+            if (event.rest) {
+              restCount += 1;
+              continue;
+            }
+            if (!event.slot) continue;
+            if (event.slot === "skip") pushLyricSkip(output, restCount);
+            else {
+              const token = tokens[tokenIndex]!;
+              if (token.text === "*") pushLyricSkip(output, restCount);
+              else output.push(token);
+              tokenIndex += 1;
+            }
+            restCount = 0;
+          }
+        }
+      }
+      return joinLyricTokens(output).trim();
+    })
+    .filter(Boolean);
+}
+
+function lyricOptionAccepts(
+  option: string | boolean | undefined,
+): boolean | undefined {
+  if (typeof option !== "string") return undefined;
+  const normalized = option.toLowerCase();
+  if (normalized === "never") return false;
+  if (normalized === "always") return true;
+  return undefined;
+}
+
+interface PitchedEventEvaluation {
+  acceptsLyric: boolean;
+  slurStart: boolean;
+  slurEnd: boolean;
+}
+
+function evaluatePitchedEvent(
+  layer: LyricLayerState,
+  positions: NWCTXTPosition[],
+  duration: NWCTXTDuration,
+  start: number,
+  options: NWCTXTNoteOptions | undefined,
+): PitchedEventEvaluation {
+  const end = start + durationTicks(duration);
+  const tieBeneficiary = positions.some(
+    (position) => layer.ties.get(position.position) === start,
   );
+  const slurBeneficiary = layer.slurOpen;
+  const startsSlur = Boolean(duration.Slur);
+  const slurStart = startsSlur && !layer.slurOpen;
+  const slurEnd = layer.slurOpen && !startsSlur;
+  for (const [position, tieEnd] of layer.ties) {
+    if (tieEnd <= start) layer.ties.delete(position);
+  }
+  for (const position of positions) {
+    if (position.tie) layer.ties.set(position.position, end);
+  }
+  layer.slurOpen = startsSlur;
+
+  const explicit = lyricOptionAccepts(options?.Lyric);
+  return {
+    acceptsLyric:
+      explicit ?? !(duration.Grace || tieBeneficiary || slurBeneficiary),
+    slurStart,
+    slurEnd,
+  };
+}
+
+function slurredEvent(
+  event: string,
+  evaluation: PitchedEventEvaluation,
+): string {
+  return `${evaluation.slurStart ? "(" : ""}${event}${evaluation.slurEnd ? ")" : ""}`;
+}
+
+function splitLyricSlots(
+  mainAccepts: boolean,
+  overlayAccepts: boolean,
+  mainTicks: number,
+  overlayTicks: number,
+): { main: LyricSlot; overlay: LyricSlot } {
+  const lyricLayer = overlayTicks < mainTicks ? "overlay" : "main";
+  return {
+    main: lyricLayer === "main" && mainAccepts ? "lyric" : ("skip" as const),
+    overlay:
+      lyricLayer === "overlay" && overlayAccepts ? "lyric" : ("skip" as const),
+  };
 }
 
 const flowLabels: Record<string, string> = {
@@ -434,7 +637,17 @@ function convertStaff(
     ({ Type: "Treble" } satisfies NWCTXTClefFields);
 
   let clefBaseNote = clefToBaseNote(initialClef);
-  const state: StaffState = { parts: [], measureItems: [], measureCursor: 0 };
+  const state: StaffState = {
+    parts: [],
+    measureItems: [],
+    measures: [],
+    measureCursor: 0,
+    staffCursor: 0,
+    lyricLayers: {
+      main: { slurOpen: false, ties: new Map() },
+      overlay: { slurOpen: false, ties: new Map() },
+    },
+  };
   let seenMusic = false;
 
   for (const item of staff.music) {
@@ -465,31 +678,82 @@ function convertStaff(
       }
       case "Note": {
         seenMusic = true;
+        const positions = [item.fields.Pos];
+        const evaluation = evaluatePitchedEvent(
+          state.lyricLayers.main,
+          positions,
+          item.fields.Dur,
+          state.staffCursor + state.measureCursor,
+          item.fields.Opts,
+        );
         pushMeasureItem(
           state,
           durationTicks(item.fields.Dur),
-          abcPitchedEvent([item.fields.Pos], item.fields.Dur, clefBaseNote),
+          slurredEvent(
+            abcPitchedEvent(positions, item.fields.Dur, clefBaseNote),
+            evaluation,
+          ),
+          undefined,
+          { main: evaluation.acceptsLyric ? "lyric" : "skip" },
         );
         break;
       }
       case "Chord": {
         seenMusic = true;
-        const overlay =
+        const start = state.staffCursor + state.measureCursor;
+        const mainTicks = durationTicks(item.fields.Dur);
+        const mainEvaluation = evaluatePitchedEvent(
+          state.lyricLayers.main,
+          item.fields.Pos,
+          item.fields.Dur,
+          start,
+          item.fields.Opts,
+        );
+        const overlayEvaluation =
           item.fields.Pos2 && item.fields.Dur2
+            ? evaluatePitchedEvent(
+                state.lyricLayers.overlay,
+                item.fields.Pos2,
+                item.fields.Dur2,
+                start,
+                item.fields.Opts,
+              )
+            : undefined;
+        const overlay =
+          item.fields.Pos2 && item.fields.Dur2 && overlayEvaluation
             ? {
                 durationTicks: durationTicks(item.fields.Dur2),
-                content: abcPitchedEvent(
-                  item.fields.Pos2,
-                  item.fields.Dur2,
-                  clefBaseNote,
+                content: slurredEvent(
+                  abcPitchedEvent(
+                    item.fields.Pos2,
+                    item.fields.Dur2,
+                    clefBaseNote,
+                  ),
+                  overlayEvaluation,
                 ),
               }
             : undefined;
+        const lyricSlots = overlay
+          ? splitLyricSlots(
+              mainEvaluation.acceptsLyric,
+              overlayEvaluation!.acceptsLyric,
+              mainTicks,
+              overlay.durationTicks,
+            )
+          : {
+              main: mainEvaluation.acceptsLyric
+                ? ("lyric" as const)
+                : ("skip" as const),
+            };
         pushMeasureItem(
           state,
-          durationTicks(item.fields.Dur),
-          abcPitchedEvent(item.fields.Pos, item.fields.Dur, clefBaseNote),
+          mainTicks,
+          slurredEvent(
+            abcPitchedEvent(item.fields.Pos, item.fields.Dur, clefBaseNote),
+            mainEvaluation,
+          ),
           overlay,
+          lyricSlots,
         );
         break;
       }
@@ -504,18 +768,26 @@ function convertStaff(
       }
       case "RestChord": {
         seenMusic = true;
+        const overlayTicks = durationTicks(item.fields.Dur2);
+        const evaluation = evaluatePitchedEvent(
+          state.lyricLayers.overlay,
+          item.fields.Pos2,
+          item.fields.Dur2,
+          state.staffCursor + state.measureCursor,
+          item.fields.Opts,
+        );
         pushMeasureItem(
           state,
           durationTicks(item.fields.Dur),
           `z${abcDuration(durationTicks(item.fields.Dur))}`,
           {
-            durationTicks: durationTicks(item.fields.Dur2),
-            content: abcPitchedEvent(
-              item.fields.Pos2,
-              item.fields.Dur2,
-              clefBaseNote,
+            durationTicks: overlayTicks,
+            content: slurredEvent(
+              abcPitchedEvent(item.fields.Pos2, item.fields.Dur2, clefBaseNote),
+              evaluation,
             ),
           },
+          { overlay: evaluation.acceptsLyric ? "lyric" : "skip" },
         );
         break;
       }
@@ -580,7 +852,7 @@ function convertStaff(
     body: [
       `V:${id}`,
       state.parts.join(" ").replace(/\s+/gu, " ").trim(),
-      ...staffLyrics(staff).map((line) => `w:${line}`),
+      ...staffLyrics(staff, state.measures).map((line) => `w:${line}`),
     ].filter((line) => line.trim()),
   };
 }
@@ -620,8 +892,10 @@ export function convertNwctxtToAbc(source: string): NwctxtConversionResult {
     ? `${abcTempoBase(tempoFields.Base)}=${tempoFields.Tempo}`
     : undefined;
   const defaults = { key, timeSignature, ...(tempo ? { tempo } : {}) };
-  const voices = parsed.staffs.map((staff, index) =>
-    convertStaff(staff, index, defaults, warnings),
+  const voices = parsed.staffs.flatMap((staff, index) =>
+    staff.properties.StaffProperties?.Visible === false
+      ? []
+      : [convertStaff(staff, index, defaults, warnings)],
   );
   const songInfo = parsed.properties.SongInfo;
   const lines = [

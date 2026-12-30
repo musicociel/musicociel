@@ -43,8 +43,162 @@ describe("convertNwctxtToAbc", () => {
     expect(abc).toContain('"D" A,4 D3 [FB]2 |');
     expect(abc).toContain("z8 z8 & x8 A,16- :|");
     expect(abc).toContain("[2 F16 |]");
-    expect(abc).toContain("w:Morn-ing~ light");
-    expect(abc).toContain("w:Sec-ond verse");
+    expect(abc).toContain("w:Morn-ing~ light Sec-ond");
+    expect(abc).not.toContain("w:Sec-ond verse");
+  });
+
+  it("keeps blank-line lyric sections sequential rather than simultaneous", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Lyric sections"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"First sec-tion\\n\\nNext line\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Bar
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("w:First sec-tion Next line");
+    expect(abc.match(/^w:/gmu)).toHaveLength(1);
+  });
+
+  it("skips tied and slurred lyric beneficiaries", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Linked notes"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one two three four\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Half|Pos:0^
+|Bar
+|Note|Dur:Half|Pos:0
+|Note|Dur:Half,Slur|Pos:1
+|Bar
+|Note|Dur:Half|Pos:2
+|Note|Dur:Half|Pos:3
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("B8- | B8 (c8 | d8) e8 |");
+    expect(abc).toContain("w:one * two * three");
+  });
+
+  it("accounts for rests before explicit lyric skips", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Rest before skip"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one two\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:4th|Pos:0
+|Rest|Dur:4th
+|Note|Dur:4th|Pos:1|Opts:Lyric=Never
+|Note|Dur:4th|Pos:2
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("w:one * * two");
+  });
+
+  it("accounts for rests across a bar before explicit lyric skips", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Rest across bar before skip"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one two\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:2/4
+|Note|Dur:4th|Pos:0
+|Rest|Dur:4th
+|Bar
+|Note|Dur:4th|Pos:1|Opts:Lyric=Never
+|Note|Dur:4th|Pos:2
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("w:one * * two");
+  });
+
+  it("uses standalone underscores as lyric skips", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Lyric skips"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one _ two\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:1
+|Note|Dur:4th|Pos:2
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("w:one * two");
+  });
+
+  it("honors lyric overrides and does not let split-stem overlays steal syllables", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Lyric placement"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one two three four five six\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Chord|Dur:8th|Pos:0|Dur2:4th|Pos2:0
+|Note|Dur:8th|Pos:1
+|Bar
+|Note|Dur:4th|Pos:2|Opts:Lyric=Never
+|Note|Dur:4th,Slur|Pos:3
+|Note|Dur:4th|Pos:4|Opts:Lyric=Always
+|Note|Dur:4th|Pos:5
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("w:one two * * three four five");
+  });
+
+  it("omits hidden staves and empty lyric lines", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Visible staff"
+|AddStaff|Name:"Melody"
+|StaffProperties|Visible:Y
+|Lyric1|Text:"one\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Whole|Pos:0
+|Bar
+|AddStaff|Name:"Hidden rhythm"
+|StaffProperties|Visible:N
+|Lyric1|Text:"\\n"
+|Clef|Type:Bass
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Whole|Pos:0
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain('name="Melody"');
+    expect(abc).not.toContain("Hidden rhythm");
+    expect(abc.match(/^w:/gmu)).toHaveLength(1);
   });
 
   it("converts standard major and minor key signatures", () => {

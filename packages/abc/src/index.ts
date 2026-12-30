@@ -157,6 +157,7 @@ export interface AbcLeadsheetLine {
 interface AbcMusicEvent {
   bar: number;
   chord?: string;
+  rest?: boolean;
 }
 
 function scanMusicEvents(line: string): AbcMusicEvent[] {
@@ -165,8 +166,12 @@ function scanMusicEvents(line: string): AbcMusicEvent[] {
   let pendingChord: string | undefined;
   let index = 0;
 
-  const pushEvent = () => {
-    events.push({ bar, ...(pendingChord ? { chord: pendingChord } : {}) });
+  const pushEvent = (rest = false) => {
+    events.push({
+      bar,
+      ...(pendingChord ? { chord: pendingChord } : {}),
+      ...(rest ? { rest } : {}),
+    });
     pendingChord = undefined;
   };
 
@@ -220,7 +225,7 @@ function scanMusicEvents(line: string): AbcMusicEvent[] {
       line.slice(index),
     );
     if (rest) {
-      pushEvent();
+      pushEvent(true);
       index += rest[0].length;
       continue;
     }
@@ -257,41 +262,50 @@ function parseLyricTokens(
   events: readonly AbcMusicEvent[],
 ): AbcLyricToken[] {
   const tokens: AbcLyricToken[] = [];
-  let eventIndex = 0;
+  let eventCursor = 0;
+  const nextPitchedEvent = () => {
+    while (events[eventCursor]?.rest) eventCursor += 1;
+  };
   const words = [...text.matchAll(/\S+/gu)];
   for (const wordMatch of words) {
     const word = wordMatch[0].replaceAll("\\%", "%").replaceAll("~", " ");
     if (word === "|") {
-      const currentBar = eventIndex > 0 ? events[eventIndex - 1]?.bar : -1;
+      const currentBar = eventCursor > 0 ? events[eventCursor - 1]?.bar : -1;
       const nextEvent = events.findIndex(
-        (event, index) => index >= eventIndex && event.bar > (currentBar ?? -1),
+        (event, index) =>
+          index >= eventCursor && event.bar > (currentBar ?? -1),
       );
-      eventIndex = nextEvent >= 0 ? nextEvent : events.length;
+      eventCursor = nextEvent >= 0 ? nextEvent : events.length;
       continue;
     }
 
     const underscoreCount = (word.match(/_/gu) ?? []).length;
     const withoutUnderscores = word.replaceAll("_", "");
+    const continuesWord =
+      withoutUnderscores.endsWith("-") && !withoutUnderscores.endsWith("\\-");
     const pieces = splitLyricHyphens(withoutUnderscores);
+    if (continuesWord && pieces.at(-1) === "") pieces.pop();
     const tokenCountBefore = tokens.length;
     for (const piece of pieces) {
       if (piece === "*") {
-        eventIndex += 1;
+        eventCursor += 1;
         continue;
       }
+      nextPitchedEvent();
       if (piece) {
         tokens.push({
           text: piece,
-          eventIndex,
+          eventIndex: eventCursor,
           trailingSpace: false,
         });
       }
-      eventIndex += 1;
+      eventCursor += 1;
     }
-    eventIndex += underscoreCount;
+    eventCursor += underscoreCount;
     if (tokens.length > tokenCountBefore) {
       const end = (wordMatch.index ?? 0) + wordMatch[0].length;
-      tokens[tokens.length - 1]!.trailingSpace = /\s/u.test(text[end] ?? "");
+      tokens[tokens.length - 1]!.trailingSpace =
+        !continuesWord && /\s/u.test(text[end] ?? "");
     }
   }
   return tokens;
