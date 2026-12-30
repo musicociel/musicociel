@@ -52,6 +52,64 @@ function signTestJwt(
   return `${head}.${body}.${signer.sign(privateKey).toString("base64url")}`;
 }
 
+function mockOidcProvider(issuer: string, clientId: string) {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  const publicJwk = {
+    ...publicKey.export({ format: "jwk" }),
+    kid: "key-1",
+    use: "sig",
+    alg: "RS256",
+  };
+  let currentNonce = "";
+  let currentSubject = "";
+  const realFetch = globalThis.fetch;
+  const discovery = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === `${issuer}/.well-known/openid-configuration`) {
+        return Response.json({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: `${issuer}/jwks`,
+        });
+      }
+      if (url === `${issuer}/jwks`) {
+        return Response.json({ keys: [publicJwk] });
+      }
+      if (url === `${issuer}/token`) {
+        const idToken = signTestJwt(
+          { alg: "RS256", kid: "key-1", typ: "JWT" },
+          {
+            iss: issuer,
+            sub: currentSubject,
+            aud: clientId,
+            exp: Math.floor(Date.now() / 1000) + 300,
+            nonce: currentNonce,
+            preferred_username: currentSubject,
+            name: currentSubject,
+          },
+          privateKey,
+        );
+        return Response.json({ id_token: idToken, access_token: "at" });
+      }
+      return realFetch(input, init);
+    });
+
+  return {
+    setIdentity(subject: string, nonce: string) {
+      currentSubject = subject;
+      currentNonce = nonce;
+    },
+    restore() {
+      discovery.mockRestore();
+    },
+  };
+}
+
 async function createLibrary(): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "musicociel-library-"));
   directories.push(path);
@@ -243,51 +301,7 @@ describe("Musicociel server", () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-oidc-public-"));
     directories.push(dataDir);
     const issuer = "https://auth.example.com";
-    const { publicKey, privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-    });
-    const publicJwk = {
-      ...publicKey.export({ format: "jwk" }),
-      kid: "key-1",
-      use: "sig",
-      alg: "RS256",
-    };
-    let currentNonce = "";
-    let currentSubject = "";
-    const realFetch = globalThis.fetch;
-    const discovery = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (input, init) => {
-        const url = typeof input === "string" ? input : input.toString();
-        if (url === `${issuer}/.well-known/openid-configuration`) {
-          return Response.json({
-            issuer,
-            authorization_endpoint: `${issuer}/authorize`,
-            token_endpoint: `${issuer}/token`,
-            jwks_uri: `${issuer}/jwks`,
-          });
-        }
-        if (url === `${issuer}/jwks`) {
-          return Response.json({ keys: [publicJwk] });
-        }
-        if (url === `${issuer}/token`) {
-          const idToken = signTestJwt(
-            { alg: "RS256", kid: "key-1", typ: "JWT" },
-            {
-              iss: issuer,
-              sub: currentSubject,
-              aud: "musicociel",
-              exp: Math.floor(Date.now() / 1000) + 300,
-              nonce: currentNonce,
-              preferred_username: currentSubject,
-              name: currentSubject,
-            },
-            privateKey,
-          );
-          return Response.json({ id_token: idToken, access_token: "at" });
-        }
-        return realFetch(input, init);
-      });
+    const oidcMock = mockOidcProvider(issuer, "musicociel");
 
     try {
       const server = await startServer({
@@ -326,8 +340,10 @@ describe("Musicociel server", () => {
         expect(start.status).toBe(302);
         const authorization = new URL(start.headers.get("location") ?? "");
         const state = authorization.searchParams.get("state") ?? "";
-        currentNonce = authorization.searchParams.get("nonce") ?? "";
-        currentSubject = subject;
+        oidcMock.setIdentity(
+          subject,
+          authorization.searchParams.get("nonce") ?? "",
+        );
         const stateCookie = start.headers.get("set-cookie")!.split(";")[0]!;
         return fetch(
           `${base}/auth/oidc/callback?code=code&state=${encodeURIComponent(state)}`,
@@ -407,7 +423,128 @@ describe("Musicociel server", () => {
         "musicociel_session=",
       );
     } finally {
-      discovery.mockRestore();
+      oidcMock.restore();
+    }
+  });
+
+  it("requires elevation when linking OIDC identities at start and callback", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-oidc-link-"));
+    directories.push(dataDir);
+    const secretHex = "02".repeat(32);
+    const cookieSecretFile = join(dataDir, "cookie-secret");
+    await writeFile(cookieSecretFile, secretHex, "utf8");
+    const issuer = "https://auth.example.com";
+    const oidcMock = mockOidcProvider(issuer, "musicociel");
+
+    try {
+      const server = await startServer({
+        dataDir,
+        port: 0,
+        host: "127.0.0.1",
+        cookieSecretFile,
+        oidc: [{ id: "authelia", clientId: "musicociel", issuer }],
+      });
+      runningServers.push(server);
+      const baseUrl = `http://127.0.0.1:${server.port}`;
+      const { cookie } = await bootstrapAdmin(server, baseUrl);
+      const unelevatedCookie = cookieWithoutElevation(cookie, secretHex);
+
+      const unelevatedStart = await fetch(
+        `${baseUrl}/auth/oidc/link?provider=authelia`,
+        {
+          headers: { Cookie: unelevatedCookie },
+          redirect: "manual",
+        },
+      );
+      expect(unelevatedStart.status).toBe(302);
+      expect(unelevatedStart.headers.get("location")).toContain(
+        "error=elevation_required",
+      );
+      expect(unelevatedStart.headers.get("set-cookie") ?? "").not.toContain(
+        "musicociel_oidc_state=",
+      );
+
+      const startLink = async (sessionCookie: string) => {
+        const start = await fetch(
+          `${baseUrl}/auth/oidc/link?provider=authelia&returnTo=%2Fauth%2Faccount`,
+          { headers: { Cookie: sessionCookie }, redirect: "manual" },
+        );
+        expect(start.status).toBe(302);
+        const authorization = new URL(start.headers.get("location") ?? "");
+        const state = authorization.searchParams.get("state") ?? "";
+        const nonce = authorization.searchParams.get("nonce") ?? "";
+        const stateCookie = start.headers.get("set-cookie")!.split(";")[0]!;
+        return { state, nonce, stateCookie };
+      };
+      const completeLink = async (
+        state: string,
+        nonce: string,
+        subject: string,
+        sessionCookie: string,
+        stateCookie: string,
+      ) => {
+        oidcMock.setIdentity(subject, nonce);
+        return fetch(
+          `${baseUrl}/auth/oidc/callback?code=code&state=${encodeURIComponent(state)}`,
+          {
+            headers: { Cookie: `${stateCookie}; ${sessionCookie}` },
+            redirect: "manual",
+          },
+        );
+      };
+      const { state, nonce, stateCookie } = await startLink(cookie);
+      const expiredCallback = await completeLink(
+        state,
+        nonce,
+        "expired-link-subject",
+        unelevatedCookie,
+        stateCookie,
+      );
+      expect(expiredCallback.status).toBe(302);
+      expect(expiredCallback.headers.get("location")).toContain(
+        "error=elevation_required",
+      );
+      expect(expiredCallback.headers.get("set-cookie")).toContain(
+        "musicociel_oidc_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+      );
+
+      const uiConfig = async () => {
+        const response = await fetch(`${baseUrl}/api/auth/ui/config`, {
+          headers: { Cookie: cookie },
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as {
+          user?: { identities: Array<{ provider: string; subject: string }> };
+        };
+      };
+      expect(
+        (await uiConfig()).user?.identities.some(
+          (identity) => identity.provider === "authelia",
+        ),
+      ).toBe(false);
+
+      const positive = await startLink(cookie);
+      const linked = await completeLink(
+        positive.state,
+        positive.nonce,
+        "elevated-link-subject",
+        cookie,
+        positive.stateCookie,
+      );
+      expect(linked.status).toBe(302);
+      expect(linked.headers.get("location")).toBe("/auth/account");
+      expect(linked.headers.get("set-cookie")).toContain(
+        "musicociel_oidc_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+      );
+      expect(
+        (await uiConfig()).user?.identities.some(
+          (identity) =>
+            identity.provider === "authelia" &&
+            identity.subject === "elevated-link-subject",
+        ),
+      ).toBe(true);
+    } finally {
+      oidcMock.restore();
     }
   });
 

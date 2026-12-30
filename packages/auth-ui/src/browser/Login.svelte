@@ -52,6 +52,7 @@
       return t("localPasswordNotAllowed");
     if (code === "account_disabled") return t("accountDisabled");
     if (code === "forbidden") return t("forbidden");
+    if (code === "elevation_required") return t("elevationRequiredDescription");
     return code ? `${t("requestFailed")} (${code})` : "";
   }
 

@@ -732,6 +732,14 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         res.end();
         return true;
       }
+      if (isLink && !isElevatedUser(principal.user)) {
+        res.writeHead(302, {
+          Location: authLoginLocation("elevation_required"),
+          "Cache-Control": "no-store",
+        });
+        res.end();
+        return true;
+      }
       const providerId =
         url.searchParams.get("provider") ?? oidc.listProviders()[0]?.id ?? "";
       if (!providerId || !oidc.hasProvider(providerId)) {
@@ -800,6 +808,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           ) {
             res.writeHead(302, {
               Location: authLoginLocation("link_session_mismatch"),
+              "Set-Cookie": result.clearStateCookie,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return true;
+          }
+          if (!isElevatedUser(principal.user)) {
+            res.writeHead(302, {
+              Location: authLoginLocation("elevation_required"),
               "Set-Cookie": result.clearStateCookie,
               "Cache-Control": "no-store",
             });

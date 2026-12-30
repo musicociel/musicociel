@@ -2,9 +2,12 @@ import {
   createAuthClient,
   type AuthRequestReplay,
 } from "@musicociel/auth/client";
+import { isElevatedUser, safeSameOriginUrl } from "@musicociel/auth";
 import { writable } from "svelte/store";
 
 const PENDING_ELEVATION_KEY = "musicociel-auth-ui:pending-elevation";
+
+type PendingElevationAction = AuthRequestReplay | { navigate: string };
 
 interface PendingElevation {
   promise: Promise<boolean>;
@@ -12,7 +15,9 @@ interface PendingElevation {
 }
 
 let pendingElevation: PendingElevation | undefined;
-export const elevationChallenge = writable<AuthRequestReplay | undefined>();
+export const elevationChallenge = writable<
+  PendingElevationAction | undefined
+>();
 
 export const authClient = createAuthClient({
   onElevationRequired: (details) => requestElevation(details),
@@ -124,7 +129,7 @@ export async function apiError(error: unknown): Promise<string> {
   return "request_failed";
 }
 
-function requestElevation(details: AuthRequestReplay): Promise<boolean> {
+function requestElevation(details: PendingElevationAction): Promise<boolean> {
   if (pendingElevation) return pendingElevation.promise;
   sessionStorage.setItem(PENDING_ELEVATION_KEY, JSON.stringify(details));
   let resolvePromise!: (value: boolean) => void;
@@ -134,6 +139,19 @@ function requestElevation(details: AuthRequestReplay): Promise<boolean> {
   pendingElevation = { promise, resolve: resolvePromise };
   elevationChallenge.set(details);
   return promise;
+}
+
+export async function elevateThenNavigate(
+  href: string,
+  user: UiConfig["user"],
+): Promise<void> {
+  if (isElevatedUser(user)) {
+    window.location.assign(href);
+    return;
+  }
+  if (await requestElevation({ navigate: href })) {
+    window.location.assign(href);
+  }
 }
 
 export function completeElevation(success: boolean): void {
@@ -182,7 +200,17 @@ export async function replayElevatedRequest(): Promise<boolean> {
   if (!raw) return false;
   sessionStorage.removeItem(PENDING_ELEVATION_KEY);
   try {
-    await authClient.replay(JSON.parse(raw) as AuthRequestReplay);
+    const details = JSON.parse(raw) as PendingElevationAction;
+    if ("navigate" in details) {
+      const navigate =
+        typeof details.navigate === "string"
+          ? safeSameOriginUrl(details.navigate)
+          : undefined;
+      if (!navigate) return false;
+      window.location.assign(navigate);
+      return true;
+    }
+    await authClient.replay(details);
     return true;
   } catch {
     return false;

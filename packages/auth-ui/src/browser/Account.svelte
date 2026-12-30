@@ -5,7 +5,12 @@
   import Card from "@musicociel/ui/Card.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
-  import { authClient, formatAuthUiDate, type UiConfig } from "./api";
+  import {
+    authClient,
+    elevateThenNavigate,
+    formatAuthUiDate,
+    type UiConfig,
+  } from "./api";
   import DeviceCard from "./DeviceCard.svelte";
   import ExpirationInput from "./ExpirationInput.svelte";
   import PasswordFields from "./PasswordFields.svelte";
@@ -186,7 +191,7 @@
     const url = new URL("/auth/oidc/link", window.location.origin);
     url.searchParams.set("provider", provider);
     url.searchParams.set("returnTo", "/auth/account");
-    return url.href;
+    return `${url.pathname}${url.search}`;
   }
 
   async function unlink(provider: string, subject: string) {
@@ -381,13 +386,15 @@
             {/if}
             <div class="flex flex-wrap gap-2">
               {#each config.providers.filter((provider) => provider.signInAllowed !== false) as provider (provider.id)}
-                <a
-                  class="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium dark:border-neutral-700"
-                  href={linkUrl(provider.id)}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onclick={() =>
+                    void elevateThenNavigate(linkUrl(provider.id), config.user)}
                 >
                   {t("link")}
                   {provider.name}
-                </a>
+                </Button>
               {/each}
             </div>
           </section>
