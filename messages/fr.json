@@ -832,7 +832,6 @@
   "scopeAuthentication": "Authentification",
   "scopeOidcProviderName": "Fournisseur OIDC « {name} »",
   "score": "Partition",
-  "setLiveScorePosition": "Définir la position en direct sur la partition",
   "formatABC": "Notation ABC",
   "formatNWCTXT": "NWCTXT",
   "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong",
@@ -857,5 +856,6 @@
   "copyright": "Droits d’auteur",
   "ccli": "CCLI",
   "lyricist": "Parolier",
-  "comments": "Commentaires"
+  "comments": "Commentaires",
+  "selectScoreSlide": "Sélectionner la diapositive synchronisée dans la partition"
 }

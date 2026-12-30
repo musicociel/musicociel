@@ -1,5 +1,5 @@
-import { sections } from "@musicociel/chordpro";
 import { parseSong, parseSongOrEmpty } from "../../core/index.js";
+import { songSlideSections } from "../../core/abc-slides.js";
 import { LiveClient } from "@musicociel/live/client";
 import type { SocketConstructor, SocketMessage } from "@musicociel/live/client";
 import type { SessionPlanEntry, SessionState } from "../../protocol/index.js";
@@ -61,7 +61,7 @@ export function createProjectorSession(initialRoom = "") {
   const currentSong = $derived(currentContent?.song);
   const maxLines = $derived(sessionMaxSlideLines(state.snapshot.state));
   const sectionCount = $derived(
-    currentSong ? sections(currentSong, { maxLines }).length : 0,
+    currentSong ? songSlideSections(currentSong, { maxLines }).length : 0,
   );
   const visibleSection = $derived(
     clampSlideSection(

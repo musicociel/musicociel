@@ -88,8 +88,10 @@ test("published static site works under a subpath with hash routing and no serve
     }
   });
 
+  const staticBaseUrl = `http://127.0.0.1:${port}/musicociel/`;
+
   try {
-    await gotoApp(page, `http://127.0.0.1:${port}/musicociel/`);
+    await gotoApp(page, staticBaseUrl);
     await expect(page.locator("header h1")).toHaveText("Musicociel");
     await page.getByRole("link", { name: "demo", exact: true }).click();
 
@@ -115,7 +117,7 @@ test("published static site works under a subpath with hash routing and no serve
     expect(failedRequests).toEqual([]);
 
     await rm(join(outDir, "ui.json"), { force: true });
-    await gotoApp(page, `http://127.0.0.1:${port}/musicociel/`);
+    await page.goto(`${staticBaseUrl}?reload-ui-config`);
     await expect(
       page.getByRole("link", { name: "demo", exact: true }),
     ).toBeVisible();

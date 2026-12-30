@@ -1,0 +1,16 @@
+X:1
+T:Multi Tune Live
+M:4/4
+L:1/4
+K:C
+C D E F |
+w:first tune words here
+
+X:2
+T:Second Tune
+M:4/4
+L:1/4
+K:G
+G A B c |
+%musicociel-lyrics {"paragraphBefore":true}
+w:second tune words here

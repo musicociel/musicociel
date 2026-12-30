@@ -832,7 +832,6 @@
   "scopeAuthentication": "Authentication",
   "scopeOidcProviderName": "OIDC provider “{name}”",
   "score": "Score",
-  "setLiveScorePosition": "Set live score position",
   "formatABC": "ABC notation",
   "formatNWCTXT": "NWCTXT",
   "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong",
@@ -857,5 +856,6 @@
   "copyright": "Copyright",
   "ccli": "CCLI",
   "lyricist": "Lyricist",
-  "comments": "Comments"
+  "comments": "Comments",
+  "selectScoreSlide": "Select synchronized slide in score"
 }

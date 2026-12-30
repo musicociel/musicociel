@@ -114,11 +114,12 @@ export async function gotoApp(
     { href: appUrl, id: linkId },
   );
   try {
-    await page.locator(`#${linkId}`).click({ force: true });
-    await page.waitForURL(appUrl, {
+    const navigation = page.waitForURL(appUrl, {
       ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
       waitUntil: "commit",
     });
+    await page.locator(`#${linkId}`).click({ force: true });
+    await navigation;
   } finally {
     if (!page.isClosed())
       await page.evaluate(

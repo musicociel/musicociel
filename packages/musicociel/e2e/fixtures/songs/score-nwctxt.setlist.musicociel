@@ -1,0 +1,6 @@
+format: musicociel/1
+type: setlist
+title: NWCTXT score setlist
+entries:
+  - id: score
+    extends: score-song.nwctxt

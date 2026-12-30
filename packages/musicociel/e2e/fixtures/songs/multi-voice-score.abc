@@ -1,0 +1,41 @@
+X:1
+T:Multi Voice Score
+C:E2E Ensemble
+M:4/4
+L:1/4
+Q:1/4=112
+K:C
+V:1 clef=treble name="Melody"
+V:2 clef=bass name="Accompaniment"
+V:1
+C D E F | G A B c |
+w:one1 two1 three1 four1 five1 six1 seven1 eight1
+c B A G | F E D C |
+w:one2 two2 three2 four2 five2 six2 seven2 eight2
+C D E F | G A B c |
+w:one3 two3 three3 four3 five3 six3 seven3 eight3
+c B A G | F E D C |
+w:one4 two4 three4 four4 five4 six4 seven4 eight4
+C D E F | G A B c |
+w:one5 two5 three5 four5 five5 six5 seven5 eight5
+c B A G | F E D C |
+w:one6 two6 three6 four6 five6 six6 seven6 eight6
+C D E F | G A B c |
+w:one7 two7 three7 four7 five7 six7 seven7 eight7
+c B A G | F E D C |
+w:one8 two8 three8 four8 five8 six8 seven8 eight8
+C D E F | G A B c |
+w:one9 two9 three9 four9 five9 six9 seven9 eight9
+c B A G | F E D C |
+w:one10 two10 three10 four10 five10 six10 seven10 eight10
+V:2
+C, D, E, F, | G, A, B, C |
+C D E F | G A B c |
+C, D, E, F, | G, A, B, C |
+C D E F | G A B c |
+C, D, E, F, | G, A, B, C |
+C D E F | G A B c |
+C, D, E, F, | G, A, B, C |
+C D E F | G A B c |
+C, D, E, F, | G, A, B, C |
+C D E F | G A B c |

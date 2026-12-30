@@ -1,6 +1,5 @@
 <script lang="ts">
   import { storeChordNameStyle, storedChordNameStyle } from "#lib/chord-style";
-  import { abcScoreSystemIndexAt, type AbcScoreSystemRange } from "#lib/abc";
   import { confirmAction } from "#lib/confirm.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import { page } from "$app/state";
@@ -29,13 +28,14 @@
     Settings2,
     X,
   } from "@lucide/svelte";
-  import { metadata, sections } from "@musicociel/chordpro";
+  import { metadata } from "@musicociel/chordpro";
   import {
     parseSong,
     parseSongOrEmpty,
     songFormat,
   } from "../../../../core/index.js";
   import { inlineLeadsheetTypeForSongFormat } from "#lib/inline-leadsheet";
+  import { songSlideSections } from "../../../../core/abc-slides.js";
   import type { InlineLeadsheet } from "@musicociel/format";
   import { BroadcastLiveChannel, LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
@@ -148,7 +148,6 @@
     isRevokedJoinError,
     pageDirectionFromKeyboardEvent,
     sessionSlideSection,
-    sessionSlideSourcePosition,
     shouldIgnoreSessionShortcut,
     viewedEntryAfterLiveChange,
   } from "#lib/session-state";
@@ -214,7 +213,6 @@
   >();
   let itemPages = $state<number[]>([]);
   let sectionPages = $state<number[][]>([]);
-  let scoreSystems = $state<AbcScoreSystemRange[]>([]);
   let pagedEntryId = "";
   let pagedSongKey = "";
   let serverUrls = $state<string[]>([]);
@@ -318,7 +316,7 @@
   const currentSong = $derived(viewedContent?.song);
   const sectionList = $derived(
     currentSong
-      ? sections(currentSong, {
+      ? songSlideSections(currentSong, {
           maxLines: sessionMaxSlideLines(snapshot.state),
         })
       : [],
@@ -376,14 +374,6 @@
   const visibleSection = $derived(
     activeEntry?.id === liveEntry?.id && liveEntry
       ? sessionSlideSection(snapshot.state, activeEntry?.id ?? "")
-      : undefined,
-  );
-  const liveScorePosition = $derived(
-    sessionSlideSourcePosition(snapshot.state, activeEntry?.id ?? ""),
-  );
-  const effectiveLiveScorePosition = $derived(
-    activeEntry?.id === liveEntry?.id && liveEntry
-      ? (liveScorePosition ?? scoreSystems[0]?.start)
       : undefined,
   );
   const canSetSong = $derived(
@@ -518,7 +508,6 @@
     songPageCount = 1;
     itemPages = [];
     sectionPages = [];
-    scoreSystems = [];
   }
 
   function handleSessionPageCount(pageCount: number) {
@@ -526,95 +515,29 @@
     songPage = Math.max(0, Math.min(songPageCount - 1, songPage));
   }
 
-  function selectScorePosition(position: number) {
-    if (sessionEnded || !canSetSlide || !isViewingLive || !liveEntry) return;
-    if (!Number.isInteger(position) || position < 0) return;
-    following = true;
-    persistViewedEntry();
-    patchState({
-      slide: {
-        entry: liveEntry.id,
-        section: visibleSection ?? 0,
-        sourcePosition: position,
-      },
-    });
-  }
-
-  function alignedScoreSystems() {
-    return displayMode === "score" &&
-      scoreSystems.length > 0 &&
-      scoreSystems.length === itemPages.length
-      ? scoreSystems
-      : [];
-  }
-
-  function selectScorePositionForPage(pageNumber: number): boolean {
-    const systems = alignedScoreSystems();
-    if (!systems.length) return false;
-    const targetIndex = itemPages.findIndex(
-      (itemPage) => itemPage === pageNumber,
-    );
-    const position = targetIndex >= 0 ? systems[targetIndex]?.start : undefined;
-    if (position === undefined) return false;
-    selectScorePosition(position);
-    return true;
-  }
-
-  function advanceScorePosition(direction: -1 | 1): boolean {
-    const systems = alignedScoreSystems();
-    if (!systems.length) return false;
-    let targetIndex = -1;
-    if (direction > 0) {
-      targetIndex = itemPages.findIndex((itemPage) => itemPage > songPage);
-    } else {
-      const previousPage = Math.max(
-        ...itemPages.filter((itemPage) => itemPage < songPage),
-      );
-      if (Number.isFinite(previousPage)) {
-        targetIndex = itemPages.findIndex(
-          (itemPage) => itemPage === previousPage,
-        );
-      }
+  function followLivePage() {
+    if (visibleSection === undefined) return;
+    const livePages = sectionPages[visibleSection] ?? [];
+    if (livePages.length > 0) {
+      if (!livePages.includes(songPage)) songPage = livePages[0]!;
+      return;
     }
-    const position = targetIndex >= 0 ? systems[targetIndex]?.start : undefined;
-    if (position === undefined) return false;
-    selectScorePosition(position);
-    return true;
-  }
-
-  function liveScorePage(): number | undefined {
-    if (effectiveLiveScorePosition === undefined) return undefined;
-    const systems = alignedScoreSystems();
-    if (!systems.length) return undefined;
-    const systemIndex = abcScoreSystemIndexAt(
-      systems,
-      effectiveLiveScorePosition,
-    );
-    return systemIndex >= 0 ? itemPages[systemIndex] : undefined;
+    const livePage = itemPages[visibleSection];
+    if (livePage !== undefined && songPage !== livePage) songPage = livePage;
   }
 
   function handleSessionPageChange(
     nextPage: number,
     detail: { byUser: boolean },
   ) {
-    if (
-      detail.byUser &&
-      canSetSlide &&
-      isViewingLive &&
-      selectScorePositionForPage(nextPage)
-    )
-      return;
     const livePages =
       visibleSection === undefined ? [] : (sectionPages[visibleSection] ?? []);
     const firstLivePage =
       visibleSection === undefined ? undefined : itemPages[visibleSection];
-    const scorePage = liveScorePage();
     const isLivePage =
-      scorePage !== undefined
-        ? scorePage === nextPage
-        : livePages.length > 0
-          ? livePages.includes(nextPage)
-          : firstLivePage === nextPage;
+      livePages.length > 0
+        ? livePages.includes(nextPage)
+        : firstLivePage === nextPage;
     if (
       detail.byUser &&
       following &&
@@ -1413,7 +1336,7 @@
       return;
     const song = songContents.get(targetEntry.id)?.song;
     const sectionCount = song
-      ? sections(song, {
+      ? songSlideSections(song, {
           maxLines: sessionMaxSlideLines(snapshot.state),
         }).length
       : 0;
@@ -1881,7 +1804,6 @@
     if (pageDirection === undefined) return;
     if (canSetSlide && isViewingLive) {
       event.preventDefault();
-      if (advanceScorePosition(pageDirection)) return;
       const livePages =
         visibleSection === undefined
           ? []
@@ -2169,14 +2091,8 @@
 
   $effect(() => {
     if (isProjector || !currentSong || !following) return;
-    if (!isViewingLive || visibleSection === undefined) return;
-    const livePages = sectionPages[visibleSection] ?? [];
-    if (livePages.length > 0) {
-      if (!livePages.includes(songPage)) songPage = livePages[0]!;
-      return;
-    }
-    const livePage = itemPages[visibleSection];
-    if (livePage !== undefined && songPage !== livePage) songPage = livePage;
+    if (!isViewingLive) return;
+    followLivePage();
   });
 
   $effect(() => {
@@ -2190,18 +2106,9 @@
       songPageCount = 1;
       itemPages = [];
       sectionPages = [];
-      scoreSystems = [];
       return;
     }
-    if (following && isViewingLive && visibleSection !== undefined) {
-      const livePages = sectionPages[visibleSection] ?? [];
-      if (livePages.length > 0) {
-        if (!livePages.includes(songPage)) songPage = livePages[0]!;
-      } else {
-        const livePage = itemPages[visibleSection];
-        if (livePage !== undefined) songPage = livePage;
-      }
-    }
+    if (following && isViewingLive) followLivePage();
   });
 </script>
 
@@ -2440,13 +2347,7 @@
               maxLines={sessionMaxSlideLines(snapshot.state)}
               activeSection={visibleSection}
               onSelectSection={!sessionEnded ? selectSection : undefined}
-              scorePosition={effectiveLiveScorePosition}
-              followScorePosition={following && isViewingLive}
-              onSelectScorePosition={!sessionEnded &&
-              canSetSlide &&
-              isViewingLive
-                ? selectScorePosition
-                : undefined}
+              followActiveSection={following && isViewingLive}
               onVerticalSwipe={(direction) => browseSong(direction)}
               showPager={false}
               sourceKey={currentMetadata?.key}
@@ -2464,7 +2365,6 @@
               onPageChange={handleSessionPageChange}
               bind:itemPages
               bind:sectionPages
-              bind:scoreSystems
             />
           {:else}
             <div class="grid h-full place-items-center px-4">

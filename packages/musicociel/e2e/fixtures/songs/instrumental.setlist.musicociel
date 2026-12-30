@@ -1,0 +1,6 @@
+format: musicociel/1
+type: setlist
+title: Instrumental setlist
+entries:
+  - id: instrumental
+    extends: instrumental.abc

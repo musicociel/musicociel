@@ -75,13 +75,15 @@ function stripAbcComment(line: string): string {
 }
 
 function cleanAbcAlignedLyrics(text: string): string {
-  return text
-    .replaceAll("\\-", "\0")
-    .replaceAll("\\%", "%")
-    .replaceAll("~", " ")
-    .replace(/[*_|]/g, " ")
-    .replace(/\s*-\s*/g, "")
-    .replaceAll("\0", "-")
+  const normalized = text.replaceAll("\\%", "%").replaceAll("~", " ");
+  const events = Array.from({ length: normalized.length + 1 }, () => ({
+    bar: 0,
+    startChar: 0,
+    endChar: 0,
+  }));
+  return parseLyricTokens(normalized, events)
+    .map((token) => `${token.text}${token.trailingSpace ? " " : ""}`)
+    .join("")
     .replace(/\s+/gu, " ")
     .trim();
 }
@@ -150,26 +152,50 @@ export interface AbcLeadsheetSegment {
   lyrics: string;
 }
 
+export type AbcLeadsheetAnchor =
+  | {
+      kind: "music";
+      tuneIndex: number;
+      startChar: number;
+      endChar: number;
+      firstEventIndex: number;
+      lastEventIndex: number;
+      lyricIndex?: number;
+    }
+  | {
+      kind: "endWords";
+      tuneIndex: number;
+      endWordIndex: number;
+      startChar: number;
+      endChar: number;
+    };
+
 export interface AbcLeadsheetLine {
   segments: AbcLeadsheetSegment[];
   empty?: boolean;
+  voice?: string;
+  anchor?: AbcLeadsheetAnchor;
 }
 
 interface AbcMusicEvent {
   bar: number;
   chord?: string;
   rest?: boolean;
+  startChar: number;
+  endChar: number;
 }
 
-function scanMusicEvents(line: string): AbcMusicEvent[] {
+function scanMusicEvents(line: string, positionOffset = 0): AbcMusicEvent[] {
   const events: AbcMusicEvent[] = [];
   let bar = 0;
   let pendingChord: string | undefined;
   let index = 0;
 
-  const pushEvent = (rest = false) => {
+  const pushEvent = (rest = false, start = index, end = index) => {
     events.push({
       bar,
+      startChar: start + positionOffset,
+      endChar: end + positionOffset,
       ...(pendingChord ? { chord: pendingChord } : {}),
       ...(rest ? { rest } : {}),
     });
@@ -209,7 +235,7 @@ function scanMusicEvents(line: string): AbcMusicEvent[] {
           !content.includes(":") &&
           /^\s*(?:\^{1,2}|_{1,2}|=)?[A-Ga-g]/u.test(content)
         )
-          pushEvent();
+          pushEvent(false, index, end + 1);
         index = end + 1;
       } else {
         index += 1;
@@ -226,7 +252,7 @@ function scanMusicEvents(line: string): AbcMusicEvent[] {
       line.slice(index),
     );
     if (rest) {
-      pushEvent(true);
+      pushEvent(true, index, index + rest[0].length);
       index += rest[0].length;
       continue;
     }
@@ -236,7 +262,7 @@ function scanMusicEvents(line: string): AbcMusicEvent[] {
         line.slice(index),
       );
     if (note) {
-      pushEvent();
+      pushEvent(false, index, index + note[0].length);
       index += note[0].length;
       continue;
     }
@@ -282,10 +308,15 @@ function parseLyricTokens(
 
     const underscoreCount = (word.match(/_/gu) ?? []).length;
     const withoutUnderscores = word.replaceAll("_", "");
-    const continuesWord =
+    const wordEnd = (wordMatch.index ?? 0) + wordMatch[0].length;
+    const endsWithHyphen =
       withoutUnderscores.endsWith("-") && !withoutUnderscores.endsWith("\\-");
+    const whitespaceAfter = /\s/u.test(text[wordEnd] ?? "");
+    const nextMeaningful = text.slice(wordEnd).trimStart().at(0);
+    const lexicalHyphen =
+      endsWithHyphen && whitespaceAfter && nextMeaningful !== "*";
     const pieces = splitLyricHyphens(withoutUnderscores);
-    if (continuesWord && pieces.at(-1) === "") pieces.pop();
+    if (endsWithHyphen && pieces.at(-1) === "") pieces.pop();
     const tokenCountBefore = tokens.length;
     for (const piece of pieces) {
       if (piece === "*") {
@@ -304,9 +335,9 @@ function parseLyricTokens(
     }
     eventCursor += underscoreCount;
     if (tokens.length > tokenCountBefore) {
-      const end = (wordMatch.index ?? 0) + wordMatch[0].length;
-      tokens[tokens.length - 1]!.trailingSpace =
-        !continuesWord && /\s/u.test(text[end] ?? "");
+      const lastToken = tokens[tokens.length - 1]!;
+      if (lexicalHyphen) lastToken.text += "-";
+      lastToken.trailingSpace = !endsWithHyphen && whitespaceAfter;
     }
   }
   return tokens;
@@ -358,14 +389,45 @@ function parseLyricLayout(line: string): AbcLyricLayout | undefined {
   }
 }
 
-function emptyLeadsheetLine(): AbcLeadsheetLine {
-  return { segments: [], empty: true };
+function emptyLeadsheetLine(voice?: string): AbcLeadsheetLine {
+  return { segments: [], empty: true, ...(voice ? { voice } : {}) };
+}
+
+interface LeadsheetAnchorContext {
+  includeAnchors: boolean;
+  tuneIndex: number;
+  lyricIndex?: number;
+}
+
+function musicAnchor(
+  events: readonly AbcMusicEvent[],
+  firstEventIndex: number,
+  lastEventIndex: number,
+  context: LeadsheetAnchorContext,
+): AbcLeadsheetAnchor | undefined {
+  if (!context.includeAnchors) return undefined;
+  const first = events[firstEventIndex];
+  const last = events[lastEventIndex];
+  if (!first || !last) return undefined;
+  return {
+    kind: "music",
+    tuneIndex: context.tuneIndex,
+    startChar: first.startChar,
+    endChar: last.endChar,
+    firstEventIndex,
+    lastEventIndex,
+    ...(context.lyricIndex !== undefined
+      ? { lyricIndex: context.lyricIndex }
+      : {}),
+  };
 }
 
 function leadsheetLines(
   events: readonly AbcMusicEvent[],
   text: string,
-  layout?: AbcLyricLayout,
+  layout: AbcLyricLayout | undefined,
+  voice: string | undefined,
+  context: LeadsheetAnchorContext,
 ): AbcLeadsheetLine[] {
   const tokens = parseLyricTokens(text, events);
   if (!tokens.length) return [];
@@ -391,7 +453,23 @@ function leadsheetLines(
       current.lyrics += `${token.text}${token.trailingSpace ? " " : ""}`;
     }
     if (current?.lyrics) segments.push(current);
-    return segments.length ? { segments } : undefined;
+    if (!segments.length) return undefined;
+    const eventIndexes = lineTokens
+      .map((token) => token.eventIndex)
+      .filter((eventIndex) => events[eventIndex] !== undefined);
+    const anchor = eventIndexes.length
+      ? musicAnchor(
+          events,
+          Math.min(...eventIndexes),
+          Math.max(...eventIndexes),
+          context,
+        )
+      : undefined;
+    return {
+      segments,
+      ...(voice ? { voice } : {}),
+      ...(anchor ? { anchor } : {}),
+    };
   };
 
   const breaksByPosition = new Map<number, boolean>();
@@ -407,12 +485,12 @@ function leadsheetLines(
     ([left], [right]) => left - right,
   );
   const lines: AbcLeadsheetLine[] = [];
-  if (layout?.paragraphBefore) lines.push(emptyLeadsheetLine());
+  if (layout?.paragraphBefore) lines.push(emptyLeadsheetLine(voice));
   let start = 0;
   for (const [at, paragraph] of breaks) {
     const line = buildLine(tokens.slice(start, at));
     if (line) lines.push(line);
-    if (paragraph) lines.push(emptyLeadsheetLine());
+    if (paragraph) lines.push(emptyLeadsheetLine(voice));
     start = at;
   }
   const line = buildLine(tokens.slice(start));
@@ -422,38 +500,80 @@ function leadsheetLines(
 
 function chordOnlyLine(
   events: readonly AbcMusicEvent[],
+  voice: string | undefined,
+  context: LeadsheetAnchorContext,
 ): AbcLeadsheetLine | undefined {
   const segments: AbcLeadsheetSegment[] = [];
   for (const event of events) {
     if (!event.chord || event.chord === segments.at(-1)?.chord) continue;
     segments.push({ chord: event.chord, lyrics: "" });
   }
-  return segments.length ? { segments } : undefined;
+  if (!segments.length) return undefined;
+  const anchor = musicAnchor(events, 0, events.length - 1, {
+    includeAnchors: context.includeAnchors,
+    tuneIndex: context.tuneIndex,
+  });
+  return {
+    segments,
+    ...(voice ? { voice } : {}),
+    ...(anchor ? { anchor } : {}),
+  };
 }
 
 interface AlignedLyrics {
   events: readonly AbcMusicEvent[];
   text: string;
   layout?: AbcLyricLayout;
+  voice?: string;
+  lyricIndex: number;
+}
+
+export interface ExtractAbcLeadsheetOptions {
+  includeAnchors?: boolean;
 }
 
 /**
- * Extracts a lightweight textual leadsheet from single-voice ABC notation.
+ * Extracts a lightweight textual leadsheet from ABC notation.
  * Chord annotations are aligned to `w:` lyrics by their note positions. Music
  * rows without lyrics become chord-only rows. This is intentionally heuristic
  * rather than a full ABC engraving parser.
  */
-export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
-  const rawLines = normalizeLineEndings(abcSource).split("\n");
+export function extractAbcLeadsheet(
+  abcSource: string,
+  options: ExtractAbcLeadsheetOptions = {},
+): AbcLeadsheetLine[] {
+  const normalized = normalizeLineEndings(abcSource);
+  const rawLines = normalized.split("\n");
+  const lineOffsets: number[] = [];
+  let nextLineOffset = 0;
+  for (const rawLine of rawLines) {
+    lineOffsets.push(nextLineOffset);
+    nextLineOffset += rawLine.length + 1;
+  }
+
   const lines: AbcLeadsheetLine[] = [];
   let inTuneHeader = false;
-  let pendingMusic: { events: AbcMusicEvent[]; used: boolean } | undefined;
+  let tuneIndex = -1;
+  let endWordIndex = 0;
+  let pendingMusic:
+    { events: AbcMusicEvent[]; used: boolean; lyricIndex: number } | undefined;
   let pendingAligned: AlignedLyrics | undefined;
   let lyricLayout: AbcLyricLayout | undefined;
+  let currentVoice: string | undefined;
+  const currentTuneIndex = () => Math.max(0, tuneIndex);
+  const anchorContext = (lyricIndex?: number): LeadsheetAnchorContext => ({
+    includeAnchors: options.includeAnchors === true,
+    tuneIndex: currentTuneIndex(),
+    ...(lyricIndex !== undefined ? { lyricIndex } : {}),
+  });
 
   const flushUnusedMusic = () => {
     if (!pendingMusic || pendingMusic.used) return;
-    const line = chordOnlyLine(pendingMusic.events);
+    const line = chordOnlyLine(
+      pendingMusic.events,
+      currentVoice,
+      anchorContext(),
+    );
     if (line) lines.push(line);
   };
   const flushPending = () => {
@@ -463,12 +583,15 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
         pendingAligned.events,
         pendingAligned.text,
         pendingAligned.layout,
+        pendingAligned.voice,
+        anchorContext(pendingAligned.lyricIndex),
       ),
     );
     pendingAligned = undefined;
   };
 
-  for (const rawLine of rawLines) {
+  for (const [lineIndex, rawLine] of rawLines.entries()) {
+    const lineStart = lineOffsets[lineIndex]!;
     const trimmed = rawLine.trim();
     if (pendingAligned) {
       const body = stripAbcComment(trimmed);
@@ -488,21 +611,44 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
     if (/^X:/u.test(trimmed)) {
       flushUnusedMusic();
       pendingMusic = undefined;
+      currentVoice = undefined;
       inTuneHeader = true;
+      tuneIndex += 1;
+      endWordIndex = 0;
+      continue;
+    }
+    const voiceMatch = /^V:\s*([^\s]+)/u.exec(trimmed);
+    if (!inTuneHeader && voiceMatch) {
+      flushUnusedMusic();
+      pendingMusic = undefined;
+      lyricLayout = undefined;
+      currentVoice = voiceMatch[1];
       continue;
     }
     if (/^w:/u.test(trimmed)) {
       if (!pendingMusic) continue;
       pendingMusic.used = true;
+      const lyricIndex = pendingMusic.lyricIndex;
+      pendingMusic.lyricIndex += 1;
       const body = stripAbcComment(trimmed.slice(2));
       if (body.endsWith("\\")) {
         pendingAligned = {
           events: pendingMusic.events,
           text: body.slice(0, -1),
+          lyricIndex,
           ...(lyricLayout ? { layout: lyricLayout } : {}),
+          ...(currentVoice ? { voice: currentVoice } : {}),
         };
       } else {
-        lines.push(...leadsheetLines(pendingMusic.events, body, lyricLayout));
+        lines.push(
+          ...leadsheetLines(
+            pendingMusic.events,
+            body,
+            lyricLayout,
+            currentVoice,
+            anchorContext(lyricIndex),
+          ),
+        );
       }
       lyricLayout = undefined;
       continue;
@@ -510,10 +656,27 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
     if (/^W:/u.test(trimmed)) {
       flushUnusedMusic();
       pendingMusic = undefined;
+      const currentEndWordIndex = endWordIndex;
+      endWordIndex += 1;
       const body = stripAbcComment(trimmed.slice(2))
         .replaceAll("\\%", "%")
         .trim();
-      if (body) lines.push({ segments: [{ lyrics: body }] });
+      if (body) {
+        lines.push({
+          segments: [{ lyrics: body }],
+          ...(options.includeAnchors
+            ? {
+                anchor: {
+                  kind: "endWords" as const,
+                  tuneIndex: currentTuneIndex(),
+                  endWordIndex: currentEndWordIndex,
+                  startChar: lineStart,
+                  endChar: lineStart + rawLine.length,
+                },
+              }
+            : {}),
+        });
+      }
       continue;
     }
     if (/^K:/u.test(trimmed)) {
@@ -522,10 +685,14 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
     }
     if (inTuneHeader || abcHeaderLinePattern.test(trimmed)) continue;
 
-    const music = stripAbcComment(trimmed).trim();
-    if (music) {
+    const music = stripAbcComment(rawLine);
+    if (music.trim()) {
       flushUnusedMusic();
-      pendingMusic = { events: scanMusicEvents(music), used: false };
+      pendingMusic = {
+        events: scanMusicEvents(music, lineStart),
+        used: false,
+        lyricIndex: 0,
+      };
     }
   }
   flushPending();

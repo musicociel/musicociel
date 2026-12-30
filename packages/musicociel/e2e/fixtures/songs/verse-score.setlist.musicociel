@@ -1,0 +1,6 @@
+format: musicociel/1
+type: setlist
+title: Verse score setlist
+entries:
+  - id: score
+    extends: verse-score.abc

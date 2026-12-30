@@ -428,6 +428,7 @@ interface LyricToken {
   text: string;
   wordEnd: boolean;
   lineIndex: number;
+  hyphenAfter?: boolean;
 }
 
 interface LyricSourceLine {
@@ -483,7 +484,7 @@ function lyricTokensForLine(text: string, lineIndex: number): LyricToken[] {
   return text
     .split(/\s+/u)
     .filter(Boolean)
-    .flatMap((sourceWord) => {
+    .flatMap((sourceWord): LyricToken[] => {
       if (/^_+$/u.test(sourceWord)) {
         return Array.from({ length: sourceWord.length }, () => ({
           text: "*",
@@ -496,14 +497,19 @@ function lyricTokensForLine(text: string, lineIndex: number): LyricToken[] {
       return parts
         .map((part, index) => ({ part, index }))
         .filter(({ part }) => part)
-        .map(({ part, index }) => ({
-          text: part
-            .replaceAll("\0", "-")
-            .replaceAll("_", "~")
-            .replaceAll("%", "\\%"),
-          wordEnd: index === parts.length - 1,
-          lineIndex,
-        }));
+        .map(({ part, index }) => {
+          const finalPiece = index === parts.length - 1;
+          const trailingHyphen = !finalPiece;
+          return {
+            text: part
+              .replaceAll("\0", "-")
+              .replaceAll("_", "~")
+              .replaceAll("%", "\\%"),
+            wordEnd: finalPiece || (trailingHyphen && word.endsWith("-")),
+            hyphenAfter: trailingHyphen,
+            lineIndex,
+          };
+        });
     });
 }
 
@@ -519,14 +525,16 @@ function parseLyricText(text: string): ParsedLyricText {
 
 function joinLyricTokens(tokens: LyricToken[]): string {
   let result = "";
+  let previous: LyricToken | undefined;
   for (const token of tokens) {
     if (
       result &&
-      (token.text === "*" || result.endsWith("*") || !result.endsWith("-"))
+      (token.text === "*" || previous?.text === "*" || previous?.wordEnd)
     )
       result += " ";
     result += token.text;
-    if (!token.wordEnd && token.text !== "*") result += "-";
+    if (token.hyphenAfter && token.text !== "*") result += "-";
+    previous = token;
   }
   return result;
 }

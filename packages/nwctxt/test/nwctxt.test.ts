@@ -47,6 +47,25 @@ describe("convertNwctxtToAbc", () => {
     expect(abc).not.toContain("w:Sec-ond verse");
   });
 
+  it("preserves whitespace after trailing lyric hyphens", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Lexical hyphen"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"tout- puissant Morn-ing\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:0
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("w:tout- puissant Morn-ing");
+  });
+
   it("keeps blank-line lyric sections sequential rather than simultaneous", () => {
     const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
 |SongInfo|Title:"Lyric sections"

@@ -24,7 +24,6 @@ import {
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import QRCode from "qrcode";
-import { sections } from "@musicociel/chordpro";
 import {
   AUTH_LOCAL_PASSWORD_ROLE,
   AUTH_METHOD_SCOPE,
@@ -113,6 +112,7 @@ import {
   sessionScope,
 } from "../protocol/rights.js";
 import { serverRightLabel, serverScopeLabel } from "./auth-ui-labels.js";
+import { songSlideSections } from "../core/abc-slides.js";
 import { parseSong, scanLibrary } from "../core/index.js";
 import type { LibraryScan } from "../core/index.js";
 import { createGitAdminStore } from "./admin-store.js";
@@ -1350,16 +1350,19 @@ export async function startServer(
     },
   );
   const sessionSectionCounts = new Map<string, number>();
-  const sessionSectionsCache = new Map<string, ReturnType<typeof sections>>();
+  const sessionSectionsCache = new Map<
+    string,
+    ReturnType<typeof songSlideSections>
+  >();
   const sessionSectionsKey = (entry: SessionPlanEntry, maxLines: number) =>
     `${entry.library ?? ""}\0${entry.commit ?? ""}\0${entry.path ?? ""}\0${maxLines}`;
   async function loadSessionSections(
     entry: SessionPlanEntry,
     maxLines: number,
-  ): Promise<ReturnType<typeof sections> | undefined> {
+  ): Promise<ReturnType<typeof songSlideSections> | undefined> {
     if (isInlinePlanEntry(entry)) {
       try {
-        return sections(
+        return songSlideSections(
           parseSong("", entry.leadsheet.content, entry.leadsheet.type),
           { maxLines },
         );
@@ -1376,9 +1379,9 @@ export async function startServer(
     if (!library) return undefined;
     try {
       const source = await library.readFile(entry.path, entry.commit);
-      let songSections: ReturnType<typeof sections>;
+      let songSections: ReturnType<typeof songSlideSections>;
       try {
-        songSections = sections(
+        songSections = songSlideSections(
           parseSong(entry.path, source.toString("utf8")),
           { maxLines },
         );
@@ -1559,11 +1562,23 @@ export async function startServer(
             const previousSection =
               previousSections?.[previousState.slide.section];
             const remappedSection = previousSection
-              ? songSections.findIndex(
-                  (section) =>
+              ? songSections.findIndex((section) => {
+                  if (
+                    previousSection.abcLineStart !== undefined ||
+                    section.abcLineStart !== undefined
+                  )
+                    return (
+                      previousSection.abcLineStart !== undefined &&
+                      section.abcLineStart !== undefined &&
+                      section.abcLineStart <= previousSection.abcLineStart &&
+                      (section.abcLineEnd ?? section.abcLineStart) >=
+                        previousSection.abcLineStart
+                    );
+                  return (
                     section.startLine <= previousSection.startLine &&
-                    section.endLine >= previousSection.startLine,
-                )
+                    section.endLine >= previousSection.startLine
+                  );
+                })
               : -1;
             if (remappedSection >= 0)
               state.slide = { ...state.slide, section: remappedSection };

@@ -73,15 +73,7 @@ describe("session protocol", () => {
         entry: "song",
         slide: { entry: "song", section: 0, sourcePosition: 65 },
       }),
-    ).toBe(true);
-    for (const sourcePosition of [-1, 1.5]) {
-      expect(
-        isSessionState({
-          entry: "song",
-          slide: { entry: "song", section: 0, sourcePosition },
-        }),
-      ).toBe(false);
-    }
+    ).toBe(false);
     expect(isSessionState({ entry: "song", position: { section: 0 } })).toBe(
       false,
     );

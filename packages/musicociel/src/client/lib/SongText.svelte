@@ -9,7 +9,6 @@
   } from "@musicociel/chordpro";
   import type { ChordProSong } from "@musicociel/chordpro";
   import {
-    abcScoreSystemIndexAt,
     abcTransposition,
     extractAbcLeadsheet,
     extractAbcLyrics,
@@ -29,6 +28,14 @@
   } from "./song-layout.js";
   import { continuedSectionDetails, sectionLabel } from "./section-label.js";
   import PagedView from "./PagedView.svelte";
+  import {
+    songSlideSections,
+    type SlideSongSection,
+  } from "../../core/abc-slides.js";
+  import {
+    abcScoreSectionPageMapping,
+    type AbcScoreSlideAnchor,
+  } from "../../core/abc-score-sync.js";
   import * as m from "./paraglide/messages.js";
 
   interface Props {
@@ -46,9 +53,7 @@
     onlySection?: number;
     activeSection?: number;
     onSelectSection?: (section: number) => void;
-    scorePosition?: number;
-    followScorePosition?: boolean;
-    onSelectScorePosition?: (position: number) => void;
+    followActiveSection?: boolean;
     autoFit?: boolean;
     showCommentSections?: boolean;
     paged?: boolean;
@@ -59,7 +64,6 @@
     showPager?: boolean;
     itemPages?: number[];
     sectionPages?: number[][];
-    scoreSystems?: AbcScoreSystemRange[];
   }
 
   let {
@@ -77,9 +81,7 @@
     onlySection,
     activeSection,
     onSelectSection,
-    scorePosition,
-    followScorePosition = false,
-    onSelectScorePosition,
+    followActiveSection = false,
     autoFit = false,
     showCommentSections = false,
     paged = false,
@@ -90,13 +92,14 @@
     showPager = true,
     itemPages = $bindable([]),
     sectionPages = $bindable([]),
-    scoreSystems = $bindable([]),
   }: Props = $props();
   const MIN_READABLE_SCALE = 0.8;
   const CHORD_GAP_EM = 0.45;
   let root: HTMLElement | undefined = $state();
   let fitFrame = 0;
   let fragmentPages = $state<number[]>([]);
+  let renderedScoreSystems = $state<AbcScoreSystemRange[]>([]);
+  let scoreSlideAnchors = $state<AbcScoreSlideAnchor[]>([]);
   let sectionPartCounts = $state<number[]>([]);
   let previousFragmentationSettings: unknown[] | undefined;
   let pointerOrigin:
@@ -104,7 +107,11 @@
     | undefined;
   let pointerDragged = false;
   let touchTapSelectedAt = Number.NEGATIVE_INFINITY;
-  const songSections = $derived(sections(song, { maxLines }));
+  const songSections = $derived(
+    maxLines === undefined
+      ? sections(song)
+      : songSlideSections(song, { maxLines }),
+  );
   const visibleSections = $derived(
     onlySection === undefined
       ? songSections
@@ -116,9 +123,20 @@
       const isAbc = section.type === "abc";
       const abcSource = isAbc ? sectionRawContent(song, section) : undefined;
       const abcLyrics = abcSource ? extractAbcLyrics(abcSource) : [];
+      const slideSection = section as SlideSongSection;
+      const abcLeadsheet = abcSource
+        ? extractAbcLeadsheet(abcSource)
+        : undefined;
+      const visibleAbcLeadsheet =
+        abcLeadsheet && slideSection.abcLineStart !== undefined
+          ? abcLeadsheet.slice(
+              slideSection.abcLineStart,
+              (slideSection.abcLineEnd ?? slideSection.abcLineStart) + 1,
+            )
+          : abcLeadsheet;
       const sourceLines =
         isAbc && scoreOnly
-          ? extractAbcLeadsheet(abcSource ?? "").map((line) => {
+          ? (visibleAbcLeadsheet ?? []).map((line) => {
               if (line.empty)
                 return { type: "empty" as const, raw: "", ending: "\n" };
               const segments = line.segments;
@@ -168,11 +186,52 @@
       };
     }),
   );
+  const scoreParts = $derived.by(() => {
+    // Virtual ABC slides share one source section; render its notation once.
+    const parts: Array<{
+      key: string;
+      source: string;
+      lineOffset: number;
+      lineCount: number;
+      sections: SlideSongSection[];
+    }> = [];
+    const partIndexes: Record<string, number> = {};
+    let nextLineOffset = 0;
+    for (const layout of visibleSectionLayouts) {
+      const source = layout.abcSource?.trim();
+      if (!source) continue;
+      const sectionKey = `${layout.section.startLine}:${layout.section.endLine}`;
+      let partIndex = partIndexes[sectionKey];
+      if (partIndex === undefined) {
+        const lineCount = extractAbcLeadsheet(source).length;
+        partIndex = parts.length;
+        partIndexes[sectionKey] = partIndex;
+        parts.push({
+          key: sectionKey,
+          source,
+          lineOffset: nextLineOffset,
+          lineCount,
+          sections: [],
+        });
+        nextLineOffset += lineCount;
+      }
+      parts[partIndex]!.sections.push(layout.section as SlideSongSection);
+    }
+    return parts;
+  });
   const scoreSource = $derived(
-    visibleSectionLayouts
-      .map((layout) => layout.abcSource?.trim())
-      .filter(Boolean)
-      .join("\n\n"),
+    scoreParts.map((part) => part.source).join("\n\n"),
+  );
+  const scoreSlideRanges = $derived(
+    scoreParts.flatMap((part) =>
+      part.sections.map((section) => ({
+        section: section.index,
+        lineStart: part.lineOffset + (section.abcLineStart ?? 0),
+        lineEnd:
+          part.lineOffset +
+          (section.abcLineEnd ?? Math.max(0, part.lineCount - 1)),
+      })),
+    ),
   );
   const scoreMode = $derived(showScore && scoreOnly && Boolean(scoreSource));
   type RenderedSectionLayout = (typeof visibleSectionLayouts)[number];
@@ -239,27 +298,34 @@
     }
     return { firstPages, pages };
   });
+  const scoreSectionPageMapping = $derived(
+    abcScoreSectionPageMapping(
+      scoreSlideAnchors,
+      renderedScoreSystems,
+      fragmentPages,
+    ),
+  );
   $effect(() => {
     if (scoreMode) {
-      itemPages = fragmentPages;
-      sectionPages =
-        visibleSections.length === 1
-          ? [[...new Set(fragmentPages)].sort((left, right) => left - right)]
-          : [];
+      itemPages = scoreSectionPageMapping.firstPages;
+      sectionPages = scoreSectionPageMapping.pages;
       return;
     }
-    if (scoreSystems.length) scoreSystems = [];
     itemPages = sectionPageMapping.firstPages;
     sectionPages = sectionPageMapping.pages;
   });
 
   $effect(() => {
-    if (!scoreMode || !followScorePosition || scorePosition === undefined)
+    if (!scoreMode || !followActiveSection || activeSection === undefined)
       return;
-    const systemIndex = abcScoreSystemIndexAt(scoreSystems, scorePosition);
-    if (systemIndex < 0) return;
-    const targetPage = fragmentPages[systemIndex];
-    if (targetPage !== undefined && page !== targetPage) page = targetPage;
+    const livePages = scoreSectionPageMapping.pages[activeSection] ?? [];
+    const firstLivePage = scoreSectionPageMapping.firstPages[activeSection];
+    if (
+      firstLivePage !== undefined &&
+      !livePages.includes(page) &&
+      page !== firstLivePage
+    )
+      page = firstLivePage;
   });
 
   function handleItemScales(scales: number[]) {
@@ -775,9 +841,11 @@
     {displayNotation}
     {scoreZoom}
     paginateSystems={paged}
-    sourcePosition={scorePosition}
-    onSelectPosition={onSelectScorePosition}
-    onSystemsChange={(systems) => (scoreSystems = systems)}
+    slideRanges={scoreSlideRanges}
+    {activeSection}
+    {onSelectSection}
+    onSlideAnchorsChange={(anchors) => (scoreSlideAnchors = anchors)}
+    onSystemsChange={(systems) => (renderedScoreSystems = systems)}
   />
 {/snippet}
 

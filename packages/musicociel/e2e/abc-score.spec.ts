@@ -197,6 +197,37 @@ test("shows extracted chords for an instrumental ABC in chords mode", async ({
   );
 });
 
+test("highlights and exposes unambiguous instrumental score regions in live sessions", async ({
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+  await startSession(
+    page,
+    server,
+    "Instrumental score leader",
+    server.localUrl,
+    "instrumental.setlist.musicociel",
+    "Instrumental Chords",
+  );
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+  await expect
+    .poll(async () => page.locator(".abc-score-slide-music").count())
+    .toBeGreaterThan(0);
+  await expect(
+    page.locator('.abc-score-note-candidate[role="button"]').first(),
+  ).toBeVisible();
+});
+
 test("edits an ABC file with a raw source editor and score preview", async ({
   page,
   server,
@@ -402,16 +433,305 @@ test("renders every tune in a multi-tune ABC file", async ({
   expect(tuneRanges).toHaveLength(2);
   expect(tuneRanges[0]?.length).toBeGreaterThan(0);
   expect(tuneRanges[1]?.length).toBeGreaterThan(0);
-  expect(
-    Math.min(...tuneRanges[1]!.map((range) => range.start)),
-  ).toBeGreaterThan(Math.max(...tuneRanges[0]!.map((range) => range.end)));
+  for (const ranges of tuneRanges) {
+    expect(ranges.some((range) => range.end > range.start)).toBe(true);
+  }
   const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
   if (screenshotDir) {
     await page.screenshot({ path: `${screenshotDir}/abc-score-desktop.png` });
   }
 });
 
-test("synchronizes a stable live score position across differently paginated clients", async ({
+test("synchronizes slides in later ABC tunes using tune-relative positions", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(desktopViewport);
+  await authenticateAsAdmin(page, server);
+  await startSession(
+    page,
+    server,
+    "Multi-tune score leader",
+    server.localUrl,
+    "multi-tune-live.setlist.musicociel",
+    "Multi Tune Live",
+  );
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+
+  await page
+    .locator('tspan[data-slide-section="1"]', { hasText: "second" })
+    .first()
+    .click();
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("1");
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-slide-text")
+        .evaluateAll((items) => items.map((item) => item.textContent)),
+    )
+    .toContain("second");
+  await expect(
+    page.locator(".abc-score-slide-text").filter({ hasText: "first" }),
+  ).toHaveCount(0);
+});
+
+test("splits ABC text slides at empty lyric lines in live sessions", async ({
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+  await startSession(
+    page,
+    server,
+    "ABC slide leader",
+    server.localUrl,
+    "score-nwctxt.setlist.musicociel",
+    "NWCTXT Score",
+  );
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Lyrics + chords", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+
+  const slides = page.locator(".session-song .song-section");
+  await expect(slides).toHaveCount(2);
+  await expect(slides.nth(0)).toContainText("Singing through the");
+  await expect(slides.nth(0)).toContainText("shimmering light");
+  await expect(slides.nth(0)).not.toContainText("Glory fills");
+  await expect(slides.nth(1)).toContainText("Glory fills");
+  await expect(slides.nth(1)).not.toContainText("Singing through the");
+
+  await slides.nth(1).click();
+  await expect(slides.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(slides.nth(0)).not.toHaveAttribute("aria-current", "true");
+});
+
+test("multi-voice live scores keep system ranges ordered and page navigation responsive", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 520, height: 500 });
+  await authenticateAsAdmin(page, server);
+  await startSession(
+    page,
+    server,
+    "Multi-voice score leader",
+    server.localUrl,
+    "multi-voice-score.setlist.musicociel",
+    "Multi Voice Score",
+  );
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+
+  const ranges = await page
+    .locator(".abc-score-system[data-score-start]")
+    .evaluateAll((systems) =>
+      systems.map((system) => ({
+        start: Number(system.getAttribute("data-score-start")),
+        end: Number(system.getAttribute("data-score-end")),
+      })),
+    );
+  expect(ranges.length).toBeGreaterThan(1);
+  for (let index = 1; index < ranges.length; index += 1) {
+    expect(ranges[index]!.start).toBeGreaterThanOrEqual(ranges[index - 1]!.end);
+  }
+
+  const paged = page.locator(".session-song .paged-view");
+  await expect
+    .poll(async () => Number(await paged.getAttribute("data-page-count")))
+    .toBeGreaterThan(1);
+  await expect(paged).toHaveAttribute("data-current-page", "0");
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(paged).toHaveAttribute("data-current-page", "1");
+});
+
+test("synchronizes lyrics from non-reference voices in multi-voice scores", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(desktopViewport);
+  await authenticateAsAdmin(page, server);
+  await startSession(
+    page,
+    server,
+    "Voice sync leader",
+    server.localUrl,
+    "voice-sync.setlist.musicociel",
+    "Voice Sync",
+  );
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+
+  await page
+    .locator('tspan[data-slide-section="1"]', { hasText: "lower" })
+    .first()
+    .click();
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("1");
+  await expect(
+    page.locator(".abc-score-slide-text").filter({ hasText: "lower" }),
+  ).not.toHaveCount(0);
+  await expect(
+    page.locator(".abc-score-slide-text").filter({ hasText: "upper" }),
+  ).toHaveCount(0);
+});
+
+test("requires an exact lyric verse when score notes are shared by multiple slides", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(desktopViewport);
+  await authenticateAsAdmin(page, server);
+  await startSession(
+    page,
+    server,
+    "Verse score leader",
+    server.localUrl,
+    "verse-score.setlist.musicociel",
+    "Verse Score",
+  );
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+
+  const ambiguous = page.locator('[data-slide-candidates="0 1"]');
+  await expect(ambiguous.first()).toBeVisible();
+  await expect(ambiguous.first()).not.toHaveAttribute("data-slide-section");
+  await expect(ambiguous.first()).not.toHaveAttribute("data-score-select");
+
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-slide-text")
+        .evaluateAll((items) => items.map((item) => item.textContent)),
+    )
+    .toContain("first");
+  await expect(
+    page.locator(".abc-score-slide-text").filter({ hasText: "second" }),
+  ).toHaveCount(0);
+
+  const endWords = page.locator(
+    'text[data-name="unalignedWords"][data-slide-section="1"]',
+  );
+  await expect(endWords).toHaveCount(1);
+  await endWords.click();
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("1");
+
+  await page
+    .locator('tspan[data-slide-section="0"]', { hasText: "first" })
+    .first()
+    .click();
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("0");
+
+  await page
+    .locator('tspan[data-slide-section="1"]', { hasText: "second" })
+    .first()
+    .click();
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("1");
+  await expect(
+    page.locator(".abc-score-slide-text").filter({ hasText: "second" }),
+  ).not.toHaveCount(0);
+  await expect(endWords).toHaveClass(/abc-score-slide-text/u);
+  await expect(
+    page.locator(".abc-score-slide-text").filter({ hasText: "first" }),
+  ).toHaveCount(0);
+  const pagedScroll = await page
+    .locator(".session-song .paged-view")
+    .evaluate((element) => [element.scrollLeft, element.scrollTop]);
+  expect(pagedScroll).toEqual([0, 0]);
+
+  await page.keyboard.press("PageUp");
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("0");
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(async () =>
+      page
+        .locator(".abc-score-system.abc-score-live")
+        .first()
+        .getAttribute("data-live-slide-section"),
+    )
+    .toBe("1");
+});
+
+test("synchronizes score slides by explicit selection without broadcasting page browsing", async ({
   browser,
   page,
   server,
@@ -430,24 +750,31 @@ test("synchronizes a stable live score position across differently paginated cli
       target.locator('[data-abc-score][data-abc-rendered="true"]'),
     ).toBeVisible();
   };
-  const expectSharedLivePosition = async (follower: Page) => {
-    const leaderLive = leader.locator(".abc-score-system.abc-score-live");
-    const followerLive = follower.locator(".abc-score-system.abc-score-live");
-    await expect(leaderLive).toHaveCount(1);
-    await expect(followerLive).toHaveCount(1);
-    const position = await leaderLive.getAttribute("data-live-position");
-    expect(position).toBeTruthy();
-    await expect(followerLive).toHaveAttribute(
-      "data-live-position",
-      position ?? "",
-    );
-    const followerPage = follower.locator(".session-song .paged-view");
+  const expectScoreSection = async (target: Page, section: number) => {
+    await expect
+      .poll(async () =>
+        target
+          .locator(".abc-score-system.abc-score-live")
+          .evaluateAll((systems) => [
+            ...new Set(
+              systems.map((system) =>
+                system.getAttribute("data-live-slide-section"),
+              ),
+            ),
+          ]),
+      )
+      .toEqual([String(section)]);
+    const liveSystems = target.locator(".abc-score-system.abc-score-live");
+    const paged = target.locator(".session-song .paged-view");
     await expect
       .poll(async () => {
-        const currentPage =
-          await followerPage.getAttribute("data-current-page");
-        const livePage = await followerLive.getAttribute("data-page-index");
-        return currentPage !== null && currentPage === livePage;
+        const currentPage = await paged.getAttribute("data-current-page");
+        const livePages = await liveSystems.evaluateAll((systems) => [
+          ...new Set(
+            systems.map((system) => system.getAttribute("data-page-index")),
+          ),
+        ]);
+        return currentPage !== null && livePages.includes(currentPage);
       })
       .toBe(true);
   };
@@ -455,10 +782,10 @@ test("synchronizes a stable live score position across differently paginated cli
   try {
     await leader.setViewportSize({ width: 700, height: 560 });
     await authenticateAsAdmin(leader, server);
-    await startSession(
+    const room = await startSession(
       leader,
       server,
-      "Score cursor leader",
+      "Score slide leader",
       server.localUrl,
       "score.setlist.musicociel",
       "Systems In Motion",
@@ -470,93 +797,192 @@ test("synchronizes a stable live score position across differently paginated cli
       )
       .toBeGreaterThan(1);
 
-    const followPass = await createGuestPass(leader, {
-      label: "Score cursor follower",
+    const projector = await leader.context().newPage();
+    await gotoApp(projector, appUrl(server.localUrl, "/projector", { room }));
+    await expect(projector.locator(".projector-screen")).toContainText(
+      "first",
+      { timeout: 15_000 },
+    );
+
+    const scorePass = await createGuestPass(leader, {
+      label: "Score slide follower",
       roles: ["follower"],
     });
-    const followerContext = await browser.newContext({
+    const scoreContext = await browser.newContext({
       serviceWorkers: "allow",
       viewport: { width: 520, height: 500 },
     });
-    contexts.push(followerContext);
-    const follower = await joinSession(
-      followerContext,
+    contexts.push(scoreContext);
+    const scoreFollower = await joinSession(
+      scoreContext,
       server,
-      followPass.secret,
-      "Score cursor follower",
+      scorePass.secret,
+      "Score slide follower",
       { currentSongText: "Systems In Motion" },
     );
-    await selectScoreMode(follower);
-    await expect
-      .poll(async () =>
-        follower.locator(".abc-score-system[data-score-start]").count(),
-      )
-      .toBeGreaterThan(1);
+    await selectScoreMode(scoreFollower);
+    await expectScoreSection(scoreFollower, 0);
+
+    const lyricsPass = await createGuestPass(leader, {
+      label: "Lyrics follower",
+      roles: ["follower"],
+    });
+    const lyricsContext = await browser.newContext({
+      serviceWorkers: "allow",
+      viewport: { width: 520, height: 500 },
+    });
+    contexts.push(lyricsContext);
+    const lyricsFollower = await joinSession(
+      lyricsContext,
+      server,
+      lyricsPass.secret,
+      "Lyrics follower",
+      { currentSongText: "Systems In Motion" },
+    );
+    await lyricsFollower
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
+    await lyricsFollower
+      .getByRole("button", { name: "Lyrics + chords", exact: true })
+      .click();
+    await lyricsFollower
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     await expect(
-      follower.locator('.abc-score-system[role="button"]'),
-    ).toHaveCount(0);
+      lyricsFollower.locator('.song-section[aria-current="true"]'),
+    ).toContainText("first");
 
-    const visibleLeaderSystems = leader.locator(
-      '.abc-score-system[role="button"]:not([aria-hidden])',
-    );
-    await expect
-      .poll(async () => visibleLeaderSystems.count())
-      .toBeGreaterThan(1);
-    await visibleLeaderSystems.nth(1).click();
-    await expectSharedLivePosition(follower);
-    const initialPosition = await leader
-      .locator(".abc-score-system.abc-score-live")
-      .getAttribute("data-live-position");
+    const leaderPaged = leader.locator(".session-song .paged-view");
+    await leader
+      .getByRole("button", { name: "Next page", exact: true })
+      .click();
+    await expect(leaderPaged).not.toHaveAttribute("data-current-page", "0");
+    await expect(projector.locator(".projector-screen")).toContainText("first");
+    await expect(
+      lyricsFollower.locator('.song-section[aria-current="true"]'),
+    ).toContainText("first");
 
-    await leader.evaluate(() =>
-      (document.activeElement as HTMLElement | null)?.blur(),
+    await leader
+      .locator('g[data-slide-section="1"] .abcjs-notehead')
+      .first()
+      .click();
+    await expectScoreSection(leader, 1);
+    await expectScoreSection(scoreFollower, 1);
+    await expect(projector.locator(".projector-screen")).toContainText("third");
+    await expect(projector.locator(".projector-screen")).not.toContainText(
+      "first",
     );
-    await leader.keyboard.press("PageDown");
-    await expect
-      .poll(async () =>
-        leader
-          .locator(".abc-score-system.abc-score-live")
-          .getAttribute("data-live-position"),
-      )
-      .not.toBe(initialPosition);
-    await expectSharedLivePosition(follower);
-    const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
-    if (screenshotDir) {
-      await leader.screenshot({
-        path: `${screenshotDir}/abc-live-score-cursor.png`,
-      });
-    }
+    await expect(
+      lyricsFollower.locator('.song-section[aria-current="true"]'),
+    ).toContainText("third");
 
-    const followerPaged = follower.locator(".session-song .paged-view");
-    const currentPage = Number(
-      await followerPaged.getAttribute("data-current-page"),
+    const followerLivePages = (
+      await scoreFollower
+        .locator(".abc-score-system.abc-score-live")
+        .evaluateAll((systems) => [
+          ...new Set(
+            systems.map((system) =>
+              Number(system.getAttribute("data-page-index")),
+            ),
+          ),
+        ])
+    ).sort((left, right) => left - right);
+    expect(followerLivePages.length).toBeGreaterThan(1);
+    const followerPage = scoreFollower.locator(".session-song .paged-view");
+    const followerCurrentPage = Number(
+      await followerPage.getAttribute("data-current-page"),
     );
-    const pageCount = Number(
-      await followerPaged.getAttribute("data-page-count"),
+    const insidePage = followerLivePages.find(
+      (livePage) => Math.abs(livePage - followerCurrentPage) === 1,
     );
-    const browseForward = currentPage + 1 < pageCount;
-    await follower
+    expect(insidePage).toBeDefined();
+    await scoreFollower
       .getByRole("button", {
-        name: browseForward ? "Next page" : "Previous page",
+        name: insidePage! > followerCurrentPage ? "Next page" : "Previous page",
         exact: true,
       })
       .click();
+    await expect(followerPage).toHaveAttribute(
+      "data-current-page",
+      String(insidePage),
+    );
     await expect(
-      follower.getByRole("button", {
+      scoreFollower.getByRole("button", { name: "Following", exact: true }),
+    ).toBeVisible();
+    await expect(projector.locator(".projector-screen")).toContainText("third");
+
+    await leader
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
+    await leader
+      .getByRole("button", { name: "Lyrics + chords", exact: true })
+      .click();
+    await leader.keyboard.press("Home");
+    await expect(leaderPaged).toHaveAttribute("data-current-page", "0");
+    await leader
+      .locator(".session-song .song-section")
+      .filter({ hasText: "first" })
+      .first()
+      .click();
+    await expect(projector.locator(".projector-screen")).toContainText("first");
+    await expect(projector.locator(".projector-screen")).not.toContainText(
+      "third",
+    );
+    await expectScoreSection(scoreFollower, 0);
+
+    const followerPaged = scoreFollower.locator(".session-song .paged-view");
+    const firstSlidePages = (
+      await scoreFollower
+        .locator(".abc-score-system.abc-score-live")
+        .evaluateAll((systems) => [
+          ...new Set(
+            systems.map((system) =>
+              Number(system.getAttribute("data-page-index")),
+            ),
+          ),
+        ])
+    ).sort((left, right) => left - right);
+    const pageCount = Number(
+      await followerPaged.getAttribute("data-page-count"),
+    );
+    expect(
+      Array.from({ length: pageCount }, (_, index) => index).some(
+        (index) => !firstSlidePages.includes(index),
+      ),
+    ).toBe(true);
+    const browseDirection =
+      firstSlidePages[0]! > 0 ? "Previous page" : "Next page";
+    for (let step = 0; step < pageCount; step += 1) {
+      const currentPage = Number(
+        await followerPaged.getAttribute("data-current-page"),
+      );
+      if (!firstSlidePages.includes(currentPage)) break;
+      await scoreFollower
+        .getByRole("button", { name: browseDirection, exact: true })
+        .click();
+    }
+    expect(
+      firstSlidePages.includes(
+        Number(await followerPaged.getAttribute("data-current-page")),
+      ),
+    ).toBe(false);
+    await expect(
+      scoreFollower.getByRole("button", {
         name: "Not following — tap to follow",
         exact: true,
       }),
     ).toBeVisible();
-    await follower
+    await expect(projector.locator(".projector-screen")).toContainText("first");
+    await scoreFollower
       .getByRole("button", {
         name: "Not following — tap to follow",
         exact: true,
       })
       .click();
     await expect(
-      follower.getByRole("button", { name: "Following", exact: true }),
+      scoreFollower.getByRole("button", { name: "Following", exact: true }),
     ).toBeVisible();
-    await expectSharedLivePosition(follower);
+    await expectScoreSection(scoreFollower, 0);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

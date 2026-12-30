@@ -171,6 +171,35 @@ w:Ag- * neau com-plet
     ]);
   });
 
+  it("preserves lexical hyphens marked by whitespace after the hyphen", () => {
+    const abc = `X:1
+K:C
+C C C C |
+w:tout- puissant Morn-ing
+`;
+    expect(extractAbcLeadsheet(abc)).toEqual([
+      { segments: [{ lyrics: "tout-puissant Morning" }] },
+    ]);
+    expect(extractAbcLyrics(abc)).toEqual(["tout-puissant Morning"]);
+  });
+
+  it("keeps lyric lines voice-aware", () => {
+    expect(
+      extractAbcLeadsheet(`X:1
+K:C
+V:1
+C D |
+w:one two
+V:2
+E F |
+w:three four
+`),
+    ).toEqual([
+      { segments: [{ lyrics: "one two" }], voice: "1" },
+      { segments: [{ lyrics: "three four" }], voice: "2" },
+    ]);
+  });
+
   it("splits lyric layout metadata at visible syllables while preserving chords", () => {
     expect(
       extractAbcLeadsheet(`X:1
@@ -238,6 +267,132 @@ w:sol sol
         ],
       },
     ]);
+  });
+
+  it("anchors aligned lyric verses to source events when requested", () => {
+    expect(
+      extractAbcLeadsheet(
+        `X:1
+K:C
+C D |
+w:one two
+w:un deux
+`,
+        { includeAnchors: true },
+      ),
+    ).toEqual([
+      {
+        segments: [{ lyrics: "one two" }],
+        anchor: {
+          kind: "music",
+          tuneIndex: 0,
+          startChar: 8,
+          endChar: 11,
+          firstEventIndex: 0,
+          lastEventIndex: 1,
+          lyricIndex: 0,
+        },
+      },
+      {
+        segments: [{ lyrics: "un deux" }],
+        anchor: {
+          kind: "music",
+          tuneIndex: 0,
+          startChar: 8,
+          endChar: 11,
+          firstEventIndex: 0,
+          lastEventIndex: 1,
+          lyricIndex: 1,
+        },
+      },
+    ]);
+  });
+
+  it("anchors split lyric-layout lines to their own event ranges", () => {
+    expect(
+      extractAbcLeadsheet(
+        `X:1
+K:C
+C D E F |
+%musicociel-lyrics {"breaks":[{"at":2}]}
+w:one two three four
+`,
+        { includeAnchors: true },
+      ),
+    ).toEqual([
+      {
+        segments: [{ lyrics: "one two " }],
+        anchor: {
+          kind: "music",
+          tuneIndex: 0,
+          startChar: 8,
+          endChar: 11,
+          firstEventIndex: 0,
+          lastEventIndex: 1,
+          lyricIndex: 0,
+        },
+      },
+      {
+        segments: [{ lyrics: "three four" }],
+        anchor: {
+          kind: "music",
+          tuneIndex: 0,
+          startChar: 12,
+          endChar: 15,
+          firstEventIndex: 2,
+          lastEventIndex: 3,
+          lyricIndex: 0,
+        },
+      },
+    ]);
+  });
+
+  it("anchors lyrics even when extra syllables exceed the available notes", () => {
+    const lines = extractAbcLeadsheet(
+      `X:1
+K:C
+C D |
+w:one two three
+`,
+      { includeAnchors: true },
+    );
+    expect(lines[0]?.anchor).toMatchObject({
+      kind: "music",
+      firstEventIndex: 0,
+      lastEventIndex: 1,
+    });
+  });
+
+  it("anchors end words and music per tune", () => {
+    const lines = extractAbcLeadsheet(
+      `X:1
+K:C
+C D |
+w:one two
+X:2
+K:C
+E F |
+w:three four
+W:End
+`,
+      { includeAnchors: true },
+    );
+    expect(lines[1]?.anchor).toEqual({
+      kind: "music",
+      tuneIndex: 1,
+      startChar: 32,
+      endChar: 35,
+      firstEventIndex: 0,
+      lastEventIndex: 1,
+      lyricIndex: 0,
+    });
+    expect(lines[2]?.anchor).toEqual({
+      kind: "endWords",
+      tuneIndex: 1,
+      endWordIndex: 0,
+      startChar: 51,
+      endChar: 56,
+    });
   });
 });
 

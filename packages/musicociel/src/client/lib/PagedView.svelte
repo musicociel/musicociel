@@ -107,7 +107,20 @@
     });
   }
 
+  function pinScrollElement(element: HTMLElement | undefined) {
+    if (!element) return;
+    if (element.scrollLeft) element.scrollLeft = 0;
+    if (element.scrollTop) element.scrollTop = 0;
+  }
+
+  function pinScroll(event: Event) {
+    if (event.currentTarget instanceof HTMLElement)
+      pinScrollElement(event.currentTarget);
+  }
+
   function applyTransforms() {
+    pinScrollElement(container);
+    pinScrollElement(itemsContainer);
     if (!container || !layout) return;
     const width = container.clientWidth;
     for (const [index, element] of elements.entries()) {
@@ -366,12 +379,13 @@
   {style}
   data-page-count={pageCount}
   data-current-page={page}
+  onscroll={pinScroll}
   onpointerdown={handlePointerDown}
   onpointermove={handlePointerMove}
   onpointerup={finishPointer}
   onpointercancel={cancelPointer}
 >
-  <div bind:this={itemsContainer} class="absolute inset-0">
+  <div bind:this={itemsContainer} class="absolute inset-0" onscroll={pinScroll}>
     {@render children()}
   </div>
   {#if showPager && pageCount > 1}
