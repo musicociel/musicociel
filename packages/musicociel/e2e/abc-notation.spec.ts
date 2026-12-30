@@ -79,6 +79,40 @@ test("renders ABC notation blocks with transposition, capo, chord styles, and ly
   }
 });
 
+test("sizes embedded ABC blocks to the available paged width", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    localStorage.setItem("musicociel.scoreZoom", "150");
+    localStorage.setItem("musicociel.songMode", "chords");
+  });
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/song/abc-mixed.cho"));
+
+  const blocks = page.locator('[data-abc-block][data-abc-rendered="true"]');
+  await expect(blocks).toHaveCount(2);
+  await expect
+    .poll(async () => (await blocks.first().boundingBox())?.width ?? 0)
+    .toBeGreaterThan(330);
+  const firstBlockWidth = (await blocks.first().boundingBox())?.width ?? 0;
+  const firstSvgWidth =
+    (await blocks.first().locator("svg").boundingBox())?.width ?? 0;
+  expect(firstSvgWidth).toBeGreaterThan(firstBlockWidth - 2);
+  const firstBlockHeight = (await blocks.first().boundingBox())?.height ?? 0;
+  const firstSvgHeight =
+    (await blocks.first().locator("svg").boundingBox())?.height ?? 0;
+  expect(firstSvgHeight).toBeLessThan(firstBlockHeight + 2);
+  expect(firstSvgHeight).toBeGreaterThan(firstBlockHeight - 2);
+  await expect
+    .poll(async () =>
+      blocks
+        .first()
+        .evaluate((block) => block.parentElement?.style.transform ?? ""),
+    )
+    .toContain("scale(1)");
+});
+
 test("renders live ABC preview in the song editor", async ({
   page,
   server,

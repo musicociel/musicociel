@@ -4,6 +4,8 @@
   import {
     clampKeyTranspose,
     defaultSongFontSize,
+    SCORE_ZOOM_DEFAULT,
+    scoreZoomFromStorage,
     songFontSizeFromStorage,
     type ChordNameStyle,
     type SongDisplayMode,
@@ -19,6 +21,8 @@
     transpose: number;
     capo: number;
     fontSize: number;
+    scoreZoom: number;
+    scoreOnly: boolean;
     sourceKey: string | undefined;
     defaultCapo: number;
     onClose: () => void;
@@ -30,6 +34,8 @@
     transpose = $bindable(),
     capo = $bindable(),
     fontSize = $bindable(),
+    scoreZoom = $bindable(),
+    scoreOnly,
     sourceKey,
     defaultCapo,
     onClose,
@@ -49,6 +55,8 @@
         {capo}
         {defaultCapo}
         {fontSize}
+        {scoreZoom}
+        {scoreOnly}
         keyResetLabel={m.resetSongKey()}
         capoResetLabel={m.resetSongCapo()}
         onModeChange={(value) => {
@@ -69,6 +77,10 @@
             defaultSongFontSize(window.innerWidth),
           );
           localStorage.setItem("musicociel.fontSize", String(fontSize));
+        }}
+        onScoreZoomChange={(value) => {
+          scoreZoom = scoreZoomFromStorage(String(value), SCORE_ZOOM_DEFAULT);
+          localStorage.setItem("musicociel.scoreZoom", String(scoreZoom));
         }}
       />
     </div>

@@ -152,12 +152,17 @@ import {
   keyTransposition,
   keyTransposeOptionLabel,
   keyTransposeOptions,
+  isScoreOnlySong,
   layoutChordLine,
   computeChordLineSpacing,
   layoutChordWords,
   segmentLyricText,
   notationForChordNameStyle,
   projectorCommentText,
+  scoreEngravingWidth,
+  scoreMetadataFontFormat,
+  scoreZoomFactor,
+  scoreZoomFromStorage,
   songFontSizeFromStorage,
   transposeForCapo,
   transposeForKeyAndCapo,
@@ -562,6 +567,29 @@ describe("client helpers", () => {
     expect(songFontSizeFromStorage("9", 24)).toBe(10);
     expect(songFontSizeFromStorage("42", 24)).toBe(40);
     expect(songFontSizeFromStorage("invalid", 24)).toBe(24);
+  });
+
+  it("detects songs that can render as engraved scores", () => {
+    expect(
+      isScoreOnlySong(parse("{start_of_abc}\nX:1\nK:G\nGAB|\n{end_of_abc}")),
+    ).toBe(true);
+    expect(isScoreOnlySong(parse("[C]hello"))).toBe(false);
+    expect(isScoreOnlySong(undefined)).toBe(false);
+  });
+
+  it("normalizes independent score zoom values", () => {
+    expect(scoreZoomFromStorage(null)).toBe(100);
+    expect(scoreZoomFromStorage("55")).toBe(60);
+    expect(scoreZoomFromStorage("104")).toBe(100);
+    expect(scoreZoomFromStorage("150")).toBe(150);
+    expect(scoreZoomFromStorage("250")).toBe(200);
+    expect(scoreZoomFromStorage("invalid", 140)).toBe(140);
+    expect(scoreZoomFactor(150)).toBe(1.5);
+    expect(scoreEngravingWidth(300, 150)).toBe(200);
+    expect(scoreEngravingWidth(300, 60)).toBe(500);
+    expect(scoreEngravingWidth(0, 100)).toBe(0);
+    expect(scoreMetadataFontFormat(200).titlefont).toBe(10);
+    expect(scoreMetadataFontFormat(60).composerfont).toBeCloseTo(70 / 3);
   });
 
   it("exposes comment-only sections to projector captions", () => {

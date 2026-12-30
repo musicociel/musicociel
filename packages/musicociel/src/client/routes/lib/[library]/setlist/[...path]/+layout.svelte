@@ -95,7 +95,10 @@
     displayedSongKey as displayedKeyForChords,
     effectiveSourceKey,
     keyTransposition,
+    isScoreOnlySong,
     notationForChordNameStyle,
+    SCORE_ZOOM_DEFAULT,
+    scoreZoomFromStorage,
     songDisplayModeFromStorage,
     songFontSizeFromStorage,
     type ChordNameStyle,
@@ -177,6 +180,7 @@
   let transpose = $state(0);
   let capo = $state(0);
   let fontSize = $state(24);
+  let scoreZoom = $state(SCORE_ZOOM_DEFAULT);
   let songPage = $state(0);
   let songPageCount = $state(1);
 
@@ -993,6 +997,9 @@
       localStorage.getItem("musicociel.fontSize"),
       defaultSongFontSize(window.innerWidth),
     );
+    scoreZoom = scoreZoomFromStorage(
+      localStorage.getItem("musicociel.scoreZoom"),
+    );
     const syncExternalDraft = () => {
       if (isNew || !canEdit) return;
       const draft = getSetlistDraft(
@@ -1152,6 +1159,8 @@
         bind:transpose
         bind:capo
         bind:fontSize
+        bind:scoreZoom
+        scoreOnly={isScoreOnlySong(activeSong)}
         sourceKey={entryDefaultKey}
         defaultCapo={entryDefaultCapo}
         onClose={() => (settingsOpen = false)}
@@ -1179,6 +1188,7 @@
           {capo}
           {chordNames}
           {fontSize}
+          {scoreZoom}
           page={songPage}
           pageCount={songPageCount}
           onPageCount={(count) => (songPageCount = count)}

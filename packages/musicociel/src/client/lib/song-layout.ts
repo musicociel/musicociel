@@ -1,5 +1,5 @@
 import { parseChord, transposeChord, type Notation } from "@musicociel/chords";
-import { sectionLines } from "@musicociel/chordpro";
+import { sectionLines, sections } from "@musicociel/chordpro";
 export type { Notation } from "@musicociel/chords";
 import type {
   ChordProLine,
@@ -8,6 +8,19 @@ import type {
 } from "@musicociel/chordpro";
 
 export type SongDisplayMode = "lyrics" | "chords" | "score";
+
+export function sectionsAreScoreOnly(
+  songSections: readonly SongSection[],
+): boolean {
+  return (
+    songSections.length > 0 &&
+    songSections.every((section) => section.type === "abc")
+  );
+}
+
+export function isScoreOnlySong(song: ChordProSong | undefined): boolean {
+  return song ? sectionsAreScoreOnly(sections(song)) : false;
+}
 
 export function songDisplayModeFromStorage(
   value: string | null | undefined,
@@ -127,6 +140,55 @@ export function songFontSizeFromStorage(
   const fontSize = value === null ? fallback : Number(value);
   if (!Number.isFinite(fontSize)) return fallback;
   return Math.min(40, Math.max(10, Math.round(fontSize)));
+}
+
+export const SCORE_ZOOM_MIN = 60;
+export const SCORE_ZOOM_MAX = 200;
+export const SCORE_ZOOM_STEP = 10;
+export const SCORE_ZOOM_DEFAULT = 100;
+
+export function scoreZoomFromStorage(
+  value: string | null,
+  fallback = SCORE_ZOOM_DEFAULT,
+): number {
+  const zoom = value === null ? fallback : Number(value);
+  if (!Number.isFinite(zoom)) return fallback;
+  const rounded = Math.round(zoom / SCORE_ZOOM_STEP) * SCORE_ZOOM_STEP;
+  return Math.min(SCORE_ZOOM_MAX, Math.max(SCORE_ZOOM_MIN, rounded));
+}
+
+export function scoreZoomFactor(scoreZoom: number): number {
+  return scoreZoomFromStorage(String(scoreZoom)) / 100;
+}
+
+export function scoreEngravingWidth(
+  availableWidth: number,
+  scoreZoom: number,
+): number {
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) return 0;
+  return availableWidth / scoreZoomFactor(scoreZoom);
+}
+
+export function scoreAbcWrap(availableWidth: number) {
+  return {
+    minSpacing: 1.4,
+    maxSpacing: 2.5,
+    preferredMeasuresPerLine: availableWidth < 560 ? 3 : 4,
+  };
+}
+
+export function scoreMetadataFontFormat(
+  scoreZoom: number,
+): Record<string, number> {
+  // Mirror abcjs defaults, inverse-scaled so page metadata keeps a constant CSS size.
+  const compensation = 1 / scoreZoomFactor(scoreZoom);
+  return {
+    titlefont: 20 * compensation,
+    subtitlefont: 16 * compensation,
+    composerfont: 14 * compensation,
+    footerfont: 12 * compensation,
+    headerfont: 12 * compensation,
+  };
 }
 
 export function projectorCommentText(

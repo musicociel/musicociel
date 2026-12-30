@@ -53,6 +53,7 @@
   "resetSessionCapo": "Reset to session capo",
   "invalidCapo": "Capo must be an integer from -11 to 11",
   "fontSize": "Font size",
+  "scoreSize": "Score size",
   "sectionVerse": "Verse {number}",
   "sectionChorus": "Chorus",
   "sectionBridge": "Bridge",

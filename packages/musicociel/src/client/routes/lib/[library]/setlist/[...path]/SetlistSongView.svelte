@@ -26,6 +26,7 @@
     capo: number;
     chordNames: ChordNameStyle;
     fontSize: number;
+    scoreZoom: number;
     page: number;
     pageCount: number;
     onPageCount: (count: number) => void;
@@ -47,6 +48,7 @@
     capo,
     chordNames,
     fontSize,
+    scoreZoom,
     page,
     pageCount,
     onPageCount,
@@ -83,6 +85,7 @@
         {capo}
         displayNotation={notationForChordNameStyle(chordNames)}
         {fontSize}
+        {scoreZoom}
         {page}
         {onPageCount}
       />

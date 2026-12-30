@@ -65,6 +65,109 @@ test("renders an ABC file as a paginated continuous score with display-mode fall
   await expect(score).toBeVisible();
 });
 
+test("applies independent score zoom without horizontal clipping", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(desktopViewport);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/song/score-song.abc"));
+
+  const score = page.locator('[data-abc-score][data-abc-rendered="true"]');
+  await expect(score).toBeVisible();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+
+  const zoomValue = page.locator('[data-stepper-group="font"] output');
+  await expect(zoomValue).toHaveText("100%");
+  const currentNotehead = page
+    .locator(".abc-score-system .abcjs-notehead")
+    .first();
+  await expect(currentNotehead).toBeVisible();
+  const initialHeight = (await currentNotehead.boundingBox())?.height ?? 0;
+  expect(initialHeight).toBeGreaterThan(0);
+
+  const inspectScoreClipping = () =>
+    page.evaluate(() => {
+      const viewer = document.querySelector(".paged-view");
+      const currentPage = viewer?.getAttribute("data-current-page");
+      const systems = Array.from(
+        document.querySelectorAll(".abc-score-system"),
+      ).filter(
+        (system) =>
+          system instanceof HTMLElement &&
+          system.dataset.pageIndex === currentPage,
+      );
+      let checked = 0;
+      let clipped = 0;
+      for (const system of systems) {
+        const systemRect = system.getBoundingClientRect();
+        for (const note of system.querySelectorAll(
+          ".abcjs-notehead, .abcjs-title, .abcjs-composer",
+        )) {
+          const rect = note.getBoundingClientRect();
+          if (rect.width === 0) continue;
+          checked += 1;
+          if (
+            rect.left < systemRect.left - 1 ||
+            rect.right > systemRect.right + 1
+          )
+            clipped += 1;
+        }
+      }
+      return { checked, clipped };
+    });
+  const zoomIncrease = page.getByRole("button", {
+    name: "Score size +10",
+    exact: true,
+  });
+  const zoomDecrease = page.getByRole("button", {
+    name: "Score size −10",
+    exact: true,
+  });
+  for (let step = 0; step < 4; step += 1) await zoomDecrease.click();
+  await expect(zoomValue).toHaveText("60%");
+  await expect(zoomDecrease).toBeDisabled();
+  await expect
+    .poll(async () => (await inspectScoreClipping()).checked)
+    .toBeGreaterThan(0);
+  await expect.poll(async () => (await inspectScoreClipping()).clipped).toBe(0);
+
+  for (let step = 0; step < 14; step += 1) await zoomIncrease.click();
+  await expect(zoomValue).toHaveText("200%");
+  await expect(zoomIncrease).toBeDisabled();
+  await expect
+    .poll(async () => (await currentNotehead.boundingBox())?.height ?? 0)
+    .toBeGreaterThan(initialHeight * 1.5);
+  expect(
+    await page.evaluate(() => localStorage.getItem("musicociel.scoreZoom")),
+  ).toBe("200");
+
+  await expect
+    .poll(async () => (await inspectScoreClipping()).checked)
+    .toBeGreaterThan(0);
+  await expect.poll(async () => (await inspectScoreClipping()).clipped).toBe(0);
+
+  await page
+    .getByRole("button", { name: "Lyrics + chords", exact: true })
+    .click();
+  await expect(zoomValue).toHaveText("24");
+  await page.getByRole("button", { name: "Font size −2", exact: true }).click();
+  await expect(zoomValue).toHaveText("22");
+  expect(
+    await page.evaluate(() => localStorage.getItem("musicociel.fontSize")),
+  ).toBe("22");
+
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await expect(zoomValue).toHaveText("200%");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(async () => (await inspectScoreClipping()).checked)
+    .toBeGreaterThan(0);
+  await expect.poll(async () => (await inspectScoreClipping()).clipped).toBe(0);
+});
+
 test("shows extracted chords for an instrumental ABC in chords mode", async ({
   page,
   server,

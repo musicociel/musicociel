@@ -19,7 +19,10 @@
   import {
     clampKeyTranspose,
     defaultSongFontSize,
+    isScoreOnlySong,
     notationForChordNameStyle,
+    SCORE_ZOOM_DEFAULT,
+    scoreZoomFromStorage,
     songDisplayModeFromStorage,
     songFontSizeFromStorage,
     transposeForKeyAndCapo,
@@ -87,6 +90,7 @@
   let semitones = $state(0);
   let capo = $state(0);
   let fontSize = $state(24);
+  let scoreZoom = $state(SCORE_ZOOM_DEFAULT);
   let songPage = $state(0);
   let songPageCount = $state(1);
   let sectionFirstPages = $state<number[]>([]);
@@ -212,6 +216,9 @@
           savedFontSize,
           defaultSongFontSize(window.innerWidth),
         );
+        scoreZoom = scoreZoomFromStorage(
+          localStorage.getItem("musicociel.scoreZoom"),
+        );
       } catch (cause) {
         if (generation === loadGeneration)
           error =
@@ -274,6 +281,9 @@
         savedFontSize,
         defaultSongFontSize(window.innerWidth),
       );
+      scoreZoom = scoreZoomFromStorage(
+        localStorage.getItem("musicociel.scoreZoom"),
+      );
     } catch (cause) {
       if (generation === loadGeneration)
         error =
@@ -313,6 +323,11 @@
       defaultSongFontSize(window.innerWidth),
     );
     localStorage.setItem("musicociel.fontSize", String(fontSize));
+  }
+
+  function changeScoreZoom(value: number) {
+    scoreZoom = scoreZoomFromStorage(String(value));
+    localStorage.setItem("musicociel.scoreZoom", String(scoreZoom));
   }
 
   function openEditor() {
@@ -531,6 +546,8 @@
           {capo}
           defaultCapo={capoFromInput(String(songMetadata.capo ?? 0)) ?? 0}
           {fontSize}
+          {scoreZoom}
+          scoreOnly={isScoreOnlySong(source)}
           keyResetLabel={m.resetSongKey()}
           capoResetLabel={m.resetSongCapo()}
           onModeChange={changeMode}
@@ -538,6 +555,7 @@
           onTransposeChange={changeTranspose}
           onCapoChange={changeCapo}
           onFontSizeChange={changeFontSize}
+          onScoreZoomChange={changeScoreZoom}
         />
       </div>
       <IconButton
@@ -565,6 +583,7 @@
         {capo}
         displayNotation={notationForChordNameStyle(chordNames)}
         {fontSize}
+        {scoreZoom}
         activeSection={rehearsal.activeSection}
         onSelectSection={rehearsal.canSelectSection
           ? rehearsal.selectSection

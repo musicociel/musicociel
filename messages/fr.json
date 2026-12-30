@@ -53,6 +53,7 @@
   "resetSessionCapo": "Réinitialiser au capo de la session",
   "invalidCapo": "Le capo doit être un entier de -11 à 11",
   "fontSize": "Taille du texte",
+  "scoreSize": "Taille de la partition",
   "sectionVerse": "Couplet {number}",
   "sectionChorus": "Refrain",
   "sectionBridge": "Pont",

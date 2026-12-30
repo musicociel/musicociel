@@ -108,7 +108,10 @@
     defaultSongFontSize,
     effectiveSourceKey,
     displayedSongKey as displayedKeyForChords,
+    isScoreOnlySong,
     notationForChordNameStyle,
+    SCORE_ZOOM_DEFAULT,
+    scoreZoomFromStorage,
     songDisplayModeFromStorage,
     songFontSizeFromStorage,
     type ChordNameStyle,
@@ -244,6 +247,7 @@
   let displayMode = $state<SongDisplayMode>("chords");
   let chordNames = $state<ChordNameStyle>("source");
   let fontSize = $state(20);
+  let scoreZoom = $state(SCORE_ZOOM_DEFAULT);
   const viewSettingsByEntry = new Map<
     string,
     Partial<SessionEntryViewSettings>
@@ -1518,6 +1522,11 @@
     localStorage.setItem("musicociel.fontSize", String(fontSize));
   }
 
+  function changeScoreZoom(value: number) {
+    scoreZoom = scoreZoomFromStorage(String(value));
+    localStorage.setItem("musicociel.scoreZoom", String(scoreZoom));
+  }
+
   function setPlan(plan: SessionPlanEntry[]) {
     if (sessionEnded || accessRevoked || !canEditPlan) return;
     const previousPending = activeRoom
@@ -1792,6 +1801,9 @@
     fontSize = songFontSizeFromStorage(
       savedFontSize,
       defaultSongFontSize(window.innerWidth),
+    );
+    scoreZoom = scoreZoomFromStorage(
+      localStorage.getItem("musicociel.scoreZoom"),
     );
   }
 
@@ -2318,6 +2330,8 @@
               {capo}
               defaultCapo={sessionDefaultCapo}
               {fontSize}
+              {scoreZoom}
+              scoreOnly={isScoreOnlySong(currentSong)}
               keyResetLabel={m.resetSessionKey()}
               capoResetLabel={m.resetSessionCapo()}
               onModeChange={changeMode}
@@ -2327,6 +2341,7 @@
               onCapoChange={changeCapo}
               onCapoReset={resetCapo}
               onFontSizeChange={changeFontSize}
+              onScoreZoomChange={changeScoreZoom}
             />
           </div>
           <IconButton
@@ -2442,6 +2457,7 @@
               {capo}
               displayNotation={notationForChordNameStyle(chordNames)}
               {fontSize}
+              {scoreZoom}
               paged
               bind:page={songPage}
               onPageCount={handleSessionPageCount}

@@ -3,6 +3,9 @@
   import {
     chordNameStyleFromStorage,
     notationForChordNameStyle,
+    SCORE_ZOOM_MAX,
+    SCORE_ZOOM_MIN,
+    SCORE_ZOOM_STEP,
     type ChordNameStyle,
     type SongDisplayMode,
   } from "./song-layout.js";
@@ -20,6 +23,8 @@
     capo: number;
     defaultCapo: number;
     fontSize: number;
+    scoreZoom: number;
+    scoreOnly: boolean;
     keyResetLabel: string;
     capoResetLabel: string;
     onModeChange: (mode: SongDisplayMode) => void;
@@ -29,6 +34,7 @@
     onCapoChange: (capo: number) => void;
     onCapoReset?: () => void;
     onFontSizeChange: (fontSize: number) => void;
+    onScoreZoomChange: (scoreZoom: number) => void;
   }
 
   let {
@@ -39,6 +45,8 @@
     capo,
     defaultCapo,
     fontSize,
+    scoreZoom,
+    scoreOnly,
     keyResetLabel,
     capoResetLabel,
     onModeChange,
@@ -48,12 +56,14 @@
     onCapoChange,
     onCapoReset,
     onFontSizeChange,
+    onScoreZoomChange,
   }: Props = $props();
   const modeOptions = [
     { value: "lyrics", label: m.lyrics() },
     { value: "chords", label: m.lyricsAndChords() },
     { value: "score", label: m.score() },
   ];
+  const scoreMode = $derived(mode === "score" && scoreOnly);
 </script>
 
 <div class="grid w-full gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
@@ -90,16 +100,17 @@
     </div>
     <div data-stepper-group="font" class="flex shrink-0 items-center">
       <Stepper
-        label={m.fontSize()}
-        value={fontSize}
-        min={10}
-        max={40}
-        step={2}
+        label={scoreMode ? m.scoreSize() : m.fontSize()}
+        value={scoreMode ? scoreZoom : fontSize}
+        min={scoreMode ? SCORE_ZOOM_MIN : 10}
+        max={scoreMode ? SCORE_ZOOM_MAX : 40}
+        step={scoreMode ? SCORE_ZOOM_STEP : 2}
         integer
         compact
+        format={scoreMode ? (value) => `${value}%` : String}
         prefixIcon={AArrowUp}
-        prefixLabel={m.fontSize()}
-        onChange={onFontSizeChange}
+        prefixLabel={scoreMode ? m.scoreSize() : m.fontSize()}
+        onChange={scoreMode ? onScoreZoomChange : onFontSizeChange}
       />
     </div>
     {#if mode !== "lyrics"}

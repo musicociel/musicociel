@@ -18,9 +18,11 @@
   import AbcBlock from "./AbcBlock.svelte";
   import AbcScore from "./AbcScore.svelte";
   import {
+    SCORE_ZOOM_DEFAULT,
     computeChordLineSpacing,
     layoutChordWords,
     projectorCommentText,
+    sectionsAreScoreOnly,
     segmentLyricText,
     transposeForKeyAndCapo,
     type Notation,
@@ -39,6 +41,7 @@
     targetKey?: string;
     displayNotation?: Notation;
     fontSize?: number;
+    scoreZoom?: number;
     maxLines?: number;
     onlySection?: number;
     activeSection?: number;
@@ -69,6 +72,7 @@
     targetKey,
     displayNotation,
     fontSize = 24,
+    scoreZoom = SCORE_ZOOM_DEFAULT,
     maxLines,
     onlySection,
     activeSection,
@@ -106,10 +110,7 @@
       ? songSections
       : songSections.filter((section) => section.index === onlySection),
   );
-  const scoreOnly = $derived(
-    visibleSections.length > 0 &&
-      visibleSections.every((section) => section.type === "abc"),
-  );
+  const scoreOnly = $derived(sectionsAreScoreOnly(visibleSections));
   const visibleSectionLayouts = $derived(
     visibleSections.map((section) => {
       const isAbc = section.type === "abc";
@@ -671,7 +672,7 @@
               capo,
             )}
             {displayNotation}
-            {fontSize}
+            {scoreZoom}
           />
         {:else if fragmentLayout.lines.length === 0}
           {#each fragmentLayout.sectionLayout.abcLyrics as lyric, lyricIndex (`${fragmentLayout.sectionLayout.section.index}-abc-lyric-${lyricIndex}`)}
@@ -772,7 +773,7 @@
     source={scoreSource}
     transposition={abcTransposition(sourceKey, targetKey, semitones, capo)}
     {displayNotation}
-    {fontSize}
+    {scoreZoom}
     paginateSystems={paged}
     sourcePosition={scorePosition}
     onSelectPosition={onSelectScorePosition}

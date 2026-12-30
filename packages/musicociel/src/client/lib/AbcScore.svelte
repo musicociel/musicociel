@@ -7,14 +7,20 @@
     type AbcScoreSystemRange,
   } from "./abc.js";
   import { loadAbcjs } from "./abcjs-loader.js";
-  import type { Notation } from "./song-layout.js";
+  import {
+    SCORE_ZOOM_DEFAULT,
+    scoreAbcWrap,
+    scoreEngravingWidth,
+    scoreMetadataFontFormat,
+    type Notation,
+  } from "./song-layout.js";
   import * as m from "./paraglide/messages.js";
 
   interface Props {
     source: string;
     transposition?: number;
     displayNotation?: Notation;
-    fontSize?: number;
+    scoreZoom?: number;
     paginateSystems?: boolean;
     sourcePosition?: number;
     onSelectPosition?: (position: number) => void;
@@ -25,7 +31,7 @@
     source,
     transposition = 0,
     displayNotation,
-    fontSize = 24,
+    scoreZoom = SCORE_ZOOM_DEFAULT,
     paginateSystems = false,
     sourcePosition,
     onSelectPosition,
@@ -108,7 +114,13 @@
       const width = Math.floor(
         measuredElement.clientWidth || target.clientWidth,
       );
-      if (width > 0) availableWidth = Math.max(260, width - 4);
+      const pageMargin = Number.parseFloat(
+        window.getComputedStyle(target).getPropertyValue("--page-x-margin"),
+      );
+      const reservedWidth =
+        Number.isFinite(pageMargin) && pageMargin > 0 ? pageMargin * 2 : 0;
+      if (width > 0)
+        availableWidth = Math.max(120, width - Math.floor(reservedWidth));
     };
     const observer = new window.ResizeObserver(updateWidth);
     observer.observe(measuredElement);
@@ -146,7 +158,7 @@
     const rawSource = source;
     const shift = transposition;
     const notation = displayNotation;
-    const currentFontSize = fontSize;
+    const currentScoreZoom = scoreZoom;
     const width = availableWidth;
     const paginated = paginateSystems;
     if (!target || !rawSource.trim()) {
@@ -163,7 +175,6 @@
         rawSource,
         notation,
       );
-      const scale = Math.max(0.6, Math.min(1.6, currentFontSize / 24));
       void loadAbcjs()
         .then((abcjs) => {
           if (generation !== renderGeneration || !target.isConnected) return;
@@ -185,15 +196,14 @@
             {
               add_classes: true,
               visualTranspose: shift,
-              scale,
-              staffwidth: width,
+              staffwidth: Math.max(
+                1,
+                scoreEngravingWidth(width, currentScoreZoom),
+              ),
+              format: scoreMetadataFontFormat(currentScoreZoom),
               oneSvgPerLine: true,
               selectTypes: false,
-              wrap: {
-                minSpacing: 1.4,
-                maxSpacing: 2.5,
-                preferredMeasuresPerLine: width < 560 ? 3 : 4,
-              },
+              wrap: scoreAbcWrap(width),
               paddingtop: 4,
               paddingbottom: 8,
               paddingleft: 0,
@@ -213,6 +223,10 @@
               },
             },
           );
+          for (const tuneOutput of tuneOutputs) {
+            tuneOutput.style.height = "auto";
+            tuneOutput.style.overflow = "visible";
+          }
           const systems = Array.from(
             target.querySelectorAll<HTMLDivElement>("div"),
           ).filter(
@@ -221,6 +235,16 @@
           const alignedRanges = alignSystemRanges(tuneRanges, systems.length);
           for (const [index, system] of systems.entries()) {
             system.classList.add("abc-score-system");
+            system.style.width = `${width}px`;
+            system.style.height = "auto";
+            const svg = system.firstElementChild;
+            if (svg instanceof Element) {
+              const svgElement = svg as Element & {
+                style: { width: string; height: string };
+              };
+              svgElement.style.width = `${width}px`;
+              svgElement.style.height = "auto";
+            }
             if (paginated) system.dataset.pageItem = "";
             else delete system.dataset.pageItem;
             const range = alignedRanges[index];
@@ -318,6 +342,10 @@
   .abc-score {
     width: 100%;
     min-width: 0;
+  }
+
+  :global(.paged-view) .abc-score {
+    height: 100%;
   }
 
   .abc-score :global(.abc-score-system) {
