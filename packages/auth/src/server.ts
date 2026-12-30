@@ -42,6 +42,7 @@ import {
   manageRoleForScope,
   userSubject,
   validRolesForScope,
+  validLockSubject,
   validSubject,
   type AccessLock,
   type AccessLockInput,
@@ -699,8 +700,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         .filter(
           (role) =>
             isAdminGrant(policy, grant.scope, role) ||
-            isAuthMethodScope(grant.scope) ||
-            !policy.deviceAllowed(grant.scope, role),
+            isAuthMethodScope(grant.scope),
         )
         .map((role) => ({ scope: grant.scope, role })),
     );
@@ -960,6 +960,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (lockSubject === "anonymous") return channel === "public";
     if (lockSubject === "user") return channel === "user";
     if (lockSubject === "device") return channel === "device";
+    if (lockSubject === "pass") return channel === "pass";
     if (lockSubject.startsWith("user:")) {
       return (
         channel === "user" &&
@@ -997,7 +998,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     );
   }
 
-  function channelDirectRoles(
+  function channelDirectRolesFrom(
+    records: readonly GrantRecord[],
     principal: Principal,
     channel: AccessChannel,
     subjects: readonly string[],
@@ -1005,7 +1007,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   ): Set<string> {
     const result = new Set<string>();
     const subjectSet = new Set(subjects);
-    for (const grant of grants) {
+    for (const grant of records) {
       if (
         !grantScopeMatches(grant.scope, scope) ||
         !subjectSet.has(grant.subject)
@@ -1022,6 +1024,15 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
     }
     return result;
+  }
+
+  function channelDirectRoles(
+    principal: Principal,
+    channel: AccessChannel,
+    subjects: readonly string[],
+    scope: string,
+  ): Set<string> {
+    return channelDirectRolesFrom(grants, principal, channel, subjects, scope);
   }
 
   function addGroupClosure(
@@ -1042,8 +1053,15 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     for (const groupId of seedGroupIds) visit(groupId);
   }
 
-  function userSubjectsOf(principal: Principal): string[] {
-    if (!principal.user || !isUserPrincipalActive(principal)) return [];
+  function userSubjectsOf(
+    principal: Principal,
+    includeInactiveUser = false,
+  ): string[] {
+    if (
+      !principal.user ||
+      (!includeInactiveUser && !isUserPrincipalActive(principal))
+    )
+      return [];
     const sub = userSubject(principal.user.id);
     const result = new Set<string>([sub, "user"]);
     const externalLower = new Set(
@@ -1104,12 +1122,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
     }
 
-    // 2. Paired Device subjects (never global admin; constrained by deviceAllowed)
-    if (
-      !isAuthMethodScope(scope) &&
-      !isAdminGrant(policy, scope, role) &&
-      policy.deviceAllowed(scope, role)
-    ) {
+    // 2. Paired Device subjects (never global admin or authentication-method subjects)
+    if (!isAuthMethodScope(scope) && !isAdminGrant(policy, scope, role)) {
       const cSubs = deviceSubjectsOf(principal);
       if (cSubs.length > 0) {
         const cDirect = channelDirectRoles(principal, "device", cSubs, scope);
@@ -1119,12 +1133,11 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
     }
 
-    // 3. Ephemeral Passes (O(1) lookup against live PassLinkRecords; never admin; constrained by passAllowed)
+    // 3. Ephemeral Passes (O(1) lookup against live PassLinkRecords; never admin or authentication-method subjects)
     if (
       principal.passes?.length &&
       !isAuthMethodScope(scope) &&
-      !isAdminGrant(policy, scope, role) &&
-      policy.passAllowed(scope, role)
+      !isAdminGrant(policy, scope, role)
     ) {
       const passDirect = new Set<string>();
       for (const live of activePassesFor(principal)) {
@@ -1132,9 +1145,8 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           if (!grantScopeMatches(g.scope, scope)) continue;
           for (const r of g.roles) {
             if (
-              policy.passAllowed(scope, r) &&
-              ((live.level ?? "ordinary") === "admin" ||
-                !ordinaryRoleLocked(principal, "pass", scope, r))
+              (live.level ?? "ordinary") === "admin" ||
+              !ordinaryRoleLocked(principal, "pass", scope, r)
             ) {
               passDirect.add(r);
             }
@@ -1385,14 +1397,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       kind: "bootstrap",
       label: "Bootstrap admin",
       secret: randomSecret(),
-      grants: [
-        { scope: policy.admin.scope, roles: [policy.admin.role] },
-        { scope: AUTH_METHOD_SCOPE, roles: [AUTH_LOCAL_PASSWORD_ROLE] },
-        ...(options.oidcProviders ?? []).map((provider) => ({
-          scope: `auth:oidc:${provider}`,
-          roles: [AUTH_OIDC_SIGN_IN_ROLE],
-        })),
-      ],
+      grants: [{ scope: policy.admin.scope, roles: [policy.admin.role] }],
       groups: [],
       level: "admin",
       maxUses: 1,
@@ -1421,34 +1426,47 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     return true;
   }
 
-  function grantTemplateIncludes(
-    templates: readonly PassGrant[],
-    scope: string,
-    role: string,
-  ): boolean {
-    const direct = new Set<string>();
-    for (const grant of templates) {
-      if (!grantScopeMatches(grant.scope, scope)) continue;
-      for (const granted of grant.roles) direct.add(granted);
-    }
-    return expandScopeRoles(policy, scope, direct, false).has(role);
-  }
-
-  function inviteTemplateIncludes(
+  function inviteUserCan(
     invite: InviteRecord,
     scope: string,
     role: string,
   ): boolean {
-    if (grantTemplateIncludes(invite.grants, scope, role)) return true;
-    return invite.groups.some((groupId) =>
-      grantTemplateIncludes(
-        grants
-          .filter((grant) => grant.subject === groupSubject(groupId))
-          .map((grant) => ({ scope: grant.scope, roles: grant.roles })),
-        scope,
-        role,
-      ),
+    const user: NonNullable<Principal["user"]> = {
+      id: "invite-prospect",
+      name: "Invite prospect",
+      identities: [],
+      groups: [...invite.groups],
+    };
+    const principal: Principal = { user };
+    const level = inputGrantLevel(invite.level);
+    const prospective: GrantRecord[] = [
+      ...grants,
+      ...invite.grants.map((grant, index) => ({
+        id: `invite-prospect-${index}`,
+        subject: userSubject(user.id),
+        scope: grant.scope,
+        roles: [...grant.roles],
+        level,
+        grantedBy: invite.createdBy,
+        created: invite.created,
+      })),
+    ];
+    const subjects = userSubjectsOf(principal, true);
+    const globalAdmin = channelDirectRolesFrom(
+      prospective,
+      principal,
+      "user",
+      subjects,
+      policy.admin.scope,
+    ).has(policy.admin.role);
+    const direct = channelDirectRolesFrom(
+      prospective,
+      principal,
+      "user",
+      subjects,
+      scope,
     );
+    return expandScopeRoles(policy, scope, direct, globalAdmin).has(role);
   }
 
   function usableInvite(secret: string): InviteRecord | undefined {
@@ -1464,11 +1482,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   function allowsLocalSignupForInvite(secret: string): boolean {
     const invite = usableInvite(secret);
     return invite
-      ? inviteTemplateIncludes(
-          invite,
-          AUTH_METHOD_SCOPE,
-          AUTH_LOCAL_PASSWORD_ROLE,
-        )
+      ? inviteUserCan(invite, AUTH_METHOD_SCOPE, AUTH_LOCAL_PASSWORD_ROLE)
       : false;
   }
 
@@ -1478,11 +1492,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   ): boolean {
     const invite = usableInvite(secret);
     return invite
-      ? inviteTemplateIncludes(
-          invite,
-          `auth:oidc:${providerId}`,
-          AUTH_OIDC_SIGN_IN_ROLE,
-        )
+      ? inviteUserCan(invite, `auth:oidc:${providerId}`, AUTH_OIDC_SIGN_IN_ROLE)
       : false;
   }
 
@@ -1832,15 +1842,28 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         expandLockedSubject(member, result, seen);
       }
     };
-    const result = new Set<string>();
+    const validRoles = validRolesForScope(policy, scope);
+    if (validRoles.length === 0) return [];
+    const lockedRolesBySubject = new Map<string, Set<string>>();
     for (const lock of accessLocks.filter((entry) =>
       lockScopeMatches(entry.scope, scope),
     )) {
-      const subject = lock.subject ?? "*";
-      if (subject === "*") result.add(subject);
-      else expandLockedSubject(subject, result);
+      const lockedRoles = validRoles.filter((role) =>
+        roleContributesToLockedRole(scope, role, lock.role),
+      );
+      if (lockedRoles.length === 0) continue;
+      const subjects = new Set<string>();
+      if (lock.subject) expandLockedSubject(lock.subject, subjects);
+      else subjects.add("*");
+      for (const subject of subjects) {
+        const locked = lockedRolesBySubject.get(subject) ?? new Set<string>();
+        for (const role of lockedRoles) locked.add(role);
+        lockedRolesBySubject.set(subject, locked);
+      }
     }
-    return [...result];
+    return [...lockedRolesBySubject]
+      .filter(([, lockedRoles]) => lockedRoles.size === validRoles.length)
+      .map(([subject]) => subject);
   }
 
   function listSubjectsWithGrants(prefix?: string): string[] {
@@ -1993,7 +2016,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     const role = typeof input.role === "string" ? input.role.trim() : "";
     const subject =
       typeof input.subject === "string" ? input.subject.trim() : "";
-    if (subject && !validSubject(subject)) {
+    if (subject && !validLockSubject(subject)) {
       throw httpError(400, "invalid_subject");
     }
     if (role && scope) {
@@ -2409,11 +2432,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     for (const g of cleaned) {
       if (!canManageScope(actor, g.scope)) throw httpError(403, "forbidden");
       for (const r of g.roles) {
-        if (
-          isAdminGrant(policy, g.scope, r) ||
-          isAuthMethodScope(g.scope) ||
-          !policy.passAllowed(g.scope, r)
-        ) {
+        if (isAdminGrant(policy, g.scope, r) || isAuthMethodScope(g.scope)) {
           throw httpError(400, "role_not_allowed_for_pass");
         }
       }

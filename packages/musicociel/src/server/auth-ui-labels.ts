@@ -95,6 +95,7 @@ export function serverScopeLabel(
   if (scope === "session:") return text("scopeAllSessions", locale);
   if (scope === "display:") return text("scopeAllDisplays", locale);
   if (scope === "displayGroup:") return text("scopeAllDisplayGroups", locale);
+  if (scope === "auth:oidc:") return text("scopeAllOidcProviders", locale);
   if (scope.startsWith("auth:oidc:"))
     return text("scopeOidcProviderName", locale, {
       name: name || scope.slice("auth:oidc:".length),

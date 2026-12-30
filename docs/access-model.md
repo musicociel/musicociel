@@ -73,17 +73,19 @@ password. See [`config.example.yml`](./config.example.yml) for a complete exampl
 
 ## 1. Actors and composite principals
 
-| Actor      | Subject format                            | Lifetime                    | Admin?    | Groups?                              | Use case                                                                                                                                                                          |
-| ---------- | ----------------------------------------- | --------------------------- | --------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **User**   | `user:<id>`                               | Permanent                   | Yes       | Yes                                  | People signing in with a local password (`scrypt`) and/or linked OIDC identities. Can mint constrained PATs.                                                                      |
-| **Device** | `device:<id>`                             | Long-lived once paired      | **Never** | Yes, within device-compatible rights | Shared devices such as displays and band tablets. Devices can be inventoried before pairing; pairing and reconnect links rotate credentials while preserving identity and access. |
-| **Pass**   | Ephemeral cookie containing pass-link IDs | Temporary and always finite | **Never** | **Never**                            | Guests using temporary QR/share links. Pausing, expiring, or deleting the pass link revokes every use in O(1).                                                                    |
+| Actor      | Subject format                            | Lifetime                    | Admin?    | Groups?                            | Use case                                                                                                                                                                          |
+| ---------- | ----------------------------------------- | --------------------------- | --------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **User**   | `user:<id>`                               | Permanent                   | Yes       | Yes                                | People signing in with a local password (`scrypt`) and/or linked OIDC identities. Can mint constrained PATs.                                                                      |
+| **Device** | `device:<id>`                             | Long-lived once paired      | **Never** | Yes, except authentication methods | Shared devices such as displays and band tablets. Devices can be inventoried before pairing; pairing and reconnect links rotate credentials while preserving identity and access. |
+| **Pass**   | Ephemeral cookie containing pass-link IDs | Temporary and always finite | **Never** | **Never**                          | Guests using temporary QR/share links. Pausing, expiring, or deleting the pass link revokes every use in O(1).                                                                    |
 
 Additional wildcard grant subjects are:
 
 - `anonymous` — public access, including unauthenticated visitors;
 - `user` — any active signed-in user;
 - `device` — any active paired device.
+
+`pass` is also a channel-wide access-lock selector, but it is not a persistent grant subject: pass rights live on individual temporary-pass links.
 
 A browser request can represent a **composite principal**: user session + paired-device credential + temporary passes + the public baseline. Effective rights are additive across those independent channels. Signing out removes the user session and local temporary passes, but never removes the paired-device credential. “Forget temporary access” clears local passes; “Forget this device” removes that device identity and credential. Administrators can instead disconnect only the current credential (keeping the device and its access) or delete the device entirely.
 
@@ -118,7 +120,7 @@ Password policy is enforced whenever a password is created or changed. Because s
 - **`library:<name>`** (ordered tiers: `viewer < editor < owner`):
   - `viewer` — browse and view songs and setlists.
   - `editor` — edit songs and setlists (implies `viewer`).
-  - `owner` — manage library access, guest links, and library lifecycle (implies `editor`). Making a library public (`anonymous:viewer`) requires `server:admin`, or `owner` when `allowPublicLibraries` is enabled by an admin.
+  - `owner` — manage library access, guest links, and library lifecycle (implies `editor`). Public (`anonymous`) and Git grants are ordinary grants whose effectiveness is controlled by access locks; administrators can use admin-level grants or remove the relevant locks.
   - `git_pull` / `git_push` / `git_push_force` — flat Git capabilities; `git_push` implies `git_pull`, and `git_push_force` implies `git_push`. Only `git_push_force` permits non-fast-forward updates.
 - **`session:<room>`** (ordered tiers: `follower < operator < host`):
   - `follower` — follow the live song and slide.
@@ -131,11 +133,11 @@ Password policy is enforced whenever a password is created or changed. Because s
 
 Scope families use the trailing-colon form (`library:`, `session:`, `display:`, and `displayGroup:`). A grant stored on a family applies to every concrete scope in that family: for example, `library:` + `viewer` applies to `library:hymns`, and `display:` + `output` applies to every display. Family grants are managed on their own “All …” access pages. Concrete scope pages show applicable family grants as inherited read-only rows; editing them requires permission to manage the family scope itself (or server administration). Deleting or replacing one concrete resource does not delete family-wide grants.
 
-### Policy predicates
+### Credential-type limits and policy predicates
 
-- **`passAllowed`**: only the roles that are safe for bearer guest links, currently library viewing and session follower/operator access.
-- **`deviceAllowed`**: excludes server administration, server creation capabilities, library ownership, and authentication-method rights.
-- **`patAllowed`**: the scopes and roles an application intentionally exposes to Personal Access Tokens. In Musicociel these are data/API capabilities such as library and Git access, not auth administration.
+Passes and devices can never hold server administration or authentication-method rights; those are structural credential-type limits. Other pass/device restrictions are not hard-coded policy: they are seeded as access locks on first start and can be changed deliberately by server administrators.
+
+**`patAllowed`** remains application-defined policy: the scopes and roles Musicociel intentionally exposes to Personal Access Tokens. These are data/API capabilities such as library and Git access, not auth administration.
 
 ---
 
@@ -165,6 +167,7 @@ Lock subjects are principal selectors:
 - `anonymous` matches the public access channel;
 - `user` / `user:<id>` match any or one user identity channel;
 - `device` / `device:<id>` match any or one paired-device identity channel;
+- `pass` matches any temporary-pass channel (there is no `pass:<id>` selector because individual pass links already have editable rights, pause, expiry, and deletion);
 - `group:<id>` matches identity channels whose user or device belongs to that group;
 - omitting the subject matches every principal.
 
@@ -172,7 +175,23 @@ Consequently, a user-specific lock cannot be bypassed through group membership o
 
 Role implications are considered when matching locks. For example, locking `editor` also prevents ordinary `owner` grants from bypassing it, because `owner` implies `editor`.
 
-A first-run Musicociel server initializes one default lock for the `anonymous` subject. Public ordinary rights therefore do not apply until an administrator removes that lock; admin-level public rights remain possible. It also initializes an ordinary `auth:localPassword` grant for the wildcard `user` subject, so local-password sign-in is available to users by default without adding a per-user grant to every account.
+### First-start access blueprint
+
+On a completely empty auth store, Musicociel seeds deterministic ordinary grants and access locks. There is no migration for existing stores.
+
+Initial ordinary grants are:
+
+- `user` → scope `auth`, role `localPassword`;
+- `user` → scope family `auth:oidc:`, role `signIn`, covering current and future OIDC providers.
+
+Initial locks are granular rather than one global anonymous lock:
+
+- anonymous public access is locked for server, authentication methods, library viewing/editing/Git, session following, displays, and Display Groups;
+- ordinary library Git pull/push/force-push rights are locked for every subject;
+- pass rights are locked for server/authentication use, library editing and Git, session hosting, displays, and Display Groups, preserving the safe default of library viewing and session follower/operator access;
+- device rights are locked for server administration/creation, authentication methods, library ownership, and library Git, while ordinary device viewing/editing, session, display, and casting rights remain available.
+
+Because these are data rather than hard-coded predicates, administrators can remove only one narrow lock (for example anonymous library viewing) or deliberately create an admin-level grant. Role implications still apply: enabling Git push also requires enabling Git pull, enabling force-push also requires enabling push, and locking a lower capability also constrains ordinary higher capabilities that imply it.
 
 ---
 
@@ -191,9 +210,9 @@ Display Groups are managed in the application at `/#/display-groups`; their acce
 
 Canonical join links are server URLs, not application hash routes:
 
-1. **Bootstrap invite (`/auth/join?i=<secret>`):** generated when zero admin users exist. Creates the first admin account through local signup or an allowed OIDC provider.
-2. **User invite (`/auth/join?i=<secret>`):** created by server administrators. It can grant scopes and group memberships, and offers local signup only when the rights it confers include `auth:localPassword`; provider signup/linking is controlled by the corresponding `auth:oidc:<provider>:signIn` right. New invites default to one use and a seven-day expiration; administrators can explicitly change use limits, expiration, rights, groups, and disabled state for future redemptions.
-3. **Guest pass (`/auth/join?p=<secret>`):** a finite temporary bearer link constrained by `passAllowed`. Its label, expiration, rights, and paused state can be edited centrally; changes apply immediately to every browser using the link. It can be deleted centrally and forgotten locally.
+1. **Bootstrap invite (`/auth/join?i=<secret>`):** generated when zero admin users exist. It carries only `server:admin`; signup eligibility is evaluated from the rights the account will effectively hold after redemption, including wildcard/family grants and server-admin implication. Creates the first admin account through local signup or an allowed OIDC provider.
+2. **User invite (`/auth/join?i=<secret>`):** created by server administrators. It can grant scopes and group memberships, and offers local signup only when the rights it confers include scope `auth`, role `localPassword`; provider signup/linking is controlled by scope `auth:oidc:<provider>`, role `signIn`. New invites default to one use and a seven-day expiration; administrators can explicitly change use limits, expiration, rights, groups, and disabled state for future redemptions.
+3. **Guest pass (`/auth/join?p=<secret>`):** a finite temporary bearer link. Its label, expiration, rights, and paused state can be edited centrally; changes apply immediately to every browser using the link. It can be deleted centrally and forgotten locally. Ordinary rights are subject to matching access locks.
 4. **Device pairing / reconnect (`/auth/join?c=<secret>`):** a one-use, short-lived link created by administrators. It either pairs a new device or rotates the credential of an existing device while preserving its identity and grants. Administrators may create an unpaired device first, assign its label, rights, and groups, and generate a pairing link later. Pending or stale pairing links can be deleted from the device details page; deletion invalidates the secret immediately without affecting an already paired device.
 
 ---
@@ -211,12 +230,12 @@ Generated bearer secrets (PATs, password/e-mail tokens, invite and temporary-acc
 ## 7. Security invariants
 
 1. Passes are always temporary, never admin, never in groups, and O(1)-revoked when their pass link is paused, expired, or deleted.
-2. Devices are never `server:admin` and are constrained by `deviceAllowed`.
-3. Only `server:admin` (or a library `owner` when `allowPublicLibraries` is enabled) can grant `anonymous` library access.
-4. PATs can never mutate auth, accounts, groups, invites, pass links, devices, locks, or Display Group assignments.
-5. The last active `server:admin` user cannot be removed, disabled, or demoted.
-6. `displayGroup:<id>:cast` grants temporary `operator` (never `host`) only while a session is cast to that Display Group.
-7. Local-password and provider-specific OIDC authentication are rights-controlled; revoking a right makes that authentication method unusable without erasing the stored password hash or identity link.
+2. Devices are never `server:admin`, and neither devices nor passes can hold authentication-method rights.
+3. PATs can never mutate auth, accounts, groups, invites, pass links, devices, locks, or Display Group assignments.
+4. The last active `server:admin` user cannot be removed, disabled, or demoted.
+5. `displayGroup:<id>:cast` grants temporary `operator` (never `host`) only while a session is cast to that Display Group.
+6. Local-password and provider-specific OIDC authentication are rights-controlled; revoking a right makes that authentication method unusable without erasing the stored password hash or identity link.
+7. Public, Git, pass, and device restrictions that are not structural credential limits are represented as access locks, not hidden assignment predicates.
 
 ---
 
@@ -239,6 +258,6 @@ Canonical server-served pages are:
 
 There are no compatibility application routes for `/login` or `/join`.
 
-Entity lists use server-side filtering and pagination, and entity rows open dedicated detail pages. Permission forms select named users, groups, devices, and wildcard subjects through autocomplete rather than raw subject IDs. Non-admin scope managers can discover minimal directory entries needed for assignment, but subjects hidden by applicable locks are not offered for ordinary assignments.
+Entity lists use server-side filtering and pagination, and entity rows open dedicated detail pages. Permission forms select named users, groups, devices, and wildcard subjects through autocomplete rather than raw subject IDs. Non-admin scope managers can discover minimal directory entries needed for assignment, but subjects whose roles are all locked are not offered for ordinary assignments.
 
 The scoped access UI presents ordered roles as simple access levels and displays all flat capabilities directly. Inactive and partially inactive ordinary grants caused by locks are visually distinguished. Admin-level grants are read-only for non-admin scope managers. Password creation and change forms require confirmation, show password strength, and enforce the server-configured minimum length and character-class policy.

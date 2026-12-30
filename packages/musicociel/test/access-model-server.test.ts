@@ -205,7 +205,7 @@ describe("musicociel server access model & Display Groups", () => {
       locks: Array<{ id: string; subject?: string; scope?: string }>;
     };
     const anonymousLock = locks.find(
-      (lock) => lock.subject === "anonymous" && lock.scope === undefined,
+      (lock) => lock.subject === "anonymous" && lock.scope === "auth",
     );
     expect(anonymousLock).toBeDefined();
     const removeLock = await fetch(

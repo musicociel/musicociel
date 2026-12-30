@@ -86,6 +86,10 @@ import type { LiveRoomSnapshot, LiveServer } from "@musicociel/live/server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SessionPlanEntry, SessionState } from "../protocol/index.js";
 import {
+  defaultInitialAccessLocks,
+  defaultInitialGrants,
+} from "../protocol/default-access.js";
+import {
   archiveLibraryFolder,
   markLibraryFolder,
   renameLibraryFolder,
@@ -225,8 +229,6 @@ export interface ServerConfig {
   cookieSecretFile?: string;
   smtp?: SmtpConfig;
   lfs?: LfsConfig;
-  allowPublicLibraries?: boolean;
-  allowGitAccess?: boolean;
   configPath?: string;
   peer?: PeerConfig;
 }
@@ -842,13 +844,7 @@ export async function startServer(
       );
   }
   const liveServerRef: { current?: LiveServer } = {};
-  let serverSettings: {
-    allowPublicLibraries: boolean;
-    allowGitAccess: boolean;
-    passwordPolicy: PasswordPolicy;
-  } = {
-    allowPublicLibraries: Boolean(config.allowPublicLibraries),
-    allowGitAccess: Boolean(config.allowGitAccess),
+  let serverSettings: { passwordPolicy: PasswordPolicy } = {
     passwordPolicy: { ...defaultPasswordPolicy },
   };
   let savedServerSettings: string | undefined;
@@ -884,19 +880,9 @@ export async function startServer(
     if (raw === undefined) return;
     try {
       const parsed = JSON.parse(raw) as {
-        allowPublicLibraries?: boolean;
-        allowGitAccess?: boolean;
         passwordPolicy?: Partial<PasswordPolicy>;
       };
       serverSettings = {
-        allowPublicLibraries:
-          typeof parsed.allowPublicLibraries === "boolean"
-            ? parsed.allowPublicLibraries
-            : serverSettings.allowPublicLibraries,
-        allowGitAccess:
-          typeof parsed.allowGitAccess === "boolean"
-            ? parsed.allowGitAccess
-            : serverSettings.allowGitAccess,
         passwordPolicy: normalizePasswordPolicy({
           ...serverSettings.passwordPolicy,
           ...(parsed.passwordPolicy ?? {}),
@@ -946,17 +932,9 @@ export async function startServer(
       : {}),
     store: adminStore,
     oidcProviders: (config.oidc ?? []).map((provider) => provider.id),
-    initialAccessLocks: [{ subject: "anonymous" }],
-    initialGrants: [
-      {
-        subject: "user",
-        scope: AUTH_METHOD_SCOPE,
-        roles: [AUTH_LOCAL_PASSWORD_ROLE],
-      },
-    ],
+    initialAccessLocks: defaultInitialAccessLocks(),
+    initialGrants: defaultInitialGrants(),
     policy: createMusicocielAuthPolicy({
-      isPublicLibrariesAllowed: () => serverSettings.allowPublicLibraries,
-      isGitAccessAllowed: () => serverSettings.allowGitAccess,
       getDisplayGroupsForRoom: (room) => displayGroups.getGroupsForRoom(room),
       getDisplayClientsForRoom: (room) =>
         displayGroups
@@ -2129,34 +2107,18 @@ export async function startServer(
           return;
         }
         const payload = await requestObject(req);
-        const hasPublic =
-          payload && typeof payload.allowPublicLibraries === "boolean";
-        const hasGit = payload && typeof payload.allowGitAccess === "boolean";
         const hasPasswordPolicy =
           payload &&
           typeof payload.passwordPolicy === "object" &&
           payload.passwordPolicy !== null &&
           !Array.isArray(payload.passwordPolicy);
-        if (!hasPublic && !hasGit && !hasPasswordPolicy) {
+        if (!hasPasswordPolicy) {
           writeJson(res, 400, { error: "invalid_request" });
           return;
         }
-        serverSettings = {
-          allowPublicLibraries: hasPublic
-            ? (payload.allowPublicLibraries as boolean)
-            : serverSettings.allowPublicLibraries,
-          allowGitAccess: hasGit
-            ? (payload.allowGitAccess as boolean)
-            : serverSettings.allowGitAccess,
-          passwordPolicy: serverSettings.passwordPolicy,
-        };
-        if (hasPasswordPolicy) {
-          await updatePasswordPolicy(
-            payload.passwordPolicy as Partial<PasswordPolicy>,
-          );
-        } else {
-          await saveServerSettings();
-        }
+        await updatePasswordPolicy(
+          payload.passwordPolicy as Partial<PasswordPolicy>,
+        );
         writeJson(res, 200, serverSettings);
         return;
       }
@@ -2246,8 +2208,6 @@ export async function startServer(
               )
             : false,
         })),
-        allowPublicLibraries: serverSettings.allowPublicLibraries,
-        allowGitAccess: serverSettings.allowGitAccess,
         needsBootstrap: !auth.hasAnyAdminUser(),
         isAdmin,
         superuser: isAdmin,
@@ -2602,14 +2562,6 @@ export async function startServer(
       }
       const name = payload.name;
       const isPublic = payload.public === true;
-      if (
-        isPublic &&
-        !auth.isAdmin(principal) &&
-        !serverSettings.allowPublicLibraries
-      ) {
-        writeJson(res, 403, { error: "forbidden" });
-        return;
-      }
       await withLibraryMutationLock(async () => {
         if (
           [...libraryMetadata.keys()].some(
@@ -2682,9 +2634,12 @@ export async function startServer(
             );
           }
           if (isPublic) {
-            await auth.grantSystem("anonymous", libraryScope(record.name), [
-              "viewer",
-            ]);
+            await auth.setSubjectGrant(
+              principal,
+              "anonymous",
+              libraryScope(record.name),
+              ["viewer"],
+            );
           }
           stopWatching.push(stop);
           stopWatchingByLibrary.set(record.name, stop);
@@ -2738,14 +2693,6 @@ export async function startServer(
           return;
         }
         requestedPublic = payload.public;
-        if (
-          requestedPublic &&
-          !auth.isAdmin(principal) &&
-          !serverSettings.allowPublicLibraries
-        ) {
-          writeJson(res, 403, { error: "forbidden" });
-          return;
-        }
       }
       await withLibraryMutationLock(async () => {
         // A sync may have replaced the library while waiting for the lock.
@@ -3339,7 +3286,7 @@ export async function startServer(
         label: "Server invite",
         grants: [
           { scope: "server", roles: uniqueRights },
-          { scope: "auth", roles: ["localPassword"] },
+          { scope: AUTH_METHOD_SCOPE, roles: [AUTH_LOCAL_PASSWORD_ROLE] },
         ],
         maxUses: 1,
         expiresInMinutes: 15,

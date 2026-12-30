@@ -855,6 +855,20 @@ describe("Two-way peer sync", () => {
       });
       expect(loginRes.status).toBe(200);
       const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+
+      const makeLibraryPublic = async (name: string) => {
+        const response = await fetch(`${primaryUrl}/api/auth/grants`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+          body: JSON.stringify({
+            subject: "anonymous",
+            scope: `library:${name}`,
+            roles: ["viewer"],
+            level: "admin",
+          }),
+        });
+        expect(response.status).toBe(200);
+      };
       const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -874,6 +888,7 @@ describe("Two-way peer sync", () => {
         body: JSON.stringify({ name: "audio", public: true }),
       });
       expect(createLib.status).toBe(201);
+      await makeLibraryPublic("audio");
 
       // Commit v1 LFS object, then replace it with v2 on primary.
       const v1Bytes = Buffer.from("audio-version-1-bytes");
@@ -1052,6 +1067,19 @@ describe("Two-way peer sync", () => {
         body: JSON.stringify({ username: "admin", password: "password123" }),
       });
       const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+      const makeLibraryPublic = async (name: string) => {
+        const response = await fetch(`${primaryUrl}/api/auth/grants`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+          body: JSON.stringify({
+            subject: "anonymous",
+            scope: `library:${name}`,
+            roles: ["viewer"],
+            level: "admin",
+          }),
+        });
+        expect(response.status).toBe(200);
+      };
       const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -1063,11 +1091,13 @@ describe("Two-way peer sync", () => {
       expect(patRes.status).toBe(201);
       const pat = ((await patRes.json()) as { token: string }).token;
 
-      await fetch(`${primaryUrl}/api/libraries`, {
+      const createLib = await fetch(`${primaryUrl}/api/libraries`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({ name: "mix", public: true }),
       });
+      expect(createLib.status).toBe(201);
+      await makeLibraryPublic("mix");
 
       // Commit one valid LFS file and one pointer whose object is not uploaded yet.
       const goodBytes = Buffer.from("good-audio");

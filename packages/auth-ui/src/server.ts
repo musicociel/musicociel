@@ -3,12 +3,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   AUTH_LOCAL_PASSWORD_ROLE,
   AUTH_METHOD_SCOPE,
+  AUTH_OIDC_SCOPE_PREFIX,
   AUTH_OIDC_SIGN_IN_ROLE,
   manageRoleForScope,
   specForScope,
   oidcSignInScope,
   validRolesForScope,
   expandScopeRoles,
+  isAdminGrant,
   isAuthMethodScope,
   isElevatedUser,
   normalizePasswordPolicy,
@@ -198,8 +200,10 @@ function scopeConfig(
     role,
     label: options.formatRole?.(scope, role, locale) ?? role,
     patAllowed: policy.patAllowed(scope, role),
-    passAllowed: policy.passAllowed(scope, role),
-    deviceAllowed: policy.deviceAllowed(scope, role),
+    passAllowed:
+      !isAuthMethodScope(scope) && !isAdminGrant(policy, scope, role),
+    deviceAllowed:
+      !isAuthMethodScope(scope) && !isAdminGrant(policy, scope, role),
     effective: options.auth.can(principal, scope, role),
     implies: [...expandScopeRoles(policy, scope, new Set([role]), false)]
       .filter((candidate) => candidate !== role)
@@ -232,7 +236,9 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
     const catalog = await options.scopeCatalog(principal, locale);
     const withFamilyScopes = [...catalog];
     const families = Object.keys(auth.policy.roles).filter(
-      (scope) => scope.endsWith(":") && !isAuthMethodScope(scope),
+      (scope) =>
+        scope.endsWith(":") &&
+        (!isAuthMethodScope(scope) || scope === AUTH_OIDC_SCOPE_PREFIX),
     );
     for (const family of families) {
       if (withFamilyScopes.some((descriptor) => descriptor.scope === family)) {

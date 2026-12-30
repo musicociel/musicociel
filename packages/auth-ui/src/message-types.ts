@@ -152,6 +152,7 @@ export interface AuthUiMessages {
   everyonePublic: string;
   signedInUsers: string;
   pairedDevices: string;
+  temporaryPassHolders: string;
   allScopesLike: string;
   globalLockdown: string;
   globalLockdownWarning: string;

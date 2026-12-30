@@ -250,6 +250,7 @@
           <Field label={`${t("subject")} (${t("optional")})`}>
             <SubjectPicker
               label={t("anySubject")}
+              kind="user,group,device,anonymous,pass"
               bind:selectedSubject={lockSubject}
               onSelect={() => undefined}
               {t}

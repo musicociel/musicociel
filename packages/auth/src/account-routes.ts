@@ -1603,7 +1603,8 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
             kind === "user" ||
             kind === "group" ||
             kind === "device" ||
-            kind === "anonymous",
+            kind === "anonymous" ||
+            kind === "pass",
         );
       const scope = url.searchParams.get("scope") ?? undefined;
       ctx.writeJson(

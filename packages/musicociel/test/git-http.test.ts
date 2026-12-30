@@ -92,6 +92,38 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       });
       expect(bootstrapRes.status).toBe(201);
       const adminCookie = cookieFrom(bootstrapRes);
+      const deleteInitialLock = async (criteria: {
+        subject?: string | null;
+        scope?: string;
+        role?: string;
+      }) => {
+        const response = await fetch(`${baseUrl}/api/auth/locks`, {
+          headers: { Cookie: adminCookie },
+        });
+        expect(response.status).toBe(200);
+        const { locks } = (await response.json()) as {
+          locks: Array<{
+            id: string;
+            scope?: string;
+            role?: string;
+            subject?: string;
+          }>;
+        };
+        const lock = locks.find(
+          (candidate) =>
+            (criteria.subject === null
+              ? candidate.subject === undefined
+              : candidate.subject === criteria.subject) &&
+            candidate.scope === criteria.scope &&
+            candidate.role === criteria.role,
+        );
+        expect(lock).toBeDefined();
+        const removed = await fetch(
+          `${baseUrl}/api/auth/locks/${encodeURIComponent(lock!.id)}`,
+          { method: "DELETE", headers: { Cookie: adminCookie } },
+        );
+        expect(removed.status).toBe(204);
+      };
 
       // Create regular user (alice)
       const createUserRes = await fetch(`${baseUrl}/api/auth/users`, {
@@ -157,7 +189,7 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       );
       expect(ownerRefRes.status).toBe(403);
 
-      // Non-admin owner cannot grant git_pull/git_push while allowGitAccess is false
+      // Owners may assign ordinary Git rights, but the first-start lock keeps them inactive.
       const ownerSelfGitRes = await fetch(`${baseUrl}/api/auth/grants`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: aliceCookie },
@@ -167,27 +199,19 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
           roles: ["owner", "git_pull"],
         }),
       });
-      expect(ownerSelfGitRes.status).toBe(403);
+      expect(ownerSelfGitRes.status).toBe(200);
+      const lockedOwnerRefRes = await fetch(
+        `${baseUrl}/git/hymns/info/refs?service=git-upload-pack`,
+        { headers: { Authorization: `Bearer ${alicePat}` } },
+      );
+      expect(lockedOwnerRefRes.status).toBe(403);
 
-      // Enable allowGitAccess via /api/auth/settings -> owner can now grant git_pull
-      const settingsRes = await fetch(`${baseUrl}/api/auth/settings`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Cookie: adminCookie },
-        body: JSON.stringify({ allowGitAccess: true }),
+      // Removing the narrow user-independent pull lock activates that ordinary grant.
+      await deleteInitialLock({
+        subject: null,
+        scope: "library:",
+        role: "git_pull",
       });
-      expect(settingsRes.status).toBe(200);
-      expect(await settingsRes.json()).toMatchObject({ allowGitAccess: true });
-
-      const ownerGrantPullRes = await fetch(`${baseUrl}/api/auth/grants`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Cookie: aliceCookie },
-        body: JSON.stringify({
-          subject: `user:${alice.id}`,
-          scope: "library:hymns",
-          roles: ["owner", "git_pull"],
-        }),
-      });
-      expect(ownerGrantPullRes.status).toBe(200);
       const alicePullOnlyPat = await createPat(
         baseUrl,
         aliceCookie,
@@ -229,14 +253,14 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
         }),
       ).rejects.toThrow();
 
-      // 4. Grant git_push ONLY (no explicit git_pull) -> implies git_pull AND allows push
+      // 4. Grant git_push with git_pull -> push remains locked, while pull stays active
       const pushGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({
           subject: `user:${alice.id}`,
           scope: "library:hymns",
-          roles: ["git_push"],
+          roles: ["git_pull", "git_push"],
         }),
       });
       expect(pushGrantRes.status).toBe(200);
@@ -259,6 +283,18 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       );
       expect(scopedPushRes.status).toBe(403);
 
+      // The ordinary push grant is still inactive until its narrow lock is removed.
+      await expect(
+        exec("git", ["-C", cloneDir, "push", "origin", "main"], {
+          env: gitEnvWithAuth(),
+        }),
+      ).rejects.toThrow();
+      await deleteInitialLock({
+        subject: null,
+        scope: "library:",
+        role: "git_push",
+      });
+
       // Full PAT pushes successfully and updates the server working copy
       await exec("git", ["-C", cloneDir, "push", "origin", "main"], {
         env: gitEnvWithAuth(),
@@ -278,7 +314,7 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
         }),
       ).rejects.toThrow();
 
-      // Granting git_push_force alone implies git_push/git_pull and allows the force push
+      // Granting git_push_force alone implies git_push/git_pull, but the force-push lock keeps it inactive.
       const forceGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
@@ -289,9 +325,33 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
         }),
       });
       expect(forceGrantRes.status).toBe(200);
+      await expect(
+        exec("git", ["-C", cloneDir, "push", "--force", "origin", "main"], {
+          env: gitEnvWithAuth(),
+        }),
+      ).rejects.toThrow();
+      await deleteInitialLock({
+        subject: null,
+        scope: "library:",
+        role: "git_push_force",
+      });
+      const unlockedForceConfig = (await fetch(`${baseUrl}/api/config`, {
+        headers: { Cookie: aliceCookie },
+      }).then((res) => res.json())) as {
+        rights: { libraries: Record<string, string[]> };
+      };
+      expect(unlockedForceConfig.rights.libraries.hymns).toContain(
+        "git_push_force",
+      );
       const forcePat = await createPat(baseUrl, aliceCookie, "Alice force", [
         { scope: "library:hymns", rights: ["git_push_force"] },
       ]);
+      const forcePatConfig = (await fetch(`${baseUrl}/api/config`, {
+        headers: { Authorization: `Bearer ${forcePat}` },
+      }).then((res) => res.json())) as {
+        rights: { libraries: Record<string, string[]> };
+      };
+      expect(forcePatConfig.rights.libraries.hymns).toContain("git_push_force");
       await exec("git", ["-C", cloneDir, "push", "--force", "origin", "main"], {
         env: gitEnvWithAuth(`Bearer ${forcePat}`),
       });
@@ -300,7 +360,7 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       );
       await expect(readFile(join(libDir, "new.cho"), "utf8")).rejects.toThrow();
 
-      // 6. anonymous can NEVER be granted git_push or git_push_force (even by admin)
+      // 6. Anonymous Git push can be assigned but remains inactive behind its narrower lock.
       const anonPushRes = await fetch(`${baseUrl}/api/auth/grants`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
@@ -310,46 +370,24 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
           roles: ["git_push"],
         }),
       });
-      expect(anonPushRes.status).toBe(403);
-      const anonForceRes = await fetch(`${baseUrl}/api/auth/grants`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Cookie: adminCookie },
-        body: JSON.stringify({
-          subject: "anonymous",
-          scope: "library:hymns",
-          roles: ["git_push_force"],
-        }),
-      });
-      expect(anonForceRes.status).toBe(403);
+      expect(anonPushRes.status).toBe(200);
+      const anonPushRefsRes = await fetch(
+        `${baseUrl}/git/hymns/info/refs?service=git-receive-pack`,
+      );
+      expect(anonPushRefsRes.status).toBe(401);
 
-      // Admin CAN grant anonymous git_pull -> unauthenticated git clone succeeds
+      // Anonymous pull is likewise an ordinary inactive grant until its narrow lock is removed.
       const anonPullRes = await fetch(`${baseUrl}/api/auth/grants`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({
           subject: "anonymous",
           scope: "library:hymns",
-          roles: ["git_pull"],
+          roles: ["git_pull", "git_push"],
         }),
       });
       expect(anonPullRes.status).toBe(200);
 
-      const initialLocksRes = await fetch(`${baseUrl}/api/auth/locks`, {
-        headers: { Cookie: adminCookie },
-      });
-      expect(initialLocksRes.status).toBe(200);
-      const initialLocks = (await initialLocksRes.json()) as {
-        locks: Array<{
-          id: string;
-          scope?: string;
-          role?: string;
-          subject?: string;
-        }>;
-      };
-      const defaultAnonymousLock = initialLocks.locks.find(
-        (lock) => lock.subject === "anonymous" && !lock.scope && !lock.role,
-      );
-      expect(defaultAnonymousLock).toBeDefined();
       const lockedCloneDir = join(
         await tempDir("musicociel-locked-clone-"),
         "hymns",
@@ -359,11 +397,11 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
           env: gitEnvWithAuth(),
         }),
       ).rejects.toThrow();
-      const removeDefaultLock = await fetch(
-        `${baseUrl}/api/auth/locks/${encodeURIComponent(defaultAnonymousLock!.id)}`,
-        { method: "DELETE", headers: { Cookie: adminCookie } },
-      );
-      expect(removeDefaultLock.status).toBe(204);
+      await deleteInitialLock({
+        subject: "anonymous",
+        scope: "library:",
+        role: "git_pull",
+      });
 
       const anonCloneDir = join(
         await tempDir("musicociel-anon-clone-"),
@@ -375,34 +413,133 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       expect(await readFile(join(anonCloneDir, "diverged.cho"), "utf8")).toBe(
         "{title: Diverged}\n",
       );
+      await exec("git", ["-C", anonCloneDir, "config", "user.name", "Guest"]);
+      await exec("git", [
+        "-C",
+        anonCloneDir,
+        "config",
+        "user.email",
+        "guest@example.test",
+      ]);
+      await writeFile(
+        join(anonCloneDir, "anonymous.cho"),
+        "{title: Anonymous}\n",
+      );
+      await exec("git", ["-C", anonCloneDir, "add", "anonymous.cho"]);
+      await exec("git", [
+        "-C",
+        anonCloneDir,
+        "commit",
+        "-m",
+        "Add anonymous song",
+      ]);
+      await expect(
+        exec("git", ["-C", anonCloneDir, "push", "origin", "main"], {
+          env: gitEnvWithAuth(),
+        }),
+      ).rejects.toThrow();
 
-      // 7. Guest Passes cannot be granted Git rights
-      for (const role of ["git_pull", "git_push", "git_push_force"]) {
-        const passRes = await fetch(`${baseUrl}/api/auth/passes`, {
+      // 7. Guest-pass Git rights are assignable but inactive until the pass lock is removed.
+      const passRes = await fetch(`${baseUrl}/api/auth/passes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          label: "Git guest pass",
+          grants: [{ scope: "library:hymns", roles: ["git_push"] }],
+          expiresInMinutes: 60,
+        }),
+      });
+      expect(passRes.status).toBe(201);
+      const { pass } = (await passRes.json()) as { pass: { secret: string } };
+      const passRedeemRes = await fetch(`${baseUrl}/api/auth/passes/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: pass.secret }),
+      });
+      expect(passRedeemRes.status).toBe(200);
+      const passCookie = cookieFrom(passRedeemRes);
+      const lockedPassConfig = (await fetch(`${baseUrl}/api/config`, {
+        headers: { Cookie: passCookie },
+      }).then((res) => res.json())) as {
+        rights: { libraries: Record<string, string[]> };
+      };
+      expect(lockedPassConfig.rights.libraries.hymns).not.toContain("git_push");
+      await deleteInitialLock({
+        subject: "pass",
+        scope: "library:",
+        role: "git_pull",
+      });
+      await deleteInitialLock({
+        subject: "pass",
+        scope: "library:",
+        role: "git_push",
+      });
+      const passConfig = (await fetch(`${baseUrl}/api/config`, {
+        headers: { Cookie: passCookie },
+      }).then((res) => res.json())) as {
+        rights: { libraries: Record<string, string[]> };
+      };
+      expect(passConfig.rights.libraries.hymns).toContain("git_push");
+      expect(passConfig.rights.libraries.hymns).toContain("git_pull");
+
+      // 8. Device Git rights are assignable but inactive until the device lock is removed.
+      const pairRes = await fetch(`${baseUrl}/api/auth/devices/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ label: "Git device" }),
+      });
+      expect(pairRes.status).toBe(201);
+      const { pairing } = (await pairRes.json()) as {
+        pairing: { secret: string };
+      };
+      const redeemPairingRes = await fetch(
+        `${baseUrl}/api/auth/devices/pair/redeem`,
+        {
           method: "POST",
-          headers: { "Content-Type": "application/json", Cookie: adminCookie },
-          body: JSON.stringify({
-            label: "Bad git pass",
-            grants: [{ scope: "library:hymns", roles: [role] }],
-            ttlMinutes: 60,
-          }),
-        });
-        expect(passRes.status).toBe(400);
-      }
-
-      // 8. Paired devices (clients) cannot be granted Git rights
-      for (const role of ["git_pull", "git_push", "git_push_force"]) {
-        const clientGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json", Cookie: adminCookie },
-          body: JSON.stringify({
-            subject: "device:device-1",
-            scope: "library:hymns",
-            roles: [role],
-          }),
-        });
-        expect(clientGrantRes.status).toBe(400);
-      }
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: pairing.secret }),
+        },
+      );
+      expect(redeemPairingRes.status).toBe(200);
+      const pairingResult = (await redeemPairingRes.json()) as {
+        device: { id: string };
+        token: string;
+      };
+      const clientGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          subject: `device:${pairingResult.device.id}`,
+          scope: "library:hymns",
+          roles: ["git_push"],
+        }),
+      });
+      expect(clientGrantRes.status).toBe(200);
+      const lockedDeviceConfig = (await fetch(`${baseUrl}/api/config`, {
+        headers: { Authorization: `Bearer ${pairingResult.token}` },
+      }).then((res) => res.json())) as {
+        rights: { libraries: Record<string, string[]> };
+      };
+      expect(lockedDeviceConfig.rights.libraries.hymns).not.toContain(
+        "git_push",
+      );
+      await deleteInitialLock({
+        subject: "device",
+        scope: "library:",
+        role: "git_pull",
+      });
+      await deleteInitialLock({
+        subject: "device",
+        scope: "library:",
+        role: "git_push",
+      });
+      const deviceConfig = (await fetch(`${baseUrl}/api/config`, {
+        headers: { Authorization: `Bearer ${pairingResult.token}` },
+      }).then((res) => res.json())) as {
+        rights: { libraries: Record<string, string[]> };
+      };
+      expect(deviceConfig.rights.libraries.hymns).toContain("git_push");
+      expect(deviceConfig.rights.libraries.hymns).toContain("git_pull");
     } finally {
       await server.close();
     }

@@ -1,5 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { expandScopeRoles } from "@musicociel/auth";
+import { expandScopeRoles, userSubject } from "@musicociel/auth";
+import { createAuth } from "@musicociel/auth/server";
 import {
   createMusicocielAuthPolicy,
   DISPLAY_GROUP_ROLES,
@@ -10,6 +14,10 @@ import {
   SERVER_ROLES,
   SESSION_ROLES,
 } from "../src/protocol/rights.js";
+import {
+  defaultInitialAccessLocks,
+  defaultInitialGrants,
+} from "../src/protocol/default-access.js";
 
 describe("musicociel role policy & scopes", () => {
   it("classifies scopes and returns roles only for known scope kinds", () => {
@@ -57,15 +65,8 @@ describe("musicociel role policy & scopes", () => {
     );
   });
 
-  it("enforces Pass and Client policy predicates", () => {
+  it("keeps PAT restrictions hard-coded and device restrictions structural", () => {
     const policy = createMusicocielAuthPolicy();
-    expect(policy.passAllowed("library:songs", "viewer")).toBe(true);
-    expect(policy.passAllowed("library:songs", "editor")).toBe(false);
-    expect(policy.passAllowed("session:room", "follower")).toBe(true);
-    expect(policy.passAllowed("session:room", "operator")).toBe(true);
-    expect(policy.passAllowed("session:room", "host")).toBe(false);
-    expect(policy.passAllowed("server", "admin")).toBe(false);
-
     expect(policy.patAllowed("library:songs", "viewer")).toBe(true);
     expect(policy.patAllowed("library:songs", "editor")).toBe(true);
     expect(policy.patAllowed("library:songs", "git_pull")).toBe(true);
@@ -73,12 +74,143 @@ describe("musicociel role policy & scopes", () => {
     expect(policy.patAllowed("library:songs", "git_push_force")).toBe(true);
     expect(policy.patAllowed("library:songs", "owner")).toBe(false);
     expect(policy.patAllowed("server", "admin")).toBe(false);
-    expect(policy.deviceAllowed("server", "admin")).toBe(false);
-    expect(policy.deviceAllowed("server", "createLibraries")).toBe(false);
-    expect(policy.deviceAllowed("server", "createSessions")).toBe(true);
-    expect(policy.deviceAllowed("library:songs", "owner")).toBe(false);
-    expect(policy.deviceAllowed("library:songs", "editor")).toBe(true);
-    expect(policy.deviceAllowed("display:c1", "output")).toBe(true);
-    expect(policy.deviceAllowed("displayGroup:g1", "cast")).toBe(true);
+  });
+
+  it("declares the exact first-start access blueprint", () => {
+    expect(defaultInitialGrants()).toEqual([
+      { subject: "user", scope: "auth", roles: ["localPassword"] },
+      { subject: "user", scope: "auth:oidc:", roles: ["signIn"] },
+    ]);
+    expect(defaultInitialAccessLocks()).toEqual([
+      { subject: "anonymous", scope: "server" },
+      { subject: "anonymous", scope: "auth" },
+      { subject: "anonymous", scope: "auth:oidc:" },
+      { subject: "anonymous", scope: "library:", role: "viewer" },
+      { subject: "anonymous", scope: "library:", role: "editor" },
+      { subject: "anonymous", scope: "library:", role: "git_pull" },
+      { subject: "anonymous", scope: "library:", role: "git_push" },
+      { subject: "anonymous", scope: "library:", role: "git_push_force" },
+      { subject: "anonymous", scope: "session:", role: "follower" },
+      { subject: "anonymous", scope: "display:" },
+      { subject: "anonymous", scope: "displayGroup:" },
+      { scope: "library:", role: "git_pull" },
+      { scope: "library:", role: "git_push" },
+      { scope: "library:", role: "git_push_force" },
+      { subject: "pass", scope: "server" },
+      { subject: "pass", scope: "auth" },
+      { subject: "pass", scope: "auth:oidc:" },
+      { subject: "pass", scope: "library:", role: "editor" },
+      { subject: "pass", scope: "library:", role: "git_pull" },
+      { subject: "pass", scope: "library:", role: "git_push" },
+      { subject: "pass", scope: "library:", role: "git_push_force" },
+      { subject: "pass", scope: "session:", role: "host" },
+      { subject: "pass", scope: "display:" },
+      { subject: "pass", scope: "displayGroup:" },
+      { subject: "device", scope: "server", role: "admin" },
+      { subject: "device", scope: "server", role: "createLibraries" },
+      { subject: "device", scope: "auth" },
+      { subject: "device", scope: "auth:oidc:" },
+      { subject: "device", scope: "library:", role: "owner" },
+      { subject: "device", scope: "library:", role: "git_pull" },
+      { subject: "device", scope: "library:", role: "git_push" },
+      { subject: "device", scope: "library:", role: "git_push_force" },
+    ]);
+  });
+
+  it("seeds the blueprint with deterministic ids in an empty auth store", async () => {
+    const dirs = await Promise.all([
+      mkdtemp(join(tmpdir(), "mc-default-access-")),
+      mkdtemp(join(tmpdir(), "mc-default-access-")),
+    ]);
+    try {
+      const snapshots = await Promise.all(
+        dirs.map(async (dataDir) => {
+          const auth = await createAuth({
+            dataDir,
+            policy: createMusicocielAuthPolicy(),
+            initialAccessLocks: defaultInitialAccessLocks(),
+            initialGrants: defaultInitialGrants(),
+          });
+          await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
+          const actor = {
+            user: {
+              id: "admin",
+              name: "admin",
+              identities: [],
+              groups: [],
+            },
+          };
+          return {
+            locks: auth.listAccessLocks(actor).map((lock) => ({
+              id: lock.id,
+              scope: lock.scope,
+              role: lock.role,
+              subject: lock.subject,
+            })),
+            grants: auth.listSubjectGrants("user"),
+          };
+        }),
+      );
+      expect(snapshots[0]?.locks).toHaveLength(32);
+      expect(snapshots[0]?.locks).toEqual(snapshots[1]?.locks);
+      expect(
+        snapshots[0]?.locks.every((lock) =>
+          /^initial-[a-f0-9]{24}$/u.test(lock.id),
+        ),
+      ).toBe(true);
+      expect(
+        snapshots[0]?.grants.map(({ scope, roles, level }) => ({
+          scope,
+          roles,
+          level,
+        })),
+      ).toEqual([
+        { scope: "auth", roles: ["localPassword"], level: "ordinary" },
+        { scope: "auth:oidc:", roles: ["signIn"], level: "ordinary" },
+      ]);
+
+      const auth = await createAuth({
+        dataDir: dirs[0]!,
+        policy: createMusicocielAuthPolicy(),
+        initialAccessLocks: defaultInitialAccessLocks(),
+        initialGrants: defaultInitialGrants(),
+      });
+      const user = {
+        user: { id: "user-1", name: "User", identities: [], groups: [] },
+      };
+      expect(auth.can(user, "auth", "localPassword")).toBe(true);
+      expect(auth.can(user, "auth:oidc:future-provider", "signIn")).toBe(true);
+    } finally {
+      await Promise.all(
+        dirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      );
+    }
+  });
+  it("does not seed the blueprint into a non-empty auth store", async () => {
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "mc-default-access-existing-"),
+    );
+    try {
+      const existing = await createAuth({
+        dataDir,
+        policy: createMusicocielAuthPolicy(),
+      });
+      await existing.grantSystem(userSubject("admin"), "server", ["admin"]);
+      await existing.flush();
+
+      const auth = await createAuth({
+        dataDir,
+        policy: createMusicocielAuthPolicy(),
+        initialAccessLocks: defaultInitialAccessLocks(),
+        initialGrants: defaultInitialGrants(),
+      });
+      const actor = {
+        user: { id: "admin", name: "admin", identities: [], groups: [] },
+      };
+      expect(auth.listAccessLocks(actor)).toEqual([]);
+      expect(auth.listSubjectGrants("user")).toEqual([]);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 });

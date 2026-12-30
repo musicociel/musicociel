@@ -260,11 +260,18 @@ const pseudoSubjects = [
   { subject: "anonymous", key: "everyonePublic" },
   { subject: "user", key: "signedInUsers" },
   { subject: "device", key: "pairedDevices" },
+  { subject: "pass", key: "temporaryPassHolders" },
 ] as const;
 
 export function subjectDisplayName(
   item: { subject: string; name: string },
-  t: (key: "everyonePublic" | "signedInUsers" | "pairedDevices") => string,
+  t: (
+    key:
+      | "everyonePublic"
+      | "signedInUsers"
+      | "pairedDevices"
+      | "temporaryPassHolders",
+  ) => string,
 ): string {
   const pseudo = pseudoSubjects.find((entry) => entry.subject === item.subject);
   return pseudo ? t(pseudo.key) : item.name;
@@ -272,11 +279,17 @@ export function subjectDisplayName(
 
 export function subjectSearchQuery(
   query: string,
-  t: (key: "everyonePublic" | "signedInUsers" | "pairedDevices") => string,
+  t: (
+    key:
+      | "everyonePublic"
+      | "signedInUsers"
+      | "pairedDevices"
+      | "temporaryPassHolders",
+  ) => string,
 ): string {
   const normalized = query.trim().toLocaleLowerCase();
   const pseudo = pseudoSubjects.find(({ key }) =>
-    t(key).trim().toLocaleLowerCase().startsWith(normalized),
+    t(key).trim().toLocaleLowerCase().includes(normalized),
   );
   return pseudo?.subject ?? query;
 }

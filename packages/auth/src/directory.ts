@@ -3,7 +3,7 @@ import type { AccountUserInfo, DeviceInfo, Principal } from "./index.js";
 import type { AuthEngine, ListedGroup } from "./server.js";
 import { paginate, type Page, type PageParams } from "./pagination.js";
 
-export type DirectoryKind = "user" | "group" | "device" | "anonymous";
+export type DirectoryKind = "user" | "group" | "device" | "anonymous" | "pass";
 
 export interface DirectoryEntry {
   subject: string;
@@ -119,6 +119,7 @@ function lockSelectorCovers(selector: string, subject: string): boolean {
   if (selector === subject) return true;
   if (selector === "user") return subject.startsWith("user:");
   if (selector === "device") return subject.startsWith("device:");
+  if (selector === "pass") return subject === "pass";
   return false;
 }
 
@@ -178,11 +179,19 @@ export function createDirectory({
         name: "anonymous",
       });
     }
+    if (wanted.has("pass")) {
+      result.push({
+        subject: "pass",
+        kind: "pass",
+        name: "pass",
+      });
+    }
     const order: Record<DirectoryKind, number> = {
       user: 0,
       group: 1,
       device: 2,
       anonymous: 3,
+      pass: 4,
     };
     const sorted = result.sort(
       (a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name),
@@ -238,6 +247,9 @@ export function createDirectory({
         }
         if (subject === "device") {
           return { subject, kind: "device", name: "device" };
+        }
+        if (subject === "pass") {
+          return { subject, kind: "pass", name: "pass" };
         }
         const colon = subject.indexOf(":");
         const id = colon >= 0 ? subject.slice(colon + 1) : "";

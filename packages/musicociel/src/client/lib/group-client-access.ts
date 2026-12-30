@@ -1,5 +1,5 @@
 import type { PassGrant } from "@musicociel/auth";
-import { deviceAllowed } from "../../protocol/rights.js";
+import { deviceStructurallyAllowed } from "../../protocol/rights.js";
 import * as m from "./paraglide/messages.js";
 import { rightLabel, scopeLabel } from "./rights-labels.js";
 
@@ -15,7 +15,7 @@ export interface GroupAccessInfo {
 }
 
 function isClientRoleDisallowed(scope: string, role: string): boolean {
-  return !deviceAllowed(scope, role);
+  return !deviceStructurallyAllowed(scope, role);
 }
 
 export function blockedClientRoles(

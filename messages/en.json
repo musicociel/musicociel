@@ -235,6 +235,7 @@
   "scopeAllSessions": "All sessions",
   "scopeAllDisplays": "All displays",
   "scopeAllDisplayGroups": "All display groups",
+  "scopeAllOidcProviders": "All OIDC providers",
   "scopeLibraryName": "Library: {name}",
   "scopeSessionName": "Session: {name}",
   "scopeDisplayName": "Display: {name}",

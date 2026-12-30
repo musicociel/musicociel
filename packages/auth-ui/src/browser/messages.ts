@@ -168,6 +168,7 @@ export const en: AuthUiMessages = {
   everyonePublic: "Everyone (public)",
   signedInUsers: "Signed-in users",
   pairedDevices: "Any device",
+  temporaryPassHolders: "Any temporary access",
   allScopesLike: "All scopes matching {scope}",
   globalLockdown: "Global lockdown",
   globalLockdownWarning:
@@ -474,6 +475,7 @@ export const fr: AuthUiMessages = {
   everyonePublic: "Tout le monde (public)",
   signedInUsers: "Utilisateurs connectés",
   pairedDevices: "Tous les appareils",
+  temporaryPassHolders: "Tout accès temporaire",
   allScopesLike: "Toutes les ressources correspondant à {scope}",
   globalLockdown: "Verrouillage global",
   globalLockdownWarning:

@@ -46,8 +46,6 @@ function makeTestPolicy(): AuthPolicy {
       "displayGroup:": { flat: ["cast"] },
     },
     admin: { scope: "server", role: "admin" },
-    passAllowed: () => true,
-    deviceAllowed: () => true,
     patAllowed: () => true,
   };
 }
@@ -170,6 +168,12 @@ describe("auth permission directory", () => {
     ).toContainEqual(
       expect.objectContaining({ subject: `device:${device.id}` }),
     );
+    expect(directory.list(admin, ["pass"], params).items).toEqual([
+      { subject: "pass", kind: "pass", name: "pass" },
+    ]);
+    expect(
+      directory.list(admin, ["pass"], { ...params, q: "pass" }).items,
+    ).toEqual([{ subject: "pass", kind: "pass", name: "pass" }]);
   });
 
   it("excludes disabled users from listing but resolves known, anonymous, and unknown subjects", async () => {
@@ -210,6 +214,7 @@ describe("auth permission directory", () => {
         "anonymous",
         "user",
         "device",
+        "pass",
         "user:missing",
         "device:missing",
       ]),
@@ -227,6 +232,7 @@ describe("auth permission directory", () => {
       },
       { subject: "user", kind: "user", name: "user" },
       { subject: "device", kind: "device", name: "device" },
+      { subject: "pass", kind: "pass", name: "pass" },
       { subject: "user:missing", kind: "user", name: "Unknown" },
       { subject: "device:missing", kind: "device", name: "Unknown" },
     ]);
@@ -257,7 +263,7 @@ describe("auth permission directory", () => {
       ),
     ).toThrow("forbidden");
   });
-  it("hides lock-affected subjects from scoped discovery for non-admin managers", async () => {
+  it("hides fully locked subjects from scoped discovery for non-admin managers", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
       policy: makeTestPolicy(),
@@ -286,7 +292,7 @@ describe("auth permission directory", () => {
       .list(owner, ["user"], params, "library:hymns")
       .items.map((entry) => entry.subject);
     expect(ownerSubjects).toContain("user:owner");
-    expect(ownerSubjects).not.toContain("user:alice");
+    expect(ownerSubjects).toContain("user:alice");
 
     const adminSubjects = directory
       .list(admin, ["user"], params, "library:hymns")

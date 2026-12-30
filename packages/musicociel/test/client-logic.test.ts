@@ -479,7 +479,7 @@ describe("client helpers", () => {
           headers: { "content-type": "application/json" },
         });
       });
-      expect(config.allowGitAccess).toBe(false);
+      expect(config.needsBootstrap).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }

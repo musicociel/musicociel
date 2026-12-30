@@ -52,14 +52,30 @@
     const request = ++searchRequest;
     searching = true;
     try {
-      const result = await authClient.directory({
-        q: subjectSearchQuery(query, t),
-        ...(kind ? { kind } : {}),
-        ...(scope ? { scope } : {}),
-        limit: 8,
-      });
+      const pseudoQuery = subjectSearchQuery(query, t);
+      const queries = [
+        ...new Set(pseudoQuery === text ? [text] : [pseudoQuery, text]),
+      ];
+      const responses = await Promise.all(
+        queries.map((q) =>
+          authClient.directory({
+            q,
+            ...(kind ? { kind } : {}),
+            ...(scope ? { scope } : {}),
+            limit: 8,
+          }),
+        ),
+      );
       if (request !== searchRequest) return;
-      results = result.items;
+      const seen: string[] = [];
+      results = responses
+        .flatMap((result) => result.items)
+        .filter((item) => {
+          if (seen.includes(item.subject)) return false;
+          seen.push(item.subject);
+          return true;
+        })
+        .slice(0, 8);
       activeIndex = -1;
       open = true;
     } catch {

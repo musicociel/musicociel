@@ -623,8 +623,6 @@ describe("local accounts, sessions, and PATs", () => {
           "library:": { ordered: ["viewer", "editor", "owner"] },
         },
         admin: { scope: "server", role: "admin" },
-        passAllowed: () => false,
-        deviceAllowed: () => false,
         patAllowed: (scope, role) =>
           scope.startsWith("library:") &&
           (role === "viewer" || (patEditorAllowed && role === "editor")),

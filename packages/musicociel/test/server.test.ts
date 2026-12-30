@@ -410,7 +410,7 @@ describe("Musicociel server", () => {
         locks: Array<{ id: string; subject?: string; scope?: string }>;
       };
       const anonymousLock = locks.find(
-        (lock) => lock.subject === "anonymous" && lock.scope === undefined,
+        (lock) => lock.subject === "anonymous" && lock.scope === "auth:oidc:",
       );
       expect(anonymousLock).toBeDefined();
       const removeLock = await fetch(
@@ -2043,7 +2043,10 @@ describe("Musicociel server", () => {
       }>;
     };
     const defaultAnonymousLock = initialLocks.locks.find(
-      (lock) => lock.subject === "anonymous" && !lock.scope && !lock.role,
+      (lock) =>
+        lock.subject === "anonymous" &&
+        lock.scope === "library:" &&
+        lock.role === "viewer",
     );
     expect(defaultAnonymousLock).toBeDefined();
     const removeDefaultLock = await fetch(

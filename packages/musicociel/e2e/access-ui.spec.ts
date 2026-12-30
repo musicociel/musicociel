@@ -1107,6 +1107,38 @@ test("server admins manage access locks with guided selectors", async ({
   );
   await lockRow.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(lockRow).toHaveCount(0);
+
+  await page
+    .getByRole("combobox", { name: "Scope (optional)", exact: true })
+    .selectOption("server");
+  await page
+    .getByRole("combobox", { name: "Permission (optional)", exact: true })
+    .selectOption("createSessions");
+  await subject.fill("temporary");
+  await page.getByRole("option", { name: /Any temporary access/u }).click();
+  await page.getByRole("button", { name: "Add lock", exact: true }).click();
+  const passLockRow = page
+    .locator("li")
+    .filter({ hasText: "Server" })
+    .filter({ hasText: "Create sessions" })
+    .filter({ hasText: "Any temporary access" });
+  await expect(passLockRow).toBeVisible();
+  const locksWithPass = (await (
+    await page.request.get(`${server.localUrl}/api/auth/locks`)
+  ).json()) as {
+    locks: Array<{ scope?: string; role?: string; subject?: string }>;
+  };
+  expect(locksWithPass.locks).toContainEqual(
+    expect.objectContaining({
+      scope: "server",
+      role: "createSessions",
+      subject: "pass",
+    }),
+  );
+  await passLockRow
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(passLockRow).toHaveCount(0);
 });
 
 test("a paired device can rename and forget itself", async ({

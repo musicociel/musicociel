@@ -130,8 +130,6 @@ export interface ApiConfig {
   pass?: AuthPassSummary;
   isAdmin: boolean;
   needsBootstrap: boolean;
-  allowPublicLibraries: boolean;
-  allowGitAccess: boolean;
   mail: boolean;
   oidcProviders: OidcProviderSummary[];
   roles: {
@@ -232,8 +230,6 @@ export async function loadApiConfig(
       features: uiConfig.features,
       isAdmin: false,
       needsBootstrap: false,
-      allowPublicLibraries: false,
-      allowGitAccess: false,
       mail: false,
       oidcProviders: [],
       roles: { server: [], libraries: {}, displayGroups: {} },
@@ -271,8 +267,6 @@ export async function loadApiConfig(
     ...(pass ? { pass } : {}),
     isAdmin,
     needsBootstrap: Boolean(raw.needsBootstrap),
-    allowPublicLibraries: Boolean(raw.allowPublicLibraries),
-    allowGitAccess: Boolean(raw.allowGitAccess),
     mail: Boolean(raw.mail),
     oidcProviders: raw.oidcProviders ?? [],
     roles: {

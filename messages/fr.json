@@ -235,6 +235,7 @@
   "scopeAllSessions": "Toutes les sessions",
   "scopeAllDisplays": "Tous les écrans",
   "scopeAllDisplayGroups": "Tous les groupes d’écrans",
+  "scopeAllOidcProviders": "Tous les fournisseurs OIDC",
   "scopeLibraryName": "Bibliothèque : {name}",
   "scopeSessionName": "Session : {name}",
   "scopeDisplayName": "Écran : {name}",

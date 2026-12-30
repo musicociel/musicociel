@@ -1,6 +1,9 @@
 import * as m from "./paraglide/messages.js";
 import { formatBlockedRoles, type BlockedRole } from "./group-client-access.js";
-import { deviceAllowed, rolesForScope } from "../../protocol/rights.js";
+import {
+  deviceStructurallyAllowed,
+  rolesForScope,
+} from "../../protocol/rights.js";
 
 interface ApiErrorDetails {
   blockedRoles: BlockedRole[];
@@ -33,7 +36,7 @@ function parseErrorDetails(details: unknown): ApiErrorDetails | undefined {
     !value.blockedRoles.every(
       (entry) =>
         rolesForScope(entry.scope).includes(entry.role) &&
-        !deviceAllowed(entry.scope, entry.role),
+        !deviceStructurallyAllowed(entry.scope, entry.role),
     )
   ) {
     return undefined;

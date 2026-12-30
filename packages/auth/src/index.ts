@@ -1,14 +1,17 @@
 export const AUTH_METHOD_SCOPE = "auth";
 export const AUTH_LOCAL_PASSWORD_ROLE = "localPassword";
 export const AUTH_OIDC_SIGN_IN_ROLE = "signIn";
+export const AUTH_OIDC_SCOPE_PREFIX = "auth:oidc:";
 export const ELEVATION_TTL_MS = 10 * 60 * 1000;
 
 export function oidcSignInScope(providerId: string): string {
-  return `auth:oidc:${providerId}`;
+  return `${AUTH_OIDC_SCOPE_PREFIX}${providerId}`;
 }
 
 export function isAuthMethodScope(scope: string): boolean {
-  return scope === AUTH_METHOD_SCOPE || scope.startsWith("auth:oidc:");
+  return (
+    scope === AUTH_METHOD_SCOPE || scope.startsWith(AUTH_OIDC_SCOPE_PREFIX)
+  );
 }
 
 export function isElevatedUser(
@@ -218,10 +221,6 @@ export interface AuthPolicy {
   roles: Record<string, RoleTierSpec>;
   /** Single global admin (scope, role) for auth management and last-admin protection. */
   admin: { scope: string; role: string };
-  /** Predicate: which (scope, role) pairs a temporary Pass Link may grant. */
-  passAllowed: (scope: string, role: string) => boolean;
-  /** Predicate: which (scope, role) pairs a paired Device may hold (never global admin). */
-  deviceAllowed: (scope: string, role: string) => boolean;
   /** Predicate: which (scope, role) pairs may ever be used through a personal access token. */
   patAllowed: (scope: string, role: string) => boolean;
   /** Optional hook: whether actor can assign a grant to targetSubject (e.g. gating `anonymous`). */
@@ -293,6 +292,11 @@ export function validSubject(subject: string): boolean {
     isDeviceSubject(subject) ||
     isGroupSubject(subject)
   );
+}
+
+/** Lock subjects additionally include the channel-wide `pass` selector. Passes are not grant subjects. */
+export function validLockSubject(subject: string): boolean {
+  return subject === "pass" || validSubject(subject);
 }
 
 /** Whether a grant stored for `grantScope` applies to `scope`. Family scopes end in ':' and cover their concrete descendants. */

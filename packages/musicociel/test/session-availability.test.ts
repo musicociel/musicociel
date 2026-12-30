@@ -21,8 +21,6 @@ function config(overrides: {
     },
     isAdmin: overrides.superuser ?? false,
     needsBootstrap: false,
-    allowPublicLibraries: false,
-    allowGitAccess: false,
     mail: false,
     oidcProviders: [],
     roles: { server: [], libraries: {}, displayGroups: {} },

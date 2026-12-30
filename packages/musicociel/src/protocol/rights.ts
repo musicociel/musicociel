@@ -93,22 +93,16 @@ export function displayGroupScope(groupId: string): string {
   return `displayGroup:${groupId}`;
 }
 
-export function deviceAllowed(scope: string, role: string): boolean {
+export function deviceStructurallyAllowed(
+  scope: string,
+  role: string,
+): boolean {
   const kind = scopeKind(scope);
-  if (kind === "server") return role === "createSessions";
-  if (kind === "library") return role === "viewer" || role === "editor";
-  if (kind === "session")
-    return role === "follower" || role === "operator" || role === "host";
-  if (kind === "display") return role === "output";
-  if (kind === "displayGroup") return role === "cast";
-  return false;
+  if (!kind) return false;
+  return kind !== "server" || role !== "admin";
 }
 
 export interface MusicocielPolicyOptions {
-  /** Whether library owners (non-admin) may grant `anonymous` viewer access. */
-  isPublicLibrariesAllowed?: () => boolean;
-  /** Whether library owners (non-admin) may grant Git access. */
-  isGitAccessAllowed?: () => boolean;
   /** Returns all display group IDs currently casting `room`. */
   getDisplayGroupsForRoom?: (room: string) => readonly string[];
   /** Returns all display client IDs belonging to groups currently casting `room`. */
@@ -135,15 +129,6 @@ export function createMusicocielAuthPolicy(
       "displayGroup:": { flat: DISPLAY_GROUP_ROLES, adminImplies: true },
     },
     admin: { scope: "server", role: "admin" },
-    passAllowed(scope: string, role: string): boolean {
-      const kind = scopeKind(scope);
-      if (kind === "library") return role === "viewer";
-      if (kind === "session") return role === "follower" || role === "operator";
-      return false;
-    },
-    deviceAllowed(scope: string, role: string): boolean {
-      return deviceAllowed(scope, role);
-    },
     patAllowed(scope: string, role: string): boolean {
       if (scopeKind(scope) !== "library") return false;
       return (
@@ -153,38 +138,6 @@ export function createMusicocielAuthPolicy(
         role === "git_push" ||
         role === "git_push_force"
       );
-    },
-    canAssignSubject<P>(
-      actor: P,
-      targetSubject: string,
-      scope: string,
-      role: string,
-      can: (principal: P, scope: string, role: string) => boolean,
-    ): boolean {
-      const isGitRole =
-        role === "git_pull" || role === "git_push" || role === "git_push_force";
-      if (targetSubject === "anonymous") {
-        if (role === "git_push" || role === "git_push_force") return false;
-        if (can(actor, "server", "admin")) return true;
-        if (scopeKind(scope) !== "library") return false;
-        if (role === "viewer") {
-          return Boolean(options.isPublicLibrariesAllowed?.());
-        }
-        if (role === "git_pull") {
-          return Boolean(
-            options.isPublicLibrariesAllowed?.() &&
-            options.isGitAccessAllowed?.(),
-          );
-        }
-        return false;
-      }
-      if (isGitRole) {
-        if (can(actor, "server", "admin")) return true;
-        return Boolean(
-          options.isGitAccessAllowed?.() && scopeKind(scope) === "library",
-        );
-      }
-      return true;
     },
     dynamicCan<P>(
       principal: P,

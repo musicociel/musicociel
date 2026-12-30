@@ -21,8 +21,6 @@ const policy: AuthPolicy = {
     "library:": { ordered: ["viewer", "editor", "owner"], manageRole: "owner" },
   },
   admin: { scope: "server", role: "admin" },
-  passAllowed: () => true,
-  deviceAllowed: () => true,
   patAllowed: () => true,
 };
 

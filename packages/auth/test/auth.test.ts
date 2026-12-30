@@ -52,16 +52,6 @@ function makePolicy(options?: {
       "displayGroup:": { flat: ["cast"], adminImplies: true },
     },
     admin: { scope: "server", role: "admin" },
-    passAllowed: (scope, role) =>
-      (scope.startsWith("library:") && role === "viewer") ||
-      (scope.startsWith("session:") &&
-        (role === "follower" || role === "operator")),
-    deviceAllowed: (scope, role) => {
-      if (scope === "server" && role === "admin") return false;
-      if (scope === "server" && role === "createLibraries") return false;
-      if (scope.startsWith("library:") && role === "owner") return false;
-      return true;
-    },
     patAllowed: () => true,
     canAssignSubject: (actor, targetSubject, scope, role, can) => {
       if (targetSubject !== "anonymous") return true;
@@ -257,7 +247,7 @@ describe("@musicociel/auth generic engine", () => {
     }
   });
 
-  it("enforces Invariant 1: Passes are temporary, never admin, never in groups, and O(1)-revoked", async () => {
+  it("enforces structural pass limits while leaving other restrictions to locks", async () => {
     let clock = Date.parse("2026-01-01T10:00:00Z");
     const auth = await createAuth({
       dataDir: await tempDir(),
@@ -267,7 +257,7 @@ describe("@musicociel/auth generic engine", () => {
     const admin = userPrincipal("alice");
     await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
 
-    // Reject disallowed pass roles (library:owner, server:admin, session:host)
+    // Only structural credential limits remain hard-coded.
     await expect(
       auth.createPass(admin, {
         grants: [{ scope: "server", roles: ["admin"] }],
@@ -275,14 +265,19 @@ describe("@musicociel/auth generic engine", () => {
     ).rejects.toThrow("role_not_allowed_for_pass");
     await expect(
       auth.createPass(admin, {
-        grants: [{ scope: "library:hymns", roles: ["owner"] }],
+        grants: [{ scope: "auth", roles: ["localPassword"] }],
       }),
     ).rejects.toThrow("role_not_allowed_for_pass");
-    await expect(
-      auth.createPass(admin, {
-        grants: [{ scope: "session:sun", roles: ["host"] }],
-      }),
-    ).rejects.toThrow("role_not_allowed_for_pass");
+    const ownerPass = await auth.createPass(admin, {
+      grants: [{ scope: "library:hymns", roles: ["owner"] }],
+    });
+    const ownerRedeemed = await auth.redeemPass(ownerPass.secret, {});
+    expect(ownerRedeemed.ok).toBe(true);
+    if (ownerRedeemed.ok) {
+      expect(
+        auth.can({ passes: [ownerRedeemed.pass] }, "library:hymns", "owner"),
+      ).toBe(true);
+    }
 
     // Valid pass link: session:sun operator for 60 min
     const passLink = await auth.createPass(admin, {
@@ -319,7 +314,7 @@ describe("@musicociel/auth generic engine", () => {
     expect(auth.can(guest, "session:sun", "operator")).toBe(false);
   });
 
-  it("enforces Invariant 2: Devices are never server:admin and respect deviceAllowed (directly and via groups)", async () => {
+  it("enforces structural device limits while leaving other restrictions to locks", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
       policy: makePolicy(),
@@ -327,7 +322,7 @@ describe("@musicociel/auth generic engine", () => {
     const admin = userPrincipal("alice");
     await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
 
-    // Pairing with server:admin or library:owner is rejected
+    // Pairing with server administration or authentication methods is rejected.
     await expect(
       auth.createPairing(admin, {
         label: "Bad device",
@@ -337,7 +332,7 @@ describe("@musicociel/auth generic engine", () => {
     await expect(
       auth.createPairing(admin, {
         label: "Bad device",
-        grants: [{ scope: "library:hymns", roles: ["owner"] }],
+        grants: [{ scope: "auth", roles: ["localPassword"] }],
       }),
     ).rejects.toThrow("role_not_allowed_for_device");
 
@@ -418,13 +413,13 @@ describe("@musicociel/auth generic engine", () => {
     });
     const admin = userPrincipal("alice");
     await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
-    const group = await auth.createGroup(admin, "Library owners");
+    const group = await auth.createGroup(admin, "Server administrators");
     const pairing = await auth.createPairing(admin, {
       label: "Device pending pairing",
       groups: [group.id],
     });
-    await auth.setSubjectGrant(admin, groupSubject(group.id), "library:hymns", [
-      "owner",
+    await auth.setSubjectGrant(admin, groupSubject(group.id), "server", [
+      "admin",
     ]);
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -436,9 +431,9 @@ describe("@musicociel/auth generic engine", () => {
         auth.listGroupsAsSystem().find((listed) => listed.id === group.id)
           ?.members,
       ).not.toContain(deviceSubject(redeemed.device.id));
-      expect(
-        auth.can({ device: redeemed.device }, "library:hymns", "editor"),
-      ).toBe(false);
+      expect(auth.can({ device: redeemed.device }, "server", "admin")).toBe(
+        false,
+      );
       expect(warning).toHaveBeenCalledOnce();
       expect(warning).toHaveBeenCalledWith(
         expect.stringContaining(`${group.name} (${group.id}`),
@@ -682,12 +677,12 @@ describe("@musicociel/auth generic engine", () => {
         device: auth.getDevice("device-1")!,
       };
       expect(auth.can(devicePrincipal, "server", "admin")).toBe(false);
-      expect(auth.can(devicePrincipal, "library:hymns", "owner")).toBe(false);
+      expect(auth.can(devicePrincipal, "library:hymns", "owner")).toBe(true);
       expect(warning).toHaveBeenCalledTimes(1);
       expect(warning.mock.calls[0]?.[0]).toContain("Operations");
       expect(warning.mock.calls[0]?.[0]).toContain("Booth device");
       expect(warning.mock.calls[0]?.[0]).toContain("server/admin");
-      expect(warning.mock.calls[0]?.[0]).toContain("library:hymns/owner");
+      expect(warning.mock.calls[0]?.[0]).not.toContain("library:hymns/owner");
     } finally {
       warning.mockRestore();
     }
@@ -1490,6 +1485,63 @@ describe("@musicociel/auth generic engine", () => {
       auth.can({ passes: [adminRedeemed.pass] }, "session:sun", "operator"),
     ).toBe(true);
   });
+
+  it("hides directory subjects only when matching locks cover every scope role", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const owner = userPrincipal("bob");
+
+    await auth.createAccessLock(admin, {
+      scope: "library:",
+      role: "editor",
+    });
+    expect(auth.lockedDirectorySubjects(owner, "library:hymns")).toEqual([]);
+
+    await auth.createAccessLock(admin, {
+      scope: "library:",
+      role: "viewer",
+    });
+    expect(auth.lockedDirectorySubjects(owner, "library:hymns")).toEqual(["*"]);
+  });
+
+  it("matches pass lock subjects only to the pass channel", async () => {
+    const auth = await createAuth({
+      dataDir: await tempDir(),
+      policy: makePolicy(),
+    });
+    const admin = userPrincipal("alice");
+    await auth.grantSystem(userSubject("alice"), "server", ["admin"]);
+    const link = await auth.createPass(admin, {
+      grants: [{ scope: "session:sun", roles: ["operator"] }],
+    });
+    const redeemed = await auth.redeemPass(link.secret, {});
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) return;
+    await auth.setSubjectGrant(admin, userSubject("bob"), "session:sun", [
+      "operator",
+    ]);
+
+    await auth.createAccessLock(admin, {
+      subject: "pass",
+      scope: "session:",
+      role: "follower",
+    });
+    expect(
+      auth.can({ passes: [redeemed.pass] }, "session:sun", "operator"),
+    ).toBe(false);
+    expect(auth.can(userPrincipal("bob"), "session:sun", "operator")).toBe(
+      true,
+    );
+
+    await expect(
+      auth.setSubjectGrant(admin, "pass", "session:sun", ["operator"]),
+    ).rejects.toThrow("invalid_subject");
+  });
+
   it("exposes access-lock management only to server admins", async () => {
     const auth = await createAuth({
       dataDir: await tempDir(),
@@ -1577,14 +1629,8 @@ describe("@musicociel/auth generic engine", () => {
     const bob = userPrincipal("bob");
     const bootstrap = await auth.ensureBootstrapInvite();
 
-    expect(bootstrap?.grants).toContainEqual({
-      scope: "auth",
-      roles: ["localPassword"],
-    });
-    expect(bootstrap?.grants).toContainEqual({
-      scope: "auth:oidc:authelia",
-      roles: ["signIn"],
-    });
+    expect(bootstrap?.grants).toEqual([{ scope: "server", roles: ["admin"] }]);
+    expect(auth.allowsLocalSignupForInvite(bootstrap!.secret)).toBe(true);
     expect(auth.allowsOidcSignupForInvite(bootstrap!.secret, "authelia")).toBe(
       true,
     );
@@ -1614,6 +1660,11 @@ describe("@musicociel/auth generic engine", () => {
     expect(auth.can(bob, "auth:oidc:other", "signIn")).toBe(false);
 
     await auth.setSubjectGrant(admin, "user", "auth", ["localPassword"]);
+    const wildcardInvite = await auth.createInvite(admin, {
+      label: "Wildcard password invite",
+      grants: [{ scope: "library:hymns", roles: ["viewer"] }],
+    });
+    expect(auth.allowsLocalSignupForInvite(wildcardInvite.secret)).toBe(true);
     expect(auth.can({}, "auth", "localPassword")).toBe(false);
     await auth.setSubjectGrant(admin, "anonymous", "auth", ["localPassword"]);
     await auth.setSubjectGrant(admin, "anonymous", "auth:oidc:authelia", [
