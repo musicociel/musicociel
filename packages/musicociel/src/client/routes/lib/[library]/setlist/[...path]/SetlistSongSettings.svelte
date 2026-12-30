@@ -21,7 +21,6 @@
     fontSize: number;
     sourceKey: string | undefined;
     defaultCapo: number;
-    editHref: string | undefined;
     onClose: () => void;
   }
 
@@ -33,7 +32,6 @@
     fontSize = $bindable(),
     sourceKey,
     defaultCapo,
-    editHref,
     onClose,
   }: Props = $props();
 </script>
@@ -53,7 +51,6 @@
         {fontSize}
         keyResetLabel={m.resetSongKey()}
         capoResetLabel={m.resetSongCapo()}
-        {editHref}
         onModeChange={(value) => {
           displayMode = value;
           localStorage.setItem("musicociel.songMode", value);

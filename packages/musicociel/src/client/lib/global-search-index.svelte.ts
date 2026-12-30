@@ -20,6 +20,7 @@ import {
   localRepositories,
   type LocalLibraryDescriptor,
 } from "#lib/local-repositories";
+import { isLibraryEnabled } from "#lib/library-availability.svelte";
 import { BrowserPublicationStore } from "#lib/storage";
 
 interface IndexedLibrary {
@@ -30,8 +31,14 @@ interface IndexedLibrary {
 }
 
 let libraries: Record<string, IndexedLibrary> = {};
-let songs = $state.raw<GlobalSearchSong[]>([]);
-let setlists = $state.raw<GlobalSearchSetlist[]>([]);
+let indexedSongs = $state.raw<GlobalSearchSong[]>([]);
+let indexedSetlists = $state.raw<GlobalSearchSetlist[]>([]);
+const songs = $derived(
+  indexedSongs.filter((song) => isLibraryEnabled(song.library)),
+);
+const setlists = $derived(
+  indexedSetlists.filter((setlist) => isLibraryEnabled(setlist.library)),
+);
 let ready = $state(false);
 let loading = $state(false);
 let cacheUnavailable = $state(false);
@@ -189,19 +196,23 @@ async function indexLibraries(
   });
   const [serverIndexed, localIndexed] = await Promise.all([
     Promise.all(
-      heads.map(
-        async (library) =>
-          [
-            library.name,
-            await indexLibrary(library, sync, headsAreCurrent),
-          ] as const,
-      ),
+      heads
+        .filter((library) => isLibraryEnabled(library.name))
+        .map(
+          async (library) =>
+            [
+              library.name,
+              await indexLibrary(library, sync, headsAreCurrent),
+            ] as const,
+        ),
     ),
     Promise.all(
-      localDescriptors.map(
-        async (descriptor) =>
-          [descriptor.id, await indexLocalLibrary(descriptor)] as const,
-      ),
+      localDescriptors
+        .filter((descriptor) => isLibraryEnabled(descriptor.id))
+        .map(
+          async (descriptor) =>
+            [descriptor.id, await indexLocalLibrary(descriptor)] as const,
+        ),
     ),
   ]);
   const indexed = [...serverIndexed, ...localIndexed];
@@ -213,8 +224,8 @@ async function indexLibraries(
     );
   libraries = Object.fromEntries(indexed);
   if (changed) {
-    songs = indexed.flatMap(([, library]) => library.songs);
-    setlists = indexed.flatMap(([, library]) => library.setlists);
+    indexedSongs = indexed.flatMap(([, library]) => library.songs);
+    indexedSetlists = indexed.flatMap(([, library]) => library.setlists);
   }
   if (sync)
     cacheUnavailable = serverIndexed.some(([, library]) => !library.complete);

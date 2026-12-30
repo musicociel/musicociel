@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { resolve } from "$app/paths";
   import { AArrowUp } from "@lucide/svelte";
   import {
     chordNameStyleFromStorage,
@@ -23,7 +22,6 @@
     fontSize: number;
     keyResetLabel: string;
     capoResetLabel: string;
-    editHref?: string;
     onModeChange: (mode: SongDisplayMode) => void;
     onChordNamesChange: (chordNames: ChordNameStyle) => void;
     onTransposeChange: (semitones: number) => void;
@@ -43,7 +41,6 @@
     fontSize,
     keyResetLabel,
     capoResetLabel,
-    editHref,
     onModeChange,
     onChordNamesChange,
     onTransposeChange,
@@ -67,14 +64,6 @@
       value={mode}
       onChange={(value) => onModeChange(value as SongDisplayMode)}
     />
-    {#if editHref}
-      <a
-        class="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-800 shadow-sm hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
-        href={resolve(editHref.slice(1) as `lib/${string}/edit/${string}`)}
-      >
-        {m.edit()}
-      </a>
-    {/if}
   </div>
   <div class="flex min-w-0 flex-wrap items-center gap-0.5 sm:gap-1 sm:contents">
     <div data-stepper-group="key" class="flex shrink-0 items-center">

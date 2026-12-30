@@ -54,8 +54,10 @@
   } from "#lib/session-availability";
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import { buttonClass } from "@musicociel/ui/button-classes.js";
   import Drawer from "@musicociel/ui/Drawer.svelte";
-  import IconButton from "@musicociel/ui/IconButton.svelte";
+  import LibraryAvailabilitySwitch from "#lib/ui/LibraryAvailabilitySwitch.svelte";
+  import { isLibraryEnabled } from "#lib/library-availability.svelte";
 
   let libraries = $state<LibraryHead[]>([]);
   let localLibraries = $state<LocalLibraryDescriptor[]>([]);
@@ -83,8 +85,7 @@
     }>
   >([]);
   let sessionRequest = $state<NewSessionRequest>();
-  const actionClass =
-    "inline-flex min-h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 font-medium shadow-sm hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:hover:bg-neutral-800";
+  const actionClass = buttonClass("secondary", "sm", "shrink-0 cursor-pointer");
   const stores = new SvelteMap<string, BrowserPublicationStore>();
   const canManageLibraries = $derived(
     Boolean(
@@ -328,6 +329,7 @@
         ...library,
         canEdit: canEditLibrary(library.name),
         canManage: canManageLibrary(library),
+        enabled: isLibraryEnabled(library.name),
       };
     }),
   );
@@ -382,6 +384,7 @@
       return;
     }
     for (const library of libraries) {
+      if (!isLibraryEnabled(library.name)) continue;
       syncing = library.name;
       const store = storeFor(library.name);
       if (libraryResult.reachable) {
@@ -420,10 +423,35 @@
     loading = false;
   }
 
-  function askSessionName(event: MouseEvent, local: boolean) {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    sessionRequest = { local };
+  async function syncSpecificLibrary(
+    library: LibraryHead & { enabled: boolean },
+  ) {
+    if (!library.enabled || loading || syncing) return;
+    syncing = library.name;
+    error = "";
+    try {
+      await syncLibraryPublication(
+        library,
+        storeFor(library.name),
+        location.origin,
+        browserFetch,
+      );
+      connectivityState.server = "online";
+    } catch (cause) {
+      console.error(`Could not sync library "${library.name}"`, cause);
+      const reachability = await checkServerReachability();
+      connectivityState.server = reachability.reachable ? "online" : "offline";
+      if (reachability.reachable) {
+        error = m.syncFailed({
+          message: labelValue(
+            library.name,
+            cause instanceof Error ? cause.message : String(cause),
+          ),
+        });
+      }
+    } finally {
+      syncing = "";
+    }
   }
 
   async function createLibrary(event: Event) {
@@ -557,7 +585,7 @@
 </script>
 
 <svelte:head>
-  <title>{m.home()} · {m.appName()}</title>
+  <title>{m.appName()}</title>
 </svelte:head>
 
 <div
@@ -634,43 +662,80 @@
         {/each}
       </Menu>
     {/if}
-    {#if canCreateRemoteSession && canUseLocalSessions}
-      <Menu
-        label={m.newSession()}
-        class={actionClass}
-        panelClass="left-0 min-w-44 gap-1 p-1"
+    {#if canStartAnySession}
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={Play}
+        class="shrink-0"
+        onclick={() => (sessionRequest = { local: false })}
       >
-        {#snippet trigger()}
-          <Play size={16} fill="currentColor" aria-hidden="true" />
-          {m.newSession()}
-        {/snippet}
-
-        <a
-          class={menuItemClass}
-          href={resolve("/session/[room]", { room: "new" })}
-          onclick={(event) => askSessionName(event, false)}
-        >
-          {m.remoteSession()}
-        </a>
-        <a
-          class={menuItemClass}
-          href={resolve("/session/[room]", { room: "local:new" })}
-          onclick={(event) => askSessionName(event, true)}
-        >
-          {m.localSession()}
-        </a>
-      </Menu>
-    {:else if canStartAnySession}
-      <a
-        class={actionClass}
-        href={resolve("/session/[room]", {
-          room: canCreateRemoteSession ? "new" : "local:new",
-        })}
-        onclick={(event) => askSessionName(event, !canCreateRemoteSession)}
-      >
-        <Play size={16} fill="currentColor" aria-hidden="true" />
         {m.newSession()}
-      </a>
+      </Button>
+    {/if}
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={RefreshCw}
+      disabled={loading}
+      class={`shrink-0 ${loading ? "[&_svg]:animate-spin" : ""}`}
+      onclick={refresh}
+    >
+      {m.sync()}
+    </Button>
+    {#if canUseLocalFiles}
+      <Button
+        icon={FileUp}
+        variant="secondary"
+        size="sm"
+        class="shrink-0"
+        onclick={() => void triggerOpenFiles()}
+      >
+        {m.openLocalFile()}
+      </Button>
+      <Button
+        icon={FolderOpen}
+        variant="secondary"
+        size="sm"
+        class="shrink-0"
+        onclick={() => void triggerOpenFolder()}
+      >
+        {m.openLocalFolder()}
+      </Button>
+      <input
+        bind:this={fileInput}
+        type="file"
+        multiple
+        accept={LOCAL_FILE_ACCEPT}
+        class="sr-only"
+        aria-label={m.openLocalFile()}
+        onchange={(event) => void handleFileInputChange(event)}
+      />
+      <input
+        bind:this={folderInput}
+        type="file"
+        multiple
+        webkitdirectory
+        class="sr-only"
+        aria-label={m.openLocalFolder()}
+        onchange={(event) => void handleFolderInputChange(event)}
+      />
+    {/if}
+    {#if canManageLibraries}
+      <Button
+        icon={Plus}
+        variant="secondary"
+        size="sm"
+        class="shrink-0"
+        ariaLabel={m.addLibrary()}
+        onclick={() => {
+          newLibraryName = "";
+          libraryActionError = "";
+          addLibraryOpen = true;
+        }}
+      >
+        {m.addLibrary()}
+      </Button>
     {/if}
   </div>
 
@@ -757,68 +822,10 @@
     <h2 id="libraries-heading" class="mb-2 text-base font-semibold">
       {m.libraries()}
     </h2>
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <IconButton
-          icon={RefreshCw}
-          label={m.sync()}
-          disabled={loading}
-          class={loading ? "[&_svg]:animate-spin" : ""}
-          onclick={refresh}
-        />
-        {#if canUseLocalFiles}
-          <Button
-            icon={FileUp}
-            variant="secondary"
-            onclick={() => void triggerOpenFiles()}
-          >
-            {m.openLocalFile()}
-          </Button>
-          <Button
-            icon={FolderOpen}
-            variant="secondary"
-            onclick={() => void triggerOpenFolder()}
-          >
-            {m.openLocalFolder()}
-          </Button>
-          <input
-            bind:this={fileInput}
-            type="file"
-            multiple
-            accept={LOCAL_FILE_ACCEPT}
-            class="sr-only"
-            aria-label={m.openLocalFile()}
-            onchange={(event) => void handleFileInputChange(event)}
-          />
-          <input
-            bind:this={folderInput}
-            type="file"
-            multiple
-            webkitdirectory
-            class="sr-only"
-            aria-label={m.openLocalFolder()}
-            onchange={(event) => void handleFolderInputChange(event)}
-          />
-        {/if}
-      </div>
-      {#if canManageLibraries}
-        <Button
-          icon={Plus}
-          variant="secondary"
-          ariaLabel={m.addLibrary()}
-          onclick={() => {
-            newLibraryName = "";
-            libraryActionError = "";
-            addLibraryOpen = true;
-          }}
-        >
-          {m.addLibrary()}
-        </Button>
-      {/if}
-    </div>
     <div class="grid gap-3">
       {#each localLibraries as local (local.id)}
         <section
+          aria-label={local.name}
           class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
         >
           <header class="flex items-center justify-between gap-3">
@@ -835,8 +842,12 @@
                 </a>
               </h3>
               <Badge>{localLibraryBadge(local)}</Badge>
+              {#if !isLibraryEnabled(local.id)}
+                <Badge>{m.disabledBadge()}</Badge>
+              {/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
+              <LibraryAvailabilitySwitch id={local.id} name={local.name} />
               {#if local.permissionNeeded}
                 <Button
                   variant="secondary"
@@ -866,6 +877,7 @@
       {/each}
       {#each visibleLibraries as library (library.name)}
         <section
+          aria-label={library.name}
           class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
         >
           <header class="flex items-center justify-between gap-3">
@@ -889,22 +901,38 @@
                 />
                 <span class="sr-only">{m.privateLibrary()}</span>
               {/if}
+              {#if !library.enabled}
+                <Badge>{m.disabledBadge()}</Badge>
+              {/if}
               {#if syncing === library.name}
                 <span class="text-xs text-neutral-500">{m.syncing()}</span>
               {/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
-              {#if library.canManage}
-                <Menu
-                  label={m.libraryActions({ name: library.name })}
-                  class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                  panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
-                  panelRole="menu"
-                >
-                  {#snippet trigger()}
-                    <EllipsisVertical size={19} aria-hidden="true" />
-                  {/snippet}
+              <LibraryAvailabilitySwitch
+                id={library.name}
+                name={library.name}
+              />
+              <Menu
+                label={m.libraryActions({ name: library.name })}
+                class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
+                panelRole="menu"
+              >
+                {#snippet trigger()}
+                  <EllipsisVertical size={19} aria-hidden="true" />
+                {/snippet}
 
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!library.enabled || loading || Boolean(syncing)}
+                  class={menuItemClass}
+                  onclick={() => void syncSpecificLibrary(library)}
+                >
+                  {m.syncThisLibrary()}
+                </button>
+                {#if library.canManage}
                   <button
                     type="button"
                     role="menuitem"
@@ -914,15 +942,17 @@
                     {m.access()}
                   </button>
                   {#if library.source === "managed" && canManageLibraries}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={libraryActionBusy}
-                      class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-                      onclick={() => void changeLibraryVisibility(library)}
-                    >
-                      {library.public ? m.makePrivate() : m.makePublic()}
-                    </button>
+                    {#if library.public}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={libraryActionBusy}
+                        class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+                        onclick={() => void changeLibraryVisibility(library)}
+                      >
+                        {m.makePrivate()}
+                      </button>
+                    {/if}
                     <button
                       type="button"
                       role="menuitem"
@@ -937,8 +967,8 @@
                       {m.configuredOnCommandLine()}
                     </p>
                   {/if}
-                </Menu>
-              {/if}
+                {/if}
+              </Menu>
             </div>
           </header>
         </section>

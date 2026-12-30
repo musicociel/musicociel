@@ -16,14 +16,19 @@ async function action(page: Page, name: string, label: string) {
     .click();
 }
 
-async function dropFile(page: Page, selector: string, name: string) {
-  const dataTransfer = await page.evaluateHandle((fileName) => {
+async function dropFiles(page: Page, selector: string, names: string[]) {
+  const dataTransfer = await page.evaluateHandle((fileNames) => {
     const transfer = new DataTransfer();
-    transfer.items.add(new File(["dropped"], fileName));
+    for (const fileName of fileNames)
+      transfer.items.add(new File(["dropped"], fileName));
     return transfer;
-  }, name);
+  }, names);
   await page.dispatchEvent(selector, "dragover", { dataTransfer });
   await page.dispatchEvent(selector, "drop", { dataTransfer });
+}
+
+async function dropFile(page: Page, selector: string, name: string) {
+  await dropFiles(page, selector, [name]);
 }
 
 async function exerciseBrowser(page: Page, rootUrl: string, library: string) {
@@ -109,6 +114,10 @@ test("home lists libraries and buttons without a song table", async ({
   server,
 }) => {
   await gotoApp(page, server.localUrl);
+  await expect(page).toHaveTitle("Musicociel");
+  await expect(
+    page.getByRole("heading", { name: "Musicociel", exact: true }),
+  ).toBeVisible();
   const main = page.getByRole("main");
   const libraries = main.getByRole("region", { name: "Libraries" });
   await expect(
@@ -118,10 +127,157 @@ test("home lists libraries and buttons without a song table", async ({
   await expect(main.getByRole("textbox")).toHaveCount(0);
   for (const name of ["New song", "New setlist", "New session"])
     await expect(main.getByText(name, { exact: true })).toBeVisible();
+  await main.getByRole("button", { name: "New session", exact: true }).click();
+  const newSession = page.getByRole("dialog", { name: "New session" });
+  await expect(newSession.getByLabel("Session name")).toBeVisible();
+  await newSession.getByRole("button", { name: "Cancel", exact: true }).click();
   await libraries.getByRole("link", { name: "e2e", exact: true }).click();
   await expect(
     main.getByRole("navigation", { name: "Folder path" }),
   ).toBeVisible();
+});
+
+test("library availability excludes search and sync, and a library can sync alone", async ({
+  page,
+  server,
+}) => {
+  let publicationRequests = 0;
+  await page.route("**/api/libraries/e2e/publication.json", async (route) => {
+    publicationRequests += 1;
+    await route.continue();
+  });
+  const initialPublication = page.waitForResponse(
+    "**/api/libraries/e2e/publication.json",
+  );
+  await gotoApp(page, server.localUrl);
+  await initialPublication;
+
+  const card = page.getByRole("region", { name: "e2e", exact: true });
+  const availability = card.getByRole("switch", {
+    name: "Use e2e on this device",
+    exact: true,
+  });
+  const openSyncItem = async () => {
+    await card
+      .getByRole("button", { name: "Actions for e2e", exact: true })
+      .click();
+    return card.getByRole("menuitem", {
+      name: "Sync this library",
+      exact: true,
+    });
+  };
+  await expect(availability).toHaveAttribute("aria-checked", "true");
+  const syncOne = await openSyncItem();
+  await expect(syncOne).toBeEnabled();
+
+  const specificPublication = page.waitForResponse(
+    "**/api/libraries/e2e/publication.json",
+  );
+  const beforeSpecificSync = publicationRequests;
+  await syncOne.click();
+  await specificPublication;
+  expect(publicationRequests).toBe(beforeSpecificSync + 1);
+
+  const searchTrigger = page.getByRole("button", {
+    name: "Search",
+    exact: true,
+  });
+  await searchTrigger.click();
+  let search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Amazing Grace");
+  await expect(
+    search.locator("li").filter({ hasText: "Amazing Grace" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await availability.click();
+  await expect(availability).toHaveAttribute("aria-checked", "false");
+  await expect(card.getByText("Disabled", { exact: true })).toBeVisible();
+  const disabledSyncOne = await openSyncItem();
+  await expect(disabledSyncOne).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  publicationRequests = 0;
+  const syncAll = page
+    .getByRole("main")
+    .getByRole("button", { name: "Sync libraries", exact: true });
+  const syncAllResponse = page.waitForResponse("**/api/libraries");
+  await syncAll.click();
+  await syncAllResponse;
+  await expect(syncAll).toBeEnabled();
+  expect(publicationRequests).toBe(0);
+
+  let releaseIndexRefresh!: () => void;
+  const indexRefreshGate = new Promise<void>((resolve) => {
+    releaseIndexRefresh = resolve;
+  });
+  await page.route("**/api/libraries", async (route) => {
+    await indexRefreshGate;
+    await route.continue();
+  });
+  await searchTrigger.click();
+  search = page.getByRole("dialog", { name: "Search" });
+  await search
+    .getByRole("searchbox", { name: /Search songs/u })
+    .fill("Amazing Grace");
+  await expect(search.getByRole("status")).toBeVisible();
+  await expect(
+    search.locator("li").filter({ hasText: "Amazing Grace" }),
+  ).toHaveCount(0);
+  releaseIndexRefresh();
+  await expect(
+    search.getByText("No songs found", { exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.reload();
+  await expect(availability).toHaveAttribute("aria-checked", "false");
+  await searchTrigger.click();
+  search = page.getByRole("dialog", { name: "Search" });
+  await expect(
+    search.getByRole("searchbox", { name: /Search songs/u }),
+  ).toHaveValue("Amazing Grace");
+  await expect(
+    search.getByText("No songs found", { exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await availability.click();
+  await expect(availability).toHaveAttribute("aria-checked", "true");
+  await searchTrigger.click();
+  search = page.getByRole("dialog", { name: "Search" });
+  await expect(
+    search.locator("li").filter({ hasText: "Amazing Grace" }),
+  ).toBeVisible();
+});
+
+test("dropping multiple server files batches them into one commit", async ({
+  page,
+  server,
+}) => {
+  let commitRequests = 0;
+  let releaseCommit!: () => void;
+  const commitGate = new Promise<void>((resolve) => {
+    releaseCommit = resolve;
+  });
+  await page.route("**/api/libraries/e2e/commit", async (route) => {
+    commitRequests += 1;
+    await commitGate;
+    await route.continue();
+  });
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e"));
+  const names = Array.from({ length: 8 }, (_, index) => `batch-${index}.txt`);
+
+  await dropFiles(page, "main ul", names);
+
+  await expect(page.getByRole("status")).toContainText("Uploading 8/8");
+  await expect(page.getByRole("progressbar")).toHaveAttribute("max", "8");
+  releaseCommit();
+  await expect(row(page, "batch-7.txt")).toBeVisible();
+  for (const name of names) await expect(row(page, name)).toBeVisible();
+  expect(commitRequests).toBe(1);
 });
 
 for (const [kind, library] of [

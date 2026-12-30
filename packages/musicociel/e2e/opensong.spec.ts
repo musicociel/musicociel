@@ -5,6 +5,7 @@ import {
   waitForCurrentSong,
   gotoApp,
   expectAppUrl,
+  openMoreMenu,
 } from "./helpers.js";
 
 test("OpenSong library, song, editor, session, and projector use the shared reader", async ({
@@ -31,7 +32,9 @@ test("OpenSong library, song, editor, session, and projector use the shared read
       .locator(".chord-symbol")
       .filter({ hasText: new RegExp(`^${name}$`, "u") });
   await expect(chord("G").first()).toBeVisible();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   const key = page.getByRole("combobox", { name: "Key", exact: true });
   await key.selectOption("2");
   await expect(chord("A").first()).toBeVisible();
@@ -98,9 +101,11 @@ test("OpenSong library, song, editor, session, and projector use the shared read
   await expect(page.getByRole("alert")).toBeVisible();
   const settings = page.locator("#song-settings");
   if (!(await settings.isVisible()))
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
   await expect(settings).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Edit", exact: true }),
-  ).toHaveAttribute("href", /\/lib\/e2e\/edit\/opensong\.xml$/u);
+  const menu = await openMoreMenu(page);
+  await menu.getByRole("button", { name: "Edit song", exact: true }).click();
+  await expectAppUrl(page, /\/lib\/e2e\/edit\/opensong\.xml$/u);
 });

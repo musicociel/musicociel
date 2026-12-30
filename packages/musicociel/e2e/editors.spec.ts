@@ -49,6 +49,29 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   await expect(source).toHaveValue(draft);
 });
 
+test("browser back after creating a song skips the transient editor", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, server.localUrl);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await page
+    .getByLabel("File path", { exact: true })
+    .fill("browser-back-created.cho");
+  await page
+    .getByRole("textbox", { name: "Source" })
+    .fill("{title: Browser Back Created}\n[C]Created lyrics");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expectAppUrl(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/browser-back-created.cho"),
+  );
+
+  await page.goBack();
+
+  await expectAppUrl(page, server.localUrl);
+});
+
 test("a new song path alone prompts before leaving the editor", async ({
   page,
   server,

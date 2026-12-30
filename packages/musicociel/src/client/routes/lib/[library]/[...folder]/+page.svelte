@@ -34,7 +34,8 @@
     joinPath,
     listLibraryPaths,
     renameLibraryEntry,
-    writeLibraryBytes,
+    writeLibraryFiles,
+    type LibraryFilesUploadProgress,
   } from "#lib/library-files";
   import { downloadLibraryFile } from "#lib/library-transfer";
   import DownloadDialog from "#lib/ui/DownloadDialog.svelte";
@@ -71,6 +72,7 @@
   let needsPermission = $state(false);
   let writable = $state(false);
   let busy = $state(false);
+  let uploadProgress = $state<LibraryFilesUploadProgress>();
   let error = $state("");
   let notice = $state("");
   let dropTarget = $state<string>();
@@ -249,14 +251,10 @@
     error = "";
     notice = "";
     try {
-      for (const { path, file } of accepted) {
-        current = fileName(path);
-        await writeLibraryBytes(
-          library,
-          path,
-          new Uint8Array(await file.arrayBuffer()),
-        );
-      }
+      await writeLibraryFiles(library, accepted, (progress) => {
+        uploadProgress = progress;
+        current = progress.current;
+      });
       if (hidden.length)
         notice = m.uploadSkipped({
           names: hidden.map(({ path }) => path).join(", "),
@@ -265,6 +263,7 @@
       console.error(`Could not upload "${current}"`, cause);
       error = m.fileActionFailed({ name: current });
     } finally {
+      uploadProgress = undefined;
       await reload().catch((cause: unknown) => console.error(cause));
       busy = false;
     }
@@ -497,6 +496,22 @@
     </div>
   {/if}
 
+  {#if uploadProgress}
+    <div class="grid gap-1" role="status" aria-live="polite">
+      <p class="text-sm text-neutral-600 dark:text-neutral-300">
+        {m.uploadingFiles({
+          done: uploadProgress.done,
+          total: uploadProgress.total,
+          name: uploadProgress.current,
+        })}
+      </p>
+      <progress
+        class="h-2 w-full accent-brand-700"
+        value={uploadProgress.done}
+        max={uploadProgress.total}
+      ></progress>
+    </div>
+  {/if}
   {#if error}<Alert>{error}</Alert>{/if}
   {#if notice}<p class="text-sm" role="status">{notice}</p>{/if}
 

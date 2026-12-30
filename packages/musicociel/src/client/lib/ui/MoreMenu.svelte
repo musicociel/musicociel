@@ -8,6 +8,7 @@
     Headphones,
     Maximize,
     Minimize,
+    Pencil,
     Settings2,
     Trash2,
   } from "@lucide/svelte";
@@ -41,6 +42,7 @@
   interface Props {
     fileActionLabel?: string;
     onFileAction?: () => void;
+    onEdit?: () => void;
     onDownload?: () => void;
     onCopyToLibrary?: () => void;
     onDisplaySettings?: () => void;
@@ -52,6 +54,7 @@
   let {
     fileActionLabel,
     onFileAction,
+    onEdit,
     onDownload,
     onCopyToLibrary,
     onDisplaySettings,
@@ -69,7 +72,13 @@
   let nameError = $state("");
   let theme = $state<ThemePreference>("system");
   const hasDocumentActions = $derived(
-    Boolean(onRehearsal || onDisplaySettings || onCopyToLibrary || onDownload),
+    Boolean(
+      onEdit ||
+      onRehearsal ||
+      onDisplaySettings ||
+      onCopyToLibrary ||
+      onDownload,
+    ),
   );
 
   function changeLocale(event: Event) {
@@ -89,7 +98,7 @@
     try {
       const device = await renameDevice(
         nameDraft.trim() || m.guestName(),
-        "user",
+        "device",
       );
       deviceName = device.name;
       nameDialogOpen = false;
@@ -107,7 +116,7 @@
       const config = await loadApiConfig();
       apiConfig = config;
       canManageAccess = config.canManageAccess;
-      deviceName = config.user?.name || localDeviceName;
+      deviceName = config.device?.label || localDeviceName;
     } catch {
       apiConfig = undefined;
       canManageAccess = false;
@@ -168,7 +177,10 @@
     <div
       class={[
         "flex flex-col gap-0.5 border-b border-neutral-200 pb-1 last:border-b-0 dark:border-neutral-700",
-        !onCopyToLibrary && !onDownload && "more-menu-display-settings",
+        !onEdit &&
+          !onCopyToLibrary &&
+          !onDownload &&
+          "more-menu-display-settings",
       ]}
       role="group"
       aria-label={m.menuSongOrList()}
@@ -178,6 +190,12 @@
       >
         {m.menuSongOrList()}
       </p>
+      {#if onEdit}
+        <button type="button" class={menuItemClass} onclick={() => onEdit?.()}>
+          <Pencil size={16} aria-hidden="true" />
+          {m.editSong()}
+        </button>
+      {/if}
       {#if onRehearsal}
         <button
           type="button"
@@ -196,7 +214,7 @@
           onclick={() => onDisplaySettings?.()}
         >
           <Settings2 size={16} aria-hidden="true" />
-          {displaySettingsOpen ? m.hideDisplaySettings() : m.settings()}
+          {displaySettingsOpen ? m.hideDisplaySettings() : m.displaySettings()}
         </button>
       {/if}
       {#if onCopyToLibrary}
@@ -289,20 +307,22 @@
       >
         {m.menuAccount()}
       </p>
-      <button
-        type="button"
-        class={`justify-between ${menuItemClass}`}
-        onclick={() => {
-          nameDraft = deviceName;
-          nameError = "";
-          nameDialogOpen = true;
-        }}
-      >
-        <span>{m.yourName()}</span>
-        <span class="max-w-28 truncate text-xs text-neutral-500">
-          {deviceName}
-        </span>
-      </button>
+      {#if !apiConfig.user}
+        <button
+          type="button"
+          class={`justify-between ${menuItemClass}`}
+          onclick={() => {
+            nameDraft = deviceName;
+            nameError = "";
+            nameDialogOpen = true;
+          }}
+        >
+          <span>{m.deviceName()}</span>
+          <span class="max-w-28 truncate text-xs text-neutral-500">
+            {deviceName}
+          </span>
+        </button>
+      {/if}
       {#if apiConfig.user}
         <a href="/auth/account" class={`justify-between ${menuItemClass}`}>
           <span>{m.account()}</span>
@@ -382,10 +402,10 @@
       class="grid w-full max-w-md gap-4 rounded-t-2xl bg-white p-4 shadow-2xl dark:bg-neutral-900 sm:rounded-2xl"
       role="dialog"
       aria-modal="true"
-      aria-label={m.yourName()}
+      aria-label={m.deviceName()}
       {@attach dismissDialogOnEscape(() => (nameDialogOpen = false))}
     >
-      <h2 class="text-base font-semibold">{m.yourName()}</h2>
+      <h2 class="text-base font-semibold">{m.deviceName()}</h2>
       <label class="grid gap-1 text-sm">
         <span
           class="text-xs font-medium text-neutral-600 dark:text-neutral-300"

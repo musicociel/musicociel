@@ -75,6 +75,14 @@
   let canRecord = $state(false);
   let loadGeneration = 0;
   let arrangementLoading: Promise<void> = Promise.resolve();
+  // Incremented by user edits so a slow initial load cannot overwrite them.
+  let trackMutationEpoch = 0;
+
+  function markTracksMutated() {
+    trackMutationEpoch += 1;
+    hasUnsavedChanges = true;
+    saveNotice = "";
+  }
 
   const songSectionItems = $derived.by<SectionItem[]>(() => {
     if (!source) return [];
@@ -197,6 +205,9 @@
     requestedPath: string,
     generation: number,
   ) {
+    const mutationEpoch = trackMutationEpoch;
+    const routeStale = () => generation !== loadGeneration;
+    const stale = () => routeStale() || mutationEpoch !== trackMutationEpoch;
     engine.cancelRecording();
     engine.clearTracks();
     engine.setMarkers([]);
@@ -210,7 +221,7 @@
     try {
       if (isLocalLibraryId(requestedLibrary)) {
         const backend = await repositories.get(requestedLibrary);
-        if (generation !== loadGeneration) return;
+        if (routeStale()) return;
         canEdit = Boolean(
           backend &&
           backend.capabilities.write &&
@@ -218,7 +229,7 @@
         );
       } else {
         const apiConfig = await loadApiConfig().catch(() => undefined);
-        if (generation !== loadGeneration) return;
+        if (routeStale()) return;
         canEdit = apiConfig
           ? hasLibraryRight(
               apiConfig.rights.libraries,
@@ -238,12 +249,13 @@
         requestedLibrary,
         requestedPath,
       );
-      if (generation !== loadGeneration) return;
+      if (stale()) return;
       latencyMs = localLoaded.latencyMs;
       engine.setSpatialMode(localLoaded.spatialMode);
     } catch {
       // Local tracks are optional; keep DAW view usable even if IDB fails
     }
+    if (stale()) return;
 
     sharedArrangement = null;
     sharedTrackRefs = {};
@@ -255,7 +267,7 @@
     let shared: LoadedSharedArrangement | null = null;
     try {
       shared = await loadSharedArrangement(requestedLibrary, requestedPath);
-      if (generation !== loadGeneration) return;
+      if (stale()) return;
       sharedArrangement = shared;
       if (shared) {
         const nextRefs: typeof sharedTrackRefs = {};
@@ -283,7 +295,7 @@
       hasUnsavedChanges = true;
       engine.setMarkers(localLoaded.markers);
       for (const item of localLoaded.tracks) {
-        if (generation !== loadGeneration) return;
+        if (stale()) return;
         trackBlobs[item.config.id] = item.blob;
         await engine.loadTrack(item.config, item.blob);
       }
@@ -294,7 +306,7 @@
       engine.setMarkers(shared.markers);
       const cache = getLfsCache();
       for (const item of shared.tracks) {
-        if (generation !== loadGeneration) return;
+        if (stale()) return;
         try {
           const blob = await fetchSharedTrackBlob(
             requestedLibrary,
@@ -302,7 +314,7 @@
             item.oid,
             cache,
           );
-          if (generation !== loadGeneration) return;
+          if (stale()) return;
           trackBlobs[item.config.id] = blob;
           await engine.loadTrack(item.config, blob);
         } catch {
@@ -382,8 +394,7 @@
       delete trackBlobs[config.id];
       return;
     }
-    hasUnsavedChanges = true;
-    saveNotice = "";
+    markTracksMutated();
     await syncDraftToLocalStore();
   }
 
@@ -421,8 +432,7 @@
       addedAny = true;
     }
     if (addedAny) {
-      hasUnsavedChanges = true;
-      saveNotice = "";
+      markTracksMutated();
       await syncDraftToLocalStore();
     }
   }
@@ -449,8 +459,7 @@
       "offset" in normalizedPatch ||
       "clips" in normalizedPatch;
     if (affectsShared) {
-      hasUnsavedChanges = true;
-      saveNotice = "";
+      markTracksMutated();
       void syncDraftToLocalStore();
     } else {
       void getTrackStore()
@@ -463,8 +472,7 @@
     engine.removeTrack(id);
     delete trackBlobs[id];
     delete trackFileNames[id];
-    hasUnsavedChanges = true;
-    saveNotice = "";
+    markTracksMutated();
     void syncDraftToLocalStore();
   }
 
@@ -621,16 +629,14 @@
       mtState.currentTime,
     );
     engine.setMarkers(updated);
-    hasUnsavedChanges = true;
-    saveNotice = "";
+    markTracksMutated();
     void syncDraftToLocalStore();
   }
 
   function handleClearSectionMarker(section: number) {
     const updated = removeSectionMarker(mtState.markers, section);
     engine.setMarkers(updated);
-    hasUnsavedChanges = true;
-    saveNotice = "";
+    markTracksMutated();
     void syncDraftToLocalStore();
   }
 

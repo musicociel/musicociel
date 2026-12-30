@@ -38,7 +38,9 @@ test("renders an ABC file as a paginated continuous score with display-mode fall
   }
 
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   await page.getByRole("button", { name: "Lyrics", exact: true }).click();
   await expect(page.locator("[data-abc-score]")).toHaveCount(0);
   await expect(
@@ -76,7 +78,9 @@ test("shows extracted chords for an instrumental ABC in chords mode", async ({
   ).toBeVisible();
 
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Lyrics + chords", exact: true })
     .click();
@@ -110,10 +114,21 @@ test("creates an ABC file from a .abc path in the song editor", async ({
   server,
 }) => {
   await page.setViewportSize(desktopViewport);
+  let releaseLibraries!: () => void;
+  const librariesGate = new Promise<void>((resolve) => {
+    releaseLibraries = resolve;
+  });
+  await page.route("**/api/libraries", async (route) => {
+    await librariesGate;
+    await route.continue();
+  });
   await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
 
+  const format = page.getByLabel("Format");
+  await expect(format).toBeVisible();
   await page.getByLabel("Path").fill("created-score.abc");
-  await expect(page.getByLabel("Format")).toHaveValue("abc");
+  releaseLibraries();
+  await expect(format).toHaveValue("abc");
   await expect(page.locator("textarea")).toHaveValue(/^X:1/u);
   await expect(
     page.locator('[data-abc-score][data-abc-rendered="true"]'),
@@ -144,7 +159,9 @@ test("renders an NWCTXT file as a score with lyrics and chords fallback", async 
   }
 
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Lyrics + chords", exact: true })
     .click();
@@ -265,9 +282,13 @@ test("synchronizes a stable live score position across differently paginated cli
   const leader = page;
   const contexts: BrowserContext[] = [];
   const selectScoreMode = async (target: Page) => {
-    await target.getByRole("button", { name: "Settings", exact: true }).click();
+    await target
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     await target.getByRole("button", { name: "Score", exact: true }).click();
-    await target.getByRole("button", { name: "Settings", exact: true }).click();
+    await target
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     await expect(
       target.locator('[data-abc-score][data-abc-rendered="true"]'),
     ).toBeVisible();

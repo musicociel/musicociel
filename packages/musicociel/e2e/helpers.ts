@@ -385,7 +385,7 @@ export async function closeSessionPanel(page: Page): Promise<void> {
 }
 
 export async function setPseudo(page: Page, name: string): Promise<void> {
-  const dialog = page.getByRole("dialog", { name: "Your name" });
+  const dialog = page.getByRole("dialog", { name: "Device name" });
   const visible = await dialog
     .waitFor({ state: "visible", timeout: 2_000 })
     .then(() => true)

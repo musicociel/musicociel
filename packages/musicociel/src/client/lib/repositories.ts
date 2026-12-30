@@ -63,6 +63,38 @@ async function writeResponseCommit(
   }
 }
 
+type PreparedWriteChange =
+  | { readonly path: string; readonly delete: true }
+  | { readonly path: string; readonly bytes: Uint8Array };
+
+function prepareWriteChange(change: RepositoryFileChange): PreparedWriteChange {
+  const path = normalizeRepositoryPath(change.path);
+  if ("delete" in change) return { path, delete: true };
+  return { path, bytes: toBytes(change.content) };
+}
+
+const BASE64_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let output = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index]!;
+    const second = bytes[index + 1];
+    const third = bytes[index + 2];
+    output += BASE64_ALPHABET[first >> 2];
+    output += BASE64_ALPHABET[((first & 0x03) << 4) | ((second ?? 0) >> 4)];
+    output +=
+      second === undefined
+        ? "="
+        : BASE64_ALPHABET[((second & 0x0f) << 2) | ((third ?? 0) >> 6)];
+    output += third === undefined ? "=" : BASE64_ALPHABET[third & 0x3f];
+  }
+  return output;
+}
+
+const MAX_COMMIT_BATCH_ENCODED_BYTES = 650 * 1024;
+
 export class RemoteRepository implements RepositoryBackend {
   readonly kind = "remote" as const;
   readonly access: RepositoryAccess;
@@ -236,59 +268,127 @@ export class RemoteRepository implements RepositoryBackend {
     );
   }
 
+  private async cacheWrite(
+    changes: readonly PreparedWriteChange[],
+    head: string | undefined,
+  ): Promise<void> {
+    const version =
+      head && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head) ? head : undefined;
+    await this.withStore(async (store) => {
+      for (const change of changes) {
+        if ("delete" in change) {
+          await store.delete(change.path);
+        } else {
+          await store.put(
+            change.path,
+            change.bytes,
+            sha256(change.bytes),
+            version,
+          );
+          if (version)
+            await store.putSnapshot(version, change.path, change.bytes);
+        }
+      }
+    }).catch(() => {});
+  }
+
+  private async writeOne(
+    change: PreparedWriteChange,
+    baseHead: string | undefined,
+  ): Promise<string | undefined> {
+    const headers: Record<string, string> = baseHead
+      ? { "X-Base-Commit": baseHead }
+      : {};
+    const deleting = "delete" in change;
+    const response = await this.fetcher(libraryFileUrl(this.id, change.path), {
+      method: deleting ? "DELETE" : "PUT",
+      headers,
+      ...(deleting ? {} : { body: change.bytes.slice().buffer as ArrayBuffer }),
+    });
+    if (response.status === 409) throw new RepositoryConflictError();
+    if (response.status === 401 || response.status === 403) {
+      throw new RepositoryAccessError(response.status);
+    }
+    if (!response.ok) {
+      throw new Error(
+        `${deleting ? "Delete" : "Write"} failed (${response.status}): ${change.path}`,
+      );
+    }
+    const nextHead = await writeResponseCommit(response);
+    await this.cacheWrite([change], nextHead);
+    return nextHead ?? baseHead;
+  }
+
+  private async writeBatch(
+    changes: readonly PreparedWriteChange[],
+    baseHead: string | undefined,
+    message: string | undefined,
+  ): Promise<string | undefined> {
+    const response = await this.fetcher(
+      `/api/libraries/${encodeURIComponent(this.id)}/commit`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(message ? { message } : {}),
+          ...(baseHead ? { baseCommit: baseHead } : {}),
+          files: changes.map((change) =>
+            "delete" in change
+              ? { path: change.path, content: null }
+              : {
+                  path: change.path,
+                  content: bytesToBase64(change.bytes),
+                  encoding: "base64",
+                },
+          ),
+        }),
+      },
+    );
+    if (response.status === 409) throw new RepositoryConflictError();
+    if (response.status === 401 || response.status === 403) {
+      throw new RepositoryAccessError(response.status);
+    }
+    if (!response.ok) {
+      throw new Error(`Write failed (${response.status}): ${changes[0]?.path}`);
+    }
+    const nextHead = await writeResponseCommit(response);
+    await this.cacheWrite(changes, nextHead);
+    return nextHead ?? baseHead;
+  }
+
   async write(
     changes: readonly RepositoryFileChange[],
     options?: string | RepositoryWriteOptions,
   ): Promise<RepositoryWriteResult> {
     const opts = normalizeWriteOptions(options);
     let currentHead = opts.expectedHead;
-    for (const change of changes) {
-      const path = normalizeRepositoryPath(change.path);
-      const headers: Record<string, string> = currentHead
-        ? { "X-Base-Commit": currentHead }
-        : {};
-      if ("delete" in change) {
-        const response = await this.fetcher(libraryFileUrl(this.id, path), {
-          method: "DELETE",
-          headers,
-        });
-        if (response.status === 409) throw new RepositoryConflictError();
-        if (response.status === 401 || response.status === 403) {
-          throw new RepositoryAccessError(response.status);
-        }
-        if (!response.ok) {
-          throw new Error(`Delete failed (${response.status}): ${path}`);
-        }
-        const nextHead = await writeResponseCommit(response);
-        if (nextHead) currentHead = nextHead;
-        await this.withStore((store) => store.delete(path)).catch(() => {});
-      } else {
-        const bytes = toBytes(change.content);
-        const body = bytes.slice().buffer as ArrayBuffer;
-        const response = await this.fetcher(libraryFileUrl(this.id, path), {
-          method: "PUT",
-          headers,
-          body,
-        });
-        if (response.status === 409) throw new RepositoryConflictError();
-        if (response.status === 401 || response.status === 403) {
-          throw new RepositoryAccessError(response.status);
-        }
-        if (!response.ok) {
-          throw new Error(`Write failed (${response.status}): ${path}`);
-        }
-        const nextHead = await writeResponseCommit(response);
-        if (nextHead) currentHead = nextHead;
-        await this.withStore(async (store) => {
-          const version =
-            nextHead && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(nextHead)
-              ? nextHead
-              : undefined;
-          await store.put(path, bytes, sha256(bytes), version);
-          if (version) await store.putSnapshot(version, path, bytes);
-        }).catch(() => {});
+    const prepared = changes.map(prepareWriteChange);
+    let batch: PreparedWriteChange[] = [];
+    let batchBytes = 0;
+    const flushBatch = async () => {
+      if (!batch.length) return;
+      currentHead =
+        batch.length === 1
+          ? await this.writeOne(batch[0]!, currentHead)
+          : await this.writeBatch(batch, currentHead, opts.message);
+      batch = [];
+      batchBytes = 0;
+    };
+    for (const change of prepared) {
+      const encodedBytes =
+        "delete" in change ? 0 : Math.ceil(change.bytes.length / 3) * 4;
+      const itemBytes = encodedBytes + change.path.length * 2 + 80;
+      if (itemBytes > MAX_COMMIT_BATCH_ENCODED_BYTES) {
+        await flushBatch();
+        currentHead = await this.writeOne(change, currentHead);
+        continue;
       }
+      if (batchBytes + itemBytes > MAX_COMMIT_BATCH_ENCODED_BYTES)
+        await flushBatch();
+      batch.push(change);
+      batchBytes += itemBytes;
     }
+    await flushBatch();
     return currentHead ? { head: currentHead } : {};
   }
 

@@ -135,7 +135,7 @@
 
   function updatePath(value: string) {
     path = value;
-    if (!creating || !loaded) return;
+    if (!creating) return;
     const pathFormat = songFormat(value);
     if (!pathFormat || pathFormat === sourceFormat) return;
     if (source !== songTemplate(sourceFormat)) return;
@@ -186,11 +186,12 @@
     }
   }
 
-  async function openSavedSong(sentPath: string) {
+  async function openSavedSong(sentPath: string, replaceState = false) {
     saveNavigation = true;
     try {
       await goto(
         resolve("/lib/[library]/song/[...path]", { library, path: sentPath }),
+        { replaceState },
       );
     } finally {
       saveNavigation = false;
@@ -248,7 +249,7 @@
           return;
         }
         if (source !== sentSource || path !== sentPath) return;
-        await openSavedSong(sentPath);
+        await openSavedSong(sentPath, creating);
       } catch {
         message = m.saveError();
       }
@@ -326,7 +327,7 @@
     if (source !== sentSource || path !== sentPath) {
       return;
     }
-    await openSavedSong(sentPath);
+    await openSavedSong(sentPath, creating);
   }
 
   onMount(() => {

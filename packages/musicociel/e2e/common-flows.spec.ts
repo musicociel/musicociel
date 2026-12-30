@@ -473,13 +473,10 @@ test("a Band invite grants library viewer access without edit or Access controls
     );
 
     await openBandSong(member.page, server, library);
-    await member.page
-      .getByRole("button", { name: "Settings", exact: true })
-      .click();
-    await expect(
-      member.page.getByRole("link", { name: "Edit", exact: true }),
-    ).toHaveCount(0);
     const menu = await openMoreMenu(member.page);
+    await expect(
+      menu.getByRole("button", { name: "Edit song", exact: true }),
+    ).toHaveCount(0);
     await expect(
       menu.getByRole("link", { name: "Access", exact: true }),
     ).toHaveCount(0);
@@ -514,10 +511,8 @@ test("upgrading and downgrading a Band group changes a member's song editing acc
     await changeGroupLibraryRole(page, server, library, "Band", "editor");
     await member.page.reload();
     await openBandSong(member.page, server, library);
-    await member.page
-      .getByRole("button", { name: "Settings", exact: true })
-      .click();
-    const edit = member.page.getByRole("link", { name: "Edit", exact: true });
+    const menu = await openMoreMenu(member.page);
+    const edit = menu.getByRole("button", { name: "Edit song", exact: true });
     await expect(edit).toBeVisible();
     await edit.click();
     await expect(
@@ -542,11 +537,9 @@ test("upgrading and downgrading a Band group changes a member's song editing acc
     await changeGroupLibraryRole(page, server, library, "Band", "viewer");
     await member.page.reload();
     await openBandSong(member.page, server, library, "Edited by the band");
-    await member.page
-      .getByRole("button", { name: "Settings", exact: true })
-      .click();
+    const viewerMenu = await openMoreMenu(member.page);
     await expect(
-      member.page.getByRole("link", { name: "Edit", exact: true }),
+      viewerMenu.getByRole("button", { name: "Edit song", exact: true }),
     ).toHaveCount(0);
   } finally {
     await member?.context.close();

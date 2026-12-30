@@ -235,13 +235,15 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page
     .locator("#header-more-menu")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await capture("song-page-settings");
   await page.setViewportSize(sizes[0]!);
   await expectStepperGroupsFit("#song-settings");
   await page.setViewportSize({ width: 400, height: sizes[0]!.height });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   await page.setViewportSize(sizes[0]!);
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
@@ -283,6 +285,7 @@ test("small-phone routes fit at 320px and 360px", async ({
       resultList.appendChild(firstResult.cloneNode(true));
     list.scrollTop = list.scrollHeight;
   });
+  await resultsArea.dispatchEvent("touchmove", { bubbles: true });
   await expect(searchInput).not.toBeFocused();
   await page.keyboard.press("Escape");
 
@@ -353,12 +356,12 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(
     page
       .locator("header")
-      .getByRole("button", { name: "Settings", exact: true }),
+      .getByRole("button", { name: "Display settings", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "More", exact: true }).click();
   const songMenuSettings = page
     .locator("#header-more-menu")
-    .getByRole("button", { name: "Settings", exact: true });
+    .getByRole("button", { name: "Display settings", exact: true });
   await expect(songMenuSettings).toBeVisible();
   await songMenuSettings.click();
   await expect(page.locator("#song-settings")).toBeVisible();
@@ -377,12 +380,12 @@ test("small-phone routes fit at 320px and 360px", async ({
   await expect(
     page
       .locator(".session-topbar")
-      .getByRole("button", { name: "Settings", exact: true }),
+      .getByRole("button", { name: "Display settings", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "More", exact: true }).click();
   const sessionMenuSettings = page
     .locator("#header-more-menu")
-    .getByRole("button", { name: "Settings", exact: true });
+    .getByRole("button", { name: "Display settings", exact: true });
   await expect(sessionMenuSettings).toBeVisible();
   await sessionMenuSettings.click();
   await expect(page.locator("#session-settings")).toBeVisible();
@@ -394,7 +397,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.setViewportSize({ width: 400, height: sizes[0]!.height });
   await page
     .locator(".session-topbar")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await page.setViewportSize(sizes[0]!);
   await openSessionPanel(page);
@@ -511,14 +514,14 @@ test("setlist song settings move into the More menu on small phones", async ({
 
   const header = page.locator("header").first();
   const directSettings = header.getByRole("button", {
-    name: "Settings",
+    name: "Display settings",
     exact: true,
   });
   await expect(directSettings).toHaveCount(0);
   await header.getByRole("button", { name: "More", exact: true }).click();
   await page
     .locator("#header-more-menu")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await expect(
     page.getByRole("button", { name: "Hide display settings", exact: true }),
@@ -609,9 +612,13 @@ test("shared headers keep their order and settings close buttons stay on the fir
     await page.setViewportSize({ width, height: 740 });
     if (width < 400) {
       await page.getByRole("button", { name: "More", exact: true }).click();
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Display settings", exact: true })
+        .click();
     } else {
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Display settings", exact: true })
+        .click();
     }
     const settings = page.locator(
       route === "song" ? "#song-settings" : "#session-settings",
@@ -662,11 +669,11 @@ test("More menu stays above display settings and closes them on song and session
         await page.getByRole("button", { name: "More", exact: true }).click();
         await page
           .locator("#header-more-menu")
-          .getByRole("button", { name: "Settings", exact: true })
+          .getByRole("button", { name: "Display settings", exact: true })
           .click();
       } else {
         await topbar
-          .getByRole("button", { name: "Settings", exact: true })
+          .getByRole("button", { name: "Display settings", exact: true })
           .click();
       }
       await expect(panel).toBeVisible();

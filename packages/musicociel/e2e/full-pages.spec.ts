@@ -5,6 +5,7 @@ import {
   appUrl,
   authenticateAsAdmin,
   gotoApp,
+  openMoreMenu,
   openSessionPanel,
   openSessionShare,
   startSession,
@@ -76,6 +77,13 @@ test("session song list, manage page and inline conversion", async ({
   await expect(panel).toHaveCount(0);
   await expect(title).toHaveText(secondTitle);
 
+  const referencedMenu = await openMoreMenu(page);
+  await referencedMenu
+    .getByRole("button", { name: "Edit song", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/lib\/e2e\/edit\/be-thou-my-vision\.cho$/u);
+  await gotoApp(page, appUrl(server.localUrl, `/session/${room}`));
+
   await openSessionShare(page);
   await expect(page).toHaveURL(new RegExp(`/session/${room}/manage$`, "u"));
   await page.goBack();
@@ -87,6 +95,18 @@ test("session song list, manage page and inline conversion", async ({
     .getByRole("button", { name: "Convert to inline song", exact: true })
     .click();
   await expect(rows.first()).toHaveAttribute("data-inline", "true");
+  await rows.first().locator("button").first().click();
+  await expect(panel).toHaveCount(0);
+  const inlineMenu = await openMoreMenu(page);
+  await inlineMenu
+    .getByRole("button", { name: "Edit song", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    new RegExp(`/session/${room}/edit/amazing$`, "u"),
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Source", exact: true }),
+  ).toBeVisible();
 
   await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit/new"));
   await page.getByLabel("File path", { exact: true }).fill("private.cho");

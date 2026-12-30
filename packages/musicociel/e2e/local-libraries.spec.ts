@@ -64,8 +64,7 @@ test("opening local files via fallback input displays ChordPro songs", async ({
   });
   await gotoApp(page, server.localUrl);
 
-  const libraries = page.getByRole("region", { name: "Libraries" });
-  await libraries
+  await page
     .locator('input[type="file"][aria-label="Open file"]')
     .setInputFiles({
       name: "fallback-opened.cho",

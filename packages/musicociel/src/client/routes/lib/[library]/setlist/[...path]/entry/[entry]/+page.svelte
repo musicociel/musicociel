@@ -11,7 +11,4 @@
   );
 </script>
 
-<InlineSongEditorRoute
-  parentRouteId="/lib/[library]/setlist/[...path]"
-  {parentHref}
-/>
+<InlineSongEditorRoute {parentHref} />

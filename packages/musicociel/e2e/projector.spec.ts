@@ -372,7 +372,9 @@ test("projector preserves the live slide when the line limit is removed", async 
       await expect(firstLine).toHaveText(`Long projector line ${startingLine}`);
     }
 
-    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    await leader
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     const lineLimit = leader.getByRole("group", { name: "Lines per slide" });
     const decreaseLimit = lineLimit.getByRole("button", {
       name: "Lines per slide −1",
@@ -407,7 +409,9 @@ test("projector scrolls oversized sections to their last line", async ({
       "long-projector.setlist.musicociel",
       /Long Projector/i,
     );
-    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    await leader
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     const lineLimit = leader.getByRole("group", { name: "Lines per slide" });
     const decreaseLimit = lineLimit.getByRole("button", {
       name: "Lines per slide −1",
@@ -415,7 +419,9 @@ test("projector scrolls oversized sections to their last line", async ({
     });
     for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
     await expect(lineLimit.locator("output")).toHaveText("Off");
-    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    await leader
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     const projector = await leaderContext.newPage();
     await projector.setViewportSize({ width: 1280, height: 720 });
     const roomId = appPath(leader.url()).split("/").at(-1);

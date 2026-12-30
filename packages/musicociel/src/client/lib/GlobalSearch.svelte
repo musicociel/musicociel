@@ -97,6 +97,7 @@
     globalSearchIndex.cacheUnavailable ? m.searchCacheUnavailable() : "",
   );
   let searchInput = $state<HTMLInputElement>();
+  let resultsElement = $state<HTMLElement>();
   let addingKey = $state("");
   let currentList = $state<CurrentListRecord | null>(null);
   const currentSession = $derived(
@@ -171,6 +172,11 @@
       song,
       actionRights,
     );
+  }
+
+  function blurSearchOnResultsTouchMove(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target && resultsElement?.contains(target)) searchInput?.blur();
   }
 
   function openSongFromResult(event: MouseEvent, song: GlobalSearchSong) {
@@ -421,7 +427,10 @@
   });
 </script>
 
-<svelte:window onkeydown={trapFocus} />
+<svelte:window
+  onkeydown={trapFocus}
+  ontouchmove={blurSearchOnResultsTouchMove}
+/>
 
 {#if showTrigger}
   <IconButton icon={Search} label={m.search()} onclick={() => (open = true)} />
@@ -465,8 +474,8 @@
     <div class="relative min-h-0 flex-1">
       <StatusOverlay loadingText={m.loading()} {loading} {error} />
       <div
+        bind:this={resultsElement}
         class="h-full min-h-0 overflow-y-auto overscroll-contain px-3 pb-[env(safe-area-inset-bottom)]"
-        onscroll={() => searchInput?.blur()}
       >
         {#if globalSearchIndex.ready && !loading && $globalSearchQuery.trim() && resultCount === 0}
           <p class="px-2 py-6 text-center text-sm text-neutral-500">

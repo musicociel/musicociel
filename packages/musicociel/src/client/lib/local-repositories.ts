@@ -424,4 +424,11 @@ export class LocalRepositoryManager {
 
 export const localRepositories = new LocalRepositoryManager();
 
+export function canEditLocalSongLibrary(id: string): boolean {
+  const backend = localRepositories.get(id);
+  return Boolean(
+    backend && (backend.access === "write" || backend.kind === "local-files"),
+  );
+}
+
 export { supportsDirectoryPicker, supportsOpenFilePicker };

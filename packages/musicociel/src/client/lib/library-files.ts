@@ -130,6 +130,33 @@ export async function writeLibraryBytes(
   await backend.write([{ path: target, content: bytes }]);
 }
 
+async function commitLargeRemoteFiles(
+  library: string,
+  files: Array<{ path: string; lfs: { oid: string; size: number } }>,
+  lfsPatterns: ReadonlySet<string>,
+  baseCommit?: string,
+): Promise<string> {
+  const response = await fetch(
+    `/api/libraries/${encodeURIComponent(library)}/commit`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message:
+          files.length === 1 ? `Update ${files[0]!.path}` : "Upload files",
+        ...(baseCommit ? { baseCommit } : {}),
+        files,
+        ...(lfsPatterns.size ? { ensureLfsAttributes: [...lfsPatterns] } : {}),
+      }),
+    },
+  );
+  if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
+  const result = (await response.json()) as { commit?: string };
+  if (!result.commit)
+    throw new Error("Upload response does not include a commit");
+  return result.commit;
+}
+
 async function writeLargeRemoteFile(
   library: string,
   path: string,
@@ -137,19 +164,100 @@ async function writeLargeRemoteFile(
 ): Promise<void> {
   const lfs = await uploadLfsBlob(library, new Blob([bytes.slice()]));
   const extension = /\.([a-z0-9]+)$/iu.exec(path)?.[1];
-  const response = await fetch(
-    `/api/libraries/${encodeURIComponent(library)}/commit`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: `Update ${path}`,
-        files: [{ path, lfs }],
-        ...(extension ? { ensureLfsAttributes: [`*.${extension}`] } : {}),
-      }),
-    },
+  await commitLargeRemoteFiles(
+    library,
+    [{ path, lfs }],
+    new Set(extension ? [`*.${extension}`] : []),
   );
-  if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
+}
+
+export interface LibraryFileUpload {
+  path: string;
+  file: globalThis.File;
+}
+
+export interface LibraryFilesUploadProgress {
+  done: number;
+  total: number;
+  current: string;
+}
+
+const UPLOAD_WRITE_BATCH_BYTES = 448 * 1024;
+
+export async function writeLibraryFiles(
+  library: string,
+  files: readonly LibraryFileUpload[],
+  onProgress?: (progress: LibraryFilesUploadProgress) => void,
+): Promise<void> {
+  if (!files.length) return;
+  const total = files.length;
+  let done = 0;
+  const progress = (path: string) =>
+    onProgress?.({ done, total, current: fileName(path) });
+  const normalized = files.map(({ path, file }) => ({
+    path: normalizeRepositoryPath(path),
+    file,
+  }));
+  const large = normalized.filter(
+    ({ file }) =>
+      !isLocalLibraryId(library) && file.size > MAX_REMOTE_FILE_BYTES,
+  );
+  const largeSet = new Set(large);
+  const small = normalized.filter((item) => !largeSet.has(item));
+  let head: string | undefined;
+
+  if (large.length) {
+    const commitFiles: Array<{
+      path: string;
+      lfs: { oid: string; size: number };
+    }> = [];
+    const lfsPatterns = new Set<string>();
+    for (const item of large) {
+      progress(item.path);
+      const lfs = await uploadLfsBlob(library, item.file);
+      commitFiles.push({ path: item.path, lfs });
+      const extension = /\.([a-z0-9]+)$/iu.exec(item.path)?.[1];
+      if (extension) lfsPatterns.add(`*.${extension}`);
+      done += 1;
+      progress(item.path);
+    }
+    head = await commitLargeRemoteFiles(
+      library,
+      commitFiles,
+      lfsPatterns,
+      head,
+    );
+  }
+
+  if (small.length) {
+    const backend = await backendFor(library);
+    let batch: Array<{
+      path: string;
+      content: Uint8Array;
+    }> = [];
+    let batchBytes = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const result = await backend.write(batch, {
+        message:
+          batch.length === 1 ? `Update ${batch[0]!.path}` : "Upload files",
+        ...(head ? { expectedHead: head } : {}),
+      });
+      if (result?.head) head = result.head;
+      batch = [];
+      batchBytes = 0;
+    };
+    for (const item of small) {
+      progress(item.path);
+      const bytes = new Uint8Array(await item.file.arrayBuffer());
+      batch.push({ path: item.path, content: bytes });
+      batchBytes += bytes.length;
+      done += 1;
+      progress(item.path);
+      if (batchBytes >= UPLOAD_WRITE_BATCH_BYTES) await flush();
+    }
+    await flush();
+  }
 }
 
 export async function createLibraryFolder(

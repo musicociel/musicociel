@@ -4,11 +4,32 @@ import {
   appUrl,
   authenticateAsAdmin,
   gotoApp,
+  openMoreMenu,
   openSessionPanel,
   setPseudo,
   startSession,
   answerConfirmDialog,
 } from "./helpers.js";
+
+test("shows the only available session type in the new session dialog", async ({
+  page,
+  anonymousServer,
+}) => {
+  await gotoApp(page, anonymousServer.localUrl);
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New session" });
+  const sessionType = dialog.getByRole("group", {
+    name: "Session type",
+    exact: true,
+  });
+  await expect(sessionType).toBeVisible();
+  await expect(
+    sessionType.getByRole("button", { name: "Local session", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    sessionType.getByRole("button", { name: "Remote session", exact: true }),
+  ).toHaveCount(0);
+});
 
 test("drives a local projector over BroadcastChannel, persists across operator close, and ends cleanly", async ({
   context,
@@ -17,10 +38,12 @@ test("drives a local projector over BroadcastChannel, persists across operator c
 }) => {
   await gotoApp(page, server.localUrl);
 
-  // Start a local session from the home page's New session menu.
+  // Start a local session from the home page's shared New session dialog.
   await page.getByRole("button", { name: "New session" }).click();
-  await page.getByRole("link", { name: "Local session", exact: true }).click();
   const nameDialog = page.getByRole("dialog", { name: "New session" });
+  await nameDialog
+    .getByRole("button", { name: "Local session", exact: true })
+    .click();
   await nameDialog.getByLabel("Session name").fill("Sunday rehearsal");
   await nameDialog.getByRole("button", { name: "Create session" }).click();
 
@@ -166,6 +189,28 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/remote-choice\.musicociel/u);
 
+  await page.getByRole("button", { name: "Start session" }).click();
+  const localDialog = page.getByRole("dialog", { name: "New session" });
+  await localDialog
+    .getByRole("button", { name: "Local session", exact: true })
+    .click();
+  await localDialog.getByRole("button", { name: "Create session" }).click();
+  await expect(page).toHaveURL(/\/session\/local(:|%3A)[0-9a-f]+/u);
+  const localMenu = await openMoreMenu(page);
+  await localMenu
+    .getByRole("button", { name: "Edit song", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    /\/lib\/local:library\/edit\/remote-choice-song\.cho$/u,
+  );
+
+  await gotoApp(
+    page,
+    appUrl(
+      server.localUrl,
+      "/lib/local:library/setlist/remote-choice.musicociel",
+    ),
+  );
   await page.getByRole("button", { name: "Start session" }).click();
   const dialog = page.getByRole("dialog", { name: "New session" });
   await expect(dialog).toBeVisible();

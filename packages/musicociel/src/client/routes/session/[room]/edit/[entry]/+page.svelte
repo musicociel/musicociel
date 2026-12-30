@@ -8,4 +8,4 @@
   );
 </script>
 
-<InlineSongEditorRoute parentRouteId="/session/[room]" {parentHref} />
+<InlineSongEditorRoute {parentHref} />

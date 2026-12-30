@@ -18,18 +18,18 @@
     class="grid w-full max-w-md gap-4 rounded-t-2xl bg-white p-4 shadow-2xl dark:bg-neutral-900 sm:rounded-2xl"
     role="dialog"
     aria-modal="true"
-    aria-label={m.yourName()}
+    aria-label={m.deviceName()}
     {@attach dismissDialogOnEscape(() => onDone(false))}
   >
     <div>
-      <h2 class="text-base font-semibold">{m.yourName()}</h2>
+      <h2 class="text-base font-semibold">{m.deviceName()}</h2>
       <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
         {m.firstJoinPrompt()}
       </p>
     </div>
     <label class="grid gap-1 text-sm">
       <span class="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-        {m.yourName()}
+        {m.deviceName()}
       </span>
       <input
         bind:value={name}

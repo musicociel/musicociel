@@ -8,6 +8,7 @@ import type { RepositoryBackend } from "@musicociel/repository";
 import { parseSong, scanLibrary } from "../../core/index.js";
 import type { SongSummary } from "../../core/index.js";
 import { libraryBaseUrl, loadUiConfig } from "./api.js";
+import { isLibraryEnabledLocally } from "./library-availability.js";
 
 export interface SetlistSummary {
   path: string;
@@ -33,6 +34,7 @@ export async function syncLibraryPublication(
   fetcher: typeof fetch,
   options?: { pageUrl?: string },
 ): Promise<void> {
+  if (!isLibraryEnabledLocally(library.name)) return;
   await loadUiConfig(fetcher);
   const baseUrl = new URL(
     libraryBaseUrl(library.name, options?.pageUrl),

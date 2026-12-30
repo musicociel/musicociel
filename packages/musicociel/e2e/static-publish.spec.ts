@@ -90,7 +90,7 @@ test("published static site works under a subpath with hash routing and no serve
 
   try {
     await gotoApp(page, `http://127.0.0.1:${port}/musicociel/`);
-    await expect(page.locator("header h1")).toHaveText("Libraries");
+    await expect(page.locator("header h1")).toHaveText("Musicociel");
     await page.getByRole("link", { name: "demo", exact: true }).click();
 
     await page

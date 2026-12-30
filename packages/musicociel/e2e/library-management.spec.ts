@@ -5,15 +5,40 @@ import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
   appUrl,
+  authenticateAsAdmin,
   createGuestPass,
   desktopViewport,
   openLibraryActions,
+  openMoreMenu,
   phoneViewport,
   redeemGuestPass,
-  setPseudo,
   gotoApp,
   waitForAppUrl,
 } from "./helpers.js";
+
+test("anonymous users edit a consistently named device identity", async ({
+  anonymousServer,
+  page,
+}) => {
+  await gotoApp(page, anonymousServer.localUrl);
+  const menu = await openMoreMenu(page);
+  await menu.getByRole("button", { name: /^Device name/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Device name" });
+  await expect(dialog.getByLabel("Device name")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("signed-in accounts hide the editable device name menu row", async ({
+  emptyServer,
+  page,
+}) => {
+  await authenticateAsAdmin(page, emptyServer);
+  const menu = await openMoreMenu(page);
+  await expect(menu.getByRole("link", { name: /^Account/u })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Device name/u })).toHaveCount(
+    0,
+  );
+});
 
 test("private library links, song and setlist deletion, author, and removal", async ({
   browser,
@@ -22,10 +47,11 @@ test("private library links, song and setlist deletion, author, and removal", as
 }) => {
   const contexts: BrowserContext[] = [];
   await page.setViewportSize(desktopViewport);
+  await gotoApp(page, appUrl(emptyServer.localUrl, "/auth/account"));
+  await page.getByLabel("Display name").fill("E2E Library Author");
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await expect(page.getByText("Profile saved.", { exact: true })).toBeVisible();
   await gotoApp(page, emptyServer.localUrl);
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: /^Your name/u }).click();
-  await setPseudo(page, "E2E Library Author");
 
   await expect(
     page.getByRole("button", { name: "Add a library", exact: true }),
@@ -66,6 +92,9 @@ test("private library links, song and setlist deletion, author, and removal", as
 
   await gotoApp(page, emptyServer.localUrl);
   await openLibraryActions(page, "private");
+  await expect(
+    page.getByRole("menuitem", { name: "Make public", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Add access", exact: true }),

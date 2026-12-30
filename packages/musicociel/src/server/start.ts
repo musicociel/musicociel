@@ -2921,7 +2921,10 @@ export async function startServer(
             ? body.message.trim().slice(0, 200)
             : "Update arrangement";
         const store = await lfsStoreFor(name);
-        const changes: Array<{ path: string; content: string | null }> = [];
+        const changes: Array<{
+          path: string;
+          content: Uint8Array | string | null;
+        }> = [];
         for (const entry of body.files) {
           if (
             !entry ||
@@ -2934,6 +2937,7 @@ export async function startServer(
           const item = entry as {
             path: string;
             content?: unknown;
+            encoding?: unknown;
             lfs?: unknown;
           };
           if (!validRepositoryPath(item.path)) {
@@ -2966,11 +2970,26 @@ export async function startServer(
               path: item.path,
               content: formatLfsPointer(stored),
             });
-          } else if (
-            item.content === null ||
-            typeof item.content === "string"
-          ) {
-            changes.push({ path: item.path, content: item.content });
+          } else if (item.content === null) {
+            changes.push({ path: item.path, content: null });
+          } else if (typeof item.content === "string") {
+            if (item.encoding === undefined) {
+              changes.push({ path: item.path, content: item.content });
+              continue;
+            }
+            if (
+              item.encoding !== "base64" ||
+              !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(
+                item.content,
+              )
+            ) {
+              writeJson(res, 400, { error: "invalid_files" });
+              return;
+            }
+            changes.push({
+              path: item.path,
+              content: Buffer.from(item.content, "base64"),
+            });
           } else {
             writeJson(res, 400, { error: "invalid_files" });
             return;

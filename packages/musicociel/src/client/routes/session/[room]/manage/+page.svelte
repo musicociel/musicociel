@@ -12,14 +12,14 @@
   import SessionDisplays from "#lib/ui/SessionDisplays.svelte";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
-  import { useReturnToParent } from "../../../return-to-parent.js";
+  import { useBackOrFallback } from "../../../back-or-fallback.js";
   import { SESSION_MANAGE, type SessionManage } from "../context.js";
 
   const session = getContext<SessionManage>(SESSION_MANAGE);
   const parentHref = $derived(
     resolve("/session/[room]", { room: session.room }),
   );
-  const leave = useReturnToParent("/session/[room]", () => parentHref);
+  const leave = useBackOrFallback(() => parentHref);
   let selectedTab = $state("share");
   const tabs = $derived(
     session.ended

@@ -26,6 +26,10 @@
   const effectiveLocal = $derived(
     chooseType ? local : canStartLocal ? true : false,
   );
+  const sessionTypeOptions = $derived.by(() => [
+    ...(canStartRemote ? [{ value: "remote", label: m.remoteSession() }] : []),
+    ...(canStartLocal ? [{ value: "local", label: m.localSession() }] : []),
+  ]);
   const copiesLocalSongs = $derived(
     !effectiveLocal &&
       Boolean(request.setlist) &&
@@ -47,7 +51,7 @@
 
 <Modal title={m.newSession()} {onClose}>
   <form class="grid gap-4" onsubmit={create}>
-    {#if chooseType}
+    {#if sessionTypeOptions.length}
       <div class="grid min-w-0 gap-1">
         <span
           class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
@@ -56,11 +60,8 @@
         </span>
         <SegmentedControl
           ariaLabel={m.sessionType()}
-          options={[
-            { value: "remote", label: m.remoteSession() },
-            { value: "local", label: m.localSession() },
-          ]}
-          value={local ? "local" : "remote"}
+          options={sessionTypeOptions}
+          value={effectiveLocal ? "local" : "remote"}
           onChange={(value) => (local = value === "local")}
         />
       </div>

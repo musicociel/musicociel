@@ -72,9 +72,9 @@ test("names local and remote sessions started from a setlist", async ({
     if (choice === "Remote session") await setPseudo(page, "Name tester");
     await waitForConnection(page, true);
     const menu = await openMoreMenu(page);
-    await expect(menu.getByRole("group", { name: "Song / list" })).toHaveCount(
-      0,
-    );
+    await expect(
+      menu.getByRole("button", { name: "Edit song", exact: true }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
     await openSessionPanel(page);
     await expect(page.getByText("Amazing Grace").first()).toBeVisible();

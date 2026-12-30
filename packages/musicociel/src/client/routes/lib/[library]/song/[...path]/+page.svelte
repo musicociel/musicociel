@@ -60,7 +60,7 @@
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import { createRehearsal } from "./rehearsal.svelte";
   import CurrentListActions from "./CurrentListActions.svelte";
-  import { useReturnToParent } from "../../../../return-to-parent.js";
+  import { useBackOrFallback } from "../../../../back-or-fallback.js";
   import { libraryFileParentHref } from "../../../../library-routes.js";
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
@@ -101,8 +101,11 @@
     },
   });
   let lastFollowedSection: number | undefined;
-  const returnToLibrary = useReturnToParent("/lib/[library]/[...folder]", () =>
-    libraryFileParentHref(library, path),
+  const returnToLibrary = useBackOrFallback(
+    () => libraryFileParentHref(library, path),
+    (source) =>
+      source.routeId === "/lib/[library]/edit/[...path]" &&
+      source.params?.path === "new",
   );
 
   let loadGeneration = 0;
@@ -301,6 +304,15 @@
     localStorage.setItem("musicociel.fontSize", String(fontSize));
   }
 
+  function openEditor() {
+    void goto(
+      resolve("/lib/[library]/edit/[...path]", {
+        library,
+        path,
+      }),
+    );
+  }
+
   function requestDeleteSong() {
     if (!canEdit) return;
     if (!isLocalLibraryId(library) && !baseCommit) {
@@ -445,13 +457,14 @@
     />
     <IconButton
       icon={Settings2}
-      label={m.settings()}
+      label={m.displaySettings()}
       class="song-topbar-settings h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
       expanded={settingsOpen}
       controls="song-settings"
       onclick={toggleSettings}
     />
     <MoreMenu
+      onEdit={canEdit ? openEditor : undefined}
       fileActionLabel={canEdit ? m.delete() : undefined}
       onFileAction={canEdit ? requestDeleteSong : undefined}
       onDownload={() => (downloadOpen = true)}
@@ -508,9 +521,6 @@
           {fontSize}
           keyResetLabel={m.resetSongKey()}
           capoResetLabel={m.resetSongCapo()}
-          editHref={canEdit
-            ? `/lib/${encodeURIComponent(library)}/edit/${path.split("/").map(encodeURIComponent).join("/")}`
-            : undefined}
           onModeChange={changeMode}
           onChordNamesChange={changeChordNames}
           onTransposeChange={changeTranspose}

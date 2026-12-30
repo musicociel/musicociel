@@ -248,6 +248,56 @@ describe("multi-track LFS upload and atomic commit API", () => {
       const commitPayload = (await commitRes.json()) as { commit: string };
       expect(commitPayload.commit).not.toBe(pubBefore.version);
 
+      // Base64 files use the same atomic endpoint for batched binary uploads
+      const binaryBytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+      const base64Res = await fetch(`${baseUrl}/api/libraries/songs/commit`, {
+        method: "POST",
+        headers: {
+          Cookie: editorCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message: "Upload files",
+          files: [
+            {
+              path: "binary/sample.bin",
+              content: Buffer.from(binaryBytes).toString("base64"),
+              encoding: "base64",
+            },
+          ],
+        }),
+      });
+      expect(base64Res.status).toBe(200);
+      const binaryRes = await fetch(
+        `${baseUrl}/api/libraries/songs/files/binary/sample.bin`,
+        { headers: { Cookie: viewerCookie } },
+      );
+      expect(binaryRes.status).toBe(200);
+      expect(new Uint8Array(await binaryRes.arrayBuffer())).toEqual(
+        binaryBytes,
+      );
+
+      const invalidBase64Res = await fetch(
+        `${baseUrl}/api/libraries/songs/commit`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: editorCookie,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            files: [
+              {
+                path: "binary/invalid.bin",
+                content: "not valid base64!",
+                encoding: "base64",
+              },
+            ],
+          }),
+        },
+      );
+      expect(invalidBase64Res.status).toBe(400);
+
       // Stale baseCommit returns 409 Conflict
       const conflictRes = await fetch(`${baseUrl}/api/libraries/songs/commit`, {
         method: "POST",

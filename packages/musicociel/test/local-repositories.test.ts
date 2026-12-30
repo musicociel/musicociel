@@ -376,6 +376,71 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
     expect(await store.list()).toEqual(["versioned.cho"]);
   });
 
+  it("batches multiple remote writes into one atomic commit request", async () => {
+    const root = createMockOpfsRoot();
+    const store = new OpfsPublicationStore("remote-lib", {
+      getDirectory: async () => root,
+    });
+    const calls: Array<{
+      url: string;
+      method?: string;
+      body?: BodyInit | null;
+    }> = [];
+    const head = "c".repeat(40);
+    const repo = new RemoteRepository("remote-lib", "remote-lib", {
+      access: "write",
+      store,
+      fetcher: (async (input, init) => {
+        calls.push({
+          url: String(input),
+          method: init?.method,
+          body: init?.body,
+        });
+        return new Response(JSON.stringify({ commit: head }), {
+          status: 200,
+        });
+      }) as typeof fetch,
+    });
+
+    const result = await repo.write(
+      [
+        { path: "one.cho", content: "{title: One}\n" },
+        { path: "binary.bin", content: new Uint8Array([0, 1, 254, 255]) },
+        { path: "old.cho", delete: true },
+      ],
+      { message: "Upload files" },
+    );
+
+    expect(result.head).toBe(head);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.url).toBe("/api/libraries/remote-lib/commit");
+    const payload = JSON.parse(String(calls[0]?.body)) as {
+      message?: string;
+      files: Array<{
+        path: string;
+        content: string | null;
+        encoding?: string;
+      }>;
+    };
+    expect(payload.message).toBe("Upload files");
+    expect(payload.files).toEqual([
+      {
+        path: "one.cho",
+        content: Buffer.from("{title: One}\n").toString("base64"),
+        encoding: "base64",
+      },
+      {
+        path: "binary.bin",
+        content: Buffer.from([0, 1, 254, 255]).toString("base64"),
+        encoding: "base64",
+      },
+      { path: "old.cho", content: null },
+    ]);
+    expect(await store.get("one.cho")).toBeDefined();
+    expect(await store.get("binary.bin")).toBeDefined();
+  });
+
   it("invokes a passed fetcher without a repository receiver", async () => {
     const root = createMockOpfsRoot();
     const store = new OpfsPublicationStore("remote-lib", {

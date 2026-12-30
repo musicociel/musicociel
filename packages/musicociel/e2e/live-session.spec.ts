@@ -36,7 +36,9 @@ test("empty sessions reset key and capo before the first song", async ({
   await setPseudo(page, "Empty-session reset leader");
   await waitForConnection(page, true);
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   await expect(
     page.getByRole("link", { name: "Manage access", exact: true }),
   ).toHaveAttribute("href", /^\/auth\/access\/session%3A[^/]+$/u);
@@ -71,7 +73,9 @@ test("empty sessions reset key and capo before the first song", async ({
     .click();
   await waitForCurrentSong(page, "Amazing Grace");
   await closeSessionPanel(page);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   await expect(key).toHaveValue("0");
   await expect(capo).toHaveText("0");
 });
@@ -151,7 +155,9 @@ test("sets the slide line limit before a live song exists", async ({
     "data-live-entry",
     "",
   );
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
 
   const lineLimit = page.getByRole("group", {
     name: "Lines per slide",
@@ -267,14 +273,18 @@ test("live song and slide controls update followers", async ({
         .getByRole("button", { name: "Previous song", exact: true })
         .evaluate((button) => getComputedStyle(button).cursor),
     );
-    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    await leader
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     const capoDecrease = leader.getByRole("button", { name: "Capo −1" });
     await capoDecrease.click();
     await capoDecrease.click();
     await expect(
       leader.locator(".session-song .chord-symbol").first(),
     ).toHaveText("B");
-    await leader.getByRole("button", { name: "Settings", exact: true }).click();
+    await leader
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
 
     await openSessionShare(leader);
     const followLink = await createGuestPass(leader, {
@@ -1305,7 +1315,7 @@ test("reset session display key and capo survive song browsing", async ({
 
   await page
     .locator(".session-topbar")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   const key = page.getByRole("combobox", { name: "Key", exact: true });
   const capo = page.locator('[data-control-value="capo"]');
@@ -1324,7 +1334,7 @@ test("reset session display key and capo survive song browsing", async ({
   await expect(capo).toHaveText("0");
   await page
     .locator(".session-topbar")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await page.getByRole("button", { name: "Next song", exact: true }).click();
   await expect(page.locator(".session-topbar h1")).toContainText(
@@ -1332,13 +1342,13 @@ test("reset session display key and capo survive song browsing", async ({
   );
   await page
     .locator(".session-topbar")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await page.getByRole("button", { name: "Key +1", exact: true }).click();
   await expect(key).toHaveValue("1");
   await page
     .locator(".session-topbar")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Previous song", exact: true })
@@ -1348,7 +1358,7 @@ test("reset session display key and capo survive song browsing", async ({
   );
   await page
     .locator(".session-topbar")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   await expect(key).toHaveValue("0");
   await expect(key.locator("option:checked")).toHaveText("A (original)");
@@ -1591,7 +1601,7 @@ test("global search does not send slide shortcuts to the session", async ({
   ).toBeVisible();
   await search
     .locator(".overflow-y-auto")
-    .evaluate((element) => element.dispatchEvent(new Event("scroll")));
+    .dispatchEvent("touchmove", { bubbles: true });
   await expect(input).not.toBeFocused();
 
   await page.keyboard.press("PageDown");

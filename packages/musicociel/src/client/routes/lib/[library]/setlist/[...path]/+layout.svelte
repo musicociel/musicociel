@@ -64,6 +64,7 @@
   import { showCurrentSessionToast } from "#lib/current-session";
   import type { GlobalSearchSong } from "#lib/global-search";
   import {
+    canEditLocalSongLibrary,
     isLocalLibraryId,
     localRepositories,
     supportsDirectoryPicker,
@@ -117,7 +118,7 @@
   import IconButton from "@musicociel/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
-  import { useReturnToParent } from "../../../../return-to-parent.js";
+  import { useBackOrFallback } from "../../../../back-or-fallback.js";
   import {
     libraryFileParentHref,
     librarySongHref,
@@ -127,7 +128,7 @@
   const routePath = $derived(page.params.path ?? "");
   const isNew = $derived(routePath === "new");
   const isLocalLib = $derived(isLocalLibraryId(library));
-  const returnToLibrary = useReturnToParent("/lib/[library]/[...folder]", () =>
+  const returnToLibrary = useBackOrFallback(() =>
     libraryFileParentHref(library, isNew ? pathInput : routePath),
   );
 
@@ -324,7 +325,8 @@
   const canEditActiveLibrarySong = $derived(
     Boolean(
       activeResolvedRef &&
-      (isLocalLibraryId(activeResolvedRef.library) ||
+      ((isLocalLibraryId(activeResolvedRef.library) &&
+        canEditLocalSongLibrary(activeResolvedRef.library)) ||
         apiConfig?.superuser ||
         apiConfig?.rights.server.includes("edit") ||
         hasLibraryRight(
@@ -332,6 +334,16 @@
           activeResolvedRef.library,
           "edit",
         )),
+    ),
+  );
+
+  const canEditActiveSong = $derived(
+    Boolean(
+      activeEntry &&
+      ((activeEntry.leadsheet && canEdit) ||
+        (!activeEntry.leadsheet &&
+          canEditActiveLibrarySong &&
+          activeResolvedRef)),
     ),
   );
 
@@ -749,6 +761,21 @@
     );
   }
 
+  function editActiveSong() {
+    if (!activeEntry) return;
+    if (activeEntry.leadsheet) {
+      if (canEdit) editInlineSong(activeEntry.id);
+      return;
+    }
+    if (!canEditActiveLibrarySong || !activeResolvedRef) return;
+    void goto(
+      resolve("/lib/[library]/edit/[...path]", {
+        library: activeResolvedRef.library,
+        path: activeResolvedRef.path,
+      }),
+    );
+  }
+
   function moveItem(id: string, toIndex: number) {
     if (!canEdit || parseError) return;
     applySource(reorderSong(source, id, toIndex));
@@ -1012,15 +1039,6 @@
           href={activeSourceHref}
         />
 
-        {#if canEdit && activeEntry.leadsheet}
-          <IconButton
-            icon={Pencil}
-            label={m.editInlineSong()}
-            title={m.editInlineSong()}
-            class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
-            onclick={() => editInlineSong(activeEntry.id)}
-          />
-        {/if}
         <IconButton
           icon={ListMusic}
           label={m.backToList()}
@@ -1030,7 +1048,7 @@
         />
         <IconButton
           icon={Settings2}
-          label={m.settings()}
+          label={m.displaySettings()}
           class="song-topbar-settings h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
           expanded={settingsOpen}
           onclick={() => (settingsOpen = !settingsOpen)}
@@ -1112,6 +1130,9 @@
       {/if}
 
       <MoreMenu
+        onEdit={viewMode === "song" && canEditActiveSong
+          ? editActiveSong
+          : undefined}
         fileActionLabel={canEdit && !isNew ? m.delete() : undefined}
         onFileAction={canEdit && !isNew
           ? () => (deleteConfirmOpen = true)
@@ -1134,9 +1155,6 @@
         bind:fontSize
         sourceKey={entryDefaultKey}
         defaultCapo={entryDefaultCapo}
-        editHref={canEditActiveLibrarySong && activeResolvedRef
-          ? `/lib/${encodeURIComponent(activeResolvedRef.library)}/edit/${activeResolvedRef.path.split("/").map(encodeURIComponent).join("/")}`
-          : undefined}
         onClose={() => (settingsOpen = false)}
       />
     {/if}

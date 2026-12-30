@@ -39,7 +39,9 @@ test("renders ABC notation blocks with transposition, capo, chord styles, and ly
   }
 
   // Open display settings
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
 
   // Transpose +2 semitones: G->A, C->D, B->C#, Bb->C
   await page.getByRole("button", { name: "Key +1" }).click();

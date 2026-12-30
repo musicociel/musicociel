@@ -58,8 +58,7 @@ test("copies an opened local file into a writable server library", async ({
   });
   await gotoApp(page, server.localUrl);
 
-  const libraries = page.getByRole("region", { name: "Libraries" });
-  await libraries
+  await page
     .locator('input[type="file"][aria-label="Open file"]')
     .setInputFiles({
       name: "upload-me.cho",

@@ -66,7 +66,7 @@
   const immersivePage = $derived(isImmersiveRoute(routeId));
   const isHome = $derived(routeId === "/");
   const routeTitle = $derived.by(() => {
-    if (isHome) return m.home();
+    if (isHome) return m.appName();
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
     if (routeId === "/lib/[library]/setlist/[...path]") return m.setlist();
     if (routeId === "/display-groups") return m.displayGroupsTitle();

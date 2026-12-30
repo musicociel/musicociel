@@ -25,7 +25,6 @@
     ChevronRight,
     ChevronUp,
     ListMusic,
-    Pencil,
     RefreshCw,
     Settings2,
     X,
@@ -41,7 +40,11 @@
   import { BroadcastLiveChannel, LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
   import type { LiveParticipant } from "@musicociel/live";
-  import { isLocalLibraryId, localRepositories } from "#lib/local-repositories";
+  import {
+    canEditLocalSongLibrary,
+    isLocalLibraryId,
+    localRepositories,
+  } from "#lib/local-repositories";
   import {
     createLocalSession,
     endLocalSession,
@@ -379,13 +382,22 @@
     Boolean(
       activeEntry &&
       isLibraryPlanEntry(activeEntry) &&
-      (apiConfig?.superuser ||
-        apiConfig?.rights.server.includes("edit") ||
-        hasLibraryRight(
-          apiConfig?.rights.libraries,
-          activeEntry.library,
-          "edit",
-        )),
+      (isLocalLibraryId(activeEntry.library)
+        ? canEditLocalSongLibrary(activeEntry.library)
+        : apiConfig?.superuser ||
+          apiConfig?.rights.server.includes("edit") ||
+          hasLibraryRight(
+            apiConfig?.rights.libraries,
+            activeEntry.library,
+            "edit",
+          )),
+    ),
+  );
+  const canEditActiveSong = $derived(
+    Boolean(
+      activeEntry &&
+      ((isInlinePlanEntry(activeEntry) && canEditPlan && !sessionEnded) ||
+        (isLibraryPlanEntry(activeEntry) && canEditSong)),
     ),
   );
   const canCreateSession = $derived(
@@ -1202,6 +1214,7 @@
       return;
     }
     if (
+      !apiConfig?.user &&
       isDefaultGuestName(deviceName) &&
       localStorage.getItem("musicociel.namePromptDone") !== "true"
     ) {
@@ -1217,7 +1230,7 @@
       try {
         const device = await renameDevice(
           pseudoDraft.trim() || defaultGuestName(),
-          "user",
+          "device",
         );
         deviceName = device.name;
         currentDeviceId = device.id;
@@ -1662,6 +1675,21 @@
     );
   }
 
+  function editActiveSong() {
+    if (!activeEntry) return;
+    if (isInlinePlanEntry(activeEntry)) {
+      if (canEditPlan && !sessionEnded) editInlineEntry(activeEntry.id);
+      return;
+    }
+    if (!isLibraryPlanEntry(activeEntry) || !canEditSong) return;
+    void goto(
+      resolve("/lib/[library]/edit/[...path]", {
+        library: activeEntry.library,
+        path: activeEntry.path,
+      }),
+    );
+  }
+
   function saveInlinePlanEntry(
     targetId: string,
     values: { title: string | undefined; leadsheet: InlineLeadsheet },
@@ -1935,6 +1963,8 @@
           await goto(resolve("/"));
           return;
         }
+        void refreshApiConfig().catch(() => undefined);
+        await localRepositories.init().catch(() => undefined);
         let persisted: ReturnType<typeof getLocalSession>;
         if (routeRoom === "local:new") {
           const query = appLinkParams(page.url.hash);
@@ -2213,15 +2243,6 @@
         inlineSong={Boolean(activeEntry && isInlinePlanEntry(activeEntry))}
         href={activeSongHref}
       />
-      {#if canEditPlan && !sessionEnded && activeEntry && isInlinePlanEntry(activeEntry)}
-        <IconButton
-          icon={Pencil}
-          label={m.editInlineSong()}
-          title={m.editInlineSong()}
-          class="h-8 min-h-8 w-8 min-w-8 shrink-0"
-          onclick={() => editInlineEntry(activeEntry.id)}
-        />
-      {/if}
       <div
         class="flex h-10 w-10 shrink-0 items-center justify-center"
         role={!connected ? "status" : undefined}
@@ -2238,13 +2259,14 @@
       </div>
       <IconButton
         icon={Settings2}
-        label={m.settings()}
+        label={m.displaySettings()}
         class="session-topbar-settings"
         expanded={settingsOpen}
         controls="session-settings"
         onclick={toggleSettings}
       />
       <MoreMenu
+        onEdit={canEditActiveSong ? editActiveSong : undefined}
         onDisplaySettings={toggleSettings}
         displaySettingsOpen={settingsOpen}
       />
@@ -2282,11 +2304,6 @@
               {fontSize}
               keyResetLabel={m.resetSessionKey()}
               capoResetLabel={m.resetSessionCapo()}
-              editHref={canEditSong &&
-              activeEntry &&
-              isLibraryPlanEntry(activeEntry)
-                ? `/lib/${encodeURIComponent(activeEntry.library)}/edit/${activeEntry.path.split("/").map(encodeURIComponent).join("/")}`
-                : undefined}
               onModeChange={changeMode}
               onChordNamesChange={changeChordNames}
               onTransposeChange={changeTranspose}

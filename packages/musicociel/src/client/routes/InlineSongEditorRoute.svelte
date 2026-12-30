@@ -10,14 +10,13 @@
     NEW_ENTRY,
     type InlineEditing,
   } from "./inline-editing.js";
-  import { useReturnToParent } from "./return-to-parent.js";
+  import { useBackOrFallback } from "./back-or-fallback.js";
 
   interface Props {
-    parentRouteId: string;
     parentHref: string;
   }
 
-  let { parentRouteId, parentHref }: Props = $props();
+  let { parentHref }: Props = $props();
 
   const editing = getContext<InlineEditing>(INLINE_EDITING);
   const id = $derived(page.params.entry ?? "");
@@ -25,8 +24,7 @@
   const available = $derived(
     editing.canEdit && (id === NEW_ENTRY || Boolean(entry?.leadsheet)),
   );
-  // svelte-ignore state_referenced_locally
-  const leave = useReturnToParent(parentRouteId, () => parentHref);
+  const leave = useBackOrFallback(() => parentHref);
 </script>
 
 {#if editing.ready && available}

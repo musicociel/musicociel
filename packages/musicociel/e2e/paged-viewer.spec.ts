@@ -245,7 +245,7 @@ test("paginates long songs responsively and preserves chord spacing", async ({
   const searchInput = search.getByRole("searchbox");
   await search
     .locator(".overflow-y-auto")
-    .evaluate((element) => element.dispatchEvent(new Event("scroll")));
+    .dispatchEvent("touchmove", { bubbles: true });
   await expect(searchInput).not.toBeFocused();
   await page.keyboard.press("PageDown");
   await search.getByRole("button", { name: "Close", exact: true }).click();
@@ -393,7 +393,9 @@ test("paginates long songs responsively and preserves chord spacing", async ({
     .poll(async () => (await pageInfo(pager)).count)
     .toBeLessThan(phonePages);
   await expectNoOffPageItemIntersections(reader);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
   const fontSizeIncrease = page.getByRole("button", {
     name: "Font size +2",
     exact: true,
@@ -789,7 +791,9 @@ test("fragments long passages per viewport and follows every live fragment page"
     const leaderReader = page.locator(".session-song .paged-view");
     await expect(leaderReader).toBeVisible();
     await leaderReader.locator('[data-section-index="0"]').first().click();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     const leaderLineLimit = page.getByRole("group", {
       name: "Lines per slide",
     });
@@ -801,7 +805,9 @@ test("fragments long passages per viewport and follows every live fragment page"
     await expect(leaderLineValue).toHaveText("5");
     for (let step = 0; step < 3; step += 1) await decreaseLimit.click();
     await expect(leaderLineValue).toHaveText("2");
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     await expect
       .poll(() => leaderReader.locator('[data-section-index="5"]').count())
       .toBeGreaterThan(0);
@@ -839,14 +845,18 @@ test("fragments long passages per viewport and follows every live fragment page"
     ).toHaveCount(0);
     await projector.close();
 
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
     await leaderLineLimit
       .getByRole("button", { name: "Reset lines per slide", exact: true })
       .click();
     await expect(leaderLineValue).toHaveText("5");
     for (let step = 0; step < 5; step += 1) await decreaseLimit.click();
     await expect(leaderLineValue).toHaveText("Off");
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Display settings", exact: true })
+      .click();
 
     await openSessionShare(page);
     const followLink = await createGuestPass(page, {
@@ -928,7 +938,7 @@ test("controllers page through adaptive live fragments", async ({
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page
     .locator("#header-more-menu")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: "Display settings", exact: true })
     .click();
   const lineLimit = page.getByRole("group", { name: "Lines per slide" });
   await expect(lineLimit.locator("output")).toHaveText("5");
