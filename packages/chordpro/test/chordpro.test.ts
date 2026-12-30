@@ -975,4 +975,37 @@ describe("ChordPro", () => {
     expect(sections(song)).toMatchObject([{ index: 0, type: "abc" }]);
     expect(sections(song)[0]?.label).toBeUndefined();
   });
+
+  it("parses malformed directives with large whitespace without backtracking", () => {
+    const padding = " ".repeat(10_000);
+    expect(parse(`{key: ${padding}`).lines[0]?.type).toBe("lyrics");
+    expect(parse(`{key: ${padding}}x`).lines[0]?.type).toBe("lyrics");
+  }, 500);
+
+  it("extracts sections from large attribute-only arguments without backtracking", () => {
+    const args = `_=${'"" _='.repeat(2_000)}`;
+    const song = parse(`{start_of_verse: ${args}}\nline\n{end_of_verse}`);
+    expect(sections(song)[0]?.type).toBe("verse");
+  }, 500);
+
+  it("transposes manually supplied malformed key directives without backtracking", () => {
+    const padding = " ".repeat(10_000);
+    const keyLine = {
+      type: "directive" as const,
+      raw: `{key: ${padding}}x`,
+      ending: "",
+      args: "C",
+      name: "key",
+    };
+    const metaLine = {
+      type: "directive" as const,
+      raw: `{meta: key ${padding}}x`,
+      ending: "",
+      args: "key C",
+      name: "meta",
+    };
+    const transposed = transpose({ source: "", lines: [keyLine, metaLine] }, 2);
+    expect(transposed.lines[0]?.raw).toBe(keyLine.raw);
+    expect(transposed.lines[1]?.raw).toBe(metaLine.raw);
+  }, 500);
 });

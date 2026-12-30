@@ -40,7 +40,6 @@ export interface SongSection {
 }
 
 const linePattern = /([^\r\n]*)(\r\n|\n\r|\r|\n|$)/g;
-const directivePattern = /^\s*\{\s*([^\s:{}]+)(?:\s*:\s*|\s+)?(.*?)\s*\}\s*$/i;
 const escapedChordProCharacters = new Set(["\\", "[", "]", "{", "}", "#"]);
 const sectionShortcuts: Record<string, string> = {
   sov: "start_of_verse",
@@ -74,8 +73,213 @@ const nonSplittableSections = new Set([
   "tab",
   ...delegatedEnvironments,
 ]);
-const attributesOnlyPattern =
-  /^(?:[a-z_][a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|\S+)(?:\s+|$))+$/i;
+
+interface ParsedDirective {
+  name: string;
+  rawName: string;
+  args: string;
+  valueStart: number;
+  valueEnd: number;
+  hasSeparator: boolean;
+}
+
+function isWhitespace(character: string | undefined): boolean {
+  return character !== undefined && character.trim() === "";
+}
+
+function skipWhitespace(text: string, index: number): number {
+  let cursor = index;
+  while (isWhitespace(text[cursor])) cursor += 1;
+  return cursor;
+}
+
+function readSeparator(
+  text: string,
+  index: number,
+): { end: number; present: boolean } {
+  let cursor = skipWhitespace(text, index);
+  if (text[cursor] === ":") {
+    cursor = skipWhitespace(text, cursor + 1);
+    return { end: cursor, present: true };
+  }
+  if (cursor > index) return { end: cursor, present: true };
+  return { end: index, present: false };
+}
+
+function parseDirective(text: string): ParsedDirective | undefined {
+  let cursor = skipWhitespace(text, 0);
+  if (text[cursor] !== "{") return undefined;
+  cursor = skipWhitespace(text, cursor + 1);
+  const nameStart = cursor;
+  while (
+    cursor < text.length &&
+    !isWhitespace(text[cursor]) &&
+    text[cursor] !== ":" &&
+    text[cursor] !== "{" &&
+    text[cursor] !== "}"
+  )
+    cursor += 1;
+  if (cursor === nameStart) return undefined;
+  const name = text.slice(nameStart, cursor).toLowerCase();
+  const separator = readSeparator(text, cursor);
+  const valueStart = separator.end;
+
+  let end = text.length;
+  while (end > 0 && isWhitespace(text[end - 1])) end -= 1;
+  if (end === 0 || text[end - 1] !== "}") return undefined;
+  const closeIndex = end - 1;
+  if (closeIndex < valueStart) return undefined;
+  let valueEnd = closeIndex;
+  while (valueEnd > valueStart && isWhitespace(text[valueEnd - 1]))
+    valueEnd -= 1;
+
+  return {
+    name,
+    rawName: text.slice(nameStart, cursor),
+    args: text.slice(valueStart, valueEnd),
+    valueStart,
+    valueEnd,
+    hasSeparator: separator.present,
+  };
+}
+
+function isRegexWordCharacter(character: string | undefined): boolean {
+  if (!character) return false;
+  const code = character.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    character === "_"
+  );
+}
+
+function readKeyValueStart(
+  text: string,
+  start: number,
+  key: string,
+  allowLeadingWhitespace: boolean,
+): number | undefined {
+  const keyStart = allowLeadingWhitespace ? skipWhitespace(text, start) : start;
+  if (text.slice(keyStart, keyStart + key.length).toLowerCase() !== key)
+    return undefined;
+  const separator = readSeparator(text, keyStart + key.length);
+  if (isRegexWordCharacter(text[keyStart + key.length]) || !separator.present)
+    return undefined;
+  return separator.end;
+}
+
+function replaceValuePreservingEdges(
+  value: string,
+  replacement: string,
+): string {
+  let start = 0;
+  while (isWhitespace(value[start])) start += 1;
+  let end = value.length;
+  while (end > start && isWhitespace(value[end - 1])) end -= 1;
+  return `${value.slice(0, start)}${replacement}${value.slice(end)}`;
+}
+
+function isAsciiLetter(character: string | undefined): boolean {
+  if (!character) return false;
+  const code = character.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isAsciiDigit(character: string | undefined): boolean {
+  if (!character) return false;
+  const code = character.charCodeAt(0);
+  return code >= 48 && code <= 57;
+}
+
+function isAttributeKeyStart(character: string | undefined): boolean {
+  return isAsciiLetter(character) || character === "_";
+}
+
+function isAttributeKeyPart(character: string | undefined): boolean {
+  return (
+    isAsciiLetter(character) ||
+    isAsciiDigit(character) ||
+    character === "_" ||
+    character === "-"
+  );
+}
+
+function isAttributesOnly(value: string): boolean {
+  let index = 0;
+  let count = 0;
+  while (index < value.length) {
+    if (!isAttributeKeyStart(value[index])) return false;
+    index += 1;
+    while (isAttributeKeyPart(value[index])) index += 1;
+    index = skipWhitespace(value, index);
+    if (value[index] !== "=") return false;
+    index = skipWhitespace(value, index + 1);
+    if (index >= value.length) return false;
+
+    const quote = value[index];
+    if (quote === '"' || quote === "'") {
+      const end = value.indexOf(quote, index + 1);
+      if (
+        end >= 0 &&
+        (end + 1 === value.length || isWhitespace(value[end + 1]))
+      ) {
+        index = end + 1;
+      } else {
+        while (index < value.length && !isWhitespace(value[index])) index += 1;
+      }
+    } else {
+      const valueStart = index;
+      while (index < value.length && !isWhitespace(value[index])) index += 1;
+      if (index === valueStart) return false;
+    }
+    if (index < value.length && !isWhitespace(value[index])) return false;
+    index = skipWhitespace(value, index);
+    count += 1;
+  }
+  return count > 0;
+}
+
+function extractLabelValue(text: string): string | undefined {
+  for (let index = 0; index < text.length; index += 1) {
+    if (index > 0 && !isWhitespace(text[index - 1])) continue;
+    if (!text.startsWith("label", index)) continue;
+    let cursor = skipWhitespace(text, index + "label".length);
+    if (text[cursor] !== "=") continue;
+    cursor = skipWhitespace(text, cursor + 1);
+    if (cursor >= text.length) continue;
+    const quote = text[cursor];
+    if (quote === '"' || quote === "'") {
+      const end = text.indexOf(quote, cursor + 1);
+      if (end >= 0) return text.slice(cursor + 1, end);
+    }
+    const valueStart = cursor;
+    while (cursor < text.length && !isWhitespace(text[cursor])) cursor += 1;
+    if (cursor > valueStart) return text.slice(valueStart, cursor);
+  }
+  return undefined;
+}
+
+function stripLeadingLabelAssignment(value: string): string {
+  if (!value.startsWith("label")) return value;
+  let cursor = skipWhitespace(value, "label".length);
+  if (value[cursor] !== "=") return value;
+  cursor = skipWhitespace(value, cursor + 1);
+  return value.slice(cursor);
+}
+
+function rewriteParsedDirectiveValue(
+  raw: string,
+  valueStart: number,
+  valueEnd: number,
+  replacement: string,
+): string {
+  const value = raw.slice(valueStart, valueEnd);
+  return `${raw.slice(0, valueStart)}${replaceValuePreservingEdges(
+    value,
+    replacement,
+  )}${raw.slice(valueEnd)}`;
+}
 
 function sectionDirectiveName(line: ChordProLine): string | undefined {
   return line.type === "directive" && line.name
@@ -196,15 +400,14 @@ function escapeChordProChord(value: string): string {
 }
 
 function parseLine(raw: string, ending: string): ChordProLine {
-  const trimmed = raw.trim();
-  const directive = directivePattern.exec(trimmed);
+  const directive = parseDirective(raw.trim());
   if (directive)
     return {
       type: "directive",
       raw,
       ending,
-      name: directive[1]!.toLowerCase(),
-      args: directive[2] ?? "",
+      name: directive.name,
+      args: directive.args,
     };
   if (raw.startsWith("#")) return { type: "comment", raw, ending };
   if (!raw.trim()) return { type: "empty", raw, ending };
@@ -247,8 +450,8 @@ export function parse(text: string): ChordProSong {
     const raw = match[1] ?? "";
     const ending = match[2] ?? "";
     if (activeDelegated) {
-      const directive = directivePattern.exec(raw.trim());
-      const directiveName = directive?.[1]?.toLowerCase();
+      const directive = parseDirective(raw.trim());
+      const directiveName = directive?.name;
       const canonical = directiveName
         ? (sectionShortcuts[directiveName] ?? directiveName)
         : undefined;
@@ -264,7 +467,7 @@ export function parse(text: string): ChordProSong {
           raw,
           ending,
           name: directiveName,
-          args: directive![2] ?? "",
+          args: directive?.args ?? "",
         });
       } else {
         lines.push({
@@ -291,8 +494,8 @@ export function format(song: ChordProSong): string {
 }
 
 function directiveLine(name: string, args: string): string {
-  const match = directivePattern.exec(name);
-  return `${match ? match[1] : name}:${args}`.trim();
+  const parsed = parseDirective(name);
+  return `${parsed?.rawName ?? name}:${args}`.trim();
 }
 
 export function metadata(song: ChordProSong): SongMetadata {
@@ -512,15 +715,9 @@ function extractSections(song: ChordProSong): SongSection[] {
     const end = name ? endPattern.exec(name) : null;
 
     if (start) {
-      const labelMatch =
-        /(?:^|\s)label\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(args);
       const directiveLabel =
-        labelMatch?.[1] ??
-        labelMatch?.[2] ??
-        labelMatch?.[3] ??
-        (attributesOnlyPattern.test(args)
-          ? ""
-          : args.replace(/^\s*label\s*=\s*/, ""));
+        extractLabelValue(args) ??
+        (isAttributesOnly(args) ? "" : stripLeadingLabelAssignment(args));
       const trailingLabel = closeOpen(i - 1, "start", Boolean(directiveLabel));
       flushParagraph();
       const label = directiveLabel || trailingLabel || pendingComment?.label;
@@ -783,40 +980,48 @@ export function transpose(
       const key = (line.args ?? "").trim();
       if (!key) return line;
       const transposedKey = transposeChord(key, semitones, options);
-      const raw = line.raw.replace(
-        /^(\s*\{\s*key\b(?:\s*:\s*|\s+))(.*?)(\s*\}\s*)$/i,
-        (_whole, prefix: string, value: string, suffix: string) => {
-          const leading = /^\s*/.exec(value)?.[0] ?? "";
-          const trailing = /\s*$/.exec(value)?.[0] ?? "";
-          return `${prefix}${leading}${transposedKey}${trailing}${suffix}`;
-        },
-      );
+      const parsed = parseDirective(line.raw);
+      const raw =
+        parsed?.name === "key" && parsed.hasSeparator
+          ? rewriteParsedDirectiveValue(
+              line.raw,
+              parsed.valueStart,
+              parsed.valueEnd,
+              transposedKey,
+            )
+          : line.raw;
       return { ...line, args: transposedKey, raw };
     }
     if (line.type === "directive" && line.name === "meta") {
-      const argsMatch = /^(key\b(?:\s*:\s*|\s+))(.*)$/i.exec(line.args ?? "");
-      if (!argsMatch) return line;
-      const key = argsMatch[2]!.trim();
+      const args = line.args ?? "";
+      const argsValueStart = readKeyValueStart(args, 0, "key", false);
+      if (argsValueStart === undefined) return line;
+      const key = args.slice(argsValueStart).trim();
       if (!key) return line;
       const transposedKey = transposeChord(key, semitones, options);
-      const replaceValue = (value: string) => {
-        const leading = /^\s*/.exec(value)?.[0] ?? "";
-        const trailing = /\s*$/.exec(value)?.[0] ?? "";
-        return `${leading}${transposedKey}${trailing}`;
-      };
-      const raw = line.raw.replace(
-        /^(\s*\{\s*meta\b(?:\s*:\s*|\s+))(\s*key\b(?:\s*:\s*|\s+))(.*?)(\s*\}\s*)$/i,
-        (
-          _whole,
-          prefix: string,
-          keyPrefix: string,
-          value: string,
-          suffix: string,
-        ) => `${prefix}${keyPrefix}${replaceValue(value)}${suffix}`,
-      );
+      const parsed = parseDirective(line.raw);
+      let raw = line.raw;
+      if (parsed?.name === "meta" && parsed.hasSeparator) {
+        const rawValueStart = readKeyValueStart(
+          line.raw,
+          parsed.valueStart,
+          "key",
+          true,
+        );
+        if (rawValueStart !== undefined)
+          raw = rewriteParsedDirectiveValue(
+            line.raw,
+            rawValueStart,
+            parsed.valueEnd,
+            transposedKey,
+          );
+      }
       return {
         ...line,
-        args: `${argsMatch[1]}${replaceValue(argsMatch[2]!)}`,
+        args: `${args.slice(0, argsValueStart)}${replaceValuePreservingEdges(
+          args.slice(argsValueStart),
+          transposedKey,
+        )}`,
         raw,
       };
     }
