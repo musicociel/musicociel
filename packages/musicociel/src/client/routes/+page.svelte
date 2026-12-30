@@ -93,6 +93,13 @@
       (apiConfig.superuser || apiConfig.rights.server.includes("admin")),
     ),
   );
+  const canCreateLibraries = $derived(
+    Boolean(
+      apiConfig?.features.account &&
+      (apiConfig.superuser ||
+        apiConfig.rights.server.includes("createLibraries")),
+    ),
+  );
 
   function canEditLibrary(name: string): boolean {
     const library = libraries.find((item) => item.name === name);
@@ -423,10 +430,8 @@
     loading = false;
   }
 
-  async function syncSpecificLibrary(
-    library: LibraryHead & { enabled: boolean },
-  ) {
-    if (!library.enabled || loading || syncing) return;
+  async function syncSpecificLibrary(library: LibraryHead) {
+    if (loading || syncing) return;
     syncing = library.name;
     error = "";
     try {
@@ -456,7 +461,7 @@
 
   async function createLibrary(event: Event) {
     event.preventDefault();
-    if (!canManageLibraries || libraryActionBusy) return;
+    if (!canCreateLibraries || libraryActionBusy) return;
     libraryActionBusy = true;
     libraryActionError = "";
     try {
@@ -485,33 +490,6 @@
       await refresh();
     } catch {
       libraryActionError = m.libraryCreateFailed();
-    } finally {
-      libraryActionBusy = false;
-    }
-  }
-
-  async function changeLibraryVisibility(library: LibraryHead) {
-    if (
-      !canManageLibraries ||
-      library.source !== "managed" ||
-      libraryActionBusy
-    )
-      return;
-    libraryActionBusy = true;
-    libraryActionError = "";
-    try {
-      const response = await elevatedFetch(
-        `/api/libraries/${encodeURIComponent(library.name)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ public: !library.public }),
-        },
-      );
-      if (!response.ok) throw new Error("Could not update library visibility");
-      await refresh();
-    } catch {
-      libraryActionError = m.libraryPublicUpdateFailed();
     } finally {
       libraryActionBusy = false;
     }
@@ -721,7 +699,7 @@
         onchange={(event) => void handleFolderInputChange(event)}
       />
     {/if}
-    {#if canManageLibraries}
+    {#if canCreateLibraries}
       <Button
         icon={Plus}
         variant="secondary"
@@ -926,7 +904,7 @@
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!library.enabled || loading || Boolean(syncing)}
+                  disabled={loading || Boolean(syncing)}
                   class={menuItemClass}
                   onclick={() => void syncSpecificLibrary(library)}
                 >
@@ -942,17 +920,6 @@
                     {m.access()}
                   </button>
                   {#if library.source === "managed" && canManageLibraries}
-                    {#if library.public}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={libraryActionBusy}
-                        class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
-                        onclick={() => void changeLibraryVisibility(library)}
-                      >
-                        {m.makePrivate()}
-                      </button>
-                    {/if}
                     <button
                       type="button"
                       role="menuitem"
@@ -962,10 +929,6 @@
                     >
                       {m.removeLibrary()}
                     </button>
-                  {:else if library.source === "cli"}
-                    <p class="px-3 py-2 text-xs text-neutral-500">
-                      {m.configuredOnCommandLine()}
-                    </p>
                   {/if}
                 {/if}
               </Menu>

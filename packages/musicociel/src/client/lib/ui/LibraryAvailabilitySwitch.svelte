@@ -15,13 +15,8 @@
   const enabled = $derived(isLibraryEnabled(id));
 </script>
 
-<div class="flex shrink-0 items-center gap-1.5">
-  <Switch
-    checked={enabled}
-    ariaLabel={m.useLibraryNamedOnThisDevice({ name })}
-    onChange={(value) => setLibraryEnabled(id, value)}
-  />
-  <span class="hidden text-xs text-neutral-500 sm:inline dark:text-neutral-400">
-    {m.useLibraryOnThisDevice()}
-  </span>
-</div>
+<Switch
+  checked={enabled}
+  ariaLabel={m.includeLibraryInSearchResults({ name })}
+  onChange={(value) => setLibraryEnabled(id, value)}
+/>

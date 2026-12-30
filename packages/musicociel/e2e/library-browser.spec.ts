@@ -137,7 +137,7 @@ test("home lists libraries and buttons without a song table", async ({
   ).toBeVisible();
 });
 
-test("library availability excludes search and sync, and a library can sync alone", async ({
+test("library availability excludes search and automatic sync, and a library can sync alone", async ({
   page,
   server,
 }) => {
@@ -154,7 +154,7 @@ test("library availability excludes search and sync, and a library can sync alon
 
   const card = page.getByRole("region", { name: "e2e", exact: true });
   const availability = card.getByRole("switch", {
-    name: "Use e2e on this device",
+    name: "Include e2e in search results",
     exact: true,
   });
   const openSyncItem = async () => {
@@ -167,6 +167,13 @@ test("library availability excludes search and sync, and a library can sync alon
     });
   };
   await expect(availability).toHaveAttribute("aria-checked", "true");
+  await expect(availability).toHaveAttribute(
+    "title",
+    "Include e2e in search results",
+  );
+  await expect(
+    card.getByText("Include e2e in search results", { exact: true }),
+  ).toHaveCount(0);
   const syncOne = await openSyncItem();
   await expect(syncOne).toBeEnabled();
 
@@ -196,7 +203,14 @@ test("library availability excludes search and sync, and a library can sync alon
   await expect(availability).toHaveAttribute("aria-checked", "false");
   await expect(card.getByText("Disabled", { exact: true })).toBeVisible();
   const disabledSyncOne = await openSyncItem();
-  await expect(disabledSyncOne).toBeDisabled();
+  await expect(disabledSyncOne).toBeEnabled();
+  const disabledPublication = page.waitForResponse(
+    "**/api/libraries/e2e/publication.json",
+  );
+  const beforeDisabledSync = publicationRequests;
+  await disabledSyncOne.click();
+  await disabledPublication;
+  expect(publicationRequests).toBe(beforeDisabledSync + 1);
   await page.keyboard.press("Escape");
 
   publicationRequests = 0;

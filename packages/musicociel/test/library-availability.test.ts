@@ -1,4 +1,4 @@
-import type { PublicationStore } from "@musicociel/publication/client";
+import { MemoryPublicationStore } from "@musicociel/publication/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   disabledLibrariesStorageKey,
@@ -41,19 +41,32 @@ describe("library availability", () => {
     expect(localStorage.getItem(disabledLibrariesStorageKey)).toBeNull();
   });
 
-  it("does not synchronize a disabled library", async () => {
+  it("synchronizes a disabled library when explicitly requested", async () => {
     vi.stubGlobal("localStorage", memoryStorage());
     writeDisabledLibraries(["songs"]);
-    const fetcher = vi.fn() as unknown as typeof fetch;
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            format: 1,
+            version: "a".repeat(40),
+            files: [],
+          }),
+          { status: 200 },
+        ),
+    ) as unknown as typeof fetch;
 
     await syncLibraryPublication(
       { name: "songs" },
-      {} as PublicationStore,
+      new MemoryPublicationStore(),
       "http://musicociel.test",
       fetcher,
     );
 
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledWith(
+      new URL("http://musicociel.test/api/libraries/songs/publication.json"),
+      { cache: "no-cache" },
+    );
   });
 
   it("ignores malformed or non-string persisted values", () => {

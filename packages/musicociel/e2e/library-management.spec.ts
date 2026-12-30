@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { BrowserContext } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  addUserViaAccess,
   appUrl,
   authenticateAsAdmin,
   createGuestPass,
@@ -13,6 +14,7 @@ import {
   phoneViewport,
   redeemGuestPass,
   gotoApp,
+  signIn,
   waitForAppUrl,
 } from "./helpers.js";
 
@@ -38,6 +40,42 @@ test("signed-in accounts hide the editable device name menu row", async ({
   await expect(menu.getByRole("button", { name: /^Device name/u })).toHaveCount(
     0,
   );
+});
+
+test("users with createLibraries see the add-library action", async ({
+  browser,
+  emptyServer,
+  page,
+}) => {
+  const username = "library-creator";
+  const password = "library-creator-password";
+  await authenticateAsAdmin(page, emptyServer);
+  const userId = await addUserViaAccess(page, emptyServer, {
+    username,
+    name: "Library Creator",
+    password,
+  });
+  const grant = await page
+    .context()
+    .request.put(`${emptyServer.localUrl}/api/auth/grants`, {
+      data: {
+        subject: `user:${userId}`,
+        scope: "server",
+        roles: ["createLibraries"],
+      },
+    });
+  expect(grant.ok()).toBe(true);
+
+  const userContext = await browser.newContext();
+  try {
+    const userPage = await userContext.newPage();
+    await signIn(userPage, emptyServer.localUrl, username, password);
+    await expect(
+      userPage.getByRole("button", { name: "Add a library", exact: true }),
+    ).toBeVisible();
+  } finally {
+    await userContext.close();
+  }
 });
 
 test("private library links, song and setlist deletion, author, and removal", async ({
@@ -92,8 +130,12 @@ test("private library links, song and setlist deletion, author, and removal", as
 
   await gotoApp(page, emptyServer.localUrl);
   await openLibraryActions(page, "private");
+  await expect(page.getByRole("menuitem")).toHaveCount(3);
   await expect(
     page.getByRole("menuitem", { name: "Make public", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("menuitem", { name: "Make private", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Access", exact: true }).click();
   await expect(
@@ -300,7 +342,9 @@ test("captures library-management sheets and the private plus CLI home", async (
     });
   }
   await openLibraryActions(page, "e2e");
-  await expect(page.getByText("Configured on the command line")).toBeVisible();
+  await expect(
+    page.getByText("Configured on the command line", { exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("menuitem", { name: "Make private", exact: true }),
   ).toHaveCount(0);

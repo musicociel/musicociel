@@ -14,6 +14,7 @@
     type ProjectorSettings,
   } from "#lib/projector-options";
   import { syncLibraryPublication } from "#lib/library";
+  import { isLibraryEnabledLocally } from "#lib/library-availability";
   import * as m from "#lib/paraglide/messages.js";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
 
@@ -77,7 +78,9 @@
         setBackgroundUrl("");
         return;
       }
-      await syncLibraryPublication(library, store, location.origin, fetch);
+      if (isLibraryEnabledLocally(library.name)) {
+        await syncLibraryPublication(library, store, location.origin, fetch);
+      }
       const file = await store.get(background.path);
       setBackgroundUrl(
         file
@@ -117,12 +120,14 @@
         libraries.map(async (library) => {
           const store = new BrowserPublicationStore(library.name);
           try {
-            await syncLibraryPublication(
-              library,
-              store,
-              location.origin,
-              fetch,
-            );
+            if (isLibraryEnabledLocally(library.name)) {
+              await syncLibraryPublication(
+                library,
+                store,
+                location.origin,
+                fetch,
+              );
+            }
             return (await store.list())
               .filter((path) => /\.(?:png|jpe?g|webp|gif|svg)$/iu.test(path))
               .map((path) => ({ library: library.name, path }));
