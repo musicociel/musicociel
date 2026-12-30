@@ -43,7 +43,7 @@ function mailToken(raw: string, purpose: "verify" | "reset"): string {
             )
         : encodedBody;
   const match = text.match(
-    new RegExp(`[?&]${purpose}=([A-Za-z0-9_-]{43})`, "u"),
+    new RegExp(`[?&]${purpose}=([A-Za-z0-9_-]{64})`, "u"),
   );
   if (!match?.[1]) throw new Error(`No ${purpose} token in captured e-mail`);
   return match[1];

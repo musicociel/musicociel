@@ -202,7 +202,9 @@ Canonical join links are server URLs, not application hash routes:
 
 Users can mint PATs from `/auth/account` only when they effectively hold at least one `patAllowed` scope/role. If no PAT-eligible right is available, the PAT section is hidden.
 
-A PAT can be unrestricted within the user's PAT-eligible effective rights or narrowed to selected scopes/roles. PATs are strictly data/API credentials: they can never mutate auth state, accounts, groups, invites, pass links, devices, locks, or Display Group assignments, and every authorization check additionally requires `patAllowed(scope, role)`.
+A PAT can be unrestricted within the user's PAT-eligible effective rights or narrowed to selected scopes/roles. The account page shows each token's stored permissions and can prefill the creation form with the same permission set when a replacement token is needed. Server administrators can inspect every active PAT, including its owner and permissions, from `/auth/tokens` and revoke any of them; ordinary users can list and revoke only their own tokens. PATs are strictly data/API credentials: they can never mutate auth state, accounts, groups, invites, pass links, devices, locks, or Display Group assignments, and every authorization check additionally requires `patAllowed(scope, role)`.
+
+Generated bearer secrets (PATs, password/e-mail tokens, invite and temporary-access secrets, pairing secrets, device credentials, and OIDC transaction secrets) use 48 random bytes.
 
 ---
 
@@ -228,6 +230,7 @@ Canonical server-served pages are:
 - `/auth/access` — searchable list of manageable concrete scopes and “All …” scope-family entries;
 - `/auth/access-locks` — administrator access-lock management;
 - `/auth/users` — user search, creation, password-policy settings, and user detail management;
+- `/auth/tokens` — administrator inventory of active PATs with owners, permissions, usage, expiration, and revocation;
 - `/auth/groups` — group search, creation, membership, and group detail management;
 - `/auth/devices` — device inventory, pairing/reconnect, credential disconnect, rights, groups, and deletion;
 - `/auth/invites` — invite creation and editable usage, expiration, rights, groups, and status;

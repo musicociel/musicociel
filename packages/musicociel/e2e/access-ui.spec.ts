@@ -116,6 +116,86 @@ test("entity management pages, pagination, and device pairing", async ({
   expect(tokenLabelBox?.height ?? 0).toBeLessThanOrEqual(48);
   await capture(page, "account.png");
 
+  await page
+    .getByLabel("Token label", { exact: true })
+    .fill("UI automation token");
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await expect(page.getByText("Token created", { exact: true })).toBeVisible();
+  const createdTokenValue = await page
+    .locator("input[readonly]")
+    .first()
+    .inputValue();
+  expect(createdTokenValue.startsWith("mcpat_")).toBe(true);
+  expect(createdTokenValue).toHaveLength("mcpat_".length + 64);
+  await page
+    .getByRole("button", { name: "Create similar", exact: true })
+    .first()
+    .click();
+  await expect(
+    page.getByText("Token permissions copied into the creation form.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Token label", { exact: true })).toHaveValue(
+    "UI automation token",
+  );
+
+  await page
+    .getByLabel("Token label", { exact: true })
+    .fill("Scoped automation token");
+  await page.getByLabel("All PAT-eligible rights", { exact: true }).uncheck();
+  const permissionBoxes = page.locator("fieldset input[type='checkbox']");
+  await permissionBoxes.nth(0).check();
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await expect(page.getByText("Token created", { exact: true })).toBeVisible();
+  await permissionBoxes.nth(0).uncheck();
+  await permissionBoxes.nth(1).check();
+  const scopedTokenRow = page
+    .locator("li")
+    .filter({ hasText: "Scoped automation token" })
+    .first();
+  await scopedTokenRow
+    .getByRole("button", { name: "Create similar", exact: true })
+    .click();
+  await expect(
+    page.getByText("Token permissions copied into the creation form.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(permissionBoxes.nth(0)).toBeChecked();
+  await expect(permissionBoxes.nth(1)).not.toBeChecked();
+  await capture(page, "account-pat-permissions.png");
+
+  await gotoApp(page, `${server.localUrl}/auth/tokens`);
+  await expect(
+    page.getByRole("heading", {
+      name: "Personal access tokens",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("UI automation token", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Scoped automation token", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Guest", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText("All PAT-eligible rights", { exact: true }).first(),
+  ).toBeVisible();
+  await capture(page, "admin-tokens.png");
+  await page
+    .locator("li")
+    .filter({ hasText: "UI automation token" })
+    .first()
+    .getByRole("button", { name: "Revoke", exact: true })
+    .click();
+  await answerConfirmDialog(page, "Revoke", "Revoke");
+  await expect(page.getByText("Token revoked.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("UI automation token", { exact: true }),
+  ).toHaveCount(0);
+
   await gotoApp(page, `${server.localUrl}/auth/users`);
   await page.getByRole("button", { name: "Create user", exact: true }).click();
   const createUserForm = page.locator("form").first();
@@ -295,6 +375,7 @@ test("entity management pages, pagination, and device pairing", async ({
     await page.setViewportSize({ width, height });
     for (const [path, file] of [
       ["/auth/users", "users"],
+      ["/auth/tokens", "tokens"],
       ["/auth/groups", "groups"],
       ["/auth/invites", "invites"],
       ["/auth/devices", "devices"],

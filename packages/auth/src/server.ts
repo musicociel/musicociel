@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -54,6 +54,7 @@ import {
   type PatScope,
   type Principal,
 } from "./index.js";
+import { randomSecurityToken } from "./security-tokens.js";
 import { paginate, parsePageParams } from "./pagination.js";
 import { authMutationRequiresElevation } from "./elevation.js";
 import {
@@ -422,7 +423,7 @@ function randomId(): string {
 }
 
 function randomSecret(): string {
-  return randomBytes(24).toString("base64url");
+  return randomSecurityToken();
 }
 
 interface BlockedRole {
@@ -2640,7 +2641,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
   async function createDeviceAsSystem(
     label: string,
   ): Promise<{ token: string; device: DeviceInfo }> {
-    const token = randomBytes(32).toString("base64url");
+    const token = randomSecurityToken();
     const now = new Date(nowMs()).toISOString();
     const record: DeviceRecord = {
       id: randomId(),
@@ -2745,7 +2746,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
     if (!pairing || pairing.used || isExpired(pairing.expires))
       return { ok: false, status: 404, error: "invalid_pairing" };
 
-    const token = randomBytes(32).toString("base64url");
+    const token = randomSecurityToken();
     const now = new Date(nowMs()).toISOString();
 
     if (pairing.reconnectDeviceId) {

@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CookieSigner } from "./cookies.js";
 import type { AdminFileStore } from "./store.js";
+import { randomSecurityToken } from "./security-tokens.js";
 import {
   createDirFileStore,
   diffEntityChanges,
@@ -720,7 +721,7 @@ export async function createAccountStore(
       if (!Number.isFinite(input.expiresInMs) || input.expiresInMs <= 0) {
         throw new Error("Token expiry must be a positive duration");
       }
-      const token = randomBytes(32).toString("base64url");
+      const token = randomSecurityToken();
       return serialize(async () => {
         const owner = findById(input.userId);
         if (
@@ -1280,7 +1281,7 @@ export async function createAccountStore(
     async createPat(input) {
       const label = input.label.trim();
       if (!label) throw new Error("Token label is required");
-      const rawSecret = randomBytes(32).toString("base64url");
+      const rawSecret = randomSecurityToken();
       const token = `${PAT_PREFIX}${rawSecret}`;
       const prefix = token.slice(0, PAT_PREFIX.length + 6);
       const hash = sha256Hex(token);

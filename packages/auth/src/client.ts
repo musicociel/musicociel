@@ -8,6 +8,7 @@ import {
   type ManagedPassInfo,
   type PassInfo,
   type PassGrant,
+  type PatInfo,
   type PatScope,
   type TokenStore,
   type AccountUserInfo,
@@ -18,6 +19,8 @@ export type {
   DeviceInfo,
   GroupInfo,
   ManagedPassInfo,
+  PatInfo,
+  PatScope,
   TokenStore,
 } from "./index.js";
 export { MemoryTokenStore } from "./index.js";
@@ -65,17 +68,6 @@ export interface InviteInfo {
   disabled: boolean;
   created: string;
   createdBy: string;
-}
-
-export interface PatInfo {
-  id: string;
-  label: string;
-  prefix: string;
-  created: string;
-  lastUsed?: string;
-  expiresAt?: string;
-  revoked?: boolean;
-  scopes?: PatScope[];
 }
 
 export interface DirectoryEntryInfo {
@@ -242,8 +234,10 @@ export function createAuthClient(options: AuthClientOptions = {}) {
         `/me/identities/${encode(provider)}/${encode(subject)}`,
       );
     },
-    listTokens() {
-      return request<PatInfo[]>("GET", "/tokens");
+    listTokens(query?: { all?: boolean }) {
+      return request<PatInfo[]>("GET", "/tokens", undefined, {
+        all: query?.all ? "1" : undefined,
+      });
     },
     createToken(input: {
       label: string;

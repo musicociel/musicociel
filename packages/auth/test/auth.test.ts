@@ -279,6 +279,7 @@ describe("@musicociel/auth generic engine", () => {
       grants: [{ scope: "session:sun", roles: ["operator"] }],
       expiresInMinutes: 60,
     });
+    expect(Buffer.from(passLink.secret, "base64url")).toHaveLength(48);
     const redeemed = await auth.redeemPass(passLink.secret, {});
     expect(redeemed.ok).toBe(true);
     if (!redeemed.ok) return;
@@ -337,9 +338,11 @@ describe("@musicociel/auth generic engine", () => {
         { scope: "displayGroup:main", roles: ["cast"] },
       ],
     });
+    expect(Buffer.from(pairing.secret, "base64url")).toHaveLength(48);
     const first = await auth.redeemPairing(pairing.secret, {});
     expect(first.ok).toBe(true);
     if (!first.ok) return;
+    expect(Buffer.from(first.token, "base64url")).toHaveLength(48);
     // 1-use pairing cannot be redeemed twice
     expect((await auth.redeemPairing(pairing.secret, {})).ok).toBe(false);
 
@@ -1076,10 +1079,11 @@ describe("@musicociel/auth generic engine", () => {
     const admin = userPrincipal("admin");
     await auth.grantSystem(userSubject("admin"), "server", ["admin"]);
     await auth.createGroup(admin, "Choir");
-    await auth.createInvite(admin, {
+    const invite = await auth.createInvite(admin, {
       label: "Choir invite",
       grants: [{ scope: "auth", roles: ["localPassword"] }],
     });
+    expect(Buffer.from(invite.secret, "base64url")).toHaveLength(48);
     await auth.createDeviceAsSystem("Legacy device");
 
     const server = createServer(async (req, res) => {

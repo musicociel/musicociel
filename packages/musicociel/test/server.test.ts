@@ -1043,6 +1043,130 @@ describe("Musicociel server", () => {
     }
   });
 
+  it("lists PAT owners and permissions for administrators and lets them revoke tokens", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-pat-admin-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie: adminCookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: adminCookie,
+    };
+
+    const createdUser = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: "token-member",
+        name: "Token Member",
+        password: "member-password-123",
+      }),
+    });
+    expect(createdUser.status).toBe(201);
+
+    const memberLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "token-member",
+        password: "member-password-123",
+      }),
+    });
+    expect(memberLogin.status).toBe(200);
+    const memberCookie = memberLogin.headers.get("set-cookie")?.split(";")[0];
+    expect(memberCookie).toBeDefined();
+    const memberHeaders = {
+      "Content-Type": "application/json",
+      Cookie: memberCookie ?? "",
+    };
+
+    const memberTokenResponse = await fetch(`${baseUrl}/api/auth/tokens`, {
+      method: "POST",
+      headers: memberHeaders,
+      body: JSON.stringify({ label: "Member automation" }),
+    });
+    expect(memberTokenResponse.status).toBe(201);
+    const memberToken = (await memberTokenResponse.json()) as {
+      token: string;
+      pat: { id: string; userId: string };
+    };
+    expect(memberToken.token).toHaveLength("mcpat_".length + 64);
+
+    const adminTokenResponse = await fetch(`${baseUrl}/api/auth/tokens`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        label: "Admin library sync",
+        scopes: [{ scope: "library:hymns", rights: ["viewer", "git_pull"] }],
+      }),
+    });
+    expect(adminTokenResponse.status).toBe(201);
+    const adminToken = (await adminTokenResponse.json()) as {
+      pat: { id: string };
+    };
+
+    const adminListResponse = await fetch(`${baseUrl}/api/auth/tokens?all=1`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(adminListResponse.status).toBe(200);
+    const adminList = (await adminListResponse.json()) as Array<{
+      id: string;
+      label: string;
+      userId: string;
+      userName?: string;
+      scopes?: Array<{ scope: string; rights: string[] }>;
+    }>;
+    const listedMemberToken = adminList.find(
+      (token) => token.id === memberToken.pat.id,
+    );
+    expect(listedMemberToken?.userName).toBe("Token Member");
+    expect(listedMemberToken?.userId).toBe(memberToken.pat.userId);
+    const listedAdminToken = adminList.find(
+      (token) => token.id === adminToken.pat.id,
+    );
+    expect(listedAdminToken?.userName).toBe("Admin");
+    expect(listedAdminToken?.scopes).toEqual([
+      { scope: "library:hymns", rights: ["viewer", "git_pull"] },
+    ]);
+
+    const memberListResponse = await fetch(`${baseUrl}/api/auth/tokens?all=1`, {
+      headers: { Cookie: memberCookie ?? "" },
+    });
+    expect(memberListResponse.status).toBe(200);
+    const memberList = (await memberListResponse.json()) as Array<{
+      id: string;
+    }>;
+    expect(memberList.map((token) => token.id)).toEqual([memberToken.pat.id]);
+
+    const memberRevokeAdmin = await fetch(
+      `${baseUrl}/api/auth/tokens/${encodeURIComponent(adminToken.pat.id)}`,
+      { method: "DELETE", headers: { Cookie: memberCookie ?? "" } },
+    );
+    expect(memberRevokeAdmin.status).toBe(404);
+
+    const adminRevokeMember = await fetch(
+      `${baseUrl}/api/auth/tokens/${encodeURIComponent(memberToken.pat.id)}`,
+      { method: "DELETE", headers: { Cookie: adminCookie } },
+    );
+    expect(adminRevokeMember.status).toBe(200);
+    const afterRevokeResponse = await fetch(
+      `${baseUrl}/api/auth/tokens?all=1`,
+      { headers: { Cookie: adminCookie } },
+    );
+    const afterRevoke = (await afterRevokeResponse.json()) as Array<{
+      id: string;
+    }>;
+    expect(afterRevoke.map((token) => token.id)).not.toContain(
+      memberToken.pat.id,
+    );
+  });
+
   it("updates the current account and rejects PAT access to profile changes", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-account-"));
     directories.push(dataDir);

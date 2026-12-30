@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { SECURITY_TOKEN_BYTES } from "./security-tokens.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -88,7 +89,7 @@ export async function loadOrCreateCookieSecret(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const secret = randomBytes(32);
+  const secret = randomBytes(SECURITY_TOKEN_BYTES);
   await mkdir(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
   await writeFile(tmp, secret.toString("hex"), {

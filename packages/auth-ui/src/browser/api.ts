@@ -89,7 +89,8 @@ export interface Bootstrap {
     | "groups"
     | "devices"
     | "invites"
-    | "temporary-access";
+    | "temporary-access"
+    | "tokens";
   path: string;
   query: Record<string, string>;
   locale: string;

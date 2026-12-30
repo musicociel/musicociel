@@ -177,6 +177,7 @@ export interface OidcProviderSummary {
 export interface PatInfo {
   id: string;
   userId: string;
+  userName?: string;
   label: string;
   prefix: string;
   scopes?: PatScope[];

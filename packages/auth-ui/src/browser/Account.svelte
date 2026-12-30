@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import Alert from "@musicociel/ui/Alert.svelte";
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
@@ -14,6 +15,7 @@
   import DeviceCard from "./DeviceCard.svelte";
   import ExpirationInput from "./ExpirationInput.svelte";
   import PasswordFields from "./PasswordFields.svelte";
+  import PatScopes from "./PatScopes.svelte";
   import PassList from "./PassList.svelte";
   import type { PatInfo } from "@musicociel/auth/client";
   import type { AuthUiMessages } from "./messages";
@@ -41,6 +43,7 @@
   let passwordValid = $state(false);
   let tokens = $state<PatInfo[]>([]);
   let tokenLabel = $state("");
+  let tokenLabelInput = $state<HTMLInputElement | undefined>();
   let tokenExpiry = $state<string | null>(
     new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString(),
   );
@@ -154,6 +157,7 @@
     event.preventDefault();
     busy = true;
     error = "";
+    notice = "";
     createdToken = "";
     try {
       const expiresInDays = tokenExpiry
@@ -179,12 +183,43 @@
 
   async function deleteToken(id: string) {
     error = "";
+    notice = "";
     try {
       await authClient.deleteToken(id);
       await refreshTokens();
     } catch (cause) {
       error = errorText(cause);
     }
+  }
+
+  function duplicateToken(token: PatInfo) {
+    const entries = token.scopes ?? [];
+    const exactPermissionsAvailable = entries.every((entry) =>
+      entry.rights.every((right) =>
+        config.patScopes.some(
+          (scope) =>
+            scope.scope === entry.scope &&
+            scope.roles.some((role) => role.role === right),
+        ),
+      ),
+    );
+    if (!exactPermissionsAvailable) {
+      error = t("tokenPermissionsUnavailable");
+      return;
+    }
+    error = "";
+    tokenLabel = token.label;
+    tokenExpiry = new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString();
+    unrestricted = entries.length === 0;
+    selectedRights = {};
+    for (const entry of entries) {
+      for (const right of entry.rights) {
+        selectedRights[`${entry.scope}\0${right}`] = true;
+      }
+    }
+    createdToken = "";
+    notice = t("tokenFormPrefilled");
+    void tick().then(() => tokenLabelInput?.focus());
   }
 
   function linkUrl(provider: string): string {
@@ -426,7 +461,12 @@
           >
             <div class="grid items-start gap-3 sm:grid-cols-2">
               <Field label={t("tokenLabel")}>
-                <input class={inputClass} bind:value={tokenLabel} required />
+                <input
+                  class={inputClass}
+                  bind:this={tokenLabelInput}
+                  bind:value={tokenLabel}
+                  required
+                />
               </Field>
               <ExpirationInput
                 bind:value={tokenExpiry}
@@ -479,7 +519,7 @@
                 <li
                   class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
                 >
-                  <div class="min-w-0">
+                  <div class="grid min-w-0 gap-1">
                     <p class="truncate font-medium">{token.label}</p>
                     <p class="text-xs text-neutral-500 dark:text-neutral-400">
                       {token.prefix}… · {t("created")}
@@ -487,14 +527,24 @@
                         ? ` · ${t("expires")} ${formatAuthUiDate(token.expiresAt, locale)}`
                         : ""}
                     </p>
+                    <PatScopes scopes={token.scopes} {config} {t} />
                   </div>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onclick={() => void deleteToken(token.id)}
-                  >
-                    {t("revoke")}
-                  </Button>
+                  <div class="flex shrink-0 flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onclick={() => duplicateToken(token)}
+                    >
+                      {t("createSimilar")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onclick={() => void deleteToken(token.id)}
+                    >
+                      {t("revoke")}
+                    </Button>
+                  </div>
                 </li>
               {/each}
             </ul>

@@ -298,6 +298,17 @@ export const en: AuthUiMessages = {
   inviteGrants: "Invite rights",
   selectGroups: "Select groups",
   selectedGroups: "Selected groups",
+  tokens: "Tokens",
+  createSimilar: "Create similar",
+  tokenFormPrefilled: "Token permissions copied into the creation form.",
+  searchTokens: "Search tokens",
+  confirmRevokeToken:
+    "Revoke {name}? Applications using this token will lose access immediately.",
+  tokenRevoked: "Token revoked.",
+  adminTokensDescription:
+    "View and revoke personal access tokens for all users.",
+  tokenPermissionsUnavailable:
+    "Some permissions of this token are no longer available, so it cannot be duplicated exactly.",
 };
 
 export const fr: AuthUiMessages = {
@@ -593,6 +604,17 @@ export const fr: AuthUiMessages = {
   inviteGrants: "Droits de l'invitation",
   selectGroups: "Choisir des groupes",
   selectedGroups: "Groupes choisis",
+  tokens: "Jetons",
+  createSimilar: "Créer un jeton similaire",
+  tokenFormPrefilled: "Droits du jeton copiés dans le formulaire.",
+  searchTokens: "Rechercher des jetons",
+  confirmRevokeToken:
+    "Révoquer {name} ? Les applications utilisant ce jeton perdront immédiatement leur accès.",
+  tokenRevoked: "Jeton révoqué.",
+  adminTokensDescription:
+    "Consultez et révoquez les jetons personnels de tous les utilisateurs.",
+  tokenPermissionsUnavailable:
+    "Certaines permissions de ce jeton ne sont plus disponibles : il ne peut pas être dupliqué exactement.",
 };
 
 function applyMessages(

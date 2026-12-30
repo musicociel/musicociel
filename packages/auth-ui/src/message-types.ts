@@ -275,6 +275,14 @@ export interface AuthUiMessages {
   inviteGrants: string;
   selectGroups: string;
   selectedGroups: string;
+  tokens: string;
+  createSimilar: string;
+  tokenFormPrefilled: string;
+  searchTokens: string;
+  confirmRevokeToken: string;
+  tokenRevoked: string;
+  adminTokensDescription: string;
+  tokenPermissionsUnavailable: string;
 }
 
 export type AuthUiMessageOverrides = Partial<AuthUiMessages>;

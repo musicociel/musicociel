@@ -245,7 +245,7 @@ describe("local accounts, sessions, and PATs", () => {
       expiresInMs: 100,
     });
     expect(first).toBeDefined();
-    expect(Buffer.from(first!.token, "base64url")).toHaveLength(32);
+    expect(Buffer.from(first!.token, "base64url")).toHaveLength(48);
     const firstHash = createHash("sha256").update(first!.token).digest("hex");
     const stored = JSON.parse(
       await readFile(join(dir, "user-tokens.json"), "utf8"),
@@ -647,6 +647,10 @@ describe("local accounts, sessions, and PATs", () => {
       label: "CI sync for hymns",
       scopes: [{ scope: "library:hymns", rights: ["editor"] }],
     });
+    expect(scopedToken).toHaveLength("mcpat_".length + 64);
+    expect(
+      Buffer.from(scopedToken.slice("mcpat_".length), "base64url"),
+    ).toHaveLength(48);
     const resolved = await accounts.resolvePat(scopedToken);
     expect(resolved).toBeDefined();
 

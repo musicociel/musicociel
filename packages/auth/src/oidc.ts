@@ -1,13 +1,13 @@
 import {
   createHash,
   createPublicKey,
-  randomBytes,
   timingSafeEqual,
   verify,
 } from "node:crypto";
 import type { CookieSigner } from "./cookies.js";
 import { oidcGroupId, type OidcProviderSummary } from "./index.js";
 import { safeSameOriginUrl } from "./return-to.js";
+import { randomSecurityToken } from "./security-tokens.js";
 
 export const OIDC_STATE_COOKIE_NAME = "musicociel_oidc_state";
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -411,9 +411,9 @@ export function createOidcManager(
       const config = providers.get(providerId);
       if (!config) throw new Error(`Unknown OIDC provider "${providerId}"`);
       const discovery = await getDiscovery(config);
-      const state = randomBytes(24).toString("base64url");
-      const nonce = randomBytes(24).toString("base64url");
-      const codeVerifier = randomBytes(32).toString("base64url");
+      const state = randomSecurityToken();
+      const nonce = randomSecurityToken();
+      const codeVerifier = randomSecurityToken();
       const safeReturnTo = safeSameOriginUrl(returnTo) ?? "/";
       const pendingState: SignedPendingState = {
         providerId,

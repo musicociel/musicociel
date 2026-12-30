@@ -10,6 +10,7 @@
   import DevicesPage from "./DevicesPage.svelte";
   import InvitesPage from "./InvitesPage.svelte";
   import TemporaryAccessPage from "./TemporaryAccessPage.svelte";
+  import TokensPage from "./TokensPage.svelte";
   import ElevationDialog from "./ElevationDialog.svelte";
   import {
     bootstrap,
@@ -106,7 +107,8 @@
     | "groups"
     | "devices"
     | "invites"
-    | "temporary-access";
+    | "temporary-access"
+    | "tokens";
 
   function navItems(current: UiConfig): Array<{
     page: ManagementPage;
@@ -130,6 +132,7 @@
           label: t("locks"),
         },
         { page: "users", href: "/auth/users", label: t("users") },
+        { page: "tokens", href: "/auth/tokens", label: t("tokens") },
         { page: "groups", href: "/auth/groups", label: t("groups") },
         { page: "devices", href: "/auth/devices", label: t("devices") },
         { page: "invites", href: "/auth/invites", label: t("invites") },
@@ -160,6 +163,7 @@
     "devices",
     "invites",
     "temporary-access",
+    "tokens",
   ]);
   const currentManagementPage = $derived(
     managementPages.has(boot.page as ManagementPage)
@@ -312,6 +316,8 @@
         <InvitesPage {config} {t} {locale} id={detailId} />
       {:else if boot.page === "temporary-access"}
         <TemporaryAccessPage {config} {t} {locale} id={detailId} />
+      {:else if boot.page === "tokens"}
+        <TokensPage {config} {t} {locale} />
       {/if}
     </main>
   </div>

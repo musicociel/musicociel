@@ -1445,7 +1445,12 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
       const all =
         url.searchParams.get("all") === "1" && auth.isAdmin(principal);
-      const list = accounts.listPats(all ? undefined : principal.user.id);
+      const list = accounts
+        .listPats(all ? undefined : principal.user.id)
+        .map((pat) => ({
+          ...pat,
+          userName: accounts.getUser(pat.userId)?.name ?? pat.userId,
+        }));
       ctx.writeJson(res, 200, list, { "Cache-Control": "no-store" });
       return true;
     }

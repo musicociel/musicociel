@@ -495,7 +495,7 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       return true;
     }
     const pageMatch =
-      /^\/auth\/(login|join|account|access|access-locks|users|groups|devices|invites|temporary-access)(?:\/[^/]+)?\/?$/u.exec(
+      /^\/auth\/(login|join|account|access|access-locks|users|tokens|groups|devices|invites|temporary-access)(?:\/[^/]+)?\/?$/u.exec(
         pathname,
       );
     if (method === "GET" && pageMatch) {
