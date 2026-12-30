@@ -16,7 +16,12 @@ import {
   type PasswordPolicy,
   type Principal,
 } from "@musicociel/auth";
-import type { AuthEngine, OidcManager } from "@musicociel/auth/server";
+import {
+  BODY_TOO_LARGE_HEADERS,
+  readJsonBody,
+  type AuthEngine,
+  type OidcManager,
+} from "@musicociel/auth/server";
 import { authMutationRequiresElevation } from "@musicociel/auth/server";
 import type {
   AuthUiLocalizedMessageOverrides,
@@ -97,10 +102,12 @@ function jsonResponse(
   res: ServerResponse,
   status: number,
   body: unknown,
+  headers: Record<string, string | string[]> = {},
 ): void {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    ...headers,
   });
   res.end(JSON.stringify(body));
 }
@@ -147,11 +154,20 @@ function localeOf(
   return fallback;
 }
 
-async function readBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? (JSON.parse(raw) as unknown) : {};
+async function readBody(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<Record<string, unknown> | undefined> {
+  const body = await readJsonBody(req);
+  if (body === "too_large") {
+    jsonResponse(res, 413, { error: "body_too_large" }, BODY_TOO_LARGE_HEADERS);
+    return undefined;
+  }
+  if (body === "invalid") {
+    jsonResponse(res, 400, { error: "invalid_request" });
+    return undefined;
+  }
+  return typeof body === "object" ? body : undefined;
 }
 
 async function asset(file: string): Promise<string> {
@@ -386,7 +402,9 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
         jsonResponse(res, 404, { error: "not_found" });
         return true;
       }
-      const body = (await readBody(req)) as Record<string, unknown>;
+      const body = (await readBody(req, res)) as
+        Record<string, unknown> | undefined;
+      if (!body) return true;
       const input =
         body.passwordPolicy &&
         typeof body.passwordPolicy === "object" &&
@@ -400,10 +418,13 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       return true;
     }
     if (pathname === "/api/auth/ui/join-info" && method === "POST") {
-      const body = (await readBody(req)) as {
-        kind?: "invite" | "pass" | "device";
-        secret?: string;
-      };
+      const body = (await readBody(req, res)) as
+        | {
+            kind?: "invite" | "pass" | "device";
+            secret?: string;
+          }
+        | undefined;
+      if (!body) return true;
       if (!body.kind || typeof body.secret !== "string") {
         jsonResponse(res, 400, { error: "invalid_request" });
         return true;
@@ -450,12 +471,15 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
       return true;
     }
     if (pathname === "/api/auth/ui/resolve-join" && method === "POST") {
-      const body = (await readBody(req)) as {
-        kind?: "invite" | "pass" | "device";
-        grants?: Array<{ scope: string; roles: string[] }>;
-        deviceId?: string;
-        params?: Record<string, string>;
-      };
+      const body = (await readBody(req, res)) as
+        | {
+            kind?: "invite" | "pass" | "device";
+            grants?: Array<{ scope: string; roles: string[] }>;
+            deviceId?: string;
+            params?: Record<string, string>;
+          }
+        | undefined;
+      if (!body) return true;
       if (!body.kind) {
         jsonResponse(res, 400, { error: "invalid_request" });
         return true;

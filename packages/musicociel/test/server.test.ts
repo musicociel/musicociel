@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2212,6 +2213,65 @@ describe("Musicociel server", () => {
       const response = await fetch(`${baseUrl}${path}`);
       expect(response.status).toBe(404);
     }
+  });
+
+  it("bounds unauthenticated auth UI JSON request bodies", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-auth-ui-body-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    const oversized = await new Promise<{
+      status: number | undefined;
+      body: string;
+    }>((resolve, reject) => {
+      const req = httpRequest(
+        `${baseUrl}/api/auth/ui/join-info`,
+        { method: "POST", headers: { "Content-Type": "application/json" } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer | string) => {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          });
+          res.on("end", () => {
+            resolve({
+              status: res.statusCode,
+              body: Buffer.concat(chunks).toString("utf8"),
+            });
+          });
+        },
+      );
+      req.on("error", reject);
+      req.write(Buffer.alloc(17 * 1024, 0x20));
+    });
+    expect(oversized.status).toBe(413);
+    expect(JSON.parse(oversized.body)).toEqual({ error: "body_too_large" });
+
+    for (const path of [
+      "/api/auth/ui/join-info",
+      "/api/auth/ui/resolve-join",
+    ]) {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{",
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_request" });
+    }
+
+    const valid = await fetch(`${baseUrl}/api/auth/ui/join-info`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "pass", secret: "x" }),
+    });
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({ valid: false });
   });
 
   it("compresses immutable static assets with content negotiation", async () => {

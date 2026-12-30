@@ -28,6 +28,7 @@ import { createDirectory, type DirectoryKind } from "./directory.js";
 import { authMutationRequiresElevation } from "./elevation.js";
 import type { OidcManager } from "./oidc.js";
 import type { AuthEngine } from "./server.js";
+import { BODY_TOO_LARGE_HEADERS, readJsonBody } from "./json-body.js";
 
 function isValidScope(policy: AuthPolicy, scope: string): boolean {
   return validRolesForScope(policy, scope).length > 0;
@@ -62,7 +63,7 @@ function userCreationError(error: unknown): {
     : { status: 400, code: accountErrorCode(error, "invalid_request") };
 }
 
-const BODY_LIMIT = 32 * 1024;
+const ACCOUNT_BODY_LIMIT = 32 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const MAX_AUTH_ATTEMPTS = 15;
 const MAX_AUTH_ATTEMPTS_PER_ADDRESS = 60;
@@ -105,51 +106,6 @@ export interface AccountRoutesContext {
     body: unknown,
     headers?: Record<string, string | string[]>,
   ): void;
-}
-
-function readJsonBody(
-  req: IncomingMessage,
-): Promise<Record<string, unknown> | "too_large" | "invalid" | "aborted"> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-    const finish = (
-      result: Record<string, unknown> | "too_large" | "invalid" | "aborted",
-    ) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > BODY_LIMIT) {
-        req.destroy();
-        finish("too_large");
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("aborted", () => finish("aborted"));
-    req.on("error", () => finish("aborted"));
-    req.on("end", () => {
-      const raw = Buffer.concat(chunks).toString("utf8").trim();
-      if (!raw) {
-        finish({});
-        return;
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          finish("invalid");
-          return;
-        }
-        finish(parsed as Record<string, unknown>);
-      } catch {
-        finish("invalid");
-      }
-    });
-  });
 }
 
 function parsePatScopes(
@@ -384,10 +340,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/password/forgot" && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       const rawIdentifier =
@@ -467,10 +428,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/password/reset" && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (
@@ -512,10 +478,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/email/verify" && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (body === "invalid" || typeof body.token !== "string" || !body.token) {
@@ -532,10 +503,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/login" && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (
@@ -606,10 +582,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
     }
 
     if (pathname === "/api/auth/signup" && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (
@@ -1007,10 +988,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "pat_forbidden" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (body === "invalid" || typeof body.password !== "string") {
@@ -1087,10 +1073,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "pat_forbidden" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (typeof body === "string" || typeof body.name !== "string") {
@@ -1129,10 +1120,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "pat_forbidden" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       const hasUsername =
@@ -1249,10 +1245,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "pat_forbidden" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       const email =
@@ -1458,10 +1459,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "pat_forbidden" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       if (
@@ -1614,10 +1620,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
         ctx.writeJson(res, 403, { error: "forbidden" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
       if (body === "aborted") return true;
       if (body === "too_large") {
-        ctx.writeJson(res, 413, { error: "body_too_large" });
+        ctx.writeJson(
+          res,
+          413,
+          { error: "body_too_large" },
+          BODY_TOO_LARGE_HEADERS,
+        );
         return true;
       }
       const rawUsername =
@@ -1842,10 +1853,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
 
       if (isGrants && method === "PATCH") {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
         if (body === "aborted") return true;
         if (body === "too_large") {
-          ctx.writeJson(res, 413, { error: "body_too_large" });
+          ctx.writeJson(
+            res,
+            413,
+            { error: "body_too_large" },
+            BODY_TOO_LARGE_HEADERS,
+          );
           return true;
         }
         if (
@@ -1883,10 +1899,15 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       }
 
       if (!isGrants && method === "PATCH") {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, ACCOUNT_BODY_LIMIT);
         if (body === "aborted") return true;
         if (body === "too_large") {
-          ctx.writeJson(res, 413, { error: "body_too_large" });
+          ctx.writeJson(
+            res,
+            413,
+            { error: "body_too_large" },
+            BODY_TOO_LARGE_HEADERS,
+          );
           return true;
         }
         if (body === "invalid") {

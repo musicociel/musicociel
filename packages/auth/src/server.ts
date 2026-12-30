@@ -56,6 +56,11 @@ import {
 } from "./index.js";
 import { paginate, parsePageParams } from "./pagination.js";
 import { authMutationRequiresElevation } from "./elevation.js";
+import {
+  BODY_TOO_LARGE_HEADERS,
+  JSON_BODY_LIMIT,
+  readJsonBody,
+} from "./json-body.js";
 
 export * from "./cookies.js";
 export {
@@ -67,6 +72,7 @@ export * from "./account-routes.js";
 export * from "./accounts.js";
 export * from "./directory.js";
 export * from "./elevation.js";
+export * from "./json-body.js";
 export * from "./merge.js";
 export * from "./oidc.js";
 export * from "./pagination.js";
@@ -79,7 +85,6 @@ const MAX_PAIRING_MINUTES = 90 * 24 * 60;
 const PAIRING_STATUS_RETENTION_MS = 60 * 60_000;
 const BOOTSTRAP_TTL_MINUTES = 15;
 const MAX_PASSES_PER_COOKIE = 8;
-const MAX_BODY_BYTES = 16 * 1024;
 
 export interface GrantRecord {
   id: string;
@@ -476,26 +481,12 @@ function isSecureDefault(req: IncomingMessage): boolean {
   return Boolean((req.socket as { encrypted?: boolean }).encrypted);
 }
 
-async function readJsonBody(
+async function readRequestJson(
   req: IncomingMessage,
 ): Promise<Record<string, unknown> | undefined> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.length;
-    if (total > MAX_BODY_BYTES) throw httpError(413, "body_too_large");
-    chunks.push(buf);
-  }
-  if (total === 0) return {};
-  try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  const body = await readJsonBody(req, JSON_BODY_LIMIT);
+  if (body === "too_large") throw httpError(413, "body_too_large");
+  return typeof body === "object" ? body : undefined;
 }
 
 function writeJson(
@@ -2979,7 +2970,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/invites" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body) {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3013,7 +3004,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         return true;
       }
       if (pathname === "/api/auth/invites/preview" && method === "POST") {
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3028,7 +3019,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/invites/redeem" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3052,7 +3043,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           return true;
         }
         if (method === "PATCH") {
-          const body = await readJsonBody(req);
+          const body = await readRequestJson(req);
           if (!body) {
             writeJson(res, 400, { error: "invalid_request" });
             return true;
@@ -3118,7 +3109,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/passes" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || !Array.isArray(body.grants)) {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3140,7 +3131,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         return true;
       }
       if (pathname === "/api/auth/passes/preview" && method === "POST") {
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3155,7 +3146,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/passes/redeem" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3212,7 +3203,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           return true;
         }
         if (method === "PATCH") {
-          const body = await readJsonBody(req);
+          const body = await readRequestJson(req);
           if (!body) {
             writeJson(res, 400, { error: "invalid_request" });
             return true;
@@ -3270,7 +3261,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/devices" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.label !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3281,7 +3272,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/devices/pair" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body) {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3358,7 +3349,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
         return true;
       }
       if (pathname === "/api/auth/devices/pair/preview" && method === "POST") {
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3373,7 +3364,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/devices/pair/redeem" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.secret !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3399,7 +3390,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/device" && method === "PATCH") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.label !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3456,7 +3447,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           return true;
         }
         if (method === "PATCH") {
-          const body = await readJsonBody(req);
+          const body = await readRequestJson(req);
           if (!body) {
             writeJson(res, 400, { error: "invalid_request" });
             return true;
@@ -3501,7 +3492,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/grants" && method === "PUT") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (
           !body ||
           typeof body.subject !== "string" ||
@@ -3541,7 +3532,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/locks" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body) {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3597,7 +3588,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       }
       if (pathname === "/api/auth/groups" && method === "POST") {
         const principal = await getPrincipal();
-        const body = await readJsonBody(req);
+        const body = await readRequestJson(req);
         if (!body || typeof body.name !== "string") {
           writeJson(res, 400, { error: "invalid_request" });
           return true;
@@ -3617,7 +3608,7 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
           return true;
         }
         if (method === "PATCH") {
-          const body = await readJsonBody(req);
+          const body = await readRequestJson(req);
           if (!body) {
             writeJson(res, 400, { error: "invalid_request" });
             return true;
@@ -3673,7 +3664,12 @@ export async function createAuth(options: AuthOptions): Promise<AuthEngine> {
       const details = error instanceof HttpError ? error.details : undefined;
       if (details?.blockedRoles) body.blockedRoles = details.blockedRoles;
       if (details?.devices) body.devices = details.devices;
-      writeJson(res, Number.isInteger(status) ? status : 500, body);
+      writeJson(
+        res,
+        Number.isInteger(status) ? status : 500,
+        body,
+        status === 413 ? BODY_TOO_LARGE_HEADERS : {},
+      );
       return true;
     }
   }
