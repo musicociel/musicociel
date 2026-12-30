@@ -177,7 +177,7 @@ export function createOidcManager(
   ): Promise<DiscoveryDoc> {
     const cached = discoveryCache.get(config.id);
     if (cached && cached.expiresAt > now()) return cached.doc;
-    const base = config.issuer.replace(/\/+$/u, "");
+    const base = config.issuer.replace(/(?<!\/)\/+$/u, "");
     const url = `${base}/.well-known/openid-configuration`;
     const response = await fetchImpl(url, {
       headers: { Accept: "application/json" },
@@ -297,7 +297,7 @@ export function createOidcManager(
     }
     if (!verified) throw new Error("Invalid OIDC ID token signature");
 
-    const normalizeIss = (v: string) => v.replace(/\/+$/u, "");
+    const normalizeIss = (v: string) => v.replace(/(?<!\/)\/+$/u, "");
     if (
       typeof payload.iss !== "string" ||
       normalizeIss(payload.iss) !== normalizeIss(discovery.issuer)

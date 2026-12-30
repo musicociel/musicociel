@@ -26,7 +26,7 @@ export interface AdminFileStore {
 }
 
 function normalizePrefix(prefix: string): string {
-  const cleaned = prefix.replace(/^\/+/u, "").replace(/\/+$/u, "");
+  const cleaned = prefix.replace(/^\/+/u, "").replace(/(?<!\/)\/+$/u, "");
   return cleaned ? `${cleaned}/` : "";
 }
 

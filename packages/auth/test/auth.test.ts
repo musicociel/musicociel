@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  bearerToken,
   deviceSubject,
   groupSubject,
   userSubject,
@@ -102,6 +103,16 @@ function userPrincipal(id: string, groups: string[] = []): Principal {
 }
 
 describe("@musicociel/auth generic engine", () => {
+  it("parses bearer tokens linearly while rejecting malformed schemes", () => {
+    expect(bearerToken(undefined)).toBeUndefined();
+    expect(bearerToken("Bearer token")).toBe("token");
+    expect(bearerToken(" bearer\t  token  ")).toBe("token");
+    expect(bearerToken("Bearer")).toBeUndefined();
+    expect(bearerToken("Bearerx token")).toBeUndefined();
+    expect(bearerToken("Bearer token\nnext")).toBeUndefined();
+    expect(bearerToken(`Bearer ${" ".repeat(10_000)}token`)).toBe("token");
+  });
+
   it("uses deterministic ids for initial access locks", async () => {
     const createWithInitialLock = async () => {
       const auth = await createAuth({

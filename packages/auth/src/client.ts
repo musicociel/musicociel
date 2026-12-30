@@ -130,7 +130,7 @@ async function errorFrom(response: Response): Promise<AuthApiError> {
 }
 
 export function createAuthClient(options: AuthClientOptions = {}) {
-  const apiBase = (options.apiBase ?? "/api/auth").replace(/\/+$/u, "");
+  const apiBase = (options.apiBase ?? "/api/auth").replace(/(?<!\/)\/+$/u, "");
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const tokenStore = options.tokenStore ?? new MemoryTokenStore();
 

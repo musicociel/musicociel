@@ -214,7 +214,7 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
   }
 
   function loginUrl(purpose: "reset" | "verify", token: string): string {
-    const base = (ctx.publicUrl ?? "").replace(/\/+$/u, "");
+    const base = (ctx.publicUrl ?? "").replace(/(?<!\/)\/+$/u, "");
     const query = new URLSearchParams({ [purpose]: token });
     return `${base}/auth/login?${query.toString()}`;
   }

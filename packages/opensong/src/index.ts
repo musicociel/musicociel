@@ -91,8 +91,6 @@ const chordPattern = /[^\s|]+/gu;
 const correctLyricsFirstCharacterPattern = /^[0-9 ]$/u;
 const removeUnderscoresPattern = /_+/gu;
 const replacePipesPattern = /\|/gu;
-const trailingWhitespacePattern = /\s+$/u;
-const trailingOpenSongPaddingPattern = /[\s_]+$/u;
 const nonWhitespaceAtEndPattern = /[^\s]$/u;
 const whitespacePattern = /\s+/u;
 
@@ -100,7 +98,7 @@ export function removeControlChars(text: string): string {
   return text
     .replace(removeUnderscoresPattern, "")
     .replace(replacePipesPattern, " ")
-    .replace(trailingWhitespacePattern, " ");
+    .replace(/(?<!\s)\s+$/u, " ");
 }
 
 export function parseLyrics(lyrics: string): OpenSongLyricsLine[] {
@@ -324,7 +322,7 @@ function formatLyrics(
         lines.push(
           `${line.verse ?? " "}${line.parts
             .map((part, index) => applyColumnWidth(widths[index], part))
-            .join("")}`.replace(trailingOpenSongPaddingPattern, ""),
+            .join("")}`.replace(/(?<![\s_])[\s_]+$/u, ""),
         );
       }
     }

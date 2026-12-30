@@ -317,7 +317,8 @@ export function defaultAudioPathForTrack(
     stem
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "song";
+      .replace(/^-+/u, "")
+      .replace(/(?<!-)-+$/u, "") || "song";
   return dir
     ? `${dir}/audio/${slug}-${safeId}.${cleanExt}`
     : `audio/${slug}-${safeId}.${cleanExt}`;

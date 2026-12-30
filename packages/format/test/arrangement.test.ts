@@ -185,6 +185,9 @@ describe("arrangement .musicociel format", () => {
         "opus",
       ),
     ).toBe("amazing-grace/audio/trk1.opus");
+    expect(defaultAudioPathForTrack("--My Song--.cho", "trk1", "opus")).toBe(
+      "audio/my-song-trk1.opus",
+    );
 
     const rel = relativeReference(
       "hymns/amazing-grace.musicociel",

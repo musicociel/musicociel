@@ -426,7 +426,7 @@ export async function handleLfsHttp(
   options: LfsHttpOptions,
 ): Promise<boolean> {
   const subPath = options.subPath.replace(/^\/+/u, "");
-  const baseUrl = options.baseUrl.replace(/\/+$/u, "");
+  const baseUrl = options.baseUrl.replace(/(?<!\/)\/+$/u, "");
   const maxBytes = options.maxObjectBytes ?? store.maxObjectBytes;
 
   if (!options.canDownload && !options.canUpload) {
@@ -781,7 +781,7 @@ export async function pushLfsObjects(
   const unique = deduplicatePointers(pointers);
   if (!unique.length) return { transferred: 0, skipped: 0, failed: [] };
 
-  const baseUrl = options.remoteUrl.replace(/\/+$/u, "");
+  const baseUrl = options.remoteUrl.replace(/(?<!\/)\/+$/u, "");
   const failed: LfsSyncFailure[] = [];
   const present: LfsPointer[] = [];
 
@@ -877,7 +877,7 @@ export async function pullLfsObjects(
   const unique = deduplicatePointers(pointers);
   if (!unique.length) return { transferred: 0, skipped: 0, failed: [] };
 
-  const baseUrl = options.remoteUrl.replace(/\/+$/u, "");
+  const baseUrl = options.remoteUrl.replace(/(?<!\/)\/+$/u, "");
   let skipped = 0;
   const failed: LfsSyncFailure[] = [];
   const missing: LfsPointer[] = [];

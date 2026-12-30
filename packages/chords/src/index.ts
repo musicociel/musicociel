@@ -230,7 +230,7 @@ function preserveAccidentalStyle(note: string, unicode: boolean): string {
 }
 
 function formatQuality(quality: string): string {
-  const alteredExtension = /^([b#♭♯]\d+)(.*)$/u.exec(quality);
+  const alteredExtension = /^([b#♭♯]\d+)(?!\d)(.*)$/u.exec(quality);
   return alteredExtension
     ? `(${alteredExtension[1]})${alteredExtension[2]}`
     : quality;

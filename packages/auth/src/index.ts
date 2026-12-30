@@ -427,6 +427,6 @@ export class MemoryTokenStore implements TokenStore {
 
 export function bearerToken(header: string | undefined): string | undefined {
   if (!header) return undefined;
-  const match = /^Bearer\s+(.+)$/iu.exec(header.trim());
+  const match = /^Bearer\s+(\S.*)$/iu.exec(header.trim());
   return match?.[1]?.trim() || undefined;
 }

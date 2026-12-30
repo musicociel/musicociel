@@ -65,12 +65,13 @@ async function resolveDefaultClientDir(): Promise<string> {
 }
 
 function sanitizeLibraryName(raw: string): string {
-  const cleaned = raw
+  const trimmed = raw
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  if (!cleaned || cleaned === "." || cleaned === "..") return "library";
-  return cleaned;
+    .replace(/^-+/u, "")
+    .replace(/(?<!-)-+$/u, "");
+  if (!trimmed || trimmed === "." || trimmed === "..") return "library";
+  return trimmed;
 }
 
 async function collectFiles(

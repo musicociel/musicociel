@@ -111,6 +111,7 @@ describe("OpenSong parsing and formatting", () => {
 
   it("converts control characters and preserves a chord after the lyric text", () => {
     expect(removeControlChars("quiet_||shore")).toBe("quiet  shore");
+    expect(removeControlChars("quiet_||shore\t \n")).toBe("quiet  shore ");
     const song = parse(
       "<song><lyrics>[V]\n.G             D\n1Hi\n</lyrics></song>",
     );

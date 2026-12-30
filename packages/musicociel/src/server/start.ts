@@ -1078,7 +1078,7 @@ export async function startServer(
     return `${proto}://${hostHeader}`;
   }
   function baseUrlOf(req: IncomingMessage): string {
-    if (config.publicUrl) return config.publicUrl.replace(/\/+$/u, "");
+    if (config.publicUrl) return config.publicUrl.replace(/(?<!\/)\/+$/u, "");
     return requestOriginOf(req);
   }
   function isSecureReq(req: IncomingMessage): boolean {
@@ -3291,7 +3291,7 @@ export async function startServer(
   }
   function publicBaseUrl(): string {
     return (
-      config.publicUrl?.replace(/\/+$/u, "") ??
+      config.publicUrl?.replace(/(?<!\/)\/+$/u, "") ??
       advertisedUrls(host, serverPort)[0] ??
       `http://localhost:${serverPort}`
     );
