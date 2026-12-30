@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asset } from "$app/paths";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import { onDestroy } from "svelte";
   import {
@@ -273,6 +274,7 @@
         track,
         palette,
         audible: (effectiveGains.get(track.id) ?? 0) > 0,
+        generated: track.generated !== undefined,
         renderedClips: track.clips.map((clip) => {
           const leftPx = clip.start * pxPerSec;
           const widthPx = Math.max(16, clip.duration * pxPerSec);
@@ -362,25 +364,41 @@
     return { track, clip };
   });
 
+  const onlyGeneratedTracks = $derived(
+    mt.tracks.length > 0 &&
+      mt.tracks.every((track) => track.generated !== undefined),
+  );
+
   const canSplitAtPlayhead = $derived.by(() => {
     const t = mt.currentTime;
-    if (selectedTrackAndClip && clipSpansTime(selectedTrackAndClip.clip, t)) {
+    if (
+      selectedTrackAndClip &&
+      selectedTrackAndClip.track.generated === undefined &&
+      clipSpansTime(selectedTrackAndClip.clip, t)
+    ) {
       return true;
     }
-    return mt.tracks.some((track) =>
-      track.clips.some((clip) => clipSpansTime(clip, t)),
+    return mt.tracks.some(
+      (track) =>
+        track.generated === undefined &&
+        track.clips.some((clip) => clipSpansTime(clip, t)),
     );
   });
 
   function handleSplitAtPlayhead() {
     const t = mt.currentTime;
-    if (selectedTrackAndClip && clipSpansTime(selectedTrackAndClip.clip, t)) {
+    if (
+      selectedTrackAndClip &&
+      selectedTrackAndClip.track.generated === undefined &&
+      clipSpansTime(selectedTrackAndClip.clip, t)
+    ) {
       const { track } = selectedTrackAndClip;
       const next = splitTrackClips(track.clips, t);
       onUpdateTrack(track.id, { clips: next });
       return;
     }
     for (const track of mt.tracks) {
+      if (track.generated !== undefined) continue;
       if (!track.clips.some((clip) => clipSpansTime(clip, t))) continue;
       onUpdateTrack(track.id, { clips: splitTrackClips(track.clips, t) });
     }
@@ -389,6 +407,7 @@
   function handleDeleteSelectedClip() {
     if (!selectedTrackAndClip) return;
     const { track, clip } = selectedTrackAndClip;
+    if (track.generated !== undefined) return;
     const next = removeTrackClip(track.clips, clip.id);
     selectedClip = null;
     if (next.length === 0) {
@@ -502,7 +521,7 @@
     clip: TrackClip,
     mode: ClipDragMode,
   ) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || track.generated !== undefined) return;
     event.stopPropagation();
     selectedClip = { trackId: track.id, clipId: clip.id };
     const target = event.currentTarget as HTMLElement;
@@ -576,6 +595,7 @@
     track: TrackState,
     clip: TrackClip,
   ) {
+    if (track.generated !== undefined) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       const step = event.shiftKey ? 0.1 : 0.01;
@@ -1201,7 +1221,7 @@
           </div>
 
           <!-- Track rows -->
-          {#each trackRows as { track, palette, audible, renderedClips } (track.id)}
+          {#each trackRows as { track, palette, audible, generated, renderedClips } (track.id)}
             <div
               class="flex border-b border-neutral-200 dark:border-neutral-800/90"
               data-track-row
@@ -1225,7 +1245,7 @@
                           name: (event.currentTarget as HTMLInputElement).value,
                         })}
                     />
-                    {#if canSaveToLibrary && sharedTrackIds && !sharedTrackIds[track.id]}
+                    {#if canSaveToLibrary && sharedTrackIds && !generated && !sharedTrackIds[track.id]}
                       <span
                         class="shrink-0 rounded-sm bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
                         data-track-draft-badge
@@ -1378,24 +1398,50 @@
                         />
                       </div>
 
-                      <div
-                        class="flex min-w-0 items-center justify-between pt-0.5"
-                      >
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={Download}
-                          onclick={() => onDownloadTrack(track.id)}
+                      {#if generated}
+                        <p
+                          class="pt-0.5 text-[10px] leading-snug text-neutral-500 dark:text-neutral-400"
                         >
-                          {m.exportTrack()}
-                        </Button>
-                        <IconButton
-                          icon={Trash2}
-                          label={`${m.deleteTrack()} ${track.name}`}
-                          class="!h-7 !min-h-7 !w-7 !min-w-7 shrink-0 !text-rose-600 dark:!text-rose-400"
-                          onclick={() => onDeleteTrack(track.id)}
-                        />
-                      </div>
+                          {m.generatedScoreSoundAttribution()}
+                          {m.licenses()}:
+                          <a
+                            class="text-brand-600 underline dark:text-brand-400"
+                            href={asset("licenses/generaluser.txt")}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {m.generalUserGs()}
+                          </a>
+                          ·
+                          <a
+                            class="text-brand-600 underline dark:text-brand-400"
+                            href={asset("licenses/spessasynth_core.txt")}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {m.spessasynthCore()}
+                          </a>
+                        </p>
+                      {:else}
+                        <div
+                          class="flex min-w-0 items-center justify-between pt-0.5"
+                        >
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={Download}
+                            onclick={() => onDownloadTrack(track.id)}
+                          >
+                            {m.exportTrack()}
+                          </Button>
+                          <IconButton
+                            icon={Trash2}
+                            label={`${m.deleteTrack()} ${track.name}`}
+                            class="!h-7 !min-h-7 !w-7 !min-w-7 shrink-0 !text-rose-600 dark:!text-rose-400"
+                            onclick={() => onDeleteTrack(track.id)}
+                          />
+                        </div>
+                      {/if}
                     </div>
                   {/if}
                 </div>
@@ -1424,13 +1470,19 @@
 
                 <!-- Draggable & Resizable Audio Waveform Clips -->
                 {#each renderedClips as { clip, leftPx, widthPx, envelope } (clip.id)}
+                  <!-- Generated clips are intentionally non-interactive. -->
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
                   <div
-                    role="slider"
-                    tabindex="0"
-                    aria-label={`${m.offsetMs()} ${track.name}`}
-                    aria-valuemin={-60000}
-                    aria-valuemax={600000}
-                    aria-valuenow={Math.round(clip.start * 1000)}
+                    role={generated ? undefined : "slider"}
+                    tabindex={generated ? -1 : 0}
+                    aria-label={generated
+                      ? undefined
+                      : `${m.offsetMs()} ${track.name}`}
+                    aria-valuemin={generated ? undefined : -60000}
+                    aria-valuemax={generated ? undefined : 600000}
+                    aria-valuenow={generated
+                      ? undefined
+                      : Math.round(clip.start * 1000)}
                     data-track-clip={clip.id}
                     data-selected={selectedClip?.trackId === track.id &&
                     selectedClip?.clipId === clip.id
@@ -1442,7 +1494,7 @@
                     onpointerup={(event) => endClipDrag(event, track, clip)}
                     onkeydown={(event) => handleClipKeydown(event, track, clip)}
                     style={`left: ${leftPx}px; width: ${widthPx}px; touch-action: pan-y;`}
-                    class={`group absolute top-2 bottom-2 flex cursor-grab flex-col overflow-hidden rounded-lg border select-none active:cursor-grabbing ${palette.clip} ${
+                    class={`group absolute top-2 bottom-2 flex ${generated ? "cursor-default" : "cursor-grab active:cursor-grabbing"} flex-col overflow-hidden rounded-lg border select-none ${palette.clip} ${
                       audible ? "" : "opacity-40"
                     } ${
                       (selectedClip?.trackId === track.id &&
@@ -1474,45 +1526,63 @@
                       />
                     </div>
 
-                    <!-- Left trim handle -->
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={`${m.trimClipStart()} ${track.name}`}
-                      title={m.trimClipStart()}
-                      data-clip-trim-start={clip.id}
-                      onpointerdown={(event) =>
-                        startClipDrag(event, track, clip, "trim-start")}
-                      onpointermove={(event) =>
-                        moveClipDrag(event, track, clip)}
-                      onpointerup={(event) => endClipDrag(event, track, clip)}
-                      class="absolute top-0 bottom-0 left-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center bg-black/0 transition-colors hover:bg-black/15 dark:hover:bg-white/20"
-                    >
-                      <span
-                        class="h-5 w-0.5 rounded-full bg-current opacity-40 group-hover:opacity-80"
-                      ></span>
-                    </div>
+                    {#if !generated}
+                      <!-- Left trim handle -->
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`${m.trimClipStart()} ${track.name}`}
+                        title={m.trimClipStart()}
+                        data-clip-trim-start={clip.id}
+                        onpointerdown={(event) =>
+                          startClipDrag(event, track, clip, "trim-start")}
+                        onpointermove={(event) =>
+                          moveClipDrag(event, track, clip)}
+                        onpointerup={(event) => endClipDrag(event, track, clip)}
+                        class="absolute top-0 bottom-0 left-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center bg-black/0 transition-colors hover:bg-black/15 dark:hover:bg-white/20"
+                      >
+                        <span
+                          class="h-5 w-0.5 rounded-full bg-current opacity-40 group-hover:opacity-80"
+                        ></span>
+                      </div>
 
-                    <!-- Right trim handle -->
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={`${m.trimClipEnd()} ${track.name}`}
-                      title={m.trimClipEnd()}
-                      data-clip-trim-end={clip.id}
-                      onpointerdown={(event) =>
-                        startClipDrag(event, track, clip, "trim-end")}
-                      onpointermove={(event) =>
-                        moveClipDrag(event, track, clip)}
-                      onpointerup={(event) => endClipDrag(event, track, clip)}
-                      class="absolute top-0 right-0 bottom-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center bg-black/0 transition-colors hover:bg-black/15 dark:hover:bg-white/20"
-                    >
-                      <span
-                        class="h-5 w-0.5 rounded-full bg-current opacity-40 group-hover:opacity-80"
-                      ></span>
-                    </div>
+                      <!-- Right trim handle -->
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`${m.trimClipEnd()} ${track.name}`}
+                        title={m.trimClipEnd()}
+                        data-clip-trim-end={clip.id}
+                        onpointerdown={(event) =>
+                          startClipDrag(event, track, clip, "trim-end")}
+                        onpointermove={(event) =>
+                          moveClipDrag(event, track, clip)}
+                        onpointerup={(event) => endClipDrag(event, track, clip)}
+                        class="absolute top-0 right-0 bottom-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center bg-black/0 transition-colors hover:bg-black/15 dark:hover:bg-white/20"
+                      >
+                        <span
+                          class="h-5 w-0.5 rounded-full bg-current opacity-40 group-hover:opacity-80"
+                        ></span>
+                      </div>
+                    {/if}
                   </div>
                 {/each}
+
+                {#if !track.loaded}
+                  <div
+                    class={`pointer-events-none absolute top-1 left-1 z-20 rounded-sm px-1.5 py-0.5 text-[10px] font-medium shadow-sm ${
+                      track.error
+                        ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200"
+                        : "bg-white/90 text-neutral-600 dark:bg-neutral-900/90 dark:text-neutral-300"
+                    }`}
+                  >
+                    {track.error
+                      ? track.generated
+                        ? m.generatedScoreRenderError()
+                        : m.error()
+                      : m.loading()}
+                  </div>
+                {/if}
 
                 <!-- Vertical Playhead -->
                 <div
@@ -1530,7 +1600,9 @@
     <footer
       class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-neutral-200 bg-white px-4 py-1.5 text-[11px] text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400"
     >
-      <span>{m.dawEditHint()}</span>
+      <span>
+        {onlyGeneratedTracks ? m.generatedScoreEditHint() : m.dawEditHint()}
+      </span>
       <span>{m.localOnlyNotice()}</span>
     </footer>
   </div>

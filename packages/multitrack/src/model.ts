@@ -5,6 +5,8 @@ export interface TrackClip {
   duration: number;
 }
 
+export type GeneratedTrackKind = "abc-score";
+
 export interface TrackConfig {
   id: string;
   name: string;
@@ -14,6 +16,7 @@ export interface TrackConfig {
   solo: boolean;
   offset: number;
   clips?: TrackClip[];
+  generated?: GeneratedTrackKind;
 }
 
 export interface TrackState extends TrackConfig {

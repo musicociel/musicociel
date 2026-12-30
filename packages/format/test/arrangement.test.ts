@@ -73,6 +73,11 @@ describe("arrangement .musicociel format", () => {
     ).toThrow("pan");
     expect(() =>
       parseArrangement(
+        "format: musicociel/1\ntracks:\n  - id: a\n    name: A\n    file: x.opus\n    solo: yesplease\n",
+      ),
+    ).toThrow("solo");
+    expect(() =>
+      parseArrangement(
         "format: musicociel/1\nmarkers:\n  - time: -1\n    position:\n      section: 0\n",
       ),
     ).toThrow("marker");
@@ -86,6 +91,48 @@ describe("arrangement .musicociel format", () => {
         "format: musicociel/1\ntracks:\n  - id: a\n    name: A\n    file: x.opus\n    clips:\n      - id: c1\n        start: 0\n        trimStart: 0\n        duration: 0\n",
       ),
     ).toThrow("Invalid arrangement track clip");
+  });
+
+  it("parses and serializes generated score mixer tracks without files", () => {
+    const yaml = createArrangement({
+      leadsheet: "amazing-grace.cho",
+      tracks: [
+        {
+          id: "abc-score",
+          name: "Score",
+          type: "abc-score",
+          gain: 0.7,
+          pan: 0.25,
+          mute: true,
+          solo: true,
+          offset: 0.5,
+        },
+      ],
+    });
+    expect(yaml).toContain("type: abc-score");
+    expect(yaml).toContain("mute: true");
+    expect(yaml).toContain("solo: true");
+    expect(yaml).not.toContain("file:");
+    expect(parseArrangement(yaml).tracks?.[0]).toEqual({
+      id: "abc-score",
+      name: "Score",
+      type: "abc-score",
+      gain: 0.7,
+      pan: 0.25,
+      mute: true,
+      solo: true,
+      offset: 0.5,
+    });
+    expect(() =>
+      parseArrangement(
+        "format: musicociel/1\ntracks:\n  - id: abc-score\n    name: Score\n    type: abc-score\n    file: audio/x.opus\n",
+      ),
+    ).toThrow("must not have a file");
+    expect(() =>
+      parseArrangement(
+        "format: musicociel/1\ntracks:\n  - id: a\n    name: A\n",
+      ),
+    ).toThrow("Invalid arrangement track");
   });
 
   it("allows negative clip start offsets for latency-compensated tracks", () => {

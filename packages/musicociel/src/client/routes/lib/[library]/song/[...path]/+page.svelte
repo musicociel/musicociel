@@ -30,6 +30,8 @@
     type SongDisplayMode,
   } from "#lib/song-layout";
   import { capoFromInput } from "#lib/capo";
+  import { abcAudioTransposition } from "#lib/abc";
+  import { setSongTransposition } from "#lib/song-transposition";
   import {
     cacheOnlineSongContent,
     resolveSongContent,
@@ -98,6 +100,9 @@
   const path = $derived(page.params.path ?? "");
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
+  const audioTransposition = $derived(
+    abcAudioTransposition(songMetadata.key, undefined, semitones),
+  );
   const rehearsal = createRehearsal({
     get library() {
       return library;
@@ -110,6 +115,9 @@
     },
     get tempo() {
       return songMetadata.tempo;
+    },
+    get audioTransposition() {
+      return audioTransposition;
     },
   });
   let lastFollowedSection: number | undefined;
@@ -211,6 +219,7 @@
           localStorage.getItem("musicociel.songMode"),
         );
         semitones = 0;
+        setSongTransposition(requestedLibrary, requestedPath, 0);
         const savedFontSize = localStorage.getItem("musicociel.fontSize");
         fontSize = songFontSizeFromStorage(
           savedFontSize,
@@ -276,6 +285,7 @@
         localStorage.getItem("musicociel.songMode"),
       );
       semitones = 0;
+      setSongTransposition(requestedLibrary, requestedPath, 0);
       const savedFontSize = localStorage.getItem("musicociel.fontSize");
       fontSize = songFontSizeFromStorage(
         savedFontSize,
@@ -311,6 +321,7 @@
 
   function changeTranspose(value: number) {
     semitones = clampKeyTranspose(value);
+    setSongTransposition(library, path, semitones);
   }
 
   function changeCapo(value: number) {
@@ -587,6 +598,11 @@
         activeSection={rehearsal.activeSection}
         onSelectSection={rehearsal.canSelectSection
           ? rehearsal.selectSection
+          : undefined}
+        scorePosition={rehearsal.scorePosition}
+        followScorePosition={rehearsal.open && rehearsal.followPlayback}
+        onSelectScorePosition={rehearsal.open
+          ? rehearsal.selectScorePosition
           : undefined}
         paged
         bind:page={songPage}

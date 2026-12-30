@@ -35,11 +35,13 @@ export interface ArrangementClip {
 export interface ArrangementTrack {
   id: string;
   name: string;
-  file: string;
-  type?: "audio";
+  file?: string;
+  type?: "audio" | "abc-score";
   offset?: number;
   gain?: number;
   pan?: number;
+  mute?: boolean;
+  solo?: boolean;
   clips?: ArrangementClip[];
 }
 
@@ -113,8 +115,7 @@ function assertArrangement(value: unknown): asserts value is Arrangement {
         !isRecord(track) ||
         typeof track.id !== "string" ||
         !track.id.trim() ||
-        typeof track.name !== "string" ||
-        typeof track.file !== "string"
+        typeof track.name !== "string"
       ) {
         throw new Error("Invalid arrangement track");
       }
@@ -122,9 +123,22 @@ function assertArrangement(value: unknown): asserts value is Arrangement {
         throw new Error(`Duplicate arrangement track id: ${track.id}`);
       }
       trackIds.add(track.id);
-      assertRelativeRepoPath(track.file, "Arrangement track file");
-      if (track.type !== undefined && track.type !== "audio") {
+      if (
+        track.type !== undefined &&
+        track.type !== "audio" &&
+        track.type !== "abc-score"
+      ) {
         throw new Error("Unsupported arrangement track type");
+      }
+      if (track.type === "abc-score") {
+        if (track.file !== undefined) {
+          throw new Error("Generated arrangement tracks must not have a file");
+        }
+      } else {
+        if (typeof track.file !== "string") {
+          throw new Error("Invalid arrangement track");
+        }
+        assertRelativeRepoPath(track.file, "Arrangement track file");
       }
       if (track.offset !== undefined && !isFiniteNumber(track.offset)) {
         throw new Error("Arrangement track offset must be a finite number");
@@ -140,6 +154,15 @@ function assertArrangement(value: unknown): asserts value is Arrangement {
         (!isFiniteNumber(track.pan) || track.pan < -1 || track.pan > 1)
       ) {
         throw new Error("Arrangement track pan must be between -1 and 1");
+      }
+      if (track.mute !== undefined && typeof track.mute !== "boolean") {
+        throw new Error("Arrangement track mute must be a boolean");
+      }
+      if (track.solo !== undefined && typeof track.solo !== "boolean") {
+        throw new Error("Arrangement track solo must be a boolean");
+      }
+      if (track.type === "abc-score" && track.clips !== undefined) {
+        throw new Error("Generated arrangement tracks must not have clips");
       }
       if (track.clips !== undefined) {
         if (!Array.isArray(track.clips)) {
@@ -206,8 +229,8 @@ function serializeTrack(track: ArrangementTrack): Record<string, unknown> {
   const out: Record<string, unknown> = {
     id: track.id,
     name: track.name,
-    file: track.file,
   };
+  if (track.file !== undefined) out.file = track.file;
   if (track.type !== undefined && track.type !== "audio") {
     out.type = track.type;
   }
@@ -220,6 +243,8 @@ function serializeTrack(track: ArrangementTrack): Record<string, unknown> {
   if (track.pan !== undefined && track.pan !== 0) {
     out.pan = Number(track.pan.toFixed(4));
   }
+  if (track.mute === true) out.mute = true;
+  if (track.solo === true) out.solo = true;
   if (track.clips && track.clips.length > 0) {
     out.clips = track.clips.map((clip) => ({
       id: clip.id,

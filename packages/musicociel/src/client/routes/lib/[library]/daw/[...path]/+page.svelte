@@ -17,6 +17,13 @@
   } from "@musicociel/multitrack";
   import { LfsBlobCache } from "@musicociel/git-lfs/client";
   import { parseSong } from "../../../../../../core/index.js";
+  import { abcAudioTransposition } from "#lib/abc";
+  import {
+    installGeneratedScoreTrack,
+    removeGeneratedScoreTrack,
+  } from "#lib/generated-score-track";
+  import { abcScoreSourceFromSong } from "#lib/score-playback";
+  import { getSongTransposition } from "#lib/song-transposition";
   import {
     hasLibraryRight,
     libraryFileUrl,
@@ -74,6 +81,10 @@
   let latencyMs = $state<number | undefined>(undefined);
   let canRecord = $state(false);
   let loadGeneration = 0;
+  let scoreRenderGeneration = 0;
+  let scoreRenderController:
+    InstanceType<typeof window.AbortController> | undefined;
+  let generatedScoreBaseConfig: TrackConfig | undefined;
   let arrangementLoading: Promise<void> = Promise.resolve();
   // Incremented by user edits so a slow initial load cannot overwrite them.
   let trackMutationEpoch = 0;
@@ -104,7 +115,15 @@
     return lfsCache;
   }
 
-  async function syncDraftToLocalStore() {
+  let draftSyncQueue: Promise<void> = Promise.resolve();
+
+  function syncDraftToLocalStore(): Promise<void> {
+    const run = draftSyncQueue.then(() => writeDraftToLocalStore());
+    draftSyncQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  async function writeDraftToLocalStore() {
     const store = getTrackStore();
     await store.clearSongDraft(library, path).catch(() => undefined);
     for (const track of mtState.tracks) {
@@ -128,6 +147,13 @@
         )
         .catch(() => undefined);
     }
+    await store
+      .saveGeneratedTracks(
+        library,
+        path,
+        mtState.tracks.filter((track) => track.generated === "abc-score"),
+      )
+      .catch(() => undefined);
     await store
       .saveMarkers(library, path, mtState.markers)
       .catch(() => undefined);
@@ -200,6 +226,39 @@
     }
   }
 
+  async function syncGeneratedScoreTrack() {
+    const generation = ++scoreRenderGeneration;
+    scoreRenderController?.abort();
+    const controller = new window.AbortController();
+    scoreRenderController = controller;
+    if (!source) return;
+    const abcSource = abcScoreSourceFromSong(source);
+    if (!abcSource) {
+      removeGeneratedScoreTrack(engine);
+      return;
+    }
+    try {
+      await installGeneratedScoreTrack(
+        engine,
+        abcSource,
+        abcAudioTransposition(
+          songMetadata.key,
+          undefined,
+          getSongTransposition(library, path),
+        ),
+        controller.signal,
+        generatedScoreBaseConfig,
+      );
+    } catch (cause) {
+      if (cause instanceof Error && cause.name === "AbortError") return;
+      // The generated mixer track carries the load error state.
+    } finally {
+      if (generation === scoreRenderGeneration) {
+        scoreRenderController = undefined;
+      }
+    }
+  }
+
   async function loadLocalTracks(
     requestedLibrary: string,
     requestedPath: string,
@@ -214,6 +273,7 @@
     engine.setLoop(null);
     engine.setSpatialMode("stereo");
     trackBlobs = {};
+    generatedScoreBaseConfig = undefined;
     loopDraftStart = null;
     rehearsalError = "";
     latencyMs = undefined;
@@ -269,6 +329,9 @@
       shared = await loadSharedArrangement(requestedLibrary, requestedPath);
       if (stale()) return;
       sharedArrangement = shared;
+      generatedScoreBaseConfig = shared?.generatedTracks.find(
+        (track) => track.generated === "abc-score",
+      );
       if (shared) {
         const nextRefs: typeof sharedTrackRefs = {};
         const nextIds: Record<string, boolean> = {};
@@ -289,9 +352,15 @@
 
     const hasLocalDraft = Boolean(
       localLoaded &&
-      (localLoaded.tracks.length > 0 || localLoaded.markers.length > 0),
+      (localLoaded.tracks.length > 0 ||
+        localLoaded.generatedTracks.length > 0 ||
+        localLoaded.markers.length > 0),
     );
     if (hasLocalDraft && localLoaded) {
+      generatedScoreBaseConfig =
+        localLoaded.generatedTracks.find(
+          (track) => track.generated === "abc-score",
+        ) ?? generatedScoreBaseConfig;
       hasUnsavedChanges = true;
       engine.setMarkers(localLoaded.markers);
       for (const item of localLoaded.tracks) {
@@ -441,6 +510,8 @@
     id: string,
     patch: Partial<Omit<TrackConfig, "id">>,
   ) {
+    const existing = mtState.tracks.find((track) => track.id === id);
+    if (existing?.generated !== undefined && patch.clips !== undefined) return;
     const normalizedPatch =
       patch.name !== undefined
         ? {
@@ -457,9 +528,13 @@
       "gain" in normalizedPatch ||
       "pan" in normalizedPatch ||
       "offset" in normalizedPatch ||
-      "clips" in normalizedPatch;
+      "clips" in normalizedPatch ||
+      "mute" in normalizedPatch ||
+      "solo" in normalizedPatch;
     if (affectsShared) {
       markTracksMutated();
+      void syncDraftToLocalStore();
+    } else if (existing?.generated !== undefined) {
       void syncDraftToLocalStore();
     } else {
       void getTrackStore()
@@ -469,6 +544,7 @@
   }
 
   function handleDeleteTrack(id: string) {
+    if (mtState.tracks.find((track) => track.id === id)?.generated) return;
     engine.removeTrack(id);
     delete trackBlobs[id];
     delete trackFileNames[id];
@@ -528,6 +604,9 @@
         songPath: path,
         existing: sharedArrangement,
         tracks: tracksToSave,
+        generatedTracks: mtState.tracks.filter(
+          (track) => track.generated === "abc-score",
+        ),
         markers: mtState.markers,
         cache: getLfsCache(),
         onProgress: (progress) => {
@@ -575,6 +654,7 @@
       .catch(() => undefined);
     const generation = ++loadGeneration;
     await loadLocalTracks(library, path, generation);
+    if (generation === loadGeneration) void syncGeneratedScoreTrack();
   }
 
   function handleDownloadTrack(id: string) {
@@ -662,10 +742,13 @@
   $effect(() => {
     if (library && path) {
       const generation = ++loadGeneration;
-      void loadSongMetadata(library, path, generation);
+      const metadataLoading = loadSongMetadata(library, path, generation);
       arrangementLoading = loadLocalTracks(library, path, generation).catch(
         () => undefined,
       );
+      void Promise.all([metadataLoading, arrangementLoading]).then(() => {
+        if (generation === loadGeneration) void syncGeneratedScoreTrack();
+      });
     }
   });
 </script>

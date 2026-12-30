@@ -10,6 +10,18 @@ import {
   type MultitrackState,
   type TrackConfig,
 } from "@musicociel/multitrack";
+import {
+  abcPlaybackPositionAt,
+  abcPlaybackTimeAtPosition,
+  type AbcPlaybackPosition,
+  type AbcPlaybackTimeline,
+} from "../../../../../../core/abc-playback.js";
+import {
+  generatedScoreTrackId,
+  installGeneratedScoreTrack,
+  removeGeneratedScoreTrack,
+} from "#lib/generated-score-track";
+import { abcScoreSourceFromSong } from "#lib/score-playback";
 import { appLinkParams } from "#lib/api";
 import * as m from "#lib/paraglide/messages.js";
 import type { SectionItem } from "#lib/RehearsalDrawer.svelte";
@@ -26,6 +38,7 @@ export interface RehearsalSong {
   readonly path: string;
   readonly source: ChordProSong | undefined;
   readonly tempo: unknown;
+  readonly audioTransposition: number;
 }
 
 export function createRehearsal(song: RehearsalSong) {
@@ -40,6 +53,11 @@ export function createRehearsal(song: RehearsalSong) {
   let latencyMs = $state<number | undefined>(undefined);
   let canRecord = $state(false);
   let tracksLoadGeneration = 0;
+  let scoreRenderGeneration = 0;
+  let scoreTimeline = $state<AbcPlaybackTimeline | undefined>();
+  let renderedScoreKey = "";
+  let sharedGeneratedScoreConfig = $state<TrackConfig | undefined>();
+  let generatedScoreConfigResolved = $state(false);
 
   const songSectionItems = $derived.by<SectionItem[]>(() => {
     if (!song.source) return [];
@@ -61,6 +79,61 @@ export function createRehearsal(song: RehearsalSong) {
   const canSelectSectionForRehearsal = $derived(
     rehearsalOpen && (markMode || mtState.markers.length > 0),
   );
+  const generatedScorePosition = $derived.by<AbcPlaybackPosition | undefined>(
+    () => {
+      if (!rehearsalOpen || !scoreTimeline) return undefined;
+      const track = mtState.tracks.find(
+        (item) => item.id === generatedScoreTrackId,
+      );
+      if (!track?.loaded) return undefined;
+      const scoreTime = mtState.currentTime - track.offset;
+      if (scoreTime < 0) return undefined;
+      return abcPlaybackPositionAt(scoreTimeline, scoreTime);
+    },
+  );
+
+  $effect(() => {
+    const open = rehearsalOpen;
+    const source = song.source;
+    const audioTransposition = song.audioTransposition;
+    const configResolved = generatedScoreConfigResolved;
+    if (!open || !source || !configResolved) return;
+    const abcSource = abcScoreSourceFromSong(source);
+    if (!abcSource) {
+      renderedScoreKey = "";
+      scoreTimeline = undefined;
+      removeGeneratedScoreTrack(engine);
+      return;
+    }
+    const key = `${audioTransposition}\n${abcSource}`;
+    if (key === renderedScoreKey && scoreTimeline) return;
+
+    const generation = ++scoreRenderGeneration;
+    const controller = new AbortController();
+    void installGeneratedScoreTrack(
+      engine,
+      abcSource,
+      audioTransposition,
+      controller.signal,
+      sharedGeneratedScoreConfig,
+    )
+      .then((timeline) => {
+        if (generation !== scoreRenderGeneration) return;
+        renderedScoreKey = key;
+        scoreTimeline = timeline;
+      })
+      .catch((cause) => {
+        if (generation !== scoreRenderGeneration) return;
+        if (cause instanceof Error && cause.name === "AbortError") return;
+        renderedScoreKey = "";
+        scoreTimeline = undefined;
+      });
+    return () => {
+      controller.abort();
+      if (scoreRenderGeneration === generation) scoreRenderGeneration += 1;
+    };
+  });
+
   function getTrackStore(): LocalTrackStore {
     trackStore ??= new LocalTrackStore();
     return trackStore;
@@ -79,6 +152,11 @@ export function createRehearsal(song: RehearsalSong) {
     const generation = ++tracksLoadGeneration;
     engine.cancelRecording();
     engine.clearTracks();
+    scoreRenderGeneration += 1;
+    renderedScoreKey = "";
+    scoreTimeline = undefined;
+    sharedGeneratedScoreConfig = undefined;
+    generatedScoreConfigResolved = false;
     engine.setMarkers([]);
     engine.setLoop(null);
     engine.setSpatialMode("stereo");
@@ -103,8 +181,14 @@ export function createRehearsal(song: RehearsalSong) {
 
     if (
       loadedLocal &&
-      (loadedLocal.tracks.length > 0 || loadedLocal.markers.length > 0)
+      (loadedLocal.tracks.length > 0 ||
+        loadedLocal.generatedTracks.length > 0 ||
+        loadedLocal.markers.length > 0)
     ) {
+      sharedGeneratedScoreConfig = loadedLocal.generatedTracks.find(
+        (track) => track.generated === "abc-score",
+      );
+      generatedScoreConfigResolved = true;
       engine.setMarkers(loadedLocal.markers);
       if (loadedLocal.tracks.length > 0) rehearsalOpen = true;
       for (const item of loadedLocal.tracks) {
@@ -119,7 +203,12 @@ export function createRehearsal(song: RehearsalSong) {
         requestedLibrary,
         requestedPath,
       );
-      if (generation !== tracksLoadGeneration || !shared) return;
+      if (generation !== tracksLoadGeneration) return;
+      generatedScoreConfigResolved = true;
+      if (!shared) return;
+      sharedGeneratedScoreConfig = shared.generatedTracks.find(
+        (track) => track.generated === "abc-score",
+      );
       engine.setMarkers(shared.markers);
       if (shared.tracks.length > 0) rehearsalOpen = true;
       const cache = getLfsCache();
@@ -139,6 +228,9 @@ export function createRehearsal(song: RehearsalSong) {
         }
       }
     } catch {
+      if (generation === tracksLoadGeneration) {
+        generatedScoreConfigResolved = true;
+      }
       // Shared tracks are optional; keep song view working offline
     }
   }
@@ -243,6 +335,16 @@ export function createRehearsal(song: RehearsalSong) {
     }
   }
 
+  function handleScorePositionSelect(position: AbcPlaybackPosition) {
+    if (!scoreTimeline) return;
+    const time = abcPlaybackTimeAtPosition(scoreTimeline, position);
+    if (time === undefined) return;
+    const track = mtState.tracks.find(
+      (item) => item.id === generatedScoreTrackId,
+    );
+    engine.seek(time + (track?.offset ?? 0));
+  }
+
   function handleMarkNextSection() {
     if (!nextUnmarkedSection) return;
     handleSetSectionMarkerNow(nextUnmarkedSection.index);
@@ -303,6 +405,10 @@ export function createRehearsal(song: RehearsalSong) {
     get canSelectSection() {
       return canSelectSectionForRehearsal;
     },
+    get scorePosition() {
+      return generatedScorePosition;
+    },
+    selectScorePosition: handleScorePositionSelect,
     toggleFollow: () => (followPlayback = !followPlayback),
     toggleMarkMode: () => (markMode = !markMode),
     toggle: toggleRehearsal,

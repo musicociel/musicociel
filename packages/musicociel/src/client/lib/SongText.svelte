@@ -34,6 +34,8 @@
   } from "../../core/abc-slides.js";
   import {
     abcScoreSectionPageMapping,
+    abcScoreSystemOverlapsMusicPosition,
+    type AbcScoreMusicPosition,
     type AbcScoreSlideAnchor,
   } from "../../core/abc-score-sync.js";
   import * as m from "./paraglide/messages.js";
@@ -53,6 +55,9 @@
     onlySection?: number;
     activeSection?: number;
     onSelectSection?: (section: number) => void;
+    scorePosition?: AbcScoreMusicPosition;
+    followScorePosition?: boolean;
+    onSelectScorePosition?: (position: AbcScoreMusicPosition) => void;
     followActiveSection?: boolean;
     autoFit?: boolean;
     showCommentSections?: boolean;
@@ -81,6 +86,9 @@
     onlySection,
     activeSection,
     onSelectSection,
+    scorePosition,
+    followScorePosition = false,
+    onSelectScorePosition,
     followActiveSection = false,
     autoFit = false,
     showCommentSections = false,
@@ -313,6 +321,17 @@
     }
     itemPages = sectionPageMapping.firstPages;
     sectionPages = sectionPageMapping.pages;
+  });
+
+  $effect(() => {
+    if (!scoreMode || !followScorePosition || scorePosition === undefined)
+      return;
+    const systemIndex = renderedScoreSystems.findIndex((system) =>
+      abcScoreSystemOverlapsMusicPosition(system, scorePosition),
+    );
+    if (systemIndex < 0) return;
+    const targetPage = fragmentPages[systemIndex];
+    if (targetPage !== undefined && page !== targetPage) page = targetPage;
   });
 
   $effect(() => {
@@ -844,6 +863,8 @@
     slideRanges={scoreSlideRanges}
     {activeSection}
     {onSelectSection}
+    playbackPosition={scorePosition}
+    onSelectPlaybackPosition={onSelectScorePosition}
     onSlideAnchorsChange={(anchors) => (scoreSlideAnchors = anchors)}
     onSystemsChange={(systems) => (renderedScoreSystems = systems)}
   />

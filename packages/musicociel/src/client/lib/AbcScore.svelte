@@ -15,6 +15,8 @@
     abcScoreSectionsAtPosition,
     abcScoreSectionsForEndWords,
     abcScoreSlideAnchors,
+    abcScoreSystemOverlapsMusicPosition,
+    type AbcScoreMusicPosition,
     type AbcScoreSlideAnchor,
     type AbcScoreSlideRange,
   } from "../../core/abc-score-sync.js";
@@ -29,6 +31,8 @@
     slideRanges?: AbcScoreSlideRange[];
     activeSection?: number;
     onSelectSection?: (section: number) => void;
+    playbackPosition?: AbcScoreMusicPosition;
+    onSelectPlaybackPosition?: (position: AbcScoreMusicPosition) => void;
     onSlideAnchorsChange?: (anchors: AbcScoreSlideAnchor[]) => void;
     onSystemsChange?: (systems: AbcScoreSystemRange[]) => void;
   }
@@ -42,6 +46,8 @@
     slideRanges = [],
     activeSection,
     onSelectSection,
+    playbackPosition,
+    onSelectPlaybackPosition,
     onSlideAnchorsChange,
     onSystemsChange,
   }: Props = $props();
@@ -337,17 +343,58 @@
     if (Number.isInteger(section) && section >= 0) onSelectSection(section);
   }
 
+  function systemFromEvent(event: Event): HTMLElement | undefined {
+    if (!(event.target instanceof Element)) return undefined;
+    const system = event.target.closest<HTMLElement>(".abc-score-system");
+    return system && container?.contains(system) ? system : undefined;
+  }
+
+  function playbackPositionForSystem(
+    system: HTMLElement,
+  ): AbcScoreMusicPosition | undefined {
+    const tuneIndex = Number(system.dataset.scoreTune);
+    const startChar = Number(system.dataset.scoreStart);
+    const endChar = Number(system.dataset.scoreEnd);
+    if (
+      !Number.isInteger(tuneIndex) ||
+      tuneIndex < 0 ||
+      !Number.isInteger(startChar) ||
+      startChar < 0 ||
+      !Number.isInteger(endChar) ||
+      endChar < startChar
+    )
+      return undefined;
+    return { tuneIndex, startChar, endChar };
+  }
+
+  function selectPlaybackSystem(system: HTMLElement) {
+    if (!onSelectPlaybackPosition) return;
+    const position = playbackPositionForSystem(system);
+    if (position) onSelectPlaybackPosition(position);
+  }
+
   function handleScoreClick(event: MouseEvent) {
     const element = candidateElementFromEvent(event);
-    if (element) selectCandidate(element);
+    if (element && onSelectSection) {
+      selectCandidate(element);
+      return;
+    }
+    const system = systemFromEvent(event);
+    if (system) selectPlaybackSystem(system);
   }
 
   function handleScoreKeydown(event: KeyboardEvent) {
     if (event.key !== "Enter" && event.key !== " ") return;
     const element = candidateElementFromEvent(event);
-    if (!element) return;
+    if (element && onSelectSection) {
+      event.preventDefault();
+      selectCandidate(element);
+      return;
+    }
+    const system = systemFromEvent(event);
+    if (!system || event.target !== system) return;
     event.preventDefault();
-    selectCandidate(element);
+    selectPlaybackSystem(system);
   }
 
   $effect(() => {
@@ -532,6 +579,41 @@
       );
     }
   });
+
+  $effect(() => {
+    const target = container;
+    if (!target) return;
+    const position = playbackPosition;
+    const ranges = systemRanges;
+    const selectable = Boolean(onSelectPlaybackPosition) && !onSelectSection;
+    void rendered;
+    const systems = Array.from(
+      target.querySelectorAll<HTMLElement>(".abc-score-system"),
+    );
+    for (const [index, system] of systems.entries()) {
+      const range = ranges[index];
+      const playbackActive =
+        position !== undefined &&
+        range !== undefined &&
+        abcScoreSystemOverlapsMusicPosition(range, position);
+      system.classList.toggle("abc-score-playback", playbackActive);
+      if (playbackActive) {
+        system.dataset.liveScorePosition = "true";
+      } else {
+        delete system.dataset.liveScorePosition;
+      }
+      system.classList.toggle("abc-score-playback-selectable", selectable);
+      if (selectable) {
+        system.setAttribute("role", "button");
+        system.setAttribute("tabindex", "0");
+        system.setAttribute("aria-label", m.seekScorePlaybackPosition());
+      } else {
+        system.removeAttribute("role");
+        system.removeAttribute("tabindex");
+        system.removeAttribute("aria-label");
+      }
+    }
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -593,6 +675,27 @@
     background: color-mix(in srgb, var(--color-brand-500) 8%, transparent);
     box-shadow: inset 0.2rem 0 0
       color-mix(in srgb, var(--color-brand-300) 65%, transparent);
+  }
+
+  .abc-score :global(.abc-score-playback) {
+    outline: 2px solid
+      color-mix(in srgb, var(--color-rose-600) 78%, transparent);
+    outline-offset: -2px;
+    background: color-mix(in srgb, var(--color-rose-600) 5%, transparent);
+  }
+
+  :global(.dark) .abc-score :global(.abc-score-playback) {
+    outline-color: color-mix(in srgb, var(--color-rose-300) 82%, transparent);
+    background: color-mix(in srgb, var(--color-rose-500) 9%, transparent);
+  }
+
+  .abc-score :global(.abc-score-playback-selectable) {
+    cursor: pointer;
+  }
+
+  .abc-score :global(.abc-score-playback-selectable:focus-visible) {
+    outline: 2px solid var(--color-rose-600);
+    outline-offset: 2px;
   }
 
   .abc-score :global(.abc-score-slide-text) {

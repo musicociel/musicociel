@@ -1,4 +1,5 @@
 import { extractAbcLeadsheet } from "@musicociel/abc";
+import { abcTuneStartOffsets } from "./abc-tunes.js";
 
 // Keep this structural: packaged declarations cannot reference workspace packages.
 export type AbcScoreAnchor =
@@ -44,11 +45,6 @@ export interface AbcScoreSystemRangeLike {
   endWordStart?: number;
   endWordEnd?: number;
   parts?: Array<{ start: number; end: number }>;
-}
-
-function abcTuneStartOffsets(abcSource: string): number[] {
-  const offsets = [...abcSource.matchAll(/^X:/gmu)].map((match) => match.index);
-  return offsets.length ? offsets : [0];
 }
 
 function anchorRelativeToTune(
@@ -133,12 +129,24 @@ export function abcScoreSectionsAtPosition(
   return [...sections].sort((left, right) => left - right);
 }
 
+export function abcScoreSystemOverlapsMusicPosition(
+  system: AbcScoreSystemRangeLike,
+  position: AbcScoreMusicPosition,
+): boolean {
+  if (system.tuneIndex !== undefined && system.tuneIndex !== position.tuneIndex)
+    return false;
+  const parts = system.parts?.length
+    ? system.parts
+    : [{ start: system.start, end: system.end }];
+  return parts.some(
+    (part) => part.start < position.endChar && part.end > position.startChar,
+  );
+}
+
 export function abcScoreAnchorOverlapsSystem(
   anchor: AbcScoreAnchor,
   system: AbcScoreSystemRangeLike,
 ): boolean {
-  if (system.tuneIndex !== undefined && system.tuneIndex !== anchor.tuneIndex)
-    return false;
   if (anchor.kind === "endWords")
     return (
       system.endWordStart !== undefined &&
@@ -146,12 +154,11 @@ export function abcScoreAnchorOverlapsSystem(
       anchor.endWordIndex >= system.endWordStart &&
       anchor.endWordIndex < system.endWordEnd
     );
-  const parts = system.parts?.length
-    ? system.parts
-    : [{ start: system.start, end: system.end }];
-  return parts.some(
-    (part) => part.start < anchor.endChar && part.end > anchor.startChar,
-  );
+  return abcScoreSystemOverlapsMusicPosition(system, {
+    tuneIndex: anchor.tuneIndex,
+    startChar: anchor.startChar,
+    endChar: anchor.endChar,
+  });
 }
 
 /** Returns unique slide candidates for one unaligned end-words line. */

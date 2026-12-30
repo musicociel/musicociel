@@ -293,6 +293,24 @@ function createFakeAudioContext() {
       numberOfChannels: 1,
       sampleRate: 48000,
     })),
+    createBuffer: vi.fn(
+      (numberOfChannels: number, length: number, sampleRate: number) => {
+        const data = Array.from(
+          { length: numberOfChannels },
+          () => new Float32Array(length),
+        );
+        return {
+          duration: length / sampleRate,
+          length,
+          numberOfChannels,
+          sampleRate,
+          copyToChannel: vi.fn((source: Float32Array, channel: number) => {
+            data[channel]?.set(source);
+          }),
+          getChannelData: (channel: number) => data[channel]!,
+        };
+      },
+    ),
     createBufferSource: vi.fn(() => {
       let connectedGain: any;
       let connectedPan = 0;
@@ -414,6 +432,95 @@ describe("MultitrackEngine", () => {
 
     engine.pause();
     expect(engine.getState().playing).toBe(false);
+    engine.dispose();
+  });
+
+  it("loads generated stereo audio as a normal mixer track", async () => {
+    const fake = createFakeAudioContext();
+    const engine = new MultitrackEngine({
+      createAudioContext: () => fake.ctx,
+    });
+    const left = new Float32Array(48_000);
+    const right = new Float32Array(48_000);
+    left[100] = 0.5;
+    right[200] = -0.25;
+
+    const loadingPromise = engine.loadGeneratedTrack(
+      {
+        id: "abc-score",
+        name: "Score",
+        gain: 0.7,
+        pan: 0.1,
+        mute: false,
+        solo: false,
+        offset: 0,
+        generated: "abc-score",
+      },
+      Promise.resolve({ sampleRate: 48_000, channels: [left, right] }),
+    );
+    expect(engine.getState().tracks[0]).toMatchObject({
+      id: "abc-score",
+      generated: "abc-score",
+      loaded: false,
+    });
+    const loaded = await loadingPromise;
+    expect(loaded.error).toBeUndefined();
+    expect(loaded.duration).toBeCloseTo(1, 3);
+    expect(engine.getState().duration).toBeCloseTo(1, 3);
+    expect(engine.getState().tracks[0]?.peaks.length).toBeGreaterThan(0);
+
+    await engine.play(0);
+    expect(fake.started).toHaveLength(1);
+    expect(fake.started[0]?.duration).toBeCloseTo(1, 3);
+    engine.dispose();
+  });
+
+  it("preserves mixer edits made while generated audio is rendering", async () => {
+    const fake = createFakeAudioContext();
+    const engine = new MultitrackEngine({
+      createAudioContext: () => fake.ctx,
+    });
+    let resolveAudio!: (value: {
+      sampleRate: number;
+      channels: Float32Array<ArrayBuffer>[];
+    }) => void;
+    const audio = new Promise<{
+      sampleRate: number;
+      channels: Float32Array<ArrayBuffer>[];
+    }>((resolve) => {
+      resolveAudio = resolve;
+    });
+    const loading = engine.loadGeneratedTrack(
+      {
+        id: "abc-score",
+        name: "Score",
+        gain: 1,
+        pan: 0,
+        mute: false,
+        solo: false,
+        offset: 0,
+        generated: "abc-score",
+      },
+      audio,
+    );
+    engine.setTrackConfig("abc-score", {
+      gain: 0.4,
+      pan: -0.5,
+      mute: true,
+      offset: 0.25,
+    });
+    resolveAudio({
+      sampleRate: 48_000,
+      channels: [new Float32Array(48_000), new Float32Array(48_000)],
+    });
+    await loading;
+    expect(engine.getState().tracks[0]).toMatchObject({
+      gain: 0.4,
+      pan: -0.5,
+      mute: true,
+      offset: 0.25,
+      loaded: true,
+    });
     engine.dispose();
   });
 

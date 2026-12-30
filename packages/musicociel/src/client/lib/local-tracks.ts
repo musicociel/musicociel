@@ -16,6 +16,7 @@ interface StoredSongMultitrack {
   library: string;
   path: string;
   tracks: TrackConfig[];
+  generatedTracks?: TrackConfig[];
   markers: SectionMarker[];
   latencyMs?: number;
   spatialMode?: SpatialMode;
@@ -38,6 +39,7 @@ export interface LoadedTrackRecord {
 
 export interface LoadedSongMultitrack {
   tracks: LoadedTrackRecord[];
+  generatedTracks: TrackConfig[];
   markers: SectionMarker[];
   latencyMs: number | undefined;
   spatialMode: SpatialMode;
@@ -91,7 +93,25 @@ function normalizeTrackConfig(config: TrackConfig): TrackConfig {
         ? clampOffset(clips[0]!.start)
         : clampOffset(config.offset),
     ...(clips !== undefined ? { clips } : {}),
+    ...(config.generated !== undefined ? { generated: config.generated } : {}),
   };
+}
+
+function normalizeGeneratedTrackConfigs(
+  tracks: readonly TrackConfig[] | undefined,
+): TrackConfig[] {
+  return (tracks ?? [])
+    .filter((track) => track.generated === "abc-score")
+    .map((track) => ({
+      id: track.id,
+      name: track.name,
+      gain: clampGain(track.gain),
+      pan: clampPan(track.pan),
+      mute: Boolean(track.mute),
+      solo: Boolean(track.solo),
+      offset: clampOffset(track.offset),
+      generated: "abc-score" as const,
+    }));
 }
 
 export class LocalTrackStore {
@@ -130,6 +150,7 @@ export class LocalTrackStore {
     if (!song) {
       return {
         tracks: [],
+        generatedTracks: [],
         markers: [],
         latencyMs: undefined,
         spatialMode: "stereo",
@@ -154,6 +175,7 @@ export class LocalTrackStore {
 
     return {
       tracks,
+      generatedTracks: normalizeGeneratedTrackConfigs(song.generatedTracks),
       markers: sortMarkers(song.markers ?? []),
       latencyMs:
         typeof song.latencyMs === "number" && Number.isFinite(song.latencyMs)
@@ -250,6 +272,24 @@ export class LocalTrackStore {
     );
   }
 
+  async saveGeneratedTracks(
+    library: string,
+    path: string,
+    generatedTracks: readonly TrackConfig[],
+  ): Promise<void> {
+    const database = await this.databasePromise;
+    const existing = await this.getSongRecord(database, library, path);
+    const normalized = normalizeGeneratedTrackConfigs(generatedTracks);
+    const next: StoredSongMultitrack = {
+      ...existing,
+      updatedAt: Date.now(),
+    };
+    if (normalized.length > 0) next.generatedTracks = normalized;
+    else delete next.generatedTracks;
+    const tx = database.transaction("songs", "readwrite");
+    await transactionResult(tx, tx.objectStore("songs").put(next));
+  }
+
   async saveMarkers(
     library: string,
     path: string,
@@ -282,6 +322,9 @@ export class LocalTrackStore {
       tracks: existing.tracks,
       markers: existing.markers,
       updatedAt: Date.now(),
+      ...(existing.generatedTracks
+        ? { generatedTracks: existing.generatedTracks }
+        : {}),
       ...(existing.spatialMode ? { spatialMode: existing.spatialMode } : {}),
       ...(latencyMs !== undefined && Number.isFinite(latencyMs)
         ? { latencyMs }

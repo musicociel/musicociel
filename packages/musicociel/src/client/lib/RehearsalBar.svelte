@@ -60,6 +60,12 @@
   }: Props = $props();
 
   const hasAudio = $derived(mt.duration > 0);
+  const tracksLoading = $derived(
+    mt.tracks.some((track) => !track.loaded && !track.error),
+  );
+  const tracksError = $derived(
+    mt.tracks.some((track) => !track.loaded && Boolean(track.error)),
+  );
   const loopState = $derived<"off" | "a" | "ab">(
     mt.loop?.enabled ? "ab" : loopDraftStart !== null ? "a" : "off",
   );
@@ -235,7 +241,7 @@
           min="0"
           max={mt.duration || 0}
           step="0.05"
-          value={mt.currentTime}
+          value={Math.min(mt.currentTime, mt.duration)}
           disabled={!hasAudio}
           aria-label={m.seekTimeline()}
           class="relative z-10 h-6 w-full accent-brand-600"
@@ -244,14 +250,34 @@
       </div>
 
       <span
-        class="hidden shrink-0 text-xs text-neutral-600 tabular-nums dark:text-neutral-300 sm:inline"
+        class="hidden w-24 shrink-0 justify-center text-center text-xs text-neutral-600 tabular-nums dark:text-neutral-300 sm:inline-flex"
       >
-        {formatTime(mt.currentTime)} / {formatTime(mt.duration)}
+        {#if tracksLoading}
+          <span
+            class="h-3 w-3 animate-spin rounded-full border border-neutral-400 border-t-transparent"
+            role="status"
+            aria-label={m.loading()}
+          ></span>
+        {:else if tracksError && mt.duration === 0}
+          {m.error()}
+        {:else}
+          {formatTime(mt.currentTime)} / {formatTime(mt.duration)}
+        {/if}
       </span>
       <span
-        class="shrink-0 text-[11px] text-neutral-600 tabular-nums dark:text-neutral-300 sm:hidden"
+        class="inline-flex w-10 shrink-0 justify-center text-center text-[11px] text-neutral-600 tabular-nums dark:text-neutral-300 sm:hidden"
       >
-        {formatTime(mt.currentTime)}
+        {#if tracksLoading}
+          <span
+            class="h-3 w-3 animate-spin rounded-full border border-neutral-400 border-t-transparent"
+            role="status"
+            aria-label={m.loading()}
+          ></span>
+        {:else if tracksError && mt.duration === 0}
+          {m.error()}
+        {:else}
+          {formatTime(mt.currentTime)}
+        {/if}
       </span>
 
       <button

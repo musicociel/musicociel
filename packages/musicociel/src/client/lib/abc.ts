@@ -16,13 +16,23 @@ const abcHeaderLinePattern = /^[A-Za-z]:/;
 const abcPositionalAnnotationPattern = /^[\^_<>@]/;
 const abcQuotedPattern = /"([^"\r\n]*)"/g;
 
+export function abcAudioTransposition(
+  sourceKey: string | undefined,
+  targetKey: string | undefined,
+  semitones: number,
+): number {
+  const rawShift = keyTransposition(sourceKey, targetKey) + semitones;
+  return clampKeyTranspose(rawShift);
+}
+
 export function abcTransposition(
   sourceKey: string | undefined,
   targetKey: string | undefined,
   semitones: number,
   capo: number,
 ): number {
-  const rawShift = keyTransposition(sourceKey, targetKey) + semitones - capo;
+  const rawShift =
+    abcAudioTransposition(sourceKey, targetKey, semitones) - capo;
   return clampKeyTranspose(rawShift);
 }
 

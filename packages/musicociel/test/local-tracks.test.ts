@@ -9,6 +9,7 @@ describe("LocalTrackStore", () => {
     try {
       expect(await store.loadSong("main", "grace.cho")).toEqual({
         tracks: [],
+        generatedTracks: [],
         markers: [],
         latencyMs: undefined,
         spatialMode: "stereo",
@@ -47,8 +48,20 @@ describe("LocalTrackStore", () => {
         { time: 14.5, position: { section: 1 } },
         { time: 0, position: { section: 0 } },
       ]);
-      await store.saveLatencyMs("main", "grace.cho", 42);
       await store.saveSpatialMode("main", "grace.cho", "hrtf");
+      await store.saveGeneratedTracks("main", "grace.cho", [
+        {
+          id: "abc-score",
+          name: "Score",
+          gain: 0.5,
+          pan: 0.25,
+          mute: true,
+          solo: false,
+          offset: 0.125,
+          generated: "abc-score",
+        },
+      ]);
+      await store.saveLatencyMs("main", "grace.cho", 42);
 
       const loaded = await store.loadSong("main", "grace.cho");
       expect(loaded.tracks).toHaveLength(1);
@@ -65,6 +78,18 @@ describe("LocalTrackStore", () => {
           { id: "c2", start: 3.0, trimStart: 2.5, duration: 1.5 },
         ],
       });
+      expect(loaded.generatedTracks).toEqual([
+        {
+          id: "abc-score",
+          name: "Score",
+          gain: 0.5,
+          pan: 0.25,
+          mute: true,
+          solo: false,
+          offset: 0.125,
+          generated: "abc-score",
+        },
+      ]);
       expect(loaded.tracks[0]?.mimeType).toBe("audio/wav");
       expect(
         Array.from(new Uint8Array(await loaded.tracks[0]!.blob.arrayBuffer())),
@@ -89,6 +114,7 @@ describe("LocalTrackStore", () => {
       await store.clearSong("main", "grace.cho");
       expect(await store.loadSong("main", "grace.cho")).toEqual({
         tracks: [],
+        generatedTracks: [],
         markers: [],
         latencyMs: undefined,
         spatialMode: "stereo",

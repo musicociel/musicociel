@@ -859,5 +859,12 @@
   "ccli": "CCLI",
   "lyricist": "Lyricist",
   "comments": "Comments",
-  "selectScoreSlide": "Select synchronized slide {number} in score"
+  "selectScoreSlide": "Select synchronized slide {number} in score",
+  "generatedScoreSoundAttribution": "Generated with the GeneralUser GS soundfont.",
+  "licenses": "Licenses",
+  "generalUserGs": "GeneralUser GS",
+  "spessasynthCore": "spessasynth_core",
+  "generatedScoreEditHint": "The generated score cannot be clipped or deleted; use mute or the mixer controls instead.",
+  "generatedScoreRenderError": "Could not generate the score audio",
+  "seekScorePlaybackPosition": "Seek to this position in the score"
 }

@@ -40,6 +40,11 @@ export interface MultitrackDependencies {
   isMimeTypeSupported?: (mimeType: string) => boolean;
 }
 
+export interface GeneratedTrackAudio {
+  sampleRate: number;
+  channels: readonly Float32Array<ArrayBuffer>[];
+}
+
 interface LoadedTrack {
   config: TrackConfig;
   buffer?: AudioBuffer;
@@ -193,6 +198,65 @@ export class MultitrackEngine {
     config: TrackConfig,
     data: Blob | ArrayBuffer,
   ): Promise<TrackState> {
+    const { normalized, entry } = this.beginTrackLoad(config);
+    try {
+      const ctx = this.ensureContext();
+      const raw = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
+      const buffer = await ctx.decodeAudioData(raw.slice(0));
+      return this.completeTrackLoad(normalized, entry, buffer);
+    } catch (cause) {
+      return this.failTrackLoad(
+        normalized,
+        entry,
+        cause instanceof Error ? cause.message : "Could not decode audio",
+      );
+    }
+  }
+
+  async loadGeneratedTrack(
+    config: TrackConfig,
+    data: GeneratedTrackAudio | Promise<GeneratedTrackAudio>,
+  ): Promise<TrackState> {
+    const { normalized, entry } = this.beginTrackLoad(config);
+    try {
+      const audio = await data;
+      if (
+        !Number.isFinite(audio.sampleRate) ||
+        audio.sampleRate <= 0 ||
+        audio.channels.length === 0 ||
+        audio.channels[0]?.length === 0
+      ) {
+        throw new Error("Generated score audio is empty");
+      }
+      const length = audio.channels[0]!.length;
+      if (audio.channels.some((channel) => channel.length !== length)) {
+        throw new Error("Generated score audio channels differ in length");
+      }
+      const ctx = this.ensureContext();
+      const buffer = ctx.createBuffer(
+        audio.channels.length,
+        length,
+        audio.sampleRate,
+      );
+      for (const [index, channel] of audio.channels.entries()) {
+        buffer.copyToChannel(channel, index);
+      }
+      return this.completeTrackLoad(normalized, entry, buffer);
+    } catch (cause) {
+      return this.failTrackLoad(
+        normalized,
+        entry,
+        cause instanceof Error
+          ? cause.message
+          : "Could not render generated audio",
+      );
+    }
+  }
+
+  private beginTrackLoad(config: TrackConfig): {
+    normalized: TrackConfig;
+    entry: LoadedTrack;
+  } {
     const normalized: TrackConfig = {
       id: config.id,
       name: config.name,
@@ -205,6 +269,9 @@ export class MultitrackEngine {
           ? clampOffset(config.clips[0]!.start)
           : clampOffset(config.offset),
       ...(config.clips !== undefined ? { clips: config.clips } : {}),
+      ...(config.generated !== undefined
+        ? { generated: config.generated }
+        : {}),
     };
     const entry: LoadedTrack = {
       config: normalized,
@@ -216,58 +283,66 @@ export class MultitrackEngine {
     if (!this.tracks.has(config.id)) this.trackOrder.push(config.id);
     this.tracks.set(config.id, entry);
     this.emit();
+    return { normalized, entry };
+  }
 
-    try {
-      const ctx = this.ensureContext();
-      const raw = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
-      const buffer = await ctx.decodeAudioData(raw.slice(0));
-      const { peaks, maxPeak } = extractBufferPeaks(buffer);
-      const latest = this.tracks.get(config.id);
-      if (!latest || latest !== entry) {
-        return {
-          ...normalized,
-          duration: buffer.duration,
-          loaded: true,
-          peaks,
-          clips: resolveTrackClips(normalized, buffer.duration),
-        };
-      }
-      entry.buffer = buffer;
-      entry.duration = buffer.duration;
-      entry.loaded = true;
-      entry.peaks = peaks;
-      entry.maxPeak = maxPeak;
-      if (entry.config.clips !== undefined) {
-        entry.config = {
-          ...entry.config,
-          clips: resolveTrackClips(entry.config, entry.duration),
-        };
-      }
-      delete entry.error;
-      if (this.playing) this.restartPlaybackAt(this.computePlayhead());
-      this.emit();
+  private completeTrackLoad(
+    normalized: TrackConfig,
+    entry: LoadedTrack,
+    buffer: AudioBuffer,
+  ): TrackState {
+    const { peaks, maxPeak } = extractBufferPeaks(buffer);
+    const latest = this.tracks.get(normalized.id);
+    if (!latest || latest !== entry) {
       return {
-        ...entry.config,
-        duration: entry.duration,
+        ...normalized,
+        duration: buffer.duration,
         loaded: true,
-        peaks: entry.peaks,
-        clips: resolveTrackClips(entry.config, entry.duration),
+        peaks,
+        clips: resolveTrackClips(normalized, buffer.duration),
       };
-    } catch (cause) {
-      const message =
-        cause instanceof Error ? cause.message : "Could not decode audio";
+    }
+    entry.buffer = buffer;
+    entry.duration = buffer.duration;
+    entry.loaded = true;
+    entry.peaks = peaks;
+    entry.maxPeak = maxPeak;
+    entry.config = {
+      ...latest.config,
+      ...(latest.config.clips !== undefined
+        ? { clips: resolveTrackClips(latest.config, entry.duration) }
+        : {}),
+    };
+    delete entry.error;
+    if (this.playing) this.restartPlaybackAt(this.computePlayhead());
+    this.emit();
+    return {
+      ...entry.config,
+      duration: entry.duration,
+      loaded: true,
+      peaks: entry.peaks,
+      clips: resolveTrackClips(entry.config, entry.duration),
+    };
+  }
+
+  private failTrackLoad(
+    normalized: TrackConfig,
+    entry: LoadedTrack,
+    message: string,
+  ): TrackState {
+    if (this.tracks.get(normalized.id) === entry) {
       entry.error = message;
       entry.loaded = false;
       this.emit();
-      return {
-        ...entry.config,
-        duration: 0,
-        loaded: false,
-        peaks: [],
-        clips: [],
-        error: message,
-      };
     }
+    return {
+      ...entry.config,
+      duration: 0,
+      loaded: false,
+      peaks: [],
+      clips: [],
+      error: message,
+    };
   }
 
   getTrackWaveformEnvelope(

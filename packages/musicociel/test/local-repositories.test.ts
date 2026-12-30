@@ -485,11 +485,23 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
             gain: 1,
             pan: 0,
             mute: false,
-            solo: false,
+            solo: true,
             offset: 0,
           },
           blob: new Blob([audioBytes], { type: "audio/ogg" }),
           fileName: "vocal.opus",
+        },
+      ],
+      generatedTracks: [
+        {
+          id: "abc-score",
+          name: "Score",
+          gain: 0.7,
+          pan: 0.25,
+          mute: true,
+          solo: true,
+          offset: 0.5,
+          generated: "abc-score",
         },
       ],
       markers: [{ time: 1.5, position: { section: 0 } }],
@@ -498,6 +510,10 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
 
     expect(saved.arrangement.arrangementPath).toBe("grace.musicociel");
     expect(saved.arrangement.tracks).toHaveLength(1);
+    expect(saved.arrangement.generatedTracks).toHaveLength(1);
+    expect(saved.arrangement.rawText).toContain("type: abc-score");
+    expect(saved.arrangement.rawText).toContain("mute: true");
+    expect(saved.arrangement.rawText).toContain("solo: true");
 
     const loaded = await loadSharedArrangement(
       BROWSER_LOCAL_LIBRARY_ID,
@@ -506,6 +522,19 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
     );
     expect(loaded?.arrangementPath).toBe("grace.musicociel");
     expect(loaded?.tracks).toHaveLength(1);
+    expect(loaded?.tracks[0]?.config.solo).toBe(true);
+    expect(loaded?.generatedTracks).toEqual([
+      {
+        id: "abc-score",
+        name: "Score",
+        gain: 0.7,
+        pan: 0.25,
+        mute: true,
+        solo: true,
+        offset: 0.5,
+        generated: "abc-score",
+      },
+    ]);
     expect(loaded?.markers).toEqual([{ time: 1.5, position: { section: 0 } }]);
 
     const blob = await fetchSharedTrackBlob(

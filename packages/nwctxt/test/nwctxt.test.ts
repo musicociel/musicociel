@@ -19,7 +19,8 @@ const source = `!NoteWorthyComposer(2.751)
 |RestChord|Dur:Half|Dur2:Whole|Pos2:-8^
 |Bar|Style:MasterRepeatClose
 |Ending|Endings:2
-|Note|Dur:Whole|Pos:-3
+|Note|Dur:Half|Pos:-3
+|Note|Dur:Half|Pos:-3
 |AddStaff|Name:"Left hand"|Label:"Left hand"
 |Clef|Type:Bass
 |Key|Signature:F#,C#|Tonic:D
@@ -42,9 +43,63 @@ describe("convertNwctxtToAbc", () => {
     expect(abc).toContain('V:2 clef=bass name="Left hand"');
     expect(abc).toContain('"D" A,4 D3 [FB]2 |');
     expect(abc).toContain("z8 z8 & x8 A,16- :|");
-    expect(abc).toContain("[2 F16 |]");
+    expect(abc).toContain("[2 F8 F8 |]");
     expect(abc).toContain("w:Morn-ing~ light Sec-ond");
     expect(abc).not.toContain("w:Sec-ond verse");
+  });
+
+  it("writes triplets in representable ABC notation", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Triplets"
+|AddStaff|Name:"Melody"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:8th,Triplet=First|Pos:0
+|Note|Dur:8th,Triplet|Pos:1
+|Note|Dur:8th,Triplet=End|Pos:2
+|Note|Dur:4th|Pos:3
+|Note|Dur:4th|Pos:4
+|Note|Dur:4th|Pos:5
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("(3B2 c2 d2 e4 f4 g4");
+    expect(abc).not.toContain("/3");
+  });
+
+  it("splits overlapping overlay durations into independent ABC overlay voices", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Overlap"
+|AddStaff|Name:"Melody"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Chord|Dur:8th|Pos:0|Dur2:4th|Pos2:-1
+|Chord|Dur:8th|Pos:1|Dur2:4th|Pos2:0
+|Note|Dur:Half|Pos:2
+|Note|Dur:4th|Pos:3
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("B2 c2 d8 e4 & A4 & x2 B4 |");
+  });
+
+  it("marks simple full-tune repeat counts for playback", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Repeat count"
+|AddStaff|Name:"Melody"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Whole|Pos:0
+|Bar|Style:LocalRepeatClose|Repeat:3
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("%musicociel-repeat-passes 3");
   });
 
   it("preserves whitespace after trailing lyric hyphens", () => {
@@ -242,7 +297,7 @@ describe("convertNwctxtToAbc", () => {
 !NoteWorthyComposer-End
 `);
 
-    expect(abc).toContain("w:one two * * three four five");
+    expect(abc).toContain("w:one two * three four five");
   });
 
   it("omits hidden staves and empty lyric lines", () => {

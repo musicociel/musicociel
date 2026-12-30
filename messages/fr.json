@@ -859,5 +859,12 @@
   "ccli": "CCLI",
   "lyricist": "Parolier",
   "comments": "Commentaires",
-  "selectScoreSlide": "Sélectionner la diapositive synchronisée {number} dans la partition"
+  "selectScoreSlide": "Sélectionner la diapositive synchronisée {number} dans la partition",
+  "generatedScoreSoundAttribution": "Généré avec la banque de sons GeneralUser GS.",
+  "licenses": "Licences",
+  "generalUserGs": "GeneralUser GS",
+  "spessasynthCore": "spessasynth_core",
+  "generatedScoreEditHint": "La partition générée ne peut pas être découpée ni supprimée ; utilisez la sourdine ou les commandes du mixeur.",
+  "generatedScoreRenderError": "Impossible de générer l'audio de la partition",
+  "seekScorePlaybackPosition": "Aller à cette position dans la partition"
 }

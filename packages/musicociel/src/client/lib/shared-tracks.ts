@@ -33,6 +33,7 @@ export interface LoadedSharedArrangement {
   rawText: string;
   baseCommit: string;
   tracks: SharedTrackMeta[];
+  generatedTracks: TrackConfig[];
   markers: SectionMarker[];
 }
 
@@ -162,7 +163,22 @@ export async function loadSharedArrangement(
     }
 
     const tracks: SharedTrackMeta[] = [];
+    const generatedTracks: TrackConfig[] = [];
     for (const track of arrangement.tracks ?? []) {
+      if (track.type === "abc-score") {
+        generatedTracks.push({
+          id: track.id,
+          name: track.name,
+          gain: clampGain(track.gain ?? 1),
+          pan: clampPan(track.pan ?? 0),
+          mute: track.mute === true,
+          solo: track.solo === true,
+          offset: clampOffset(track.offset ?? 0),
+          generated: "abc-score",
+        });
+        continue;
+      }
+      if (typeof track.file !== "string") continue;
       let repoPath: string;
       try {
         repoPath = resolveReference(candidatePath, track.file);
@@ -182,8 +198,8 @@ export async function loadSharedArrangement(
           name: track.name,
           gain: clampGain(track.gain ?? 1),
           pan: clampPan(track.pan ?? 0),
-          mute: false,
-          solo: false,
+          mute: track.mute === true,
+          solo: track.solo === true,
           offset:
             clips && clips.length > 0
               ? clampOffset(clips[0]!.start)
@@ -212,6 +228,7 @@ export async function loadSharedArrangement(
       rawText,
       baseCommit: manifestVersion,
       tracks,
+      generatedTracks,
       markers,
     };
   }
@@ -350,6 +367,7 @@ export interface SaveArrangementOptions {
     existingOid?: string;
     existingSize?: number;
   }>;
+  generatedTracks?: TrackConfig[];
   markers: SectionMarker[];
   cache?: LfsBlobCache;
   onProgress?: (progress: UploadProgress) => void;
@@ -359,6 +377,40 @@ export interface SaveArrangementOptions {
 export interface SaveArrangementResult {
   commit: string;
   arrangement: LoadedSharedArrangement;
+}
+
+function generatedArrangementTracks(
+  configs: readonly TrackConfig[] | undefined,
+): ArrangementTrack[] {
+  return (configs ?? [])
+    .filter((config) => config.generated === "abc-score")
+    .map((config) => ({
+      id: config.id,
+      name: config.name,
+      type: "abc-score" as const,
+      ...(config.offset !== 0 ? { offset: clampOffset(config.offset) } : {}),
+      ...(config.gain !== 1 ? { gain: clampGain(config.gain) } : {}),
+      ...(config.pan !== 0 ? { pan: clampPan(config.pan) } : {}),
+      ...(config.mute ? { mute: true } : {}),
+      ...(config.solo ? { solo: true } : {}),
+    }));
+}
+
+function generatedTrackConfigs(
+  configs: readonly TrackConfig[] | undefined,
+): TrackConfig[] {
+  return (configs ?? [])
+    .filter((config) => config.generated === "abc-score")
+    .map((config) => ({
+      id: config.id,
+      name: config.name,
+      gain: clampGain(config.gain),
+      pan: clampPan(config.pan),
+      mute: Boolean(config.mute),
+      solo: Boolean(config.solo),
+      offset: clampOffset(config.offset),
+      generated: "abc-score" as const,
+    }));
 }
 
 export async function saveArrangementToLibrary(
@@ -417,6 +469,8 @@ export async function saveArrangementToLibrary(
         offset: item.config.offset,
         gain: item.config.gain,
         pan: item.config.pan,
+        ...(item.config.mute ? { mute: true } : {}),
+        ...(item.config.solo ? { solo: true } : {}),
         ...(hasCustomClips ? { clips: item.config.clips } : {}),
       });
       nextSharedTracks.push({
@@ -426,6 +480,9 @@ export async function saveArrangementToLibrary(
       });
     }
 
+    arrangementTracks.push(
+      ...generatedArrangementTracks(options.generatedTracks),
+    );
     const nextYaml = options.existing
       ? updateArrangement(options.existing.rawText, {
           tracks: arrangementTracks,
@@ -452,6 +509,7 @@ export async function saveArrangementToLibrary(
         rawText: nextYaml,
         baseCommit: "",
         tracks: nextSharedTracks,
+        generatedTracks: generatedTrackConfigs(options.generatedTracks),
         markers: options.markers,
       },
     };
@@ -522,6 +580,8 @@ export async function saveArrangementToLibrary(
       offset: item.config.offset,
       gain: item.config.gain,
       pan: item.config.pan,
+      ...(item.config.mute ? { mute: true } : {}),
+      ...(item.config.solo ? { solo: true } : {}),
       ...(hasCustomClips ? { clips: item.config.clips } : {}),
     });
     nextSharedTracks.push({
@@ -538,6 +598,9 @@ export async function saveArrangementToLibrary(
     }
   }
 
+  arrangementTracks.push(
+    ...generatedArrangementTracks(options.generatedTracks),
+  );
   const nextYaml = options.existing
     ? updateArrangement(options.existing.rawText, {
         tracks: arrangementTracks,
@@ -587,6 +650,7 @@ export async function saveArrangementToLibrary(
       rawText: nextYaml,
       baseCommit: commitJson.commit,
       tracks: nextSharedTracks,
+      generatedTracks: generatedTrackConfigs(options.generatedTracks),
       markers: options.markers,
     },
   };

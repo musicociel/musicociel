@@ -71,7 +71,9 @@ export function classifyLaunchedFile(
       return {
         kind: "arrangement",
         ...(arrangement.leadsheet ? { leadsheet: arrangement.leadsheet } : {}),
-        trackPaths: (arrangement.tracks ?? []).map((track) => track.file),
+        trackPaths: (arrangement.tracks ?? [])
+          .map((track) => track.file)
+          .filter((file): file is string => typeof file === "string"),
       };
     } catch {
       // Fall through to loose YAML inspection for draft/partial files.

@@ -198,6 +198,7 @@ export async function publishSite(
             new TextDecoder().decode(arrBytes),
           );
           for (const track of arrangement.tracks ?? []) {
+            if (typeof track.file !== "string") continue;
             const resolved = resolveReference(song.arrangementPath, track.file);
             audioPaths.add(resolved);
             selectedPaths.add(resolved);

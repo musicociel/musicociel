@@ -11,7 +11,10 @@ const assetPath = (path: string) =>
   new URL(path.replace(/^\/+/, ""), self.location.href).pathname;
 const shell = [
   ...new Set([
-    ...immutable.map(({ path }) => assetPath(path)),
+    ...immutable
+      .map(({ path }) => path)
+      .filter((path) => !path.toLowerCase().endsWith(".sf2"))
+      .map((path) => assetPath(path)),
     ...assets.map(({ path }) => assetPath(path)),
     ...prerendered.map(({ path }) => assetPath(path)),
     appBase,
