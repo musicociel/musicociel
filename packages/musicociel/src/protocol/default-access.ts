@@ -54,7 +54,6 @@ export function defaultInitialAccessLocks(): DefaultAccessLock[] {
   add("anonymous", "library:", "git_push");
   add("anonymous", "library:", "git_push_force");
   add("anonymous", "session:", "follower");
-  add("anonymous", "display:");
   add("anonymous", "displayGroup:");
 
   add(undefined, "library:", "git_pull");
@@ -69,7 +68,6 @@ export function defaultInitialAccessLocks(): DefaultAccessLock[] {
   add("pass", "library:", "git_push");
   add("pass", "library:", "git_push_force");
   add("pass", "session:", "host");
-  add("pass", "display:");
   add("pass", "displayGroup:");
 
   add("device", "server", "admin");

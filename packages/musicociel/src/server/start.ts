@@ -111,7 +111,6 @@ import {
   SESSION_ROLES,
   createMusicocielAuthPolicy,
   displayGroupScope,
-  displayScope,
   libraryScope,
   sessionScope,
 } from "../protocol/rights.js";
@@ -171,12 +170,10 @@ interface ManagedLibrary {
   createdAt: string;
 }
 
-type DisplayAssignments = Record<string, string>;
 type DisplayMode = "projector" | "obs";
 type DisplayModes = Record<string, DisplayMode>;
 
 interface DisplaysFile {
-  assignments: DisplayAssignments;
   modes: DisplayModes;
 }
 
@@ -363,25 +360,12 @@ async function loadDisplaysFile(dataDir: string): Promise<DisplaysFile> {
     contents = await readFile(join(dataDir, "displays.json"), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { assignments: {}, modes: {} };
+      return { modes: {} };
     throw error;
   }
   const value: unknown = JSON.parse(contents);
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Displays file must contain an assignment object");
-  const assignments = (value as { assignments?: unknown }).assignments;
-  if (
-    !assignments ||
-    typeof assignments !== "object" ||
-    Array.isArray(assignments)
-  )
-    throw new Error("Displays file must contain an assignment object");
-  const assignmentsResult: DisplayAssignments = {};
-  for (const [device, room] of Object.entries(assignments)) {
-    if (!device || typeof room !== "string" || !room)
-      throw new Error("Displays file contains an invalid assignment");
-    assignmentsResult[device] = room;
-  }
+    throw new Error("Displays file must contain a mode object");
   const modes = (value as { modes?: unknown }).modes;
   const modesResult: DisplayModes = {};
   if (modes !== undefined) {
@@ -393,7 +377,7 @@ async function loadDisplaysFile(dataDir: string): Promise<DisplaysFile> {
       modesResult[device] = mode;
     }
   }
-  return { assignments: assignmentsResult, modes: modesResult };
+  return { modes: modesResult };
 }
 
 async function saveDisplaysFile(
@@ -917,13 +901,6 @@ export async function startServer(
     savedServerSettings = content;
   }
 
-  function pairingDisplayGroupId(extra: unknown): string | undefined {
-    if (typeof extra !== "object" || extra === null) return undefined;
-    const displayGroupId = (extra as { displayGroupId?: unknown })
-      .displayGroupId;
-    return typeof displayGroupId === "string" ? displayGroupId : undefined;
-  }
-
   const authRef: { current?: AuthEngine } = {};
   const auth = await createAuth({
     dataDir,
@@ -940,8 +917,6 @@ export async function startServer(
         displayGroups
           .getGroupsForRoom(room)
           .flatMap((gid) => displayGroups.get(gid)?.displayClientIds ?? []),
-      isDisplayGroupMember: (clientId) =>
-        displayGroups.groupOfDisplay(clientId) !== undefined,
     }),
     isUserActive: (userId) => {
       const u = accounts.getUser(userId);
@@ -976,19 +951,7 @@ export async function startServer(
       if (!token) return undefined;
       return accounts.resolveSession(token);
     },
-    onAccessChanged: (subject, scope) => {
-      if (subject.startsWith("device:") && scope.startsWith("display:")) {
-        const clientId = subject.slice("device:".length);
-        if (
-          !auth.can(
-            { device: auth.getDevice(clientId)! },
-            displayScope(clientId),
-            "output",
-          )
-        ) {
-          void displayGroups.removeDisplay(clientId).catch(() => undefined);
-        }
-      }
+    onAccessChanged: (_subject, scope) => {
       if (scope.startsWith("session:") && scope.length > "session:".length) {
         void liveServerRef.current?.refreshAccess(
           scope.slice("session:".length),
@@ -999,26 +962,6 @@ export async function startServer(
     },
     onDeviceChanged: (client) => {
       void liveServerRef.current?.renameParticipant(client.id, client.label);
-    },
-    validatePairingExtra: (extra) => {
-      const displayGroupId = pairingDisplayGroupId(extra);
-      if (!displayGroupId) {
-        throw Object.assign(new Error("invalid_request"), { status: 400 });
-      }
-      if (!displayGroups.get(displayGroupId)) {
-        throw Object.assign(new Error("not_found"), { status: 404 });
-      }
-    },
-    onDevicePaired: async (client, extra) => {
-      const displayGroupId = pairingDisplayGroupId(extra);
-      if (!displayGroupId) return;
-      if (!displayGroups.get(displayGroupId)) {
-        throw Object.assign(new Error("not_found"), { status: 404 });
-      }
-      await displayGroups.assignDisplay(displayGroupId, client.id);
-      await auth.grantSystem(`device:${client.id}`, displayScope(client.id), [
-        "output",
-      ]);
     },
   });
   authRef.current = auth;
@@ -1168,14 +1111,6 @@ export async function startServer(
         label: musicocielScopeLabel(
           displayGroupScope(group.id),
           group.name,
-          locale,
-        ),
-      })),
-      ...auth.listDevicesAsSystem().map((device) => ({
-        scope: displayScope(device.id),
-        label: musicocielScopeLabel(
-          displayScope(device.id),
-          device.label,
           locale,
         ),
       })),
@@ -2415,12 +2350,10 @@ export async function startServer(
       const client = principal.device
         ? (auth.getDevice(principal.device.id) ?? principal.device)
         : undefined;
-      const isDisplay = Boolean(
-        client && auth.can(principal, displayScope(client.id), "output"),
-      );
       const group = client
         ? displayGroups.groupOfDisplay(client.id)
         : undefined;
+      const isDisplay = group !== undefined;
       const room = client
         ? displayGroups.getCastRoomForDisplay(client.id)
         : undefined;
@@ -2453,7 +2386,7 @@ export async function startServer(
         return;
       }
       const mode: DisplayMode = payload.mode === "obs" ? "obs" : "projector";
-      if (!auth.can(principal, displayScope(client.id), "output")) {
+      if (!displayGroups.groupOfDisplay(client.id)) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }

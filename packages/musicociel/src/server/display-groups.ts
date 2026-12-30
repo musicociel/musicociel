@@ -27,8 +27,6 @@ export interface DisplayGroupStore {
     id: string,
     patch: { name?: string; displayClientIds?: string[] },
   ): Promise<DisplayGroupRecord | undefined>;
-  assignDisplay(groupId: string, clientId: string): Promise<void>;
-  removeDisplay(clientId: string): Promise<void>;
   remove(id: string): Promise<boolean>;
   reload(): Promise<void>;
   // Runtime casting state (displayGroupId -> session room)
@@ -164,36 +162,6 @@ export async function createDisplayGroupStore(
         });
         await save(`Update display group ${updated.name}`);
         return { ...updated, displayClientIds: [...updated.displayClientIds] };
-      });
-    },
-    async assignDisplay(groupId, clientId) {
-      await serialize(async () => {
-        const target = groups.find((g) => g.id === groupId);
-        if (!target) return;
-        groups = groups.map((g) => {
-          const filtered = g.displayClientIds.filter((id) => id !== clientId);
-          if (g.id === groupId) {
-            return { ...g, displayClientIds: [...filtered, clientId] };
-          }
-          return { ...g, displayClientIds: filtered };
-        });
-        await save(`Assign display ${clientId} to group ${groupId}`);
-      });
-    },
-    async removeDisplay(clientId) {
-      await serialize(async () => {
-        let changed = false;
-        groups = groups.map((g) => {
-          if (!g.displayClientIds.includes(clientId)) return g;
-          changed = true;
-          return {
-            ...g,
-            displayClientIds: g.displayClientIds.filter(
-              (id) => id !== clientId,
-            ),
-          };
-        });
-        if (changed) await save(`Remove display ${clientId}`);
       });
     },
     async remove(id) {

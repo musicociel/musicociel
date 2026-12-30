@@ -21,7 +21,7 @@ Concise reference for working in `musicociel/musicociel`. Describes only impleme
 
 - Auth is built on `@musicociel/auth` + Musicociel's `AuthPolicy` (`packages/musicociel/src/protocol/rights.ts`). Local accounts, OIDC providers, temporary Guest Passes, and paired Devices coexist simultaneously (no mutually exclusive auth modes).
 - `localhost` has **no implicit privileges**. Normal startup never prints access links or QR codes (use `--pair` for a one-use server access link).
-- `server:admin` does **not** imply `display:<id>:output`; screen output requires `display:<id>:output` (and Display Group membership for casting).
+- There is no grantable `display:<id>:output` right; a paired device is a screen output solely through Display Group membership.
 - Devices and passes can never hold `server:admin` or authentication-method rights. Other first-start public/Git/pass/device restrictions are seeded access locks in `packages/musicociel/src/protocol/default-access.ts`, not hidden predicates.
 - **Library paths**: the UI/API never registers arbitrary filesystem paths. Managed libraries live under the server data directory; external paths are CLI-only (`--lib name=path`).
 - **Git smart-HTTP** (`/git/<library>`): enforces `git_pull`/`git_push`/`git_push_force` rights and blocks working-tree hooks / `refs/replace` bypasses.

@@ -8,6 +8,9 @@
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import { confirmAction } from "#lib/confirm.svelte";
   import { formatDateTime } from "#lib/format-date";
+  import DeviceSearchPicker, {
+    type DisplayDeviceSearchResult,
+  } from "./DeviceSearchPicker.svelte";
 
   interface DisplayDevice {
     id: string;
@@ -26,19 +29,9 @@
     sessionCreated?: string;
   }
 
-  interface DeviceRow {
-    device: {
-      id: string;
-      code: string;
-      label: string;
-    };
-  }
-
   let apiConfig = $state<ApiConfig | undefined>();
   let displayGroups = $state<DisplayGroupRow[]>([]);
-  let devices = $state<DeviceRow[]>([]);
   let createName = $state("");
-  let displayChoice = $state<Record<string, string>>({});
   let loading = $state(true);
   let error = $state("");
 
@@ -57,23 +50,11 @@
     displayGroups = (await response.json()) as DisplayGroupRow[];
   }
 
-  async function refreshDevices() {
-    const response = await fetch("/api/auth/devices?offset=0&limit=200", {
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error("load_failed");
-    const page = (await response.json()) as {
-      items: DeviceRow[];
-      total: number;
-    };
-    devices = page.items;
-  }
-
   async function refresh() {
     loading = true;
     error = "";
     try {
-      await Promise.all([refreshDisplayGroups(), refreshDevices()]);
+      await refreshDisplayGroups();
     } catch {
       error = "load_failed";
     } finally {
@@ -133,10 +114,12 @@
     await refreshDisplayGroups();
   }
 
-  function availableDevicesFor(group: DisplayGroupRow) {
-    return devices
-      .map((row) => row.device)
-      .filter((device) => !group.displayClientIds.includes(device.id));
+  async function addDisplay(
+    group: DisplayGroupRow,
+    device: DisplayDeviceSearchResult,
+  ) {
+    if (group.displayClientIds.includes(device.id)) return;
+    await setDisplays(group, [...group.displayClientIds, device.id]);
   }
 
   onMount(() => {
@@ -160,10 +143,6 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 
 <main class="mx-auto grid w-full max-w-5xl gap-4 px-4 py-5">
-  <div class="grid gap-1">
-    <h1 class="text-xl font-semibold">{m.displayGroupsTitle()}</h1>
-  </div>
-
   {#if error}
     <p
       role="alert"
@@ -247,7 +226,7 @@
               {:else}
                 <div class="flex flex-wrap gap-2">
                   {#each group.displays as display (display.id)}
-                    <Badge>
+                    <Badge class="gap-1">
                       <span>{display.label}</span>
                       <span class="text-xs opacity-75">
                         {m.displayModeCode({
@@ -275,42 +254,13 @@
                 </div>
               {/if}
 
-              {#if availableDevicesFor(group).length > 0}
-                <div class="flex min-w-0 flex-wrap gap-2">
-                  <label class="sr-only" for={`display-choice-${group.id}`}>
-                    {m.addDisplay()}
-                  </label>
-                  <select
-                    id={`display-choice-${group.id}`}
-                    value={displayChoice[group.id] ?? ""}
-                    onchange={(event) =>
-                      (displayChoice = {
-                        ...displayChoice,
-                        [group.id]: event.currentTarget.value,
-                      })}
-                    class="min-h-10 min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-950"
-                  >
-                    <option value="">{m.addDisplay()}</option>
-                    {#each availableDevicesFor(group) as device (device.id)}
-                      <option value={device.id}>
-                        {device.label} · {device.code}
-                      </option>
-                    {/each}
-                  </select>
-                  <Button
-                    variant="secondary"
-                    disabled={!displayChoice[group.id]}
-                    onclick={() => {
-                      const id = displayChoice[group.id];
-                      if (!id) return;
-                      void setDisplays(group, [...group.displayClientIds, id]);
-                      displayChoice = { ...displayChoice, [group.id]: "" };
-                    }}
-                  >
-                    {m.addDisplay()}
-                  </Button>
-                </div>
-              {/if}
+              <div class="flex min-w-0">
+                <DeviceSearchPicker
+                  label={m.addDisplay()}
+                  exclude={group.displayClientIds}
+                  onPick={(device) => void addDisplay(group, device)}
+                />
+              </div>
             </li>
           {/each}
         </ul>

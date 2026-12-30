@@ -514,6 +514,12 @@ describe("musicociel server access model & Display Groups", () => {
       headers: { Cookie: displayCookie },
     }).then((r) => r.json())) as { display: boolean };
     expect(displayMeBefore.display).toBe(true);
+    const joinRedirect = (await fetch(`${base}/api/auth/ui/resolve-join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: displayCookie },
+      body: JSON.stringify({ kind: "device", deviceId: displayDevice.id }),
+    }).then((r) => r.json())) as { redirect: string };
+    expect(joinRedirect.redirect).toBe("/#/display");
     const otherGroupRes = await fetch(`${base}/api/display-groups`, {
       method: "POST",
       headers: {

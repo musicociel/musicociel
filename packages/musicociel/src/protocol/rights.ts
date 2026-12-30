@@ -37,23 +37,19 @@ export const LIBRARY_ROLES = [
   ...LIBRARY_GIT_ROLES,
 ] as const;
 export const SESSION_ROLES = ["follower", "operator", "host"] as const;
-export const DISPLAY_ROLES = ["output"] as const;
 export const DISPLAY_GROUP_ROLES = ["cast"] as const;
 
 export type ServerRole = (typeof SERVER_ROLES)[number];
 export type LibraryRole = (typeof LIBRARY_ROLES)[number];
 export type SessionRole = (typeof SESSION_ROLES)[number];
-export type DisplayRole = (typeof DISPLAY_ROLES)[number];
 export type DisplayGroupRole = (typeof DISPLAY_GROUP_ROLES)[number];
 
-export type ScopeKind =
-  "server" | "library" | "session" | "display" | "displayGroup";
+export type ScopeKind = "server" | "library" | "session" | "displayGroup";
 
 export function scopeKind(scope: string): ScopeKind | undefined {
   if (scope === "server") return "server";
   if (scope === "library:" || /^library:.+$/u.test(scope)) return "library";
   if (scope === "session:" || /^session:.+$/u.test(scope)) return "session";
-  if (scope === "display:" || /^display:.+$/u.test(scope)) return "display";
   if (scope === "displayGroup:" || /^displayGroup:.+$/u.test(scope)) {
     return "displayGroup";
   }
@@ -68,8 +64,6 @@ export function rolesForScope(scope: string): readonly string[] {
       return LIBRARY_ROLES;
     case "session":
       return SESSION_ROLES;
-    case "display":
-      return DISPLAY_ROLES;
     case "displayGroup":
       return DISPLAY_GROUP_ROLES;
     default:
@@ -83,10 +77,6 @@ export function libraryScope(name: string): string {
 
 export function sessionScope(room: string): string {
   return `session:${room}`;
-}
-
-export function displayScope(clientId: string): string {
-  return `display:${clientId}`;
 }
 
 export function displayGroupScope(groupId: string): string {
@@ -107,7 +97,6 @@ export interface MusicocielPolicyOptions {
   getDisplayGroupsForRoom?: (room: string) => readonly string[];
   /** Returns all display client IDs belonging to groups currently casting `room`. */
   getDisplayClientsForRoom?: (room: string) => readonly string[];
-  isDisplayGroupMember?: (clientId: string) => boolean;
 }
 
 export function createMusicocielAuthPolicy(
@@ -125,7 +114,6 @@ export function createMusicocielAuthPolicy(
         manageRole: "owner",
       },
       "session:": { ordered: SESSION_ROLES, manageRole: "host" },
-      "display:": { flat: DISPLAY_ROLES, adminImplies: false },
       "displayGroup:": { flat: DISPLAY_GROUP_ROLES, adminImplies: true },
     },
     admin: { scope: "server", role: "admin" },
@@ -144,7 +132,6 @@ export function createMusicocielAuthPolicy(
       scope: string,
       role: string,
       baseCan: (principal: P, scope: string, role: string) => boolean,
-      can: (principal: P, scope: string, role: string) => boolean,
     ): boolean {
       const clientId =
         typeof principal === "object" &&
@@ -152,26 +139,17 @@ export function createMusicocielAuthPolicy(
         "device" in principal
           ? (principal as { device?: { id?: string } }).device?.id
           : undefined;
-      if (
-        role === "output" &&
-        clientId &&
-        scope === displayScope(clientId) &&
-        options.isDisplayGroupMember?.(clientId)
-      ) {
-        return true;
-      }
       if (scopeKind(scope) !== "session") return false;
       // Booth operator rule: displayGroup:<id>:cast grants temporary `operator`
       // (and implied `follower`), NEVER `host`, while the session is cast.
       if (role !== "follower" && role !== "operator") return false;
       const room = scope.slice("session:".length);
-      if (role === "follower") {
-        const displayClientIds = options.getDisplayClientsForRoom?.(room) ?? [];
-        for (const clientId of displayClientIds) {
-          if (can(principal, displayScope(clientId), "output")) {
-            return true;
-          }
-        }
+      if (
+        role === "follower" &&
+        clientId &&
+        (options.getDisplayClientsForRoom?.(room) ?? []).includes(clientId)
+      ) {
+        return true;
       }
       const groupIds = options.getDisplayGroupsForRoom?.(room) ?? [];
       for (const groupId of groupIds) {

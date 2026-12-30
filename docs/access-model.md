@@ -110,7 +110,7 @@ Password policy is enforced whenever a password is created or changed. Because s
 ## 2. Musicociel role policy
 
 - **`server`** (flat capabilities):
-  - `admin` — full server administration (users, groups, invites, devices, Display Groups, settings). Does **not** automatically make a browser a display (`display:<id>:output`).
+  - `admin` — full server administration (users, groups, invites, devices, Display Groups, settings). Display output is not an access right: a paired device shows sessions only while it belongs to a Display Group.
   - `createLibraries` — create managed libraries (auto-grants `owner` on the created library).
   - `createSessions` — create live sessions (auto-grants `host` on the created session).
 - **`auth`**:
@@ -126,12 +126,10 @@ Password policy is enforced whenever a password is created or changed. Because s
   - `follower` — follow the live song and slide.
   - `operator` — advance slides and switch songs (implies `follower`; cannot edit the setlist, cast, manage access, or end the session).
   - `host` — full session control: manage access and guest links, edit the setlist, cast to Display Groups, end the session (implies `operator`).
-- **`display:<id>`**:
-  - `output` — allows a paired `device:<id>` to show sessions on a screen (not implied by `server:admin`).
 - **`displayGroup:<id>`**:
   - `cast` — cast sessions to all displays in the group and blank/uncast them (implied by `server:admin`).
 
-Scope families use the trailing-colon form (`library:`, `session:`, `display:`, and `displayGroup:`). A grant stored on a family applies to every concrete scope in that family: for example, `library:` + `viewer` applies to `library:hymns`, and `display:` + `output` applies to every display. Family grants are managed on their own “All …” access pages. Concrete scope pages show applicable family grants as inherited read-only rows; editing them requires permission to manage the family scope itself (or server administration). Deleting or replacing one concrete resource does not delete family-wide grants.
+Scope families use the trailing-colon form (`library:`, `session:`, and `displayGroup:`). A grant stored on a family applies to every concrete scope in that family: for example, `library:` + `viewer` applies to `library:hymns`. Family grants are managed on their own “All …” access pages. Concrete scope pages show applicable family grants as inherited read-only rows; editing them requires permission to manage the family scope itself (or server administration). Deleting or replacing one concrete resource does not delete family-wide grants.
 
 ### Credential-type limits and policy predicates
 
@@ -186,10 +184,10 @@ Initial ordinary grants are:
 
 Initial locks are granular rather than one global anonymous lock:
 
-- anonymous public access is locked for server, authentication methods, library viewing/editing/Git, session following, displays, and Display Groups;
+- anonymous public access is locked for server, authentication methods, library viewing/editing/Git, session following, and Display Groups;
 - ordinary library Git pull/push/force-push rights are locked for every subject;
-- pass rights are locked for server/authentication use, library editing and Git, session hosting, displays, and Display Groups, preserving the safe default of library viewing and session follower/operator access;
-- device rights are locked for server administration/creation, authentication methods, library ownership, and library Git, while ordinary device viewing/editing, session, display, and casting rights remain available.
+- pass rights are locked for server/authentication use, library editing and Git, session hosting, and Display Groups, preserving the safe default of library viewing and session follower/operator access;
+- device rights are locked for server administration/creation, authentication methods, library ownership, and library Git, while ordinary device viewing/editing, session, and casting rights remain available.
 
 Because these are data rather than hard-coded predicates, administrators can remove only one narrow lock (for example anonymous library viewing) or deliberately create an admin-level grant. Role implications still apply: enabling Git push also requires enabling Git pull, enabling force-push also requires enabling push, and locking a lower capability also constrains ordinary higher capabilities that imply it.
 
@@ -197,7 +195,7 @@ Because these are data rather than hard-coded predicates, administrators can rem
 
 ## 4. Display Groups and booth operator rule
 
-Any paired device with `display:<id>:output` may belong to a **Display Group** (for example _Sanctuary_: Front Projector + Confidence Monitor + OBS).
+Any paired device may belong to one **Display Group** (for example _Sanctuary_: Front Projector + Confidence Monitor + OBS). Membership alone makes that device a display output; there is no separate grantable display-output right.
 
 - Casting a session to a Display Group requires `session:<room>:host` and `displayGroup:<id>:cast`, and switches every screen in the group to that session while each display keeps its own independent layout/view options.
 - **Booth operator rule:** any actor holding `displayGroup:<id>:cast` automatically receives temporary **`operator`** (never `host`) on whichever session is currently cast to that Display Group, plus the ability to blank/uncast the group. The moment the session is uncast, that operator control ends immediately.

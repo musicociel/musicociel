@@ -302,7 +302,6 @@ async function pairDeviceThroughDrawer(
       label: options.label,
       grants,
       groups: [],
-      ...(displayGroupId ? { extra: { displayGroupId } } : {}),
     },
   );
   if (!result.pairing.secret)
@@ -331,6 +330,19 @@ async function pairDeviceThroughDrawer(
     await gotoApp(devicePage, pairingUrl);
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
+    if (displayGroupId) {
+      const redeemedBody = (await redeemed.json()) as {
+        device?: { id?: string };
+      };
+      expect(redeemedBody.device?.id).toBeTruthy();
+      const assignResponse = await adminPage
+        .context()
+        .request.patch(
+          `${server.localUrl}/api/display-groups/${encodeURIComponent(displayGroupId)}`,
+          { data: { displayClientIds: [redeemedBody.device!.id] } },
+        );
+      expect(assignResponse.status()).toBe(200);
+    }
     expect(
       redeemedSecrets.filter((secret) => secret === pairingSecret),
       `Redeem response statuses: ${redeemedStatuses.join(", ")}`,
@@ -348,13 +360,12 @@ async function pairDeviceThroughDrawer(
     await devicePage
       .getByRole("button", { name: "Continue", exact: true })
       .click();
+    await waitForAppUrl(devicePage, (url) => url.pathname === "/");
     if (options.showSessionsOnDevice) {
-      await waitForAppUrl(devicePage, (url) => url.pathname === "/display");
+      await gotoApp(devicePage, `${server.localUrl}/#/display`);
       await expect(
         devicePage.getByRole("heading", { name: "Waiting for a session" }),
       ).toBeVisible();
-    } else {
-      await waitForAppUrl(devicePage, (url) => url.pathname === "/");
     }
     const invalidLinkPage = await context.newPage();
     await gotoApp(invalidLinkPage, server.localUrl);

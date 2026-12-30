@@ -7,7 +7,6 @@ import { createAuth } from "@musicociel/auth/server";
 import {
   createMusicocielAuthPolicy,
   DISPLAY_GROUP_ROLES,
-  DISPLAY_ROLES,
   LIBRARY_ROLES,
   rolesForScope,
   scopeKind,
@@ -24,18 +23,18 @@ describe("musicociel role policy & scopes", () => {
     expect(scopeKind("server")).toBe("server");
     expect(scopeKind("library:songs")).toBe("library");
     expect(scopeKind("session:room")).toBe("session");
-    expect(scopeKind("display:client-1")).toBe("display");
+    expect(scopeKind("display:client-1")).toBeUndefined();
     expect(scopeKind("displayGroup:sanctuary")).toBe("displayGroup");
     expect(scopeKind("library:")).toBe("library");
     expect(scopeKind("session:")).toBe("session");
-    expect(scopeKind("display:")).toBe("display");
+    expect(scopeKind("display:")).toBeUndefined();
     expect(scopeKind("displayGroup:")).toBe("displayGroup");
     expect(scopeKind("other:scope")).toBeUndefined();
 
     expect(rolesForScope("server")).toEqual(SERVER_ROLES);
     expect(rolesForScope("library:songs")).toEqual(LIBRARY_ROLES);
     expect(rolesForScope("session:room")).toEqual(SESSION_ROLES);
-    expect(rolesForScope("display:client-1")).toEqual(DISPLAY_ROLES);
+    expect(rolesForScope("display:client-1")).toEqual([]);
     expect(rolesForScope("displayGroup:sanctuary")).toEqual(
       DISPLAY_GROUP_ROLES,
     );
@@ -91,7 +90,6 @@ describe("musicociel role policy & scopes", () => {
       { subject: "anonymous", scope: "library:", role: "git_push" },
       { subject: "anonymous", scope: "library:", role: "git_push_force" },
       { subject: "anonymous", scope: "session:", role: "follower" },
-      { subject: "anonymous", scope: "display:" },
       { subject: "anonymous", scope: "displayGroup:" },
       { scope: "library:", role: "git_pull" },
       { scope: "library:", role: "git_push" },
@@ -104,7 +102,6 @@ describe("musicociel role policy & scopes", () => {
       { subject: "pass", scope: "library:", role: "git_push" },
       { subject: "pass", scope: "library:", role: "git_push_force" },
       { subject: "pass", scope: "session:", role: "host" },
-      { subject: "pass", scope: "display:" },
       { subject: "pass", scope: "displayGroup:" },
       { subject: "device", scope: "server", role: "admin" },
       { subject: "device", scope: "server", role: "createLibraries" },
@@ -151,7 +148,7 @@ describe("musicociel role policy & scopes", () => {
           };
         }),
       );
-      expect(snapshots[0]?.locks).toHaveLength(32);
+      expect(snapshots[0]?.locks).toHaveLength(30);
       expect(snapshots[0]?.locks).toEqual(snapshots[1]?.locks);
       expect(
         snapshots[0]?.locks.every((lock) =>

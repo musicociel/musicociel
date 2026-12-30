@@ -1241,6 +1241,15 @@ test("server admins manage display groups from the app", async ({
   )?.device;
   expect(device).toBeDefined();
 
+  await gotoApp(page, `${server.localUrl}/auth/access`);
+  await page
+    .getByPlaceholder("Search scopes", { exact: true })
+    .fill("Display group device");
+  await expect(
+    page.getByText("No manageable scope found.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/^Display:/u)).toHaveCount(0);
+
   await gotoApp(page, `${server.localUrl}/#/display-groups`);
   await page
     .getByLabel("Display Group name", { exact: true })
@@ -1250,10 +1259,15 @@ test("server admins manage display groups from the app", async ({
     .click();
   const groupRow = page.locator("li").filter({ hasText: "Front displays" });
   await expect(groupRow).toBeVisible();
-  await groupRow.locator("select").selectOption(device!.id);
-  await groupRow
-    .getByRole("button", { name: "Add display", exact: true })
-    .click();
+  await expect(groupRow.locator("select")).toHaveCount(0);
+  const displaySearch = groupRow.getByRole("combobox", {
+    name: "Add display",
+    exact: true,
+  });
+  await displaySearch.click();
+  await expect(groupRow.getByRole("option")).toHaveCount(0);
+  await displaySearch.fill("Display group");
+  await groupRow.getByRole("option", { name: /Display group device/u }).click();
   await expect(
     groupRow.getByText("Display group device", { exact: true }),
   ).toBeVisible();

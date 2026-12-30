@@ -67,8 +67,6 @@ export function serverRightLabel(
       return text("rightOperator", locale);
     case "host":
       return text("rightHost", locale);
-    case "output":
-      return text("rightDisplayOutput", locale);
     case "cast":
       return text("rightCast", locale);
     case "localPassword":
@@ -93,7 +91,6 @@ export function serverScopeLabel(
   if (scope === "auth") return text("scopeAuthentication", locale);
   if (scope === "library:") return text("scopeAllLibraries", locale);
   if (scope === "session:") return text("scopeAllSessions", locale);
-  if (scope === "display:") return text("scopeAllDisplays", locale);
   if (scope === "displayGroup:") return text("scopeAllDisplayGroups", locale);
   if (scope === "auth:oidc:") return text("scopeAllOidcProviders", locale);
   if (scope.startsWith("auth:oidc:"))
@@ -107,10 +104,6 @@ export function serverScopeLabel(
   if (scope.startsWith("session:"))
     return text("scopeSessionName", locale, {
       name: name || scope.slice("session:".length),
-    });
-  if (scope.startsWith("display:"))
-    return text("scopeDisplayName", locale, {
-      name: name || scope.slice("display:".length),
     });
   if (scope.startsWith("displayGroup:"))
     return text("scopeDisplayGroupName", locale, {

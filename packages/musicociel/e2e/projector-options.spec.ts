@@ -93,7 +93,6 @@ test("projector options and paired displays follow live sessions", async ({
       `${server.localUrl}/api/auth/devices/pair`,
       {
         data: {
-          extra: { displayGroupId: displayGroup.id },
           label: "Phase three display",
           grants: [
             { scope: "library:e2e", roles: ["viewer"] },
@@ -126,11 +125,21 @@ test("projector options and paired displays follow live sessions", async ({
       name: "Continue",
       exact: true,
     });
-    await expect(continueLink).toBeVisible();
-    await continueLink.click();
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
-    await waitForAppUrl(display, (url) => url.pathname === "/display");
+    const redeemedBody = (await redeemed.json()) as {
+      device?: { id?: string };
+    };
+    expect(redeemedBody.device?.id).toBeTruthy();
+    const assignResponse = await page.request.patch(
+      `${server.localUrl}/api/display-groups/${encodeURIComponent(displayGroup.id)}`,
+      { data: { displayClientIds: [redeemedBody.device!.id] } },
+    );
+    expect(assignResponse.status()).toBe(200);
+    await expect(continueLink).toBeVisible();
+    await continueLink.click();
+    await waitForAppUrl(display, (url) => url.pathname === "/");
+    await gotoApp(display, `${server.localUrl}/#/display`);
 
     await expect(
       display.getByRole("heading", { name: "Waiting for a session" }),
