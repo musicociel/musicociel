@@ -8,6 +8,7 @@ export type Translate = (
 export function authUiErrorText(t: Translate, cause: unknown): string {
   const code = cause instanceof Error ? cause.message : "";
   if (code === "forbidden") return t("forbidden");
+  if (code === "last_login_method") return t("lastLoginMethod");
   return code ? `${t("requestFailed")} (${code})` : t("requestFailed");
 }
 

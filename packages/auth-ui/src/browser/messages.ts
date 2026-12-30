@@ -41,6 +41,9 @@ export const en: AuthUiMessages = {
   resetPassword: "Reset password",
   setNewPassword: "Set new password",
   passwordUpdated: "Password updated. You can now sign in.",
+  passwordChangeRequiredTitle: "Password change required",
+  passwordChangeRequiredDescription:
+    "Your password no longer meets the current password policy. Choose a new password to continue.",
   emailVerified: "Your e-mail address is verified.",
   newPassword: "New password",
   verifyEmail: "Verify e-mail",
@@ -241,6 +244,12 @@ export const en: AuthUiMessages = {
   passwordRequirementSymbol: "a symbol",
   passwordStrength: "Password strength",
   passwordSet: "Password set",
+  deletePassword: "Delete password",
+  confirmDeletePassword:
+    "Delete the password for {name}? Existing sessions will be signed out and password sign-in will stop working until a new password is set.",
+  passwordDeleted: "Password deleted.",
+  lastLoginMethod:
+    "This is the only remaining sign-in method for this account.",
   noPasswordSet: "No password set",
   passwordSignInAllowed: "Password sign-in allowed",
   passwordSignInNotAllowed: "Password sign-in not allowed",
@@ -326,6 +335,9 @@ export const fr: AuthUiMessages = {
   setNewPassword: "Définir le mot de passe",
   passwordUpdated:
     "Mot de passe mis à jour. Vous pouvez maintenant vous connecter.",
+  passwordChangeRequiredTitle: "Changement de mot de passe requis",
+  passwordChangeRequiredDescription:
+    "Votre mot de passe ne respecte plus la politique actuelle. Choisissez un nouveau mot de passe pour continuer.",
   emailVerified: "Votre adresse e-mail est vérifiée.",
   newPassword: "Nouveau mot de passe",
   verifyEmail: "Vérifier l'e-mail",
@@ -527,6 +539,12 @@ export const fr: AuthUiMessages = {
   passwordRequirementSymbol: "un symbole",
   passwordStrength: "Force du mot de passe",
   passwordSet: "Mot de passe défini",
+  deletePassword: "Supprimer le mot de passe",
+  confirmDeletePassword:
+    "Supprimer le mot de passe de {name} ? Les sessions existantes seront déconnectées et la connexion par mot de passe cessera de fonctionner jusqu'à ce qu'un nouveau mot de passe soit défini.",
+  passwordDeleted: "Mot de passe supprimé.",
+  lastLoginMethod:
+    "C'est la seule méthode de connexion restante pour ce compte.",
   noPasswordSet: "Aucun mot de passe défini",
   passwordSignInAllowed: "Connexion par mot de passe autorisée",
   passwordSignInNotAllowed: "Connexion par mot de passe non autorisée",

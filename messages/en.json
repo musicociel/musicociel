@@ -837,6 +837,7 @@
   "formatABC": "ABC notation",
   "formatNWCTXT": "NWCTXT",
   "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong",
+  "passwordChangeRequired": "Your password no longer meets the current password policy.",
   "elevationRequiredTitle": "Confirm your identity",
   "elevationRequiredDescription": "This security-sensitive action requires recent authentication.",
   "reauthenticate": "Confirm",

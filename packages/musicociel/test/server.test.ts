@@ -1414,6 +1414,179 @@ describe("Musicociel server", () => {
     expect(patReset.status).toBe(403);
   });
 
+  it("requires a password change when login uses a password outside the current policy", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-policy-change-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    };
+
+    const created = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ username: "member", password: "weakpass" }),
+    });
+    expect(created.status).toBe(201);
+
+    const stricter = await fetch(`${baseUrl}/api/auth/settings`, {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        passwordPolicy: {
+          minLength: 12,
+          requireUppercase: true,
+          requireDigit: true,
+        },
+      }),
+    });
+    expect(stricter.status).toBe(200);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "member", password: "weakpass" }),
+    });
+    expect(login.status).toBe(403);
+    expect(login.headers.get("set-cookie")).toBeNull();
+    const challenge = (await login.json()) as {
+      error: string;
+      resetToken?: string;
+      expiresAt?: string;
+    };
+    expect(challenge.error).toBe("password_change_required");
+    expect(challenge.resetToken).toBeTruthy();
+    expect(Date.parse(challenge.expiresAt ?? "")).toBeGreaterThan(Date.now());
+
+    const stillWeak = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: challenge.resetToken,
+        password: "stillweak1",
+      }),
+    });
+    expect(stillWeak.status).toBe(400);
+
+    const changed = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: challenge.resetToken,
+        password: "StrongPass123",
+      }),
+    });
+    expect(changed.status).toBe(200);
+    const reused = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: challenge.resetToken,
+        password: "AnotherPass123",
+      }),
+    });
+    expect(reused.status).toBe(400);
+
+    const oldLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "member", password: "weakpass" }),
+    });
+    expect(oldLogin.status).toBe(401);
+    const newLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "member", password: "StrongPass123" }),
+    });
+    expect(newLogin.status).toBe(200);
+    expect(newLogin.headers.get("set-cookie")).toContain("musicociel_session=");
+  });
+
+  it("lets admins delete a user password and restore access with a reset link", async () => {
+    const dataDir = await mkdtemp(
+      join(tmpdir(), "musicociel-delete-password-"),
+    );
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+    const adminHeaders = {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    };
+
+    const created = await fetch(`${baseUrl}/api/auth/users`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: "member",
+        password: "initial-password",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const member = (await created.json()) as {
+      id: string;
+      hasPassword: boolean;
+    };
+    expect(member.hasPassword).toBe(true);
+
+    const deleted = await fetch(
+      `${baseUrl}/api/auth/users/${member.id}/password`,
+      { method: "DELETE", headers: adminHeaders },
+    );
+    expect(deleted.status).toBe(200);
+    expect((await deleted.json()) as { hasPassword: boolean }).toMatchObject({
+      hasPassword: false,
+    });
+
+    const oldLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "member",
+        password: "initial-password",
+      }),
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const linkResponse = await fetch(
+      `${baseUrl}/api/auth/users/${member.id}/reset-link`,
+      { method: "POST", headers: adminHeaders },
+    );
+    expect(linkResponse.status).toBe(200);
+    const link = (await linkResponse.json()) as { url: string };
+    const token = new URL(link.url, baseUrl).searchParams.get("reset");
+    expect(token).toBeTruthy();
+    const reset = await fetch(`${baseUrl}/api/auth/password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, password: "replacement-password" }),
+    });
+    expect(reset.status).toBe(200);
+    const newLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "member",
+        password: "replacement-password",
+      }),
+    });
+    expect(newLogin.status).toBe(200);
+  });
+
   it("reads secrets from files", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-secrets-"));
     directories.push(dataDir);

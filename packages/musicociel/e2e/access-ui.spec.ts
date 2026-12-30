@@ -695,10 +695,19 @@ test("invite and temporary access details can be edited", async ({
 });
 
 test("server admins configure password length and complexity policy", async ({
+  browser,
   page,
   server,
 }) => {
   await openAccessPage(page, server);
+  const legacy = await page.request.post(`${server.localUrl}/api/auth/users`, {
+    data: {
+      username: "legacy-password-user",
+      name: "Legacy Password User",
+      password: "legacyweak",
+    },
+  });
+  expect(legacy.status()).toBe(201);
   await gotoApp(page, `${server.localUrl}/auth/users`);
   await page.getByText("Password policy", { exact: true }).click();
   await page.getByLabel("Minimum length", { exact: true }).fill("12");
@@ -803,6 +812,86 @@ test("server admins configure password length and complexity policy", async ({
     },
   });
   expect(strong.status()).toBe(201);
+
+  const legacyContext = await browser.newContext();
+  try {
+    const legacyPage = await legacyContext.newPage();
+    await legacyPage.goto(`${server.localUrl}/auth/login`);
+    await legacyPage
+      .getByLabel("Username", { exact: true })
+      .fill("legacy-password-user");
+    await legacyPage.getByLabel("Password", { exact: true }).fill("legacyweak");
+    await legacyPage
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    await expect(
+      legacyPage.getByRole("heading", {
+        name: "Password change required",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await legacyPage
+      .getByLabel("New password", { exact: true })
+      .fill("legacyweak");
+    await expect(
+      legacyPage.getByText("Missing password requirements:", { exact: true }),
+    ).toBeVisible();
+    await capture(legacyPage, "forced-password-change.png");
+    await legacyPage
+      .getByLabel("New password", { exact: true })
+      .fill("StrongPassword1!");
+    await legacyPage
+      .getByLabel("Confirm password", { exact: true })
+      .fill("StrongPassword1!");
+    await legacyPage
+      .getByRole("button", { name: "Set new password", exact: true })
+      .click();
+    await expect(legacyPage).toHaveURL(/\/$/u);
+    const config = await legacyPage.request.get(
+      `${server.localUrl}/api/auth/ui/config`,
+    );
+    expect(
+      ((await config.json()) as { user?: { localUsername?: string } }).user
+        ?.localUsername,
+    ).toBe("legacy-password-user");
+  } finally {
+    await legacyContext.close();
+  }
+
+  const deleteTarget = await page.request.post(
+    `${server.localUrl}/api/auth/users`,
+    {
+      data: {
+        username: "delete-password-user",
+        name: "Delete Password User",
+        password: "StrongPassword1!",
+      },
+    },
+  );
+  expect(deleteTarget.status()).toBe(201);
+  const deleteUser = (await deleteTarget.json()) as { id: string };
+  await gotoApp(
+    page,
+    `${server.localUrl}/auth/users/${encodeURIComponent(deleteUser.id)}`,
+  );
+  await capture(page, "admin-delete-password.png");
+  await page
+    .getByRole("button", { name: "Delete password", exact: true })
+    .click();
+  await answerConfirmDialog(page, "Delete password", "Delete password");
+  await expect(
+    page.getByText("No password set", { exact: true }),
+  ).toBeVisible();
+  const deletedLogin = await page.request.post(
+    `${server.localUrl}/api/auth/login`,
+    {
+      data: {
+        username: "delete-password-user",
+        password: "StrongPassword1!",
+      },
+    },
+  );
+  expect(deletedLogin.status()).toBe(401);
 });
 
 test("explains device-incompatible group membership and rights", async ({

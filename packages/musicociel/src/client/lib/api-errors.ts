@@ -129,6 +129,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   oidc_error: () => m.error(),
   oidc_failed: () => m.error(),
   pass_disabled: () => m.guestPassDisabled(),
+  password_change_required: () => m.passwordChangeRequired(),
   pat_auth_mutation_forbidden: () => m.patAuthMutationForbidden(),
   password_unavailable: () => m.passwordUnavailable(),
   pat_forbidden: () => m.patForbidden(),

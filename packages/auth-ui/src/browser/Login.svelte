@@ -6,6 +6,7 @@
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { safeSameOriginUrl } from "@musicociel/auth";
   import { authClient, type UiConfig } from "./api";
+  import type { AuthApiError } from "@musicociel/auth/client";
   import PasswordFields from "./PasswordFields.svelte";
   import type { AuthUiMessages } from "./messages";
 
@@ -34,12 +35,13 @@
   let newPasswordValid = $state(false);
   let signupConfirm = $state("");
   let signupPasswordValid = $state(false);
-  let mode = $state<"login" | "signup" | "forgot" | "sent" | "reset">(
-    initialMode(),
-  );
+  let mode = $state<
+    "login" | "signup" | "forgot" | "sent" | "reset" | "force-change"
+  >(initialMode());
   let busy = $state(false);
   let error = $state(initialError());
   let notice = $state("");
+  let forcedResetToken = $state("");
   let verifyAttempted = false;
 
   const returnTo = $derived(safeSameOriginUrl(query.returnTo) ?? "/");
@@ -60,12 +62,48 @@
     return url.href;
   }
 
+  function passwordChangeToken(cause: unknown): string {
+    const apiError = cause as Partial<AuthApiError> | undefined;
+    const details = apiError?.details as
+      { resetToken?: unknown } | undefined | null;
+    return apiError?.code === "password_change_required" &&
+      typeof details?.resetToken === "string"
+      ? details.resetToken
+      : "";
+  }
+
   async function submitLogin(event: Event) {
     event.preventDefault();
     busy = true;
     error = "";
     try {
       await authClient.login(username.trim(), password);
+      await onChanged();
+      window.location.assign(returnTo);
+    } catch (cause) {
+      const token = passwordChangeToken(cause);
+      if (token) {
+        forcedResetToken = token;
+        password = "";
+        newPassword = "";
+        newConfirm = "";
+        mode = "force-change";
+      } else {
+        error = cause instanceof Error ? cause.message : "";
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function submitForcedPasswordChange(event: Event) {
+    event.preventDefault();
+    if (!forcedResetToken || !newPasswordValid) return;
+    busy = true;
+    error = "";
+    try {
+      await authClient.resetPassword(forcedResetToken, newPassword);
+      await authClient.login(username.trim(), newPassword);
       await onChanged();
       window.location.assign(returnTo);
     } catch (cause) {
@@ -247,6 +285,33 @@
             {t("cancel")}
           </Button>
         </div>
+      </form>
+    </Card>
+  {:else if mode === "force-change"}
+    <Card>
+      <form class="grid gap-4" onsubmit={submitForcedPasswordChange}>
+        <div class="grid gap-1">
+          <h2 class="text-lg font-semibold">
+            {t("passwordChangeRequiredTitle")}
+          </h2>
+          <p class="text-sm text-neutral-600 dark:text-neutral-300">
+            {t("passwordChangeRequiredDescription")}
+          </p>
+        </div>
+        <PasswordFields
+          bind:password={newPassword}
+          bind:confirm={newConfirm}
+          bind:valid={newPasswordValid}
+          policy={config.passwordPolicy}
+          {t}
+        />
+        <Button
+          variant="primary"
+          type="submit"
+          disabled={busy || !newPasswordValid}
+        >
+          {t("setNewPassword")}
+        </Button>
       </form>
     </Card>
   {:else if mode === "reset"}

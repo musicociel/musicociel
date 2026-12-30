@@ -79,6 +79,30 @@ describe("local accounts, sessions, and PATs", () => {
     await expect(
       store.createUser({ username: "alice", password: "StrongPassword1!" }),
     ).resolves.toMatchObject({ localUsername: "alice" });
+    expect(store.passwordMeetsPolicy("weak")).toBe(false);
+    expect(store.passwordMeetsPolicy("StrongPassword1!")).toBe(true);
+  });
+
+  it("clears a user password and invalidates existing sessions", async () => {
+    const dir = await makeTempDir();
+    const store = await createAccountStore(dir);
+    const alice = await store.createUser({
+      username: "alice",
+      password: "secret-password-1",
+    });
+    const session = await store.createSession(
+      { ...alice, groups: [] },
+      "local",
+    );
+
+    expect(store.hasLocalPassword(alice.id)).toBe(true);
+    await expect(store.clearPassword(alice.id)).resolves.toBe(true);
+    expect(store.hasLocalPassword(alice.id)).toBe(false);
+    expect(await store.resolveSession(session.token)).toBeUndefined();
+    expect(
+      await store.verifyLocalCredentials("alice", "secret-password-1"),
+    ).toBeUndefined();
+    await expect(store.clearPassword(alice.id)).resolves.toBe(false);
   });
 
   it("manages local users, sessions, password changes, and disabling", async () => {

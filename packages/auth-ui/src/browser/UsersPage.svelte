@@ -62,6 +62,7 @@
   let adminConfirm = $state("");
   let adminPasswordValid = $state(false);
   let pendingDelete = $state(false);
+  let pendingPasswordDelete = $state(false);
   let busy = $state(false);
 
   const initialPolicy = (): PasswordPolicyInput =>
@@ -249,6 +250,14 @@
     await run(async () => {
       await authClient.deleteUser(user!.id);
       window.location.href = "/auth/users";
+    });
+  }
+
+  async function deletePassword() {
+    if (!user) return;
+    await run(async () => {
+      user = await authClient.deleteUserPassword(user!.id);
+      notice = t("passwordDeleted");
     });
   }
 
@@ -546,6 +555,15 @@
               >
                 {t("createPasswordLink")}
               </Button>
+              {#if user.hasPassword}
+                <Button
+                  variant="danger"
+                  disabled={busy}
+                  onclick={() => (pendingPasswordDelete = true)}
+                >
+                  {t("deletePassword")}
+                </Button>
+              {/if}
             </div>
             {#if resetLink}
               <div class="grid gap-2">
@@ -637,6 +655,21 @@
     </div>
   {/if}
 </div>
+
+{#if pendingPasswordDelete && user}
+  <ConfirmDialog
+    title={t("deletePassword")}
+    message={t("confirmDeletePassword", { name: user.name })}
+    confirmLabel={t("deletePassword")}
+    cancelLabel={t("cancel")}
+    {busy}
+    onCancel={() => (pendingPasswordDelete = false)}
+    onConfirm={() => {
+      pendingPasswordDelete = false;
+      void deletePassword();
+    }}
+  />
+{/if}
 
 {#if pendingDelete && user}
   <ConfirmDialog

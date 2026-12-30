@@ -31,6 +31,8 @@ export interface AuthUiMessages {
   resetPassword: string;
   setNewPassword: string;
   passwordUpdated: string;
+  passwordChangeRequiredTitle: string;
+  passwordChangeRequiredDescription: string;
   emailVerified: string;
   newPassword: string;
   verifyEmail: string;
@@ -225,6 +227,10 @@ export interface AuthUiMessages {
   passwordRequirementSymbol: string;
   passwordStrength: string;
   passwordSet: string;
+  deletePassword: string;
+  confirmDeletePassword: string;
+  passwordDeleted: string;
+  lastLoginMethod: string;
   noPasswordSet: string;
   passwordSignInAllowed: string;
   passwordSignInNotAllowed: string;

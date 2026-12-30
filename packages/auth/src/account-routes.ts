@@ -70,6 +70,7 @@ const MAX_AUTH_ATTEMPT_KEYS = 10_000;
 const MAX_FORGOT_ATTEMPTS_PER_IDENTIFIER = 5;
 const FORGOT_WINDOW_MS = 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const FORCED_PASSWORD_CHANGE_TTL_MS = 15 * 60 * 1000;
 const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
 const SET_PASSWORD_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -563,6 +564,28 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       );
       if (!user || !localPasswordAllowed) {
         ctx.writeJson(res, 401, { error: "invalid_credentials" });
+        return true;
+      }
+      if (!accounts.passwordMeetsPolicy(body.password)) {
+        const changeToken = await accounts.createUserToken({
+          userId: user.id,
+          purpose: "password-reset",
+          expiresInMs: FORCED_PASSWORD_CHANGE_TTL_MS,
+        });
+        if (!changeToken) {
+          ctx.writeJson(res, 409, { error: "account_unavailable" });
+          return true;
+        }
+        ctx.writeJson(
+          res,
+          403,
+          {
+            error: "password_change_required",
+            resetToken: changeToken.token,
+            expiresAt: changeToken.expiresAt,
+          },
+          { "Cache-Control": "no-store" },
+        );
         return true;
       }
       const session = await accounts.createSession(user, "local", undefined, {
@@ -1655,13 +1678,16 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
       const isGrants = suffix.endsWith("/grants");
       const isResetLink = suffix.endsWith("/reset-link");
       const isResetEmail = suffix.endsWith("/reset-email");
+      const isPassword = suffix.endsWith("/password");
       const actionSuffix = isResetLink
         ? "/reset-link"
         : isResetEmail
           ? "/reset-email"
-          : isGrants
-            ? "/grants"
-            : "";
+          : isPassword
+            ? "/password"
+            : isGrants
+              ? "/grants"
+              : "";
       const rawId = actionSuffix
         ? suffix.slice(0, -actionSuffix.length)
         : suffix;
@@ -1684,6 +1710,40 @@ export function createAccountRouteHandler(ctx: AccountRoutesContext) {
           ctx.writeJson(res, 200, userRow(user), {
             "Cache-Control": "no-store",
           });
+        return true;
+      }
+
+      if (isPassword && method === "DELETE") {
+        const target = accounts.getUser(userId);
+        if (!target) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        try {
+          const cleared = await accounts.clearPassword(userId);
+          if (!cleared) {
+            ctx.writeJson(res, 404, { error: "not_found" });
+            return true;
+          }
+        } catch (error) {
+          const status =
+            typeof error === "object" && error && "status" in error
+              ? Number((error as { status: unknown }).status)
+              : 400;
+          ctx.writeJson(res, status, {
+            error: accountErrorCode(error, "invalid_request"),
+          });
+          return true;
+        }
+        const updated = accounts.getUser(userId);
+        if (!updated) {
+          ctx.writeJson(res, 404, { error: "not_found" });
+          return true;
+        }
+        ctx.onSessionChange?.();
+        ctx.writeJson(res, 200, userRow(updated), {
+          "Cache-Control": "no-store",
+        });
         return true;
       }
 

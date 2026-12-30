@@ -417,7 +417,9 @@ export interface AccountStore {
     username: string,
     password: string,
   ): Promise<UserInfo | undefined>;
+  passwordMeetsPolicy(password: string): boolean;
   setPassword(id: string, password: string): Promise<boolean>;
+  clearPassword(id: string): Promise<boolean>;
   updateUser(
     id: string,
     patch: {
@@ -1076,6 +1078,15 @@ export async function createAccountStore(
       return toUserInfo(latest, "local", []);
     },
 
+    passwordMeetsPolicy(password) {
+      try {
+        validatePasswordPolicy(password, passwordPolicy());
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     async setPassword(id, password) {
       const passwordHash = await hashPassword(password, passwordPolicy());
       return serialize(async () => {
@@ -1089,6 +1100,23 @@ export async function createAccountStore(
         };
         users = users.map((u) => (u.id === current.id ? updated : u));
         await saveEntities(`Update password for ${current.id}`);
+        await clearPasswordResetTokens(current.id);
+        return true;
+      });
+    },
+
+    async clearPassword(id) {
+      return serialize(async () => {
+        const current = findById(id);
+        if (!current?.passwordHash) return false;
+        const updated: UserRecord = {
+          ...current,
+          sessionVersion: (current.sessionVersion ?? 1) + 1,
+          updated: new Date(now()).toISOString(),
+        };
+        delete updated.passwordHash;
+        users = users.map((u) => (u.id === current.id ? updated : u));
+        await saveEntities(`Clear password for ${current.id}`);
         await clearPasswordResetTokens(current.id);
         return true;
       });

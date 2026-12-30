@@ -288,6 +288,9 @@ export function createAuthClient(options: AuthClientOptions = {}) {
     deleteUser(id: string) {
       return request<void>("DELETE", `/users/${encode(id)}`);
     },
+    deleteUserPassword(id: string) {
+      return request<AdminUserInfo>("DELETE", `/users/${encode(id)}/password`);
+    },
     createUserPasswordResetLink(id: string) {
       return request<{ url: string; expiresAt: string }>(
         "POST",

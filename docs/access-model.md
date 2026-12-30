@@ -101,6 +101,8 @@ Local sign-in usernames can be changed independently from passwords. Changing a 
 
 E-mail addresses are optional. When an address is changed, the new address becomes active only after its verification link is used; the old address is notified when present. Password-reset e-mails are sent only to the verified current address. Reset/setup links remain account-recovery proof, but they are not a routine step-up mechanism for access administration.
 
+Password policy is enforced whenever a password is created or changed. Because stored hashes cannot reveal character classes, an existing password is checked in clear text at the next local sign-in. If it no longer satisfies the current policy, no session is issued: the user receives a one-time 15-minute password-change challenge and must choose a compliant password before continuing. Server administrators can also delete a user's password; this invalidates that user's sessions, disables password sign-in until a compliant password is set again, and keeps the local username so an administrator-issued reset/setup link can restore access.
+
 ---
 
 ## 2. Musicociel role policy
