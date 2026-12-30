@@ -1783,6 +1783,7 @@ export async function syncRepoWithRemote(
     await runRemote([
       "fetch",
       "--no-tags",
+      "--",
       options.remoteUrl,
       `+refs/heads/main:${remoteRef}`,
     ]);
@@ -1851,6 +1852,7 @@ export async function syncRepoWithRemote(
       const conflictBranch = `conflict/${safePeerId}/${ts}`;
       await runRemote([
         "push",
+        "--",
         options.remoteUrl,
         `HEAD:refs/heads/${conflictBranch}`,
       ]);
@@ -1869,7 +1871,12 @@ export async function syncRepoWithRemote(
       const { result, push } = await syncOnce();
       if (!push) return result;
       try {
-        await runRemote(["push", options.remoteUrl, "HEAD:refs/heads/main"]);
+        await runRemote([
+          "push",
+          "--",
+          options.remoteUrl,
+          "HEAD:refs/heads/main",
+        ]);
         return result;
       } catch (error) {
         // The remote may have moved since the fetch: merge again.

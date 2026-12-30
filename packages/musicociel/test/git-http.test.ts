@@ -201,9 +201,13 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         "http://",
         `http://alice:${encodeURIComponent(alicePat)}@`,
       );
-      await exec("git", ["clone", `${basicUrl}/git/hymns.git`, cloneDir], {
-        env: gitEnvWithAuth(),
-      });
+      await exec(
+        "git",
+        ["clone", "--", `${basicUrl}/git/hymns.git`, cloneDir],
+        {
+          env: gitEnvWithAuth(),
+        },
+      );
       expect(await readFile(join(cloneDir, "grace.cho"), "utf8")).toBe(
         "{title: Amazing Grace}\n",
       );
@@ -242,9 +246,13 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         await tempDir("musicociel-bearer-clone-"),
         "hymns",
       );
-      await exec("git", ["clone", `${baseUrl}/git/hymns`, bearerCloneDir], {
-        env: gitEnvWithAuth(`Bearer ${alicePullOnlyPat}`),
-      });
+      await exec(
+        "git",
+        ["clone", "--", `${baseUrl}/git/hymns`, bearerCloneDir],
+        {
+          env: gitEnvWithAuth(`Bearer ${alicePullOnlyPat}`),
+        },
+      );
       const scopedPushRes = await fetch(
         `${baseUrl}/git/hymns/info/refs?service=git-receive-pack`,
         { headers: { Authorization: `Bearer ${alicePullOnlyPat}` } },
@@ -315,7 +323,7 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         "hymns",
       );
       await expect(
-        exec("git", ["clone", `${baseUrl}/git/hymns`, lockedCloneDir], {
+        exec("git", ["clone", "--", `${baseUrl}/git/hymns`, lockedCloneDir], {
           env: gitEnvWithAuth(),
         }),
       ).rejects.toThrow();
@@ -329,7 +337,7 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         await tempDir("musicociel-anon-clone-"),
         "hymns",
       );
-      await exec("git", ["clone", `${baseUrl}/git/hymns`, anonCloneDir], {
+      await exec("git", ["clone", "--", `${baseUrl}/git/hymns`, anonCloneDir], {
         env: gitEnvWithAuth(),
       });
       expect(await readFile(join(anonCloneDir, "new.cho"), "utf8")).toBe(

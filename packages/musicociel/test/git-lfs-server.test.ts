@@ -408,7 +408,9 @@ describe("Server Git LFS endpoints and transparent read-API resolution", () => {
       const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 
       const clone1 = await tempDir("musicociel-lfs-clone1-");
-      await exec("git", ["clone", remoteUrl, clone1], { env });
+      await exec("git", ["clone", "--", remoteUrl, clone1], {
+        env,
+      });
       await exec("git", ["lfs", "install", "--local"], { cwd: clone1, env });
       await exec("git", ["lfs", "track", "*.opus"], { cwd: clone1, env });
       const stemBytes = Buffer.from("REAL-GIT-LFS-STEM-PAYLOAD-9876543210");
@@ -434,7 +436,9 @@ describe("Server Git LFS endpoints and transparent read-API resolution", () => {
 
       // Second clone fetches the real LFS object from the server
       const clone2 = await tempDir("musicociel-lfs-clone2-");
-      await exec("git", ["clone", remoteUrl, clone2], { env });
+      await exec("git", ["clone", "--", remoteUrl, clone2], {
+        env,
+      });
       expect(await readFile(join(clone2, "vocals.opus"))).toEqual(stemBytes);
 
       // Server read API also serves the pushed audio bytes transparently

@@ -31,6 +31,7 @@ import {
   NotFoundError,
   openWorkingCopy,
   ProtectedPathError,
+  syncRepoWithRemote,
 } from "../src/index.js";
 
 const exec = promisify(execFile);
@@ -1076,6 +1077,23 @@ describe("git working copies", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("does not interpret a dash-leading peer URL as a Git option", async () => {
+    const dir = await tempDir();
+    await openWorkingCopy(dir, { init: true });
+    const marker = join(dir, "upload-pack-executed");
+    const script = join(dir, "upload-pack.sh");
+    await writeFile(script, `#!/bin/sh\necho executed > "${marker}"\n`);
+    await chmod(script, 0o755);
+
+    await expect(
+      syncRepoWithRemote(dir, {
+        remoteUrl: `--upload-pack=${script}`,
+        peerId: "malicious",
+      }),
+    ).rejects.toThrow();
+    await expect(stat(marker)).rejects.toThrow();
   });
 
   it("lists LFS pointers reachable from HEAD including history and supports incremental sinceCommit", async () => {
