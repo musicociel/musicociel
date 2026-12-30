@@ -1361,6 +1361,8 @@ function contentType(path: string): string {
 export interface SmartHttpOptions {
   subPath: string;
   allowPush: boolean;
+  /** Allows non-fast-forward updates inside an otherwise permitted push. */
+  allowForcePush?: boolean;
   onPushComplete?: () => void | Promise<void>;
 }
 
@@ -1467,7 +1469,9 @@ export async function handleSmartHttp(
             ? [
                 ...gitNoLfsFilterArgs,
                 "-c",
-                "receive.denyNonFastForwards=true",
+                `receive.denyNonFastForwards=${
+                  options.allowForcePush ? "false" : "true"
+                }`,
                 "-c",
                 "receive.denyDeletes=true",
                 "-c",

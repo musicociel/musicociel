@@ -903,6 +903,7 @@ describe("git working copies", () => {
     await writeFile(join(dir, "song.cho"), "{title: Initial}\n");
     const repo = await openWorkingCopy(dir, { init: true });
     let allowPush = true;
+    let allowForcePush = false;
     let pushCompleted = 0;
 
     const server = createHttpServer((req, res) => {
@@ -911,6 +912,7 @@ describe("git working copies", () => {
         void handleSmartHttp(dir, req, res, {
           subPath: url.pathname.slice("/repo/".length),
           allowPush,
+          allowForcePush,
           onPushComplete: () => {
             pushCompleted += 1;
           },
@@ -970,6 +972,15 @@ describe("git working copies", () => {
       ).rejects.toThrow();
       expect(await readFile(join(dir, "song.cho"), "utf8")).toBe(
         "{title: Updated}\n",
+      );
+
+      // Non-fast-forward force push succeeds only when explicitly allowed
+      allowForcePush = true;
+      const completionsBeforeForce = pushCompleted;
+      await exec("git", ["-C", clone, "push", "--force", "origin", "main"]);
+      expect(pushCompleted).toBe(completionsBeforeForce + 1);
+      expect(await readFile(join(dir, "song.cho"), "utf8")).toBe(
+        "{title: Diverged}\n",
       );
 
       // Branch delete is rejected

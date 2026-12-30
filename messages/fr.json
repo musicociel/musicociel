@@ -434,6 +434,7 @@
   "rightOwner": "Propriétaire",
   "rightGitPull": "Git pull",
   "rightGitPush": "Git push",
+  "rightGitPushForce": "Git push forcé",
   "rightFollower": "Participant",
   "rightOperator": "Opérateur",
   "rightHost": "Responsable",

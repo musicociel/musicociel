@@ -1,4 +1,8 @@
-import { LIBRARY_ORDERED_ROLES, SESSION_ROLES } from "../../protocol/rights.js";
+import {
+  impliedLibraryGitRoles,
+  LIBRARY_ORDERED_ROLES,
+  SESSION_ROLES,
+} from "../../protocol/rights.js";
 
 export interface DirectLinkGrant {
   scope: string;
@@ -7,8 +11,7 @@ export interface DirectLinkGrant {
 
 export function impliedRoles(scope: string, role: string): string[] {
   if (scope.startsWith("library:")) {
-    if (role === "git_push") return ["git_pull", "git_push"];
-    if (role === "git_pull") return ["git_pull"];
+    if (role.startsWith("git_")) return impliedLibraryGitRoles(role);
     const idx = LIBRARY_ORDERED_ROLES.indexOf(
       role as (typeof LIBRARY_ORDERED_ROLES)[number],
     );

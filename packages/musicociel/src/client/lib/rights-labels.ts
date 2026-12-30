@@ -18,6 +18,8 @@ export function rightLabel(role: string, scope = ""): string {
       return m.rightGitPull();
     case "git_push":
       return m.rightGitPush();
+    case "git_push_force":
+      return m.rightGitPushForce();
     case "follower":
       return m.rightFollower();
     case "operator":

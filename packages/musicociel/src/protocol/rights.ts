@@ -9,7 +9,29 @@ export const SERVER_ROLES = [
   "createSessions",
 ] as const;
 export const LIBRARY_ORDERED_ROLES = ["viewer", "editor", "owner"] as const;
-export const LIBRARY_GIT_ROLES = ["git_pull", "git_push"] as const;
+export const LIBRARY_GIT_ROLES = [
+  "git_pull",
+  "git_push",
+  "git_push_force",
+] as const;
+export const LIBRARY_GIT_ROLE_IMPLIES = {
+  git_push: ["git_pull"],
+  git_push_force: ["git_push"],
+} as const;
+
+export function impliedLibraryGitRoles(role: string): string[] {
+  const result: string[] = [];
+  const visit = (current: string): void => {
+    const implied =
+      LIBRARY_GIT_ROLE_IMPLIES[
+        current as keyof typeof LIBRARY_GIT_ROLE_IMPLIES
+      ] ?? [];
+    for (const lower of implied) visit(lower);
+    if (!result.includes(current)) result.push(current);
+  };
+  visit(role);
+  return result;
+}
 export const LIBRARY_ROLES = [
   ...LIBRARY_ORDERED_ROLES,
   ...LIBRARY_GIT_ROLES,
@@ -85,7 +107,7 @@ export function deviceAllowed(scope: string, role: string): boolean {
 export interface MusicocielPolicyOptions {
   /** Whether library owners (non-admin) may grant `anonymous` viewer access. */
   isPublicLibrariesAllowed?: () => boolean;
-  /** Whether library owners (non-admin) may grant `git_pull` / `git_push` access. */
+  /** Whether library owners (non-admin) may grant Git access. */
   isGitAccessAllowed?: () => boolean;
   /** Returns all display group IDs currently casting `room`. */
   getDisplayGroupsForRoom?: (room: string) => readonly string[];
@@ -105,7 +127,7 @@ export function createMusicocielAuthPolicy(
       "library:": {
         ordered: LIBRARY_ORDERED_ROLES,
         flat: LIBRARY_GIT_ROLES,
-        implies: { git_push: ["git_pull"] },
+        implies: LIBRARY_GIT_ROLE_IMPLIES,
         manageRole: "owner",
       },
       "session:": { ordered: SESSION_ROLES, manageRole: "host" },
@@ -128,7 +150,8 @@ export function createMusicocielAuthPolicy(
         role === "viewer" ||
         role === "editor" ||
         role === "git_pull" ||
-        role === "git_push"
+        role === "git_push" ||
+        role === "git_push_force"
       );
     },
     canAssignSubject<P>(
@@ -138,9 +161,10 @@ export function createMusicocielAuthPolicy(
       role: string,
       can: (principal: P, scope: string, role: string) => boolean,
     ): boolean {
-      const isGitRole = role === "git_pull" || role === "git_push";
+      const isGitRole =
+        role === "git_pull" || role === "git_push" || role === "git_push_force";
       if (targetSubject === "anonymous") {
-        if (role === "git_push") return false;
+        if (role === "git_push" || role === "git_push_force") return false;
         if (can(actor, "server", "admin")) return true;
         if (scopeKind(scope) !== "library") return false;
         if (role === "viewer") {

@@ -58,8 +58,8 @@ function gitEnvWithAuth(authHeader?: string): NodeJS.ProcessEnv {
   };
 }
 
-describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", () => {
-  it("enforces Basic/Bearer PAT auth, git_pull vs git_push rights, and refreshes library on push", async () => {
+describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
+  it("enforces Basic/Bearer PAT auth, Git pull/push/force-push rights, and refreshes library on push", async () => {
     const dataDir = await tempDir();
     const libDir = await tempDir("musicociel-git-lib-");
     await writeFile(join(libDir, "grace.cho"), "{title: Amazing Grace}\n");
@@ -267,7 +267,7 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         "{title: New Song}\n",
       );
 
-      // 5. Non-fast-forward force push is rejected even with git_push
+      // 5. Non-fast-forward force push is rejected with git_push alone
       await exec("git", ["-C", cloneDir, "reset", "--hard", "HEAD~1"]);
       await writeFile(join(cloneDir, "diverged.cho"), "{title: Diverged}\n");
       await exec("git", ["-C", cloneDir, "add", "diverged.cho"]);
@@ -278,7 +278,29 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         }),
       ).rejects.toThrow();
 
-      // 6. anonymous can NEVER be granted git_push (even by admin)
+      // Granting git_push_force alone implies git_push/git_pull and allows the force push
+      const forceGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          subject: `user:${alice.id}`,
+          scope: "library:hymns",
+          roles: ["git_push_force"],
+        }),
+      });
+      expect(forceGrantRes.status).toBe(200);
+      const forcePat = await createPat(baseUrl, aliceCookie, "Alice force", [
+        { scope: "library:hymns", rights: ["git_push_force"] },
+      ]);
+      await exec("git", ["-C", cloneDir, "push", "--force", "origin", "main"], {
+        env: gitEnvWithAuth(`Bearer ${forcePat}`),
+      });
+      expect(await readFile(join(libDir, "diverged.cho"), "utf8")).toBe(
+        "{title: Diverged}\n",
+      );
+      await expect(readFile(join(libDir, "new.cho"), "utf8")).rejects.toThrow();
+
+      // 6. anonymous can NEVER be granted git_push or git_push_force (even by admin)
       const anonPushRes = await fetch(`${baseUrl}/api/auth/grants`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
@@ -289,6 +311,16 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
         }),
       });
       expect(anonPushRes.status).toBe(403);
+      const anonForceRes = await fetch(`${baseUrl}/api/auth/grants`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          subject: "anonymous",
+          scope: "library:hymns",
+          roles: ["git_push_force"],
+        }),
+      });
+      expect(anonForceRes.status).toBe(403);
 
       // Admin CAN grant anonymous git_pull -> unauthenticated git clone succeeds
       const anonPullRes = await fetch(`${baseUrl}/api/auth/grants`, {
@@ -340,33 +372,37 @@ describe("User Git smart-HTTP (/git/<library>) and git_pull / git_push rights", 
       await exec("git", ["clone", "--", `${baseUrl}/git/hymns`, anonCloneDir], {
         env: gitEnvWithAuth(),
       });
-      expect(await readFile(join(anonCloneDir, "new.cho"), "utf8")).toBe(
-        "{title: New Song}\n",
+      expect(await readFile(join(anonCloneDir, "diverged.cho"), "utf8")).toBe(
+        "{title: Diverged}\n",
       );
 
-      // 7. Guest Pass cannot be granted git_pull or git_push
-      const passRes = await fetch(`${baseUrl}/api/auth/passes`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: adminCookie },
-        body: JSON.stringify({
-          label: "Bad git pass",
-          grants: [{ scope: "library:hymns", roles: ["git_pull"] }],
-          ttlMinutes: 60,
-        }),
-      });
-      expect(passRes.status).toBe(400);
+      // 7. Guest Passes cannot be granted Git rights
+      for (const role of ["git_pull", "git_push", "git_push_force"]) {
+        const passRes = await fetch(`${baseUrl}/api/auth/passes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: adminCookie },
+          body: JSON.stringify({
+            label: "Bad git pass",
+            grants: [{ scope: "library:hymns", roles: [role] }],
+            ttlMinutes: 60,
+          }),
+        });
+        expect(passRes.status).toBe(400);
+      }
 
-      // 8. Paired device (client) cannot be granted git_pull or git_push
-      const clientGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Cookie: adminCookie },
-        body: JSON.stringify({
-          subject: "device:device-1",
-          scope: "library:hymns",
-          roles: ["git_pull"],
-        }),
-      });
-      expect(clientGrantRes.status).toBe(400);
+      // 8. Paired devices (clients) cannot be granted Git rights
+      for (const role of ["git_pull", "git_push", "git_push_force"]) {
+        const clientGrantRes = await fetch(`${baseUrl}/api/auth/grants`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Cookie: adminCookie },
+          body: JSON.stringify({
+            subject: "device:device-1",
+            scope: "library:hymns",
+            roles: [role],
+          }),
+        });
+        expect(clientGrantRes.status).toBe(400);
+      }
     } finally {
       await server.close();
     }

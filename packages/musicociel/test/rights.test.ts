@@ -43,6 +43,12 @@ describe("musicociel role policy & scopes", () => {
     expect(expandScopeRoles(policy, "library:songs", ["editor"])).toEqual(
       new Set(["viewer", "editor"]),
     );
+    expect(expandScopeRoles(policy, "library:songs", ["git_push"])).toEqual(
+      new Set(["git_pull", "git_push"]),
+    );
+    expect(
+      expandScopeRoles(policy, "library:songs", ["git_push_force"]),
+    ).toEqual(new Set(["git_pull", "git_push", "git_push_force"]));
     expect(expandScopeRoles(policy, "session:room", ["host"])).toEqual(
       new Set(["follower", "operator", "host"]),
     );
@@ -64,6 +70,7 @@ describe("musicociel role policy & scopes", () => {
     expect(policy.patAllowed("library:songs", "editor")).toBe(true);
     expect(policy.patAllowed("library:songs", "git_pull")).toBe(true);
     expect(policy.patAllowed("library:songs", "git_push")).toBe(true);
+    expect(policy.patAllowed("library:songs", "git_push_force")).toBe(true);
     expect(policy.patAllowed("library:songs", "owner")).toBe(false);
     expect(policy.patAllowed("server", "admin")).toBe(false);
     expect(policy.deviceAllowed("server", "admin")).toBe(false);

@@ -269,6 +269,17 @@ describe("client helpers", () => {
     expect(
       toggleDirectRight("library:private", ["owner", "viewer"], "owner", false),
     ).toEqual(["viewer", "editor"]);
+    expect(
+      toggleDirectRight(
+        "library:private",
+        ["git_push_force"],
+        "git_push_force",
+        false,
+      ),
+    ).toEqual(["git_push"]);
+    expect(
+      toggleDirectRight("library:private", ["git_push"], "git_push", false),
+    ).toEqual(["git_pull"]);
   });
 
   it("labels roles by scope in English and French", () => {
@@ -284,6 +295,8 @@ describe("client helpers", () => {
       ["viewer", "library:private", "Viewer", "Lecteur"],
       ["editor", "library:private", "Editor", "Éditeur"],
       ["owner", "library:private", "Owner", "Propriétaire"],
+      ["git_push", "library:private", "Git push", "Git push"],
+      ["git_push_force", "library:private", "Git force-push", "Git push forcé"],
       ["follower", "session:room", "Follower", "Participant"],
       ["operator", "session:room", "Operator", "Opérateur"],
       ["host", "session:room", "Host", "Responsable"],

@@ -59,6 +59,8 @@ export function serverRightLabel(
       return text("rightGitPull", locale);
     case "git_push":
       return text("rightGitPush", locale);
+    case "git_push_force":
+      return text("rightGitPushForce", locale);
     case "follower":
       return text("rightFollower", locale);
     case "operator":

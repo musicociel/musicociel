@@ -119,7 +119,7 @@ Password policy is enforced whenever a password is created or changed. Because s
   - `viewer` — browse and view songs and setlists.
   - `editor` — edit songs and setlists (implies `viewer`).
   - `owner` — manage library access, guest links, and library lifecycle (implies `editor`). Making a library public (`anonymous:viewer`) requires `server:admin`, or `owner` when `allowPublicLibraries` is enabled by an admin.
-  - `git_pull` / `git_push` — flat Git capabilities; `git_push` implies `git_pull`.
+  - `git_pull` / `git_push` / `git_push_force` — flat Git capabilities; `git_push` implies `git_pull`, and `git_push_force` implies `git_push`. Only `git_push_force` permits non-fast-forward updates.
 - **`session:<room>`** (ordered tiers: `follower < operator < host`):
   - `follower` — follow the live song and slide.
   - `operator` — advance slides and switch songs (implies `follower`; cannot edit the setlist, cast, manage access, or end the session).

@@ -1224,6 +1224,7 @@ export async function startServer(
     owner: boolean;
     git_pull: boolean;
     git_push: boolean;
+    git_push_force: boolean;
     view: boolean;
     edit: boolean;
     admin: boolean;
@@ -1236,6 +1237,7 @@ export async function startServer(
         owner: false,
         git_pull: false,
         git_push: false,
+        git_push_force: false,
         view: false,
         edit: false,
         admin: false,
@@ -1248,12 +1250,14 @@ export async function startServer(
     const owner = auth.can(principal, scope, "owner");
     const git_pull = auth.can(principal, scope, "git_pull");
     const git_push = auth.can(principal, scope, "git_push");
+    const git_push_force = auth.can(principal, scope, "git_push_force");
     return {
       viewer,
       editor,
       owner,
       git_pull,
       git_push,
+      git_push_force,
       view: viewer,
       edit: editor,
       admin: owner,
@@ -1989,9 +1993,13 @@ export async function startServer(
         res.writeHead(403).end("Forbidden");
         return;
       }
+      const canForcePush =
+        service === "git-receive-pack" &&
+        auth.can(principal, libraryScope(libName), "git_push_force");
       const handled = await handleSmartHttp(library.dir, req, res, {
         subPath,
         allowPush: service === "git-receive-pack",
+        allowForcePush: canForcePush,
         onPushComplete: async () => {
           const head = await library.head();
           await scheduleLibraryRefresh(libName, head);
