@@ -1,6 +1,6 @@
 import { edit, parse } from "@musicociel/plain-yaml";
 
-export type InlineLeadsheetType = "chordpro" | "opensong" | "abc";
+export type InlineLeadsheetType = "chordpro" | "opensong" | "abc" | "nwctxt";
 
 export interface InlineLeadsheet {
   type: InlineLeadsheetType;
@@ -328,7 +328,8 @@ export function isInlineLeadsheet(value: unknown): value is InlineLeadsheet {
     isRecord(value) &&
     (value.type === "chordpro" ||
       value.type === "opensong" ||
-      value.type === "abc") &&
+      value.type === "abc" ||
+      value.type === "nwctxt") &&
     typeof value.content === "string"
   );
 }

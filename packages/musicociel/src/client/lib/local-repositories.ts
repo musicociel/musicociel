@@ -16,13 +16,14 @@ import {
   type RepositoryBackend,
   type RepositoryKind,
 } from "@musicociel/repository";
+import * as m from "./paraglide/messages.js";
 
 export const BROWSER_LOCAL_LIBRARY_ID = "local:library";
 export const OPENED_FILES_LIBRARY_ID = "local:files";
 export const LOCAL_FOLDER_PREFIX = "local:folder:";
 
 export const LOCAL_FILE_ACCEPT =
-  ".cho,.chordpro,.chopro,.crd,.pro,.abc,.opensong,.xml,.musicociel,.txt";
+  ".cho,.chordpro,.chopro,.crd,.pro,.abc,.nwctxt,.opensong,.xml,.musicociel,.txt";
 
 export interface LocalLibraryDescriptor {
   id: string;
@@ -304,7 +305,7 @@ export class LocalRepositoryManager {
       multiple: true,
       types: [
         {
-          description: "Musicociel, ChordPro, ABC, OpenSong",
+          description: m.musicFileTypesDescription(),
           accept: {
             "text/plain": [
               ".cho",
@@ -313,6 +314,7 @@ export class LocalRepositoryManager {
               ".crd",
               ".pro",
               ".abc",
+              ".nwctxt",
               ".opensong",
               ".musicociel",
               ".txt",

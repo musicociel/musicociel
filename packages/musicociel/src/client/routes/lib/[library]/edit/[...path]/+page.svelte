@@ -25,6 +25,7 @@
   import { repositories } from "#lib/repositories";
   import * as m from "#lib/paraglide/messages.js";
   import { convertedPath, ensureSongExtension } from "#lib/song-convert";
+  import { songTemplate } from "#lib/song-templates";
   import { isEditorSaveReady } from "#lib/song-editor";
   import IconButton from "@musicociel/ui/IconButton.svelte";
   import SongSourceEditor from "../../../../SongSourceEditor.svelte";
@@ -34,10 +35,7 @@
   const creating = $derived(routePath === "new");
   const startFolder = appLinkParams(page.url.hash).get("folder");
   let path = $state(startFolder ? `${startFolder}/` : "");
-  const initialSource = `{title: ${m.newSong()}}\n\n`;
-  const initialAbcSource = `X:1\nT: ${m.newSong()}\nM:4/4\nL:1/4\nK:C\n`;
-  const templateForFormat = (format: SongFormat | undefined) =>
-    format === "abc" ? initialAbcSource : initialSource;
+  const initialSource = songTemplate("chordpro");
   let source = $state(initialSource);
   let baselineSource = $state(initialSource);
   let baselinePath = $state("");
@@ -135,18 +133,16 @@
     }
   }
 
-  $effect(() => {
+  function updatePath(value: string) {
+    path = value;
     if (!creating || !loaded) return;
-    const pathFormat = songFormat(path);
-    if (pathFormat !== "abc" && sourceFormat !== "abc") return;
-    if (pathFormat === sourceFormat) return;
-    const nextFormat = pathFormat === "abc" ? "abc" : "chordpro";
-    if (source === templateForFormat(sourceFormat)) {
-      source = templateForFormat(nextFormat);
-    }
-    sourceFormat = nextFormat;
+    const pathFormat = songFormat(value);
+    if (!pathFormat || pathFormat === sourceFormat) return;
+    if (source !== songTemplate(sourceFormat)) return;
+    sourceFormat = pathFormat;
+    source = songTemplate(pathFormat);
     song = parsePreview(path, source, sourceFormat);
-  });
+  }
 
   function updateSource(value: string) {
     source = value;
@@ -154,6 +150,9 @@
   }
 
   function convert(content: string, format: SongFormat) {
+    if (creating && content === songTemplate(sourceFormat)) {
+      content = songTemplate(format);
+    }
     sourceFormat = format;
     if (creating) path = convertedPath(path, format);
     else
@@ -206,10 +205,7 @@
       return;
     }
     const newFile = creating || converted;
-    const saveFormat =
-      creating && songFormat(path) === "abc"
-        ? "abc"
-        : (sourceFormat ?? "chordpro");
+    const saveFormat = sourceFormat ?? "chordpro";
     const savePath = newFile ? ensureSongExtension(path, saveFormat) : path;
     path = savePath;
     const sentSource = source;
@@ -346,6 +342,7 @@
   {source}
   format={sourceFormat ?? "chordpro"}
   onConvert={convert}
+  {creating}
   notice={converted ? m.conversionNewFile() : ""}
   onSourceChange={updateSource}
   {song}
@@ -368,8 +365,12 @@
       <label class="min-w-0 flex-1">
         <span class="sr-only">{m.path()}</span>
         <input
-          bind:value={path}
-          placeholder={m.newSongPath()}
+          value={path}
+          oninput={(event) => updatePath(event.currentTarget.value)}
+          placeholder={convertedPath(
+            m.newSongPath(),
+            sourceFormat ?? "chordpro",
+          )}
           aria-label={m.path()}
           class="min-h-10 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-sm shadow-sm focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 sm:px-3"
         />

@@ -830,5 +830,7 @@
   "scopeOidcProviderName": "OIDC provider “{name}”",
   "score": "Score",
   "setLiveScorePosition": "Set live score position",
-  "formatABC": "ABC notation"
+  "formatABC": "ABC notation",
+  "formatNWCTXT": "NWCTXT",
+  "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong"
 }

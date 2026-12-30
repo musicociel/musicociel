@@ -113,7 +113,7 @@ test("creates an ABC file from a .abc path in the song editor", async ({
   await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
 
   await page.getByLabel("Path").fill("created-score.abc");
-  await expect(page.getByText("ABC notation", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Format")).toHaveValue("abc");
   await expect(page.locator("textarea")).toHaveValue(/^X:1/u);
   await expect(
     page.locator('[data-abc-score][data-abc-rendered="true"]'),
@@ -121,6 +121,102 @@ test("creates an ABC file from a .abc path in the song editor", async ({
 
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/lib\/e2e\/song\/created-score\.abc$/u);
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+});
+
+test("renders an NWCTXT file as a score with lyrics and chords fallback", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/score-song.nwctxt"),
+  );
+
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+  const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
+  if (screenshotDir) {
+    await page.screenshot({ path: `${screenshotDir}/nwctxt-score.png` });
+  }
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Lyrics + chords", exact: true })
+    .click();
+
+  await expect(page.locator("[data-abc-score]")).toHaveCount(0);
+  await expect(
+    page.locator(".lyric-segment").filter({ hasText: "Singing" }).first(),
+  ).toBeVisible();
+  expect(await page.locator(".chord-symbol").count()).toBeGreaterThan(0);
+  await expect(page.locator(".chord-symbol").first()).toHaveText("D");
+});
+
+test("edits an NWCTXT file with a raw source editor and score preview", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(desktopViewport);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/edit/score-song.nwctxt"),
+  );
+
+  await expect(page.getByText("NWCTXT", { exact: true })).toBeVisible();
+  const sourceEditor = page.locator("textarea");
+  await expect(sourceEditor).toHaveValue(/^!NoteWorthyComposer\(2\.751\)/u);
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+
+  const source = await sourceEditor.inputValue();
+  await sourceEditor.fill(
+    source.replace('Title:"NWCTXT Score"', 'Title:"Edited NWCTXT"'),
+  );
+  await expect(page.locator("[data-editor-preview-header]")).toContainText(
+    "Edited NWCTXT",
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/lib\/e2e\/song\/score-song\.nwctxt$/u);
+  await expect(page.locator("h1").first()).toHaveText("Edited NWCTXT");
+});
+
+test("creates an NWCTXT file from the explicit song format selector", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize(desktopViewport);
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+
+  await page.getByLabel("Format").selectOption("nwctxt");
+  await expect(page.getByLabel("Format")).toHaveValue("nwctxt");
+  await expect(page.getByLabel("Path")).toHaveAttribute(
+    "placeholder",
+    /\.nwctxt$/u,
+  );
+  await expect(page.locator("textarea")).toHaveValue(
+    /^!NoteWorthyComposer\(2\.751\)/u,
+  );
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+  const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
+  if (screenshotDir) {
+    await page.screenshot({
+      path: `${screenshotDir}/nwctxt-editor-create.png`,
+    });
+  }
+
+  await page.getByLabel("Path").fill("created-nwctxt-score");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(
+    /\/lib\/e2e\/song\/created-nwctxt-score\.nwctxt$/u,
+  );
   await expect(
     page.locator('[data-abc-score][data-abc-rendered="true"]'),
   ).toBeVisible();

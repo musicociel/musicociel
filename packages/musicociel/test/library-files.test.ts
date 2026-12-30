@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import { searchGlobalSetlists } from "../src/client/lib/global-search.js";
 import {
+  fileKind,
   filesAt,
   folderFromParam,
   folderListing,
@@ -54,6 +55,13 @@ describe("library files", () => {
     for (const name of ["", " ", "a/b", "a\\b", "..", ".git", ".gitkeep"])
       expect(isValidEntryName(name)).toBe(false);
     expect(isValidEntryName("Été 2024.pdf")).toBe(true);
+  });
+
+  it("classifies every notation and text song extension as a song", () => {
+    for (const path of ["song.cho", "song.opensong", "song.abc", "song.nwctxt"])
+      expect(fileKind(path)).toBe("song");
+    expect(fileKind("set.musicociel")).toBe("setlist");
+    expect(fileKind("readme.txt")).toBe("other");
   });
 });
 

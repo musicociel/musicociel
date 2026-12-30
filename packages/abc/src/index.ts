@@ -1,4 +1,13 @@
-import { parseChord } from "@musicociel/chords";
+import { validChordName } from "@musicociel/chords";
+
+function annotatedChordName(value: string): string | undefined {
+  const unpositioned = value.trim().replace(/^[\^_<>@]/u, "");
+  for (const part of unpositioned.split("\\n")) {
+    const chord = validChordName(part);
+    if (chord) return chord;
+  }
+  return undefined;
+}
 
 export interface AbcMetadata {
   title?: string;
@@ -150,21 +159,6 @@ interface AbcMusicEvent {
   chord?: string;
 }
 
-function validChordName(value: string): string | undefined {
-  const unpositioned = value.trim().replace(/^[\^_<>@]/u, "");
-  for (const part of unpositioned.split("\\n")) {
-    const chord = part.trim();
-    if (
-      chord &&
-      (parseChord(chord) ??
-        parseChord(chord, { notation: "latin" }) ??
-        parseChord(chord, { notation: "german" }))
-    )
-      return chord;
-  }
-  return undefined;
-}
-
 function scanMusicEvents(line: string): AbcMusicEvent[] {
   const events: AbcMusicEvent[] = [];
   let bar = 0;
@@ -186,7 +180,7 @@ function scanMusicEvents(line: string): AbcMusicEvent[] {
     if (character === '"') {
       const end = line.indexOf('"', index + 1);
       if (end < 0) break;
-      const chord = validChordName(line.slice(index + 1, end));
+      const chord = annotatedChordName(line.slice(index + 1, end));
       if (chord) pendingChord = chord;
       index = end + 1;
       continue;

@@ -571,6 +571,7 @@ function mimeType(path: string): string {
     ".chordpro": "text/plain; charset=utf-8",
     ".pro": "text/plain; charset=utf-8",
     ".abc": "text/plain; charset=utf-8",
+    ".nwctxt": "text/plain; charset=utf-8",
     ".opensong": "text/plain; charset=utf-8",
     ".xml": "text/plain; charset=utf-8",
     ".svg": "image/svg+xml",

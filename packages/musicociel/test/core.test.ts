@@ -7,6 +7,19 @@ import {
   songFormat,
 } from "../src/core/index.js";
 
+const nwctxtSong = `!NoteWorthyComposer(2.751)
+|SongInfo|Title:"NWCTXT Title"|Author:"NWCTXT Composer"
+|AddStaff|Name:"Melody"|Label:"Melody"
+|Lyric1|Text:"Test-ing lyrics\\n"
+|Clef|Type:Treble
+|Key|Signature:F#,C#|Tonic:D
+|TimeSig|Signature:4/4
+|Tempo|Tempo:90
+|Note|Dur:Whole|Pos:-6
+|Bar
+!NoteWorthyComposer-End
+`;
+
 const openSongXml = `<?xml version="1.0"?>
 <!-- Original OpenSong test text -->
 <song><title>Quiet Beacon</title><author>Rina Vale</author><key>G</key>
@@ -63,6 +76,10 @@ describe("library scanning", () => {
     ).toBeUndefined();
     expect(songFormat("song.cho")).toBe("chordpro");
     expect(songFormat("song.abc")).toBe("abc");
+    expect(songFormat("song.nwctxt")).toBe("nwctxt");
+    expect(parseSong("song.nwctxt", nwctxtSong).lines).toContainEqual(
+      expect.objectContaining({ type: "directive", name: "start_of_abc" }),
+    );
     expect(parseSong("quiet.xml", openSongXml).lines).toContainEqual(
       expect.objectContaining({ type: "directive", name: "start_of_verse" }),
     );
@@ -71,11 +88,12 @@ describe("library scanning", () => {
     ).toThrow("Invalid OpenSong XML");
   });
 
-  it("scans chordpro, ABC, and sniffed OpenSong files but ignores unrelated XML", async () => {
+  it("scans chordpro, ABC, NWCTXT, and sniffed OpenSong files but ignores unrelated XML", async () => {
     const abc = "X:1\nT:ABC Title\nC:ABC Composer\nM:4/4\nK:G\nG4\n";
     const contents = new Map([
       ["known.cho", "{title: ChordPro Title}\nLyrics\n"],
       ["tune.abc", abc],
+      ["score.nwctxt", nwctxtSong],
       ["quiet.opensong", openSongXml],
       ["quiet.xml", openSongXml],
       ["extensionless", openSongXml],
@@ -94,6 +112,7 @@ describe("library scanning", () => {
     expect(scan.songs.map(({ path, title }) => ({ path, title }))).toEqual([
       { path: "known.cho", title: "ChordPro Title" },
       { path: "tune.abc", title: "ABC Title" },
+      { path: "score.nwctxt", title: "NWCTXT Title" },
       { path: "quiet.opensong", title: "Quiet Beacon" },
       { path: "quiet.xml", title: "Quiet Beacon" },
       { path: "extensionless", title: "Quiet Beacon" },

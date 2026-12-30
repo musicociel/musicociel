@@ -38,6 +38,7 @@
     "abcjs": "^6.7.3",
     "fast-xml-parser": "^5.12.2",
     "nodemailer": "10.6.7",
+    "nwctxt": "^0.4.0",
     "qrcode": "^1.5.4",
     "ws": "^8.18.0",
     "yaml": "^2.7.0"

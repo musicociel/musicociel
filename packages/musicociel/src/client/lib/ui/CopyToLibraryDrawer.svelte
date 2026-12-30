@@ -8,7 +8,11 @@
     type WritableLibraryTarget,
   } from "../library-transfer.js";
   import * as m from "../paraglide/messages.js";
-  import { convertedPath, convertSong } from "../song-convert.js";
+  import {
+    canConvertSongFormat,
+    convertedPath,
+    convertSong,
+  } from "../song-convert.js";
   import Button from "@musicociel/ui/Button.svelte";
   import ConversionWarnings from "./ConversionWarnings.svelte";
   import Drawer from "@musicociel/ui/Drawer.svelte";
@@ -182,7 +186,7 @@
         />
       </label>
 
-      {#if original && original !== "abc"}
+      {#if original && canConvertSongFormat(original)}
         <SongFormatSelect value={format} onChange={chooseFormat} />
         <ConversionWarnings warnings={conversion?.warnings ?? []} />
         {#if conversion === null}

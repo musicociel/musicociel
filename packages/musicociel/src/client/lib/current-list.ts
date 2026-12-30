@@ -6,6 +6,7 @@ import {
 } from "@musicociel/format";
 import { metadata } from "@musicociel/chordpro";
 import { parseSong, songFormat } from "../../core/index.js";
+import { inlineLeadsheetTypeForSongFormat } from "./inline-leadsheet.js";
 import type { SessionPlanEntry } from "../../protocol/index.js";
 import { getLibraries } from "./api.js";
 import {
@@ -359,7 +360,7 @@ function inlineLeadsheetTypeFor(
   text: string,
 ): InlineLeadsheetType {
   const format = songFormat(path, text);
-  return format === "opensong" || format === "abc" ? format : "chordpro";
+  return inlineLeadsheetTypeForSongFormat(format);
 }
 
 export async function buildSetlistEntryForSong(

@@ -17,8 +17,13 @@ export function contentFormat(content: string): SongFormat {
   return songFormat("", content) ?? "chordpro";
 }
 
+export function canConvertSongFormat(format: SongFormat): boolean {
+  return format === "chordpro" || format === "opensong";
+}
+
 export function convertSong(content: string, format: SongFormat): Conversion {
-  if (format === "abc") throw new Error("ABC conversion is not supported");
+  if (!canConvertSongFormat(format))
+    throw new Error("Notation conversion is not supported");
   if (contentFormat(content) === format)
     return { content, format, warnings: [] };
   if (format === "opensong") {
@@ -29,9 +34,16 @@ export function convertSong(content: string, format: SongFormat): Conversion {
   return { content: source, format, warnings };
 }
 
+function extensionForSongFormat(format: SongFormat): string {
+  if (format === "opensong") return "opensong";
+  if (format === "abc") return "abc";
+  if (format === "nwctxt") return "nwctxt";
+  return "cho";
+}
+
 export function ensureSongExtension(path: string, format: SongFormat): string {
   if (songFormat(path) === format) return path;
-  return `${path}.${format === "opensong" ? "opensong" : format === "abc" ? "abc" : "cho"}`;
+  return `${path}.${extensionForSongFormat(format)}`;
 }
 
 export function convertedPath(path: string, format: SongFormat): string {

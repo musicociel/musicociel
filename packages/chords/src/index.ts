@@ -368,3 +368,17 @@ export function keyDistance(
   if (!a || !b) throw new Error("Invalid key");
   return (b.pitch - a.pitch + 12) % 12;
 }
+
+/**
+ * Returns a parseable chord name, accepting the English, Latin, and German
+ * spellings supported by Musicociel.
+ */
+export function validChordName(value: string): string | undefined {
+  const chord = value.trim();
+  return chord &&
+    (parseChord(chord) ??
+      parseChord(chord, { notation: "latin" }) ??
+      parseChord(chord, { notation: "german" }))
+    ? chord
+    : undefined;
+}

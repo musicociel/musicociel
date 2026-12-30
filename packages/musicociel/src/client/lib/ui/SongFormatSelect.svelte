@@ -6,9 +6,15 @@
     value: SongFormat;
     onChange: (format: SongFormat) => void;
     disabled?: boolean;
+    includeNotation?: boolean;
   }
 
-  let { value, onChange, disabled = false }: Props = $props();
+  let {
+    value,
+    onChange,
+    disabled = false,
+    includeNotation = false,
+  }: Props = $props();
 </script>
 
 <label class="flex items-center gap-2 text-xs font-medium">
@@ -25,5 +31,9 @@
   >
     <option value="chordpro">{m.formatChordPro()}</option>
     <option value="opensong">{m.formatOpenSong()}</option>
+    {#if includeNotation}
+      <option value="abc">{m.formatABC()}</option>
+      <option value="nwctxt">{m.formatNWCTXT()}</option>
+    {/if}
   </select>
 </label>

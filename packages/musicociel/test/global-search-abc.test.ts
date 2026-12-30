@@ -19,3 +19,31 @@ describe("extractGlobalSearchSong with ABC", () => {
     });
   });
 });
+
+describe("extractGlobalSearchSong with NWCTXT", () => {
+  it("indexes converted metadata and lyrics", () => {
+    const song = extractGlobalSearchSong(
+      "e2e",
+      "tune.nwctxt",
+      "commit",
+      `!NoteWorthyComposer(2.751)
+|SongInfo|Title:"NWCTXT Title"|Author:"NWCTXT Composer"
+|AddStaff
+|Lyric1|Text:"Al-le-lu-ia\\n"
+|Clef|Type:Treble
+|Key|Signature:F#|Tonic:G
+|TimeSig|Signature:4/4
+|Note|Dur:Whole|Pos:-6
+!NoteWorthyComposer-End
+`,
+    );
+
+    expect(song).toMatchObject({
+      title: "NWCTXT Title",
+      artist: "NWCTXT Composer",
+      key: "G",
+      firstLyricLine: "Alleluia",
+      lyrics: "Alleluia",
+    });
+  });
+});

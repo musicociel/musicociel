@@ -2,6 +2,7 @@ import {
   normalizeRepositoryPath,
   type RepositoryBackend,
 } from "@musicociel/repository";
+import { songFormat } from "../../core/index.js";
 import { libraryBaseUrl } from "./api.js";
 import { isLocalLibraryId } from "./local-repositories.js";
 import { repositories } from "./repositories.js";
@@ -54,9 +55,7 @@ export function isValidEntryName(name: string): boolean {
 export function fileKind(path: string): "song" | "setlist" | "other" {
   const lower = path.toLowerCase();
   if (lower.endsWith(".musicociel")) return "setlist";
-  return /\.(cho|chordpro|chopro|crd|pro|abc|opensong)$/u.test(lower)
-    ? "song"
-    : "other";
+  return songFormat(lower) ? "song" : "other";
 }
 
 export function folderListing(

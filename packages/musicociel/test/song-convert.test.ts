@@ -26,6 +26,11 @@ describe("song conversion", () => {
     expect(() => convertSong("X:1\nK:C\nC4\n", "abc")).toThrow("not supported");
     expect(convertedPath("b", "abc")).toBe("b.abc");
     expect(convertedPath("b.abc", "abc")).toBe("b.abc");
+    expect(() => convertSong("!NoteWorthyComposer(2.751)\n", "nwctxt")).toThrow(
+      "not supported",
+    );
+    expect(convertedPath("b", "nwctxt")).toBe("b.nwctxt");
+    expect(convertedPath("b.nwctxt", "nwctxt")).toBe("b.nwctxt");
   });
 });
 

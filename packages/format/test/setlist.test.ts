@@ -199,6 +199,18 @@ entries:
       comment: "Softly",
     });
 
+    expect(
+      parseSetlist(`format: musicociel/1
+type: setlist
+title: Notation inline
+entries:
+  - id: notation
+    leadsheet:
+      type: nwctxt
+      content: nwctxt
+`).entries[0]?.leadsheet?.type,
+    ).toBe("nwctxt");
+
     const renamed = updateSetlistTitle(created, "Evening Service");
     expect(parseSetlist(renamed).title).toBe("Evening Service");
 

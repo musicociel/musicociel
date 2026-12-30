@@ -8,7 +8,11 @@
     readLibraryFileBytes,
   } from "../library-transfer.js";
   import * as m from "../paraglide/messages.js";
-  import { convertedPath, convertSong } from "../song-convert.js";
+  import {
+    canConvertSongFormat,
+    convertedPath,
+    convertSong,
+  } from "../song-convert.js";
   import Alert from "@musicociel/ui/Alert.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import ConversionWarnings from "./ConversionWarnings.svelte";
@@ -89,7 +93,7 @@
 <Modal title={m.download()} {onClose}>
   <form class="grid gap-3" onsubmit={(event) => void download(event)}>
     <p class="break-all text-sm">{path}</p>
-    {#if original && original !== "abc"}
+    {#if original && canConvertSongFormat(original)}
       <SongFormatSelect value={format} onChange={(value) => (format = value)} />
     {/if}
     {#if setlist}

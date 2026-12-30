@@ -1,4 +1,5 @@
 import { abcToChordPro } from "@musicociel/abc";
+import { nwctxtToAbc } from "@musicociel/nwctxt";
 import {
   parse as parseChordPro,
   metadata as chordProMetadata,
@@ -22,9 +23,10 @@ const chordProExtensions = new Set([
 const opensongExtension = ".opensong";
 const xmlExtension = ".xml";
 const abcExtension = ".abc";
+const nwctxtExtension = ".nwctxt";
 const setlistExtension = ".musicociel";
 
-export type SongFormat = "chordpro" | "opensong" | "abc";
+export type SongFormat = "chordpro" | "opensong" | "abc" | "nwctxt";
 
 interface CoreSong {
   source: string;
@@ -98,6 +100,7 @@ export function songFormat(
   const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
   if (chordProExtensions.has(extension)) return "chordpro";
   if (extension === abcExtension) return "abc";
+  if (extension === nwctxtExtension) return "nwctxt";
   if (extension === opensongExtension) return "opensong";
   if (
     (extension === xmlExtension || isExtensionless(path)) &&
@@ -109,13 +112,23 @@ export function songFormat(
   return undefined;
 }
 
+export function abcSourceForSong(
+  text: string,
+  format: SongFormat | undefined,
+): string | undefined {
+  if (format === "abc") return text;
+  if (format === "nwctxt") return nwctxtToAbc(text);
+  return undefined;
+}
+
 export function parseSong(
   path: string,
   text: string,
   format: SongFormat | undefined = songFormat(path, text),
 ): CoreSong {
   if (format === "opensong") return toChordPro(parseOpenSong(text));
-  if (format === "abc") return parseChordPro(abcToChordPro(text));
+  const abcSource = abcSourceForSong(text, format);
+  if (abcSource !== undefined) return parseChordPro(abcToChordPro(abcSource));
   return parseChordPro(text);
 }
 

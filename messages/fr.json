@@ -830,5 +830,7 @@
   "scopeOidcProviderName": "Fournisseur OIDC « {name} »",
   "score": "Partition",
   "setLiveScorePosition": "Définir la position en direct sur la partition",
-  "formatABC": "Notation ABC"
+  "formatABC": "Notation ABC",
+  "formatNWCTXT": "NWCTXT",
+  "musicFileTypesDescription": "Musicociel, ChordPro, ABC, NWCTXT, OpenSong"
 }

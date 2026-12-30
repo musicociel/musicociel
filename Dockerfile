@@ -16,6 +16,7 @@ COPY packages/git-server/package.json packages/git-server/
 COPY packages/live/package.json packages/live/
 COPY packages/multitrack/package.json packages/multitrack/
 COPY packages/musicociel/package.json packages/musicociel/
+COPY packages/nwctxt/package.json packages/nwctxt/
 COPY packages/opensong/package.json packages/opensong/
 COPY packages/paginate/package.json packages/paginate/
 COPY packages/plain-yaml/package.json packages/plain-yaml/

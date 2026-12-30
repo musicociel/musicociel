@@ -122,6 +122,13 @@ describe("session protocol", () => {
           id: "inline-abc",
           leadsheet: { type: "abc", content: "X:1\nK:C\nC4" },
         },
+        {
+          id: "inline-nwctxt",
+          leadsheet: {
+            type: "nwctxt",
+            content: "!NoteWorthyComposer(2.751)\n!NoteWorthyComposer-End",
+          },
+        },
       ]),
     ).toBe(true);
     expect(isInlinePlanEntry(inlineEntry)).toBe(true);

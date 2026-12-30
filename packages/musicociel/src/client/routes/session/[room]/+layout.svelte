@@ -36,6 +36,7 @@
     parseSongOrEmpty,
     songFormat,
   } from "../../../../core/index.js";
+  import { inlineLeadsheetTypeForSongFormat } from "#lib/inline-leadsheet";
   import type { InlineLeadsheet } from "@musicociel/format";
   import { BroadcastLiveChannel, LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
@@ -1547,10 +1548,7 @@
     let entry: SessionPlanEntry;
     if (!isLocalSession && isLocalLibraryId(song.library)) {
       const detectedFormat = songFormat(song.path, song.source);
-      const type =
-        detectedFormat === "opensong" || detectedFormat === "abc"
-          ? detectedFormat
-          : "chordpro";
+      const type = inlineLeadsheetTypeForSongFormat(detectedFormat);
       const parsedMeta = metadata(
         parseSongOrEmpty(song.path, song.source, type).song,
       );

@@ -5,6 +5,7 @@
     InlineLeadsheetType,
   } from "@musicociel/format";
   import { parseSong } from "../../core/index.js";
+  import { songTemplate } from "#lib/song-templates";
   import * as m from "#lib/paraglide/messages.js";
   import SongSourceEditor from "./SongSourceEditor.svelte";
 
@@ -27,7 +28,8 @@
     title: initialTitle ?? "",
     type: initialLeadsheet?.type ?? ("chordpro" as InlineLeadsheetType),
     content:
-      initialLeadsheet?.content ?? `{title: ${m.newInlineSongTitle()}}\n\n`,
+      initialLeadsheet?.content ??
+      songTemplate("chordpro", m.newInlineSongTitle()),
   };
   let title = $state(initial.title);
   let type = $state<InlineLeadsheetType>(initial.type);
@@ -65,6 +67,8 @@
 <SongSourceEditor
   source={content}
   format={type}
+  creating={!initialLeadsheet}
+  templateTitle={m.newInlineSongTitle()}
   onConvert={(value, format) => {
     content = value;
     type = format;

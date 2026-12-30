@@ -3,6 +3,7 @@ import {
   formatChord,
   keyDistance,
   parseChord,
+  validChordName,
   transposeChord,
 } from "../src/index.js";
 
@@ -327,6 +328,13 @@ describe("chord symbols", () => {
     expect(transposeChord("C♯", 2)).toBe("D♯");
     expect(transposeChord("E♭/B♭", 2)).toBe("F/C");
     expect(transposeChord("E♭/B♭", 3)).toBe("G♭/D♭");
+  });
+
+  it("validates chord names across supported notations", () => {
+    expect(validChordName("C/E")).toBe("C/E");
+    expect(validChordName("Lam7")).toBe("Lam7");
+    expect(validChordName("H7")).toBe("H7");
+    expect(validChordName("not a chord")).toBeUndefined();
   });
 
   it("leaves non-chord input unchanged", () => {

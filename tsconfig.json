@@ -5,6 +5,9 @@
       "path": "./packages/abc"
     },
     {
+      "path": "./packages/nwctxt"
+    },
+    {
       "path": "./packages/chords"
     },
     {

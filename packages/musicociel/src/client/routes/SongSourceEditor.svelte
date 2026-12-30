@@ -4,10 +4,12 @@
   import { metadata, type ChordProSong } from "@musicociel/chordpro";
   import { storedChordNameStyle } from "#lib/chord-style";
   import {
+    canConvertSongFormat,
     contentFormat,
     convertSong,
     type Conversion,
   } from "#lib/song-convert";
+  import { songTemplate } from "#lib/song-templates";
   import * as m from "#lib/paraglide/messages.js";
   import SongHeaderSubline from "#lib/SongHeaderSubline.svelte";
   import {
@@ -29,6 +31,8 @@
   interface Props {
     source: string;
     format: SongFormat;
+    creating?: boolean;
+    templateTitle?: string;
     onConvert: (content: string, format: SongFormat) => void;
     notice?: string;
     onSourceChange: (source: string) => void;
@@ -50,6 +54,8 @@
   let {
     source,
     format,
+    creating = false,
+    templateTitle,
     onConvert,
     notice = "",
     onSourceChange,
@@ -78,8 +84,21 @@
   let conversion = $state.raw<Conversion & { previous: string }>();
   let conversionError = $state("");
 
+  function templateFor(target: SongFormat | undefined): string {
+    return songTemplate(target, templateTitle);
+  }
+
   function convert(target: SongFormat) {
     conversionError = "";
+    if (creating && source === templateFor(format)) {
+      conversion = undefined;
+      onConvert(templateFor(target), target);
+      return;
+    }
+    if (!canConvertSongFormat(target) || !canConvertSongFormat(format)) {
+      conversionError = m.conversionFailed();
+      return;
+    }
     // Converting back an untouched result restores the text without any loss.
     if (
       conversion &&
@@ -155,18 +174,25 @@
   {#if canEdit}
     <div class="grid shrink-0 gap-2 px-3 pt-2 md:px-4">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {#if format === "abc"}
-          <span
-            class="inline-flex min-h-8 items-center rounded-md border border-neutral-200 px-2 text-xs font-medium text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
-          >
-            {m.formatABC()}
-          </span>
-        {:else}
+        {#if creating}
+          <SongFormatSelect
+            value={format}
+            onChange={convert}
+            disabled={loading}
+            includeNotation
+          />
+        {:else if canConvertSongFormat(format)}
           <SongFormatSelect
             value={format}
             onChange={convert}
             disabled={loading}
           />
+        {:else}
+          <span
+            class="inline-flex min-h-8 items-center rounded-md border border-neutral-200 px-2 text-xs font-medium text-neutral-600 dark:border-neutral-700 dark:text-neutral-300"
+          >
+            {format === "abc" ? m.formatABC() : m.formatNWCTXT()}
+          </span>
         {/if}
         {#if notice}
           <p class="text-xs text-neutral-500" role="status">{notice}</p>
