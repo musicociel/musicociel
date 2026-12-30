@@ -152,6 +152,7 @@ export interface AbcLeadsheetSegment {
 
 export interface AbcLeadsheetLine {
   segments: AbcLeadsheetSegment[];
+  empty?: boolean;
 }
 
 interface AbcMusicEvent {
@@ -311,32 +312,112 @@ function parseLyricTokens(
   return tokens;
 }
 
-function leadsheetLine(
+interface AbcLyricLayout {
+  paragraphBefore?: boolean;
+  breaks?: { at: number; paragraph?: boolean }[];
+}
+
+const lyricLayoutPrefix = "%musicociel-lyrics";
+
+function parseLyricLayout(line: string): AbcLyricLayout | undefined {
+  try {
+    const value: unknown = JSON.parse(line.slice(lyricLayoutPrefix.length));
+    if (typeof value !== "object" || value === null) return undefined;
+    const candidate = value as {
+      paragraphBefore?: unknown;
+      breaks?: unknown;
+    };
+    const breaks = Array.isArray(candidate.breaks)
+      ? candidate.breaks.flatMap((item) => {
+          if (typeof item !== "object" || item === null) return [];
+          const breakItem = item as { at?: unknown; paragraph?: unknown };
+          if (
+            typeof breakItem.at !== "number" ||
+            !Number.isInteger(breakItem.at) ||
+            breakItem.at < 0
+          )
+            return [];
+          return [
+            {
+              at: breakItem.at,
+              ...(breakItem.paragraph === true
+                ? { paragraph: true as const }
+                : {}),
+            },
+          ];
+        })
+      : [];
+    return {
+      ...(candidate.paragraphBefore === true
+        ? { paragraphBefore: true as const }
+        : {}),
+      breaks,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function emptyLeadsheetLine(): AbcLeadsheetLine {
+  return { segments: [], empty: true };
+}
+
+function leadsheetLines(
   events: readonly AbcMusicEvent[],
   text: string,
-): AbcLeadsheetLine | undefined {
+  layout?: AbcLyricLayout,
+): AbcLeadsheetLine[] {
   const tokens = parseLyricTokens(text, events);
-  const segments: AbcLeadsheetSegment[] = [];
-  let current: AbcLeadsheetSegment | undefined;
+  if (!tokens.length) return [];
   let scanIndex = 0;
   let latestChord: string | undefined;
   let activeChord: string | undefined;
 
-  for (const token of tokens) {
-    while (scanIndex <= token.eventIndex && scanIndex < events.length) {
-      latestChord = events[scanIndex]?.chord ?? latestChord;
-      scanIndex += 1;
+  const buildLine = (lineTokens: AbcLyricToken[]) => {
+    const segments: AbcLeadsheetSegment[] = [];
+    let current: AbcLeadsheetSegment | undefined;
+    activeChord = undefined;
+    for (const token of lineTokens) {
+      while (scanIndex <= token.eventIndex && scanIndex < events.length) {
+        latestChord = events[scanIndex]?.chord ?? latestChord;
+        scanIndex += 1;
+      }
+      if (latestChord && latestChord !== activeChord) {
+        if (current?.lyrics) segments.push(current);
+        current = { chord: latestChord, lyrics: "" };
+        activeChord = latestChord;
+      }
+      current ??= { lyrics: "" };
+      current.lyrics += `${token.text}${token.trailingSpace ? " " : ""}`;
     }
-    if (latestChord && latestChord !== activeChord) {
-      if (current?.lyrics) segments.push(current);
-      current = { chord: latestChord, lyrics: "" };
-      activeChord = latestChord;
-    }
-    current ??= { lyrics: "" };
-    current.lyrics += `${token.text}${token.trailingSpace ? " " : ""}`;
+    if (current?.lyrics) segments.push(current);
+    return segments.length ? { segments } : undefined;
+  };
+
+  const breaksByPosition = new Map<number, boolean>();
+  for (const breakItem of layout?.breaks ?? []) {
+    if (breakItem.at <= 0 || breakItem.at >= tokens.length) continue;
+    breaksByPosition.set(
+      breakItem.at,
+      (breaksByPosition.get(breakItem.at) ?? false) ||
+        breakItem.paragraph === true,
+    );
   }
-  if (current?.lyrics) segments.push(current);
-  return segments.length ? { segments } : undefined;
+  const breaks = [...breaksByPosition.entries()].sort(
+    ([left], [right]) => left - right,
+  );
+  const lines: AbcLeadsheetLine[] = [];
+  if (layout?.paragraphBefore) lines.push(emptyLeadsheetLine());
+  let start = 0;
+  for (const [at, paragraph] of breaks) {
+    const line = buildLine(tokens.slice(start, at));
+    if (line) lines.push(line);
+    if (paragraph) lines.push(emptyLeadsheetLine());
+    start = at;
+  }
+  const line = buildLine(tokens.slice(start));
+  if (line) lines.push(line);
+  return lines;
 }
 
 function chordOnlyLine(
@@ -353,6 +434,7 @@ function chordOnlyLine(
 interface AlignedLyrics {
   events: readonly AbcMusicEvent[];
   text: string;
+  layout?: AbcLyricLayout;
 }
 
 /**
@@ -367,6 +449,7 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
   let inTuneHeader = false;
   let pendingMusic: { events: AbcMusicEvent[]; used: boolean } | undefined;
   let pendingAligned: AlignedLyrics | undefined;
+  let lyricLayout: AbcLyricLayout | undefined;
 
   const flushUnusedMusic = () => {
     if (!pendingMusic || pendingMusic.used) return;
@@ -375,8 +458,13 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
   };
   const flushPending = () => {
     if (!pendingAligned) return;
-    const line = leadsheetLine(pendingAligned.events, pendingAligned.text);
-    if (line) lines.push(line);
+    lines.push(
+      ...leadsheetLines(
+        pendingAligned.events,
+        pendingAligned.text,
+        pendingAligned.layout,
+      ),
+    );
     pendingAligned = undefined;
   };
 
@@ -393,6 +481,10 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
       continue;
     }
 
+    if (trimmed.startsWith(lyricLayoutPrefix)) {
+      lyricLayout = parseLyricLayout(trimmed);
+      continue;
+    }
     if (/^X:/u.test(trimmed)) {
       flushUnusedMusic();
       pendingMusic = undefined;
@@ -407,11 +499,12 @@ export function extractAbcLeadsheet(abcSource: string): AbcLeadsheetLine[] {
         pendingAligned = {
           events: pendingMusic.events,
           text: body.slice(0, -1),
+          ...(lyricLayout ? { layout: lyricLayout } : {}),
         };
       } else {
-        const line = leadsheetLine(pendingMusic.events, body);
-        if (line) lines.push(line);
+        lines.push(...leadsheetLines(pendingMusic.events, body, lyricLayout));
       }
+      lyricLayout = undefined;
       continue;
     }
     if (/^W:/u.test(trimmed)) {

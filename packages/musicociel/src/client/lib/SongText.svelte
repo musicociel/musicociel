@@ -118,6 +118,8 @@
       const sourceLines =
         isAbc && scoreOnly
           ? extractAbcLeadsheet(abcSource ?? "").map((line) => {
+              if (line.empty)
+                return { type: "empty" as const, raw: "", ending: "\n" };
               const segments = line.segments;
               return {
                 type: "lyrics" as const,

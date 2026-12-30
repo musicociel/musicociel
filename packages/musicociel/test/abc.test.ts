@@ -61,6 +61,26 @@ describe("ABC helpers", () => {
     ]);
   });
 
+  it("keeps lyric layout comments compatible with abcjs parsing", async () => {
+    const abcjs = await import("abcjs");
+    const tunes = abcjs.parseOnly(
+      [
+        "X:1",
+        "T:Layout metadata",
+        "K:C",
+        "C4 D4 |",
+        '%musicociel-lyrics {"paragraphBefore":false,"breaks":[{"at":1}]}',
+        "w:one two",
+      ].join("\n"),
+    );
+
+    expect(tunes).toHaveLength(1);
+    const serialized = JSON.stringify(tunes[0]);
+    expect(serialized).toContain('"syllable":"one"');
+    expect(serialized).toContain('"syllable":"two"');
+    expect(serialized).not.toContain("musicociel-lyrics");
+  });
+
   it("returns no lyrics for purely instrumental ABC", () => {
     const abc = ["X:1", "K:G", "|: G2 B2 d2 | c2 A2 F2 :|"].join("\n");
     expect(extractAbcLyrics(abc)).toEqual([]);

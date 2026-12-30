@@ -150,28 +150,62 @@ test("renders an NWCTXT file as a score with lyrics and chords fallback", async 
     appUrl(server.localUrl, "/lib/e2e/song/score-song.nwctxt"),
   );
 
-  await expect(
-    page.locator('[data-abc-score][data-abc-rendered="true"]'),
-  ).toBeVisible();
+  const score = page.locator('[data-abc-score][data-abc-rendered="true"]');
+  await expect(score).toBeVisible();
+  const noteheadCount = await score.locator(".abcjs-notehead").count();
+  const systemCount = await score.locator(".abc-score-system").count();
+  expect(noteheadCount).toBeGreaterThan(0);
   const screenshotDir = process.env.MUSICOCIEL_ABC_SCREENSHOT_DIR;
   if (screenshotDir) {
     await page.screenshot({ path: `${screenshotDir}/nwctxt-score.png` });
   }
 
+  const lyricLineTexts = async () =>
+    await page.locator(".song-line").evaluateAll((rows) =>
+      rows.map((row) =>
+        Array.from(row.children)
+          .map((child) =>
+            child.classList.contains("song-space")
+              ? (child.textContent ?? "")
+              : (child.getAttribute("data-lyrics") ?? ""),
+          )
+          .join("")
+          .replace(/\s+/gu, " ")
+          .trim(),
+      ),
+    );
+  const expectedLyricLines = [
+    "Singing through the",
+    "shimmering light",
+    "",
+    "Glory fills",
+  ];
+
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page
     .getByRole("button", { name: "Display settings", exact: true })
     .click();
+  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await expect(page.locator("[data-abc-score]")).toHaveCount(0);
+  expect(await lyricLineTexts()).toEqual(expectedLyricLines);
+  expect(await page.locator(".chord-symbol").count()).toBe(0);
+
   await page
     .getByRole("button", { name: "Lyrics + chords", exact: true })
     .click();
-
-  await expect(page.locator("[data-abc-score]")).toHaveCount(0);
-  await expect(
-    page.locator(".lyric-segment").filter({ hasText: "Singing" }).first(),
-  ).toBeVisible();
+  expect(await lyricLineTexts()).toEqual(expectedLyricLines);
   expect(await page.locator(".chord-symbol").count()).toBeGreaterThan(0);
   await expect(page.locator(".chord-symbol").first()).toHaveText("D");
+  if (screenshotDir) {
+    await page.screenshot({
+      path: `${screenshotDir}/nwctxt-fallback-lines.png`,
+    });
+  }
+
+  await page.getByRole("button", { name: "Score", exact: true }).click();
+  await expect(score).toBeVisible();
+  expect(await score.locator(".abcjs-notehead").count()).toBe(noteheadCount);
+  expect(await score.locator(".abc-score-system").count()).toBe(systemCount);
 });
 
 test("edits an NWCTXT file with a raw source editor and score preview", async ({

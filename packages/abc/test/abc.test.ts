@@ -171,6 +171,51 @@ w:Ag- * neau com-plet
     ]);
   });
 
+  it("splits lyric layout metadata at visible syllables while preserving chords", () => {
+    expect(
+      extractAbcLeadsheet(`X:1
+K:C
+"C"C z "G"D E F "F"G A |
+%musicociel-lyrics {"paragraphBefore":false,"breaks":[{"at":2},{"at":4,"paragraph":true}]}
+w:one * * two three four five
+`),
+    ).toEqual([
+      {
+        segments: [
+          { chord: "C", lyrics: "one " },
+          { chord: "G", lyrics: "two " },
+        ],
+      },
+      {
+        segments: [
+          { chord: "G", lyrics: "three " },
+          { chord: "F", lyrics: "four " },
+        ],
+      },
+      { segments: [], empty: true },
+      {
+        segments: [{ chord: "F", lyrics: "five" }],
+      },
+    ]);
+  });
+
+  it("uses lyric layout metadata to paragraph-separate verses", () => {
+    expect(
+      extractAbcLeadsheet(`X:1
+K:C
+C D |
+%musicociel-lyrics {"paragraphBefore":false,"breaks":[]}
+w:la la
+%musicociel-lyrics {"paragraphBefore":true,"breaks":[]}
+w:sol sol
+`),
+    ).toEqual([
+      { segments: [{ lyrics: "la la" }] },
+      { segments: [], empty: true },
+      { segments: [{ lyrics: "sol sol" }] },
+    ]);
+  });
+
   it("reuses the same music events for multiple lyric verses", () => {
     expect(
       extractAbcLeadsheet(`X:1

@@ -134,6 +134,58 @@ describe("convertNwctxtToAbc", () => {
     expect(abc).toContain("w:one * * two");
   });
 
+  it("emits lyric line metadata using visible syllable positions", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Lyric line metadata"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one two\\nthree four\\n\\nfive six\\n"
+|Lyric2|Text:"alpha beta\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Half|Pos:0^
+|Bar
+|Note|Dur:Half|Pos:0
+|Note|Dur:Half|Pos:1
+|Bar
+|Note|Dur:Half|Pos:2
+|Note|Dur:Half|Pos:3
+|Bar
+|Note|Dur:Half|Pos:4
+|Note|Dur:Half|Pos:5
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain(
+      '%musicociel-lyrics {"paragraphBefore":false,"breaks":[{"at":2},{"at":4,"paragraph":true}]}\nw:one * two three four five six',
+    );
+    expect(abc).toContain(
+      '%musicociel-lyrics {"paragraphBefore":true,"breaks":[]}\nw:alpha * beta',
+    );
+  });
+
+  it("does not treat hyphenated source-line continuations as line breaks", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Lyric continuation"
+|AddStaff|Name:"Melody"
+|Lyric1|Text:"one-\\ntwo\\nthree four\\n"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:4th|Pos:0
+|Note|Dur:4th|Pos:1
+|Note|Dur:4th|Pos:2
+|Note|Dur:4th|Pos:3
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain(
+      '%musicociel-lyrics {"paragraphBefore":false,"breaks":[{"at":2}]}\nw:one-two three four',
+    );
+  });
+
   it("uses standalone underscores as lyric skips", () => {
     const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
 |SongInfo|Title:"Lyric skips"

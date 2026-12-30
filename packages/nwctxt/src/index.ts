@@ -427,12 +427,60 @@ function firstMusicValue<Name extends NWCTXTMusicItem["name"]>(
 interface LyricToken {
   text: string;
   wordEnd: boolean;
+  lineIndex: number;
 }
 
-function lyricTokens(text: string): LyricToken[] {
+interface LyricSourceLine {
+  paragraphBefore: boolean;
+}
+
+interface ParsedLyricText {
+  tokens: LyricToken[];
+  lines: LyricSourceLine[];
+}
+
+function endsWithUnescapedHyphen(value: string): boolean {
+  if (!value.endsWith("-")) return false;
+  let backslashes = 0;
+  for (let index = value.length - 2; value[index] === "\\"; index -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 0;
+}
+
+function logicalLyricLines(
+  text: string,
+): ({ text: string } & LyricSourceLine)[] {
+  const lines: ({ text: string } & LyricSourceLine)[] = [];
+  let current = "";
+  let blankLines = 0;
+  const flush = () => {
+    const value = current.trim();
+    if (!value) return;
+    lines.push({
+      text: value,
+      paragraphBefore: lines.length > 0 && blankLines > 0,
+    });
+    current = "";
+    blankLines = 0;
+  };
+
+  for (const rawLine of text.replace(/\r\n|\r/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line) {
+      flush();
+      if (lines.length) blankLines += 1;
+      continue;
+    }
+    current = current ? `${current}${line}` : line;
+    if (!endsWithUnescapedHyphen(current.trimEnd())) flush();
+  }
+  flush();
+  return lines;
+}
+
+function lyricTokensForLine(text: string, lineIndex: number): LyricToken[] {
   return text
-    .replace(/\r\n|\r/g, "\n")
-    .replace(/-\s*\n\s*/gu, "-")
     .split(/\s+/u)
     .filter(Boolean)
     .flatMap((sourceWord) => {
@@ -440,6 +488,7 @@ function lyricTokens(text: string): LyricToken[] {
         return Array.from({ length: sourceWord.length }, () => ({
           text: "*",
           wordEnd: true,
+          lineIndex,
         }));
       }
       const word = sourceWord.replaceAll("\\-", "\0");
@@ -453,8 +502,19 @@ function lyricTokens(text: string): LyricToken[] {
             .replaceAll("_", "~")
             .replaceAll("%", "\\%"),
           wordEnd: index === parts.length - 1,
+          lineIndex,
         }));
     });
+}
+
+function parseLyricText(text: string): ParsedLyricText {
+  const lines = logicalLyricLines(text);
+  return {
+    tokens: lines.flatMap((line, lineIndex) =>
+      lyricTokensForLine(line.text, lineIndex),
+    ),
+    lines: lines.map(({ paragraphBefore }) => ({ paragraphBefore })),
+  };
 }
 
 function joinLyricTokens(tokens: LyricToken[]): string {
@@ -507,15 +567,32 @@ function measureLyricEvents(
 // skips are consumed by rests too. Emit one skip for each intervening rest.
 function pushLyricSkip(output: LyricToken[], restCount: number): void {
   for (let index = 0; index <= restCount; index += 1) {
-    output.push({ text: "*", wordEnd: true });
+    output.push({ text: "*", wordEnd: true, lineIndex: -1 });
   }
 }
 
-function staffLyrics(staff: NWCTXTStaff, measures: MeasureItem[][]): string[] {
+interface NwctxtLyricMetadata {
+  paragraphBefore: boolean;
+  breaks: { at: number; paragraph?: true }[];
+}
+
+interface StaffLyricLine {
+  text: string;
+  metadata: NwctxtLyricMetadata;
+}
+
+function staffLyrics(
+  staff: NWCTXTStaff,
+  measures: MeasureItem[][],
+): StaffLyricLine[] {
   return staff.lyrics
-    .map((lyric) => {
-      const tokens = lyricTokens(lyric.Text);
+    .filter((lyric) => lyric.Text.trim())
+    .map((lyric, lyricIndex) => {
+      const parsed = parseLyricText(lyric.Text);
+      const tokens = parsed.tokens;
       const output: LyricToken[] = [];
+      const lineStarts = new Map<number, number>();
+      let visibleSyllables = 0;
       let tokenIndex = 0;
       let restCount = 0;
       measureLoop: for (const measure of measures) {
@@ -531,16 +608,43 @@ function staffLyrics(staff: NWCTXTStaff, measures: MeasureItem[][]): string[] {
             else {
               const token = tokens[tokenIndex]!;
               if (token.text === "*") pushLyricSkip(output, restCount);
-              else output.push(token);
+              else {
+                output.push(token);
+                if (!lineStarts.has(token.lineIndex))
+                  lineStarts.set(token.lineIndex, visibleSyllables);
+                visibleSyllables += 1;
+              }
               tokenIndex += 1;
             }
             restCount = 0;
           }
         }
       }
-      return joinLyricTokens(output).trim();
+
+      const startPositions: (number | undefined)[] = [];
+      let nextStart: number | undefined;
+      for (
+        let lineIndex = parsed.lines.length - 1;
+        lineIndex >= 0;
+        lineIndex -= 1
+      ) {
+        const start = lineStarts.get(lineIndex) ?? nextStart;
+        startPositions[lineIndex] = start;
+        if (start !== undefined) nextStart = start;
+      }
+      const breaks = parsed.lines.flatMap((line, lineIndex) => {
+        const at = startPositions[lineIndex];
+        if (lineIndex === 0 || at === undefined) return [];
+        return [
+          { at, ...(line.paragraphBefore ? { paragraph: true as const } : {}) },
+        ];
+      });
+      return {
+        text: joinLyricTokens(output).trim(),
+        metadata: { paragraphBefore: lyricIndex > 0, breaks },
+      };
     })
-    .filter(Boolean);
+    .filter((line) => line.text);
 }
 
 function lyricOptionAccepts(
@@ -852,7 +956,10 @@ function convertStaff(
     body: [
       `V:${id}`,
       state.parts.join(" ").replace(/\s+/gu, " ").trim(),
-      ...staffLyrics(staff, state.measures).map((line) => `w:${line}`),
+      ...staffLyrics(staff, state.measures).flatMap((line) => [
+        `%musicociel-lyrics ${JSON.stringify(line.metadata)}`,
+        `w:${line.text}`,
+      ]),
     ].filter((line) => line.trim()),
   };
 }

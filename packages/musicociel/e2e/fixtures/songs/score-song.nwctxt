@@ -2,7 +2,7 @@
 |SongInfo|Title:"NWCTXT Score"|Author:"Synthetic Composer"
 |AddStaff|Name:"Melody"|Label:"Melody"
 |Lyrics|Placement:Bottom|Align:Start of Accidental/Note|Offset:0
-|Lyric1|Text:"Sing-ing through the shim-mer-ing light\n"
+|Lyric1|Text:"Sing-ing through the\nshim-mer-ing light\n\nGlo-ry fills\n"
 |Clef|Type:Treble
 |Key|Signature:F#,C#|Tonic:D
 |TimeSig|Signature:4/4
