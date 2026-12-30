@@ -744,6 +744,48 @@ test("server admins configure password length and complexity policy", async ({
       requireSymbol: true,
     });
 
+  await page.reload();
+  await page.getByRole("button", { name: "Create user", exact: true }).click();
+  const createUserForm = page.locator("form").filter({
+    hasText: "Confirm password",
+  });
+  await createUserForm.getByLabel("New password", { exact: true }).fill("weak");
+  await expect(
+    createUserForm.getByText("Missing password requirements:", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    createUserForm.getByText("at least 12 characters", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    createUserForm.getByText("an uppercase letter", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    createUserForm.getByText("a digit", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    createUserForm.getByText("a symbol", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    createUserForm.getByText("a lowercase letter", { exact: true }),
+  ).toHaveCount(0);
+  await capture(page, "password-policy-feedback.png");
+  await createUserForm
+    .getByLabel("New password", { exact: true })
+    .fill("StrongPassword1!");
+  await createUserForm
+    .getByLabel("Confirm password", { exact: true })
+    .fill("StrongPassword1!");
+  await expect(
+    createUserForm.getByText("Missing password requirements:", {
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await createUserForm
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+
   const weak = await page.request.post(`${server.localUrl}/api/auth/users`, {
     data: {
       username: "weak-password-user",

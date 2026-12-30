@@ -217,6 +217,12 @@ export interface AuthUiMessages {
   accountStatus: string;
   confirmPassword: string;
   passwordsDoNotMatch: string;
+  passwordMissingRequirements: string;
+  passwordRequirementMinLength: string;
+  passwordRequirementLowercase: string;
+  passwordRequirementUppercase: string;
+  passwordRequirementDigit: string;
+  passwordRequirementSymbol: string;
   passwordStrength: string;
   passwordSet: string;
   noPasswordSet: string;

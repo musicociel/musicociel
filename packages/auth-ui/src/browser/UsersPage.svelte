@@ -11,9 +11,8 @@
   import { authClient, authUiFetch, type UiConfig } from "./api";
   import GrantEditor from "./GrantEditor.svelte";
   import GroupSelector from "./GroupSelector.svelte";
-  import PasswordFields, {
-    type PasswordPolicyInput,
-  } from "./PasswordFields.svelte";
+  import PasswordFields from "./PasswordFields.svelte";
+  import type { PasswordPolicyInput } from "./password-policy";
   import ShareLink from "./ShareLink.svelte";
   import {
     authUiErrorText,

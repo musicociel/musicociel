@@ -2,14 +2,11 @@
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import type { AuthUiMessages } from "./messages";
-
-  export interface PasswordPolicyInput {
-    minLength: number;
-    requireLowercase: boolean;
-    requireUppercase: boolean;
-    requireDigit: boolean;
-    requireSymbol: boolean;
-  }
+  import {
+    meetsPasswordPolicy,
+    missingPasswordRequirements,
+    type PasswordPolicyInput,
+  } from "./password-policy";
 
   interface Props {
     password?: string;
@@ -33,20 +30,6 @@
     required = true,
     t,
   }: Props = $props();
-
-  function hasSymbol(value: string): boolean {
-    return /[^\p{Lu}\p{Ll}\d\s]/u.test(value);
-  }
-
-  function meetsPolicy(value: string): boolean {
-    if (!policy) return value.length >= 8;
-    if (value.length < policy.minLength) return false;
-    if (policy.requireLowercase && !/\p{Ll}/u.test(value)) return false;
-    if (policy.requireUppercase && !/\p{Lu}/u.test(value)) return false;
-    if (policy.requireDigit && !/\d/u.test(value)) return false;
-    if (policy.requireSymbol && !hasSymbol(value)) return false;
-    return true;
-  }
 
   function scorePassword(value: string): number {
     if (!value) return 0;
@@ -72,7 +55,10 @@
 
   const score = $derived(scorePassword(password));
   const mismatch = $derived(confirm.length > 0 && password !== confirm);
-  const policyOk = $derived(meetsPolicy(password));
+  const policyOk = $derived(meetsPasswordPolicy(password, policy));
+  const missingRequirements = $derived(
+    missingPasswordRequirements(password, policy),
+  );
   const strengthKey = $derived(
     score <= 1
       ? "passwordWeak"
@@ -96,9 +82,22 @@
       bind:value={password}
       {autocomplete}
       minlength={policy?.minLength ?? 8}
+      aria-invalid={password.length > 0 && !policyOk}
       {required}
     />
   </Field>
+  {#if password && missingRequirements.length > 0}
+    <div class="grid gap-1" role="alert">
+      <p class="text-xs font-medium text-rose-700 dark:text-rose-300">
+        {t("passwordMissingRequirements")}
+      </p>
+      <ul class="list-disc pl-4 text-xs text-rose-700 dark:text-rose-300">
+        {#each missingRequirements as requirement (requirement.key)}
+          <li>{t(requirement.key, requirement.params)}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
   {#if password}
     <div class="grid gap-1" aria-live="polite">
       <div class="flex items-center justify-between text-xs">
