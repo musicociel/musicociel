@@ -249,7 +249,10 @@
     if (!keyboardSelectable) return;
     element.setAttribute("role", "button");
     element.setAttribute("tabindex", "0");
-    element.setAttribute("aria-label", m.selectScoreSlide());
+    element.setAttribute(
+      "aria-label",
+      m.selectScoreSlide({ number: candidates[0]! + 1 }),
+    );
   }
 
   function annotateRenderedScore(tunes: readonly unknown[]) {
@@ -581,13 +584,13 @@
   }
 
   .abc-score :global(.abc-score-live) {
-    background: color-mix(in srgb, var(--color-brand-600) 8%, transparent);
+    background: color-mix(in srgb, var(--color-brand-600) 4%, transparent);
     box-shadow: inset 0.2rem 0 0
       color-mix(in srgb, var(--color-brand-600) 55%, transparent);
   }
 
   :global(.dark) .abc-score :global(.abc-score-live) {
-    background: color-mix(in srgb, var(--color-brand-500) 15%, transparent);
+    background: color-mix(in srgb, var(--color-brand-500) 8%, transparent);
     box-shadow: inset 0.2rem 0 0
       color-mix(in srgb, var(--color-brand-300) 65%, transparent);
   }

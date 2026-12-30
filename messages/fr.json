@@ -858,5 +858,5 @@
   "ccli": "CCLI",
   "lyricist": "Parolier",
   "comments": "Commentaires",
-  "selectScoreSlide": "Sélectionner la diapositive synchronisée dans la partition"
+  "selectScoreSlide": "Sélectionner la diapositive synchronisée {number} dans la partition"
 }

@@ -858,5 +858,5 @@
   "ccli": "CCLI",
   "lyricist": "Lyricist",
   "comments": "Comments",
-  "selectScoreSlide": "Select synchronized slide in score"
+  "selectScoreSlide": "Select synchronized slide {number} in score"
 }
