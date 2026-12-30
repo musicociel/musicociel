@@ -167,7 +167,7 @@ test("song editor preview includes leading header comments", async ({
   const previewHeader = page.locator("[data-editor-preview-header]");
   await expect(previewHeader).toBeVisible();
   await expect(previewHeader.locator("p")).toHaveText(
-    "© Copyright · Preview artist",
+    /© Copyright\s*·\s*Preview artist/u,
   );
 });
 

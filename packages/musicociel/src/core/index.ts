@@ -12,6 +12,7 @@ import {
   type Arrangement,
 } from "@musicociel/format";
 import { parse as parseOpenSong, toChordPro } from "@musicociel/opensong";
+import { parse as parseNwctxtSong } from "nwctxt/parser";
 
 const chordProExtensions = new Set([
   ".cho",
@@ -162,6 +163,158 @@ export function extractSongMetadata(path: string, text: string): SongSummary {
   } catch {
     return { path, title: fallback };
   }
+}
+
+export interface SongMetadataField {
+  name: string;
+  value: string;
+}
+
+function addMetadataField(
+  fields: Map<string, string>,
+  name: string,
+  value: unknown,
+) {
+  if (value === undefined || value === null) return;
+  const text = String(value).trim();
+  if (!text) return;
+  const existing = fields.get(name);
+  if (existing === undefined) {
+    fields.set(name, text);
+    return;
+  }
+  if (!existing.split("\n").includes(text))
+    fields.set(name, `${existing}\n${text}`);
+}
+
+const abcMetadataNames: Record<string, string> = {
+  A: "area",
+  B: "book",
+  C: "artist",
+  D: "discography",
+  F: "file",
+  G: "group",
+  H: "history",
+  K: "key",
+  M: "time",
+  N: "notes",
+  O: "origin",
+  Q: "tempo",
+  R: "rhythm",
+  T: "title",
+  Z: "transcription",
+};
+
+function addAbcMetadataFields(fields: Map<string, string>, source: string) {
+  let seenTune = false;
+  for (const line of source.replace(/\r\n|\r/g, "\n").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/^X:/u.test(trimmed) && seenTune) break;
+    const match = /^([A-Za-z]):\s*([\s\S]*)$/u.exec(trimmed);
+    if (!match) continue;
+    if (match[1] === "X") {
+      seenTune = true;
+      continue;
+    }
+    const name = abcMetadataNames[match[1]!];
+    if (!name) continue;
+    const value = match[2]!.replace(/\s%.*$/u, "").trim();
+    if (name === "tempo") {
+      const tempo = /=\s*(\d+(?:\.\d+)?)/u.exec(value)?.[1];
+      if (tempo) {
+        addMetadataField(fields, name, tempo);
+        continue;
+      }
+    }
+    addMetadataField(fields, name, value);
+  }
+}
+
+function addOpenSongMetadataFields(
+  fields: Map<string, string>,
+  song: ReturnType<typeof parseOpenSong>,
+) {
+  const values: Array<[string, unknown]> = [
+    ["title", song.title],
+    ["subtitle", song.aka],
+    ["artist", song.author],
+    ["copyright", song.copyright],
+    ["ccli", song.ccli],
+    ["key", song.key],
+    ["capo", song.capo],
+    ["tempo", song.tempo],
+    ["time", song.timesig],
+    ["hymnNumber", song.hymn_number],
+    ["keyLine", song.key_line],
+    ["user1", song.user1],
+    ["user2", song.user2],
+    ["user3", song.user3],
+  ];
+  for (const [name, value] of values) addMetadataField(fields, name, value);
+}
+
+function addNwctxtMetadataFields(fields: Map<string, string>, text: string) {
+  const parsed = parseNwctxtSong(text) as {
+    properties?: { SongInfo?: Record<string, unknown> };
+  };
+  const songInfo = parsed.properties?.SongInfo ?? {};
+  addMetadataField(fields, "title", songInfo.Title);
+  addMetadataField(fields, "artist", songInfo.Author);
+  addMetadataField(fields, "lyricist", songInfo.Lyricist);
+  addMetadataField(fields, "copyright", songInfo.Copyright1);
+  addMetadataField(fields, "copyright", songInfo.Copyright2);
+  addMetadataField(fields, "comments", songInfo.Comments);
+  for (const [name, value] of Object.entries(songInfo)) {
+    if (
+      [
+        "Title",
+        "Author",
+        "Lyricist",
+        "Copyright1",
+        "Copyright2",
+        "Comments",
+      ].includes(name)
+    )
+      continue;
+    addMetadataField(fields, name, value);
+  }
+}
+
+/** Extracts metadata from the original source format, preserving fields lost
+ * by normalization to ChordPro. */
+export function extractSongMetadataFields(
+  path: string,
+  text: string,
+  explicitFormat?: SongFormat,
+): SongMetadataField[] {
+  const fields = new Map<string, string>();
+  const format = explicitFormat ?? songFormat(path, text);
+  try {
+    if (format === "chordpro") {
+      for (const [name, value] of Object.entries(
+        chordProMetadata(parseChordPro(text)),
+      ))
+        addMetadataField(fields, name, value);
+    } else if (format === "opensong") {
+      addOpenSongMetadataFields(fields, parseOpenSong(text));
+    } else if (format === "nwctxt") {
+      addNwctxtMetadataFields(fields, text);
+    }
+    const abcSource = abcSourceForSong(text, format);
+    if (abcSource !== undefined) addAbcMetadataFields(fields, abcSource);
+    if (!fields.size) {
+      for (const [name, value] of Object.entries(
+        chordProMetadata(parseSong(path, text, format)),
+      ))
+        addMetadataField(fields, name, value);
+    }
+  } catch {
+    // Invalid songs still get a filename-derived title below.
+  }
+  if (!fields.has("title"))
+    addMetadataField(fields, "title", songTitleFromPath(path));
+  return [...fields.entries()].map(([name, value]) => ({ name, value }));
 }
 
 function splitDirAndStem(path: string): { dir: string; stem: string } {

@@ -311,6 +311,23 @@ for (const [kind, library] of [
   });
 }
 
+test("library browser back button uses structural parents on direct entry", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/nested"));
+  const backButton = page
+    .locator("header")
+    .getByRole("button", { name: "Back", exact: true });
+  await expect(backButton).toBeVisible();
+  await backButton.click();
+  await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
+
+  await backButton.click();
+  await expect.poll(() => appPath(page.url())).toBe("/");
+  await expect(backButton).toHaveCount(0);
+});
+
 test("song and setlist pages return to library browsing", async ({
   page,
   server,

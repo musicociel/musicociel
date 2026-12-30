@@ -66,10 +66,39 @@ test("setlist replaces current session, stages additions from search/song page, 
   ).toBeVisible();
 });
 
-test("song titles open the source song from setlists and sessions", async ({
+test("song titles open the metadata drawer in setlists, sessions, and standalone songs", async ({
   page,
   server,
 }) => {
+  const expectTitleDrawerWithoutNavigation = async (title: string) => {
+    const before = appPath(page.url());
+    const titleButton = page.locator("header").getByRole("button", {
+      name: new RegExp(`^Song metadata — ${title}`, "u"),
+    });
+    const keyPart = page
+      .locator("header")
+      .locator(".song-identity p > span")
+      .first();
+    await expect(keyPart).toHaveText("Key: G");
+    expect(
+      await keyPart.evaluate((element) =>
+        element.lastChild?.textContent?.trim(),
+      ),
+    ).toBe("G");
+    await titleButton.click();
+    const drawer = page.getByRole("dialog", {
+      name: `Song metadata — ${title}`,
+      exact: true,
+    });
+    await expect(drawer).toBeVisible();
+    expect(appPath(page.url())).toBe(before);
+    expect(page.url()).toContain("metadata=1");
+    await drawer.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(drawer).toHaveCount(0);
+    expect(appPath(page.url())).toBe(before);
+    expect(page.url()).not.toContain("metadata=1");
+  };
+
   await authenticateAsAdmin(page, server);
   await gotoApp(
     page,
@@ -81,29 +110,100 @@ test("song titles open the source song from setlists and sessions", async ({
     .locator("button")
     .first()
     .click();
-  const setlistTitleLink = page
-    .locator("header")
-    .getByRole("link", { name: "Amazing Grace", exact: true });
-  await expect(setlistTitleLink).toBeVisible();
-  await setlistTitleLink.click();
-  await expect
-    .poll(() => appPath(page.url()))
-    .toBe("/lib/e2e/song/amazing-grace.cho");
-  await expect(
-    page
-      .locator("header.song-topbar")
-      .getByRole("link", { name: "Amazing Grace", exact: true }),
-  ).toHaveCount(0);
+  await expectTitleDrawerWithoutNavigation("Amazing Grace");
 
-  await startSession(page, server, "Open source song");
-  const sessionTitleLink = page
-    .locator("header.session-topbar")
-    .getByRole("link", { name: "Amazing Grace", exact: true });
-  await expect(sessionTitleLink).toBeVisible();
-  await sessionTitleLink.click();
+  await startSession(page, server, "Song metadata drawer");
+  await expectTitleDrawerWithoutNavigation("Amazing Grace");
+
+  await page.goto(appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"));
+  await expectTitleDrawerWithoutNavigation("Amazing Grace");
+  await page
+    .locator("header")
+    .getByRole("button", { name: "Back", exact: true })
+    .click();
+  await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
+});
+
+test("metadata drawer preserves original NWCTXT metadata and navigation links", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/score-song.nwctxt"),
+  );
+  await page
+    .locator("header")
+    .getByRole("button", { name: /^Song metadata — NWCTXT Score/u })
+    .click();
+  const drawer = page.getByRole("dialog", {
+    name: "Song metadata — NWCTXT Score",
+    exact: true,
+  });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("Synthetic Copyright");
+  await expect(drawer).toContainText("Synthetic copyright comments");
+  await expect(drawer).toContainText("4/4");
+  await expect(drawer).toContainText("D");
+  await expect(drawer).toContainText("nwctxt");
+
+  const fileLinks = await drawer
+    .locator("dl")
+    .first()
+    .locator("dd a")
+    .evaluateAll((links) =>
+      links.map((link) => ({
+        text: link.textContent?.trim(),
+        href: link.getAttribute("href"),
+      })),
+    );
+  expect(fileLinks[0]).toEqual({
+    text: "score-song.nwctxt",
+    href: "#/lib/e2e/song/score-song.nwctxt",
+  });
+  expect(fileLinks[1]?.text).toBe("/");
+  expect(fileLinks[1]?.href).toMatch(/^#\/lib\/e2e\/?/u);
+  expect(fileLinks[2]).toEqual({
+    text: "e2e",
+    href: fileLinks[1]?.href,
+  });
+  await expect(
+    drawer.getByRole("link", { name: "Open song", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("back from a metadata drawer folder link reopens the drawer", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+  );
+  await page
+    .locator("header")
+    .getByRole("button", { name: /^Song metadata — Amazing Grace/u })
+    .click();
+  const drawer = page.getByRole("dialog", {
+    name: "Song metadata — Amazing Grace",
+    exact: true,
+  });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("link", { name: "/", exact: true }).click();
+
+  await expect(drawer).toHaveCount(0);
+  await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
+  const backButton = page
+    .locator("header")
+    .getByRole("button", { name: "Back", exact: true });
+  await expect(backButton).toBeVisible();
+  await backButton.click();
+
   await expect
     .poll(() => appPath(page.url()))
     .toBe("/lib/e2e/song/amazing-grace.cho");
+  await expect(drawer).toBeVisible();
+  expect(page.url()).toContain("metadata=1");
 });
 
 test("inline songs are visibly marked and editable in place in setlists and sessions, and sessions can save as setlist", async ({

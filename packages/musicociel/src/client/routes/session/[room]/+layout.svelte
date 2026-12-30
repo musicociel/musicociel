@@ -165,9 +165,14 @@
   import StepperControl from "@musicociel/ui/StepperControl.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
+  import SongMetadataDrawer from "#lib/SongMetadataDrawer.svelte";
+  import {
+    closeSongMetadataDrawer,
+    openSongMetadataDrawer,
+    songMetadataDrawerOpen,
+  } from "../../song-metadata-drawer.js";
   import IconButton from "@musicociel/ui/IconButton.svelte";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
-  import { librarySongHref } from "../../library-routes.js";
 
   let { children }: { children: Snippet } = $props();
   const onSubRoute = $derived(page.route.id !== "/session/[room]");
@@ -230,6 +235,7 @@
   let retryPreloadKey: string | undefined;
   let preloadGeneration = 0;
   let settingsOpen = $state(false);
+  const metadataOpen = $derived(songMetadataDrawerOpen(page.url.hash));
   let sessionPanelOpen = $state(false);
   let globalSearchOpen = $state(false);
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
@@ -340,9 +346,19 @@
       notationForChordNameStyle(chordNames),
     ),
   );
-  const activeSongHref = $derived(
+  const activeSongLibrary = $derived(
     activeEntry && isLibraryPlanEntry(activeEntry)
-      ? librarySongHref(activeEntry.library, activeEntry.path)
+      ? activeEntry.library
+      : undefined,
+  );
+  const activeSongPath = $derived(
+    activeEntry && isLibraryPlanEntry(activeEntry)
+      ? activeEntry.path
+      : undefined,
+  );
+  const activeInlineLeadsheet = $derived(
+    activeEntry && isInlinePlanEntry(activeEntry)
+      ? activeEntry.leadsheet
       : undefined,
   );
   const sessionDefaultKey = $derived(
@@ -2241,7 +2257,7 @@
         songKey={displayedSongKey}
         {capo}
         inlineSong={Boolean(activeEntry && isInlinePlanEntry(activeEntry))}
-        href={activeSongHref}
+        onOpenMetadata={openSongMetadataDrawer}
       />
       <div
         class="flex h-10 w-10 shrink-0 items-center justify-center"
@@ -2547,6 +2563,16 @@
         ? `/auth/access/${encodeURIComponent(sessionScope)}`
         : undefined}
       onEndSession={canManageRights && !sessionEnded ? endSession : undefined}
+    />
+    <SongMetadataDrawer
+      open={metadataOpen && Boolean(activeEntry)}
+      title={currentSongTitle}
+      text={viewedContent?.text}
+      path={activeSongPath}
+      library={activeSongLibrary}
+      format={activeInlineLeadsheet?.type}
+      inlineSong={Boolean(activeInlineLeadsheet)}
+      onClose={closeSongMetadataDrawer}
     />
     <EntryOptionsDrawer
       open={Boolean(keyCapoEntry)}

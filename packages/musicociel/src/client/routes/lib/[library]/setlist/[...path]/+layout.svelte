@@ -108,6 +108,12 @@
   import EntryOptionsDrawer from "#lib/EntryOptionsDrawer.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
+  import SongMetadataDrawer from "#lib/SongMetadataDrawer.svelte";
+  import {
+    closeSongMetadataDrawer,
+    openSongMetadataDrawer,
+    songMetadataDrawerOpen,
+  } from "../../../../song-metadata-drawer.js";
   import SongListEditor, {
     type SongListItem,
   } from "#lib/SongListEditor.svelte";
@@ -119,10 +125,7 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import { useBackOrFallback } from "../../../../back-or-fallback.js";
-  import {
-    libraryFileParentHref,
-    librarySongHref,
-  } from "../../../../library-routes.js";
+  import { libraryFileParentHref } from "../../../../library-routes.js";
 
   const library = $derived(page.params.library ?? "");
   const routePath = $derived(page.params.path ?? "");
@@ -168,6 +171,7 @@
   let viewMode = $state<"list" | "song">("list");
   let activeEntryId = $state<string | undefined>(undefined);
   let settingsOpen = $state(false);
+  const metadataOpen = $derived(songMetadataDrawerOpen(page.url.hash));
   let displayMode = $state<SongDisplayMode>("chords");
   let chordNames = $state<ChordNameStyle>("source");
   let transpose = $state(0);
@@ -317,11 +321,6 @@
       return undefined;
     }
   });
-  const activeSourceHref = $derived(
-    activeResolvedRef
-      ? librarySongHref(activeResolvedRef.library, activeResolvedRef.path)
-      : undefined,
-  );
   const canEditActiveLibrarySong = $derived(
     Boolean(
       activeResolvedRef &&
@@ -1036,7 +1035,7 @@
           songKey={displayedSongKey}
           {capo}
           inlineSong={Boolean(activeEntry.leadsheet)}
-          href={activeSourceHref}
+          onOpenMetadata={openSongMetadataDrawer}
         />
 
         <IconButton
@@ -1232,6 +1231,17 @@
     bind:open={globalSearchOpen}
     canAddToPlan={canEdit}
     onAddToPlan={handleAddSongFromSearch}
+  />
+
+  <SongMetadataDrawer
+    open={metadataOpen && Boolean(activeEntry)}
+    title={activeEntry ? entryTitle(activeEntry) : ""}
+    text={activeLoaded?.text}
+    path={activeResolvedRef?.path}
+    library={activeResolvedRef?.library}
+    format={activeEntry?.leadsheet?.type}
+    inlineSong={Boolean(activeEntry?.leadsheet)}
+    onClose={closeSongMetadataDrawer}
   />
 
   <EntryOptionsDrawer

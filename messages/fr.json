@@ -845,5 +845,16 @@
   "elevationRequired": "Confirmez à nouveau votre identité pour continuer.",
   "passwordUnavailable": "Ce compte n’a pas de mot de passe local.",
   "usernameRequired": "Choisissez un nom d’utilisateur local avant de définir un mot de passe.",
-  "emailVerificationUnavailable": "La vérification des e-mails est indisponible car aucune URL publique ou aucun serveur de messagerie n’est configuré."
+  "emailVerificationUnavailable": "La vérification des e-mails est indisponible car aucune URL publique ou aucun serveur de messagerie n’est configuré.",
+  "songMetadata": "Métadonnées du chant",
+  "fileDetails": "Détails du fichier",
+  "metadata": "Métadonnées",
+  "format": "Format",
+  "subtitle": "Sous-titre",
+  "tempo": "Tempo",
+  "time": "Métrique",
+  "copyright": "Droits d’auteur",
+  "ccli": "CCLI",
+  "lyricist": "Parolier",
+  "comments": "Commentaires"
 }

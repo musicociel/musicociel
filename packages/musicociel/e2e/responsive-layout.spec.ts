@@ -599,7 +599,7 @@ test("shared headers keep their order and settings close buttons stay on the fir
     "header.session-topbar",
     true,
   );
-  await checkHeader(appUrl(server.localUrl, "/lib/e2e"), "header");
+  await checkHeader(appUrl(server.localUrl, "/lib/e2e"), "header", false, true);
   await gotoApp(page, server.localUrl);
   await page
     .locator("header")

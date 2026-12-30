@@ -33,6 +33,12 @@
     SongNotFoundError,
   } from "#lib/song-loading";
   import SongHeaderIdentity from "#lib/SongHeaderIdentity.svelte";
+  import SongMetadataDrawer from "#lib/SongMetadataDrawer.svelte";
+  import {
+    closeSongMetadataDrawer,
+    openSongMetadataDrawer,
+    songMetadataDrawerOpen,
+  } from "../../../../song-metadata-drawer.js";
   import {
     hasKeyboardModifiers,
     hasOpenKeyboardOverlay,
@@ -63,7 +69,9 @@
   import { useBackOrFallback } from "../../../../back-or-fallback.js";
   import { libraryFileParentHref } from "../../../../library-routes.js";
   let source = $state<ChordProSong>();
+  let sourceText = $state("");
   let songMetadata = $state<SongMetadata>({});
+  const metadataOpen = $derived(songMetadataDrawerOpen(page.url.hash));
   let loading = $state(true);
   let error = $state("");
   let canEdit = $state(false);
@@ -178,6 +186,7 @@
     songPageCount = 1;
     loading = true;
     error = "";
+    sourceText = "";
     canEdit = false;
     baseCommit = "";
     deleteConfirmOpen = false;
@@ -190,6 +199,7 @@
         if (generation !== loadGeneration) return;
         canEdit = backend.access === "write" || backend.kind === "local-files";
         baseCommit = "local";
+        sourceText = text;
         source = parseSong(requestedPath, text);
         songMetadata = metadata(source);
         capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
@@ -251,6 +261,7 @@
           ),
       );
       if (generation !== loadGeneration) return;
+      sourceText = content.text;
       source = parseSong(requestedPath, content.text);
       songMetadata = metadata(source);
       capo = capoFromInput(String(songMetadata.capo ?? 0)) ?? 0;
@@ -414,6 +425,7 @@
       artist={songMetadata.artist}
       songKey={currentKey}
       {capo}
+      onOpenMetadata={openSongMetadataDrawer}
     />
     <span
       class={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
@@ -587,6 +599,14 @@
       onClose={rehearsal.toggle}
     />
   {/if}
+  <SongMetadataDrawer
+    open={metadataOpen}
+    title={songMetadata.title ?? path.split("/").at(-1) ?? path}
+    text={sourceText}
+    {library}
+    {path}
+    onClose={closeSongMetadataDrawer}
+  />
 </div>
 
 {#if deleteConfirmOpen}

@@ -36,6 +36,10 @@
   import ElevationDialog from "#lib/ElevationDialog.svelte";
   import { replayElevatedRequest } from "#lib/elevation";
   import { watchTheme } from "#lib/theme";
+  import {
+    structuralBackFallback,
+    useBackOrFallback,
+  } from "./back-or-fallback.js";
 
   let { children } = $props();
   let globalSearchOpen = $state(false);
@@ -65,6 +69,9 @@
   const routeId = $derived(page.route.id ?? null);
   const immersivePage = $derived(isImmersiveRoute(routeId));
   const isHome = $derived(routeId === "/");
+  const backFallback = $derived(structuralBackFallback(routeId, page.params));
+  const goBack = useBackOrFallback(() => backFallback ?? resolve("/"));
+  const showBack = $derived(!isHome && Boolean(backFallback));
   const routeTitle = $derived.by(() => {
     if (isHome) return m.appName();
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
@@ -209,7 +216,10 @@
   <div
     class="flex h-dvh flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
   >
-    <PageHeader class="sm:gap-2 sm:px-3">
+    <PageHeader
+      class="sm:gap-2 sm:px-3"
+      start={{ onBack: showBack ? goBack : undefined }}
+    >
       <h1
         class="min-w-0 flex-1 truncate text-base font-semibold tracking-tight"
       >

@@ -16,3 +16,17 @@ export function appLinkParams(hash: string): URLSearchParams {
     paramsStart === -1 ? "" : hash.slice(paramsStart + 1),
   );
 }
+
+export function setAppLinkParam(
+  hash: string,
+  name: string,
+  value: string | undefined,
+): string {
+  const paramsStart = hash.indexOf("#", 1);
+  const route = paramsStart === -1 ? hash : hash.slice(0, paramsStart);
+  const params = appLinkParams(hash);
+  if (value === undefined) params.delete(name);
+  else params.set(name, value);
+  const query = params.toString();
+  return query ? `${route}#${query}` : route;
+}

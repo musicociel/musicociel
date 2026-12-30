@@ -1,5 +1,5 @@
 !NoteWorthyComposer(2.751)
-|SongInfo|Title:"NWCTXT Score"|Author:"Synthetic Composer"
+|SongInfo|Title:"NWCTXT Score"|Author:"Synthetic Composer"|Copyright1:"Synthetic Copyright"|Comments:"Synthetic copyright comments"
 |AddStaff|Name:"Melody"|Label:"Melody"
 |Lyrics|Placement:Bottom|Align:Start of Accidental/Note|Offset:0
 |Lyric1|Text:"Sing-ing through the\nshim-mer-ing light\n\nGlo-ry fills\n"

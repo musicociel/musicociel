@@ -845,5 +845,16 @@
   "elevationRequired": "Confirm your identity again to continue.",
   "passwordUnavailable": "This account does not have a local password.",
   "usernameRequired": "Choose a local username before setting a password.",
-  "emailVerificationUnavailable": "E-mail verification is unavailable because no public URL or mail server is configured."
+  "emailVerificationUnavailable": "E-mail verification is unavailable because no public URL or mail server is configured.",
+  "songMetadata": "Song metadata",
+  "fileDetails": "File details",
+  "metadata": "Metadata",
+  "format": "Format",
+  "subtitle": "Subtitle",
+  "tempo": "Tempo",
+  "time": "Time signature",
+  "copyright": "Copyright",
+  "ccli": "CCLI",
+  "lyricist": "Lyricist",
+  "comments": "Comments"
 }

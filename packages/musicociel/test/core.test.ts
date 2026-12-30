@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   extractSongMetadata,
+  extractSongMetadataFields,
   parseSong,
   parseSongOrEmpty,
   scanLibrary,
@@ -27,6 +28,67 @@ const openSongXml = `<?xml version="1.0"?>
 .G       D
 We carry light across the inlet
 </lyrics></song>`;
+
+describe("extractSongMetadataFields", () => {
+  it("preserves NWCTXT copyright and comments lost by ChordPro normalization", () => {
+    const fields = extractSongMetadataFields(
+      "metadata.nwctxt",
+      `!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Metadata Title"|Author:"Composer"|Lyricist:"Writer"|Copyright1:"Copyright one"|Copyright2:"Copyright two"|Comments:"First comment"
+|AddStaff|Name:"Melody"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Whole|Pos:0
+|Bar
+!NoteWorthyComposer-End
+`,
+    );
+
+    expect(fields).toContainEqual({ name: "title", value: "Metadata Title" });
+    expect(fields).toContainEqual({ name: "artist", value: "Composer" });
+    expect(fields).toContainEqual({ name: "lyricist", value: "Writer" });
+    expect(fields).toContainEqual({
+      name: "copyright",
+      value: "Copyright one\nCopyright two",
+    });
+    expect(fields).toContainEqual({
+      name: "comments",
+      value: "First comment",
+    });
+    expect(fields).toContainEqual({ name: "time", value: "4/4" });
+    expect(fields).toContainEqual({ name: "key", value: "C" });
+  });
+
+  it("keeps OpenSong and ChordPro format-specific metadata", () => {
+    expect(
+      extractSongMetadataFields(
+        "song.opensong",
+        `<song><title>Open title</title><copyright>Open copyright</copyright><ccli>123</ccli><key>G</key><lyrics> la</lyrics></song>`,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        { name: "copyright", value: "Open copyright" },
+        { name: "ccli", value: "123" },
+      ]),
+    );
+    expect(
+      extractSongMetadataFields(
+        "song.cho",
+        `{title: Chord title}
+{meta: lyricist Chord writer}
+{comment_italic: ignored}
+la
+`,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        { name: "title", value: "Chord title" },
+        { name: "lyricist", value: "Chord writer" },
+      ]),
+    );
+  });
+});
 
 describe("library scanning", () => {
   it("only lists setlists that pass full validation", async () => {

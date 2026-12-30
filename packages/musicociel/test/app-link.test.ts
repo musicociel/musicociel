@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { appLink, appLinkParams } from "../src/core/app-link.js";
+import {
+  appLink,
+  appLinkParams,
+  setAppLinkParam,
+} from "../src/core/app-link.js";
 
 describe("application links", () => {
   it("supports bases with and without trailing slashes", () => {
@@ -29,6 +33,21 @@ describe("application links", () => {
 
   it("returns no parameters when the route hash has no second hash", () => {
     expect(appLinkParams("#/join").toString()).toBe("");
+  });
+
+  it("sets, replaces, and removes hash parameters without losing the route", () => {
+    expect(setAppLinkParam("#/join", "metadata", "1")).toBe(
+      "#/join#metadata=1",
+    );
+    expect(setAppLinkParam("#/join#follow=1", "metadata", "1")).toBe(
+      "#/join#follow=1&metadata=1",
+    );
+    expect(
+      setAppLinkParam("#/join#follow=1&metadata=1", "metadata", undefined),
+    ).toBe("#/join#follow=1");
+    expect(setAppLinkParam("#/join#metadata=1", "metadata", undefined)).toBe(
+      "#/join",
+    );
   });
 
   it("requires an absolute application route", () => {

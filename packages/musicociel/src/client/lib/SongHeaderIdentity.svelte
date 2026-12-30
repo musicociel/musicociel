@@ -1,19 +1,18 @@
 <script lang="ts">
   import type { ChordProSong } from "@musicociel/chordpro";
   import { FileCode2 } from "@lucide/svelte";
-  import { labelValue } from "./label-value.js";
   import * as m from "./paraglide/messages.js";
   import SongHeaderSubline from "./SongHeaderSubline.svelte";
   import Badge from "@musicociel/ui/Badge.svelte";
 
   interface Props {
     title: string;
-    song?: ChordProSong | undefined;
-    artist?: string | undefined;
+    song?: ChordProSong;
+    artist?: string;
     songKey?: string | undefined;
     capo?: number;
     inlineSong?: boolean;
-    href?: string | undefined;
+    onOpenMetadata?: (() => void) | undefined;
   }
 
   let {
@@ -23,45 +22,52 @@
     songKey,
     capo = 0,
     inlineSong = false,
-    href,
+    onOpenMetadata,
   }: Props = $props();
 
-  const extra = $derived(
-    [
-      songKey ? labelValue(m.key(), songKey) : "",
-      capo ? labelValue(m.capo(), capo) : "",
-    ]
-      .filter(Boolean)
-      .join(" · "),
-  );
+  const metadataLabel = $derived(`${m.songMetadata()} — ${title}`);
 </script>
 
-<!-- eslint-disable svelte/no-navigation-without-resolve -- callers pass routes resolved with $app/paths -->
-<div class="song-identity min-w-0 flex-1">
+{#snippet inlineBadge()}
+  {#if inlineSong}
+    <Badge variant="brand">
+      <span class="inline-flex items-center gap-1">
+        <FileCode2 size={11} aria-hidden="true" />
+        {m.inlineSong()}
+      </span>
+    </Badge>
+  {/if}
+{/snippet}
+
+{#snippet heading()}
   <div class="flex min-w-0 items-center gap-1.5">
     <h1
       class="min-w-0 truncate text-sm font-semibold tracking-tight md:text-base"
       {title}
     >
-      {#if href}
-        <a
-          class="rounded-sm text-inherit no-underline hover:underline focus-visible:outline-2 focus-visible:outline-brand-500"
-          {href}
-        >
-          {title}
-        </a>
-      {:else}
-        {title}
-      {/if}
+      {title}
     </h1>
-    {#if inlineSong}
-      <Badge variant="brand">
-        <span class="inline-flex items-center gap-1">
-          <FileCode2 size={11} aria-hidden="true" />
-          {m.inlineSong()}
-        </span>
-      </Badge>
-    {/if}
+    {@render inlineBadge()}
   </div>
-  <SongHeaderSubline {song} {artist} {extra} />
+{/snippet}
+
+<div class="song-identity min-w-0 flex-1">
+  {#if onOpenMetadata}
+    <div
+      class="group relative w-fit min-w-0 max-w-full rounded-md py-0.5 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+    >
+      {@render heading()}
+      <SongHeaderSubline {song} {artist} {songKey} {capo} />
+      <button
+        type="button"
+        class="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-brand-500"
+        aria-label={metadataLabel}
+        title={metadataLabel}
+        onclick={onOpenMetadata}
+      ></button>
+    </div>
+  {:else}
+    {@render heading()}
+    <SongHeaderSubline {song} {artist} {songKey} {capo} />
+  {/if}
 </div>
