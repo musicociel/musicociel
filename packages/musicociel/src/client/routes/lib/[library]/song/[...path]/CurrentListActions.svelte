@@ -20,6 +20,7 @@
   import { isLocalLibraryId } from "#lib/local-repositories";
   import { isLocalSessionId } from "#lib/local-sessions";
   import {
+    sessionCapabilitiesFromRoles,
     sessionSnapshotUpdatedEvent,
     sessionSongActions,
   } from "#lib/session-state";
@@ -78,7 +79,7 @@
           currentSessionPlan.plan,
           currentSessionPlan.liveEntryId,
           { library, path },
-          currentSession.rights,
+          sessionCapabilitiesFromRoles(currentSession.roles),
         )
       : undefined,
   );

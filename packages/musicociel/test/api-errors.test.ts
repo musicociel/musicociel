@@ -2,7 +2,6 @@ import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { apiErrorMessage } from "../src/client/lib/api-errors.js";
-import { formatBlockedRoles } from "../src/client/lib/group-client-access.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -46,42 +45,5 @@ describe("API error messages", () => {
     expect(apiErrorMessage("toString", fallback)).toBe("Fallback message");
     expect(apiErrorMessage(undefined, fallback)).toBe("Fallback message");
     expect(fallback).toHaveBeenCalledTimes(4);
-  });
-
-  it("formats structured group/device restriction details", () => {
-    const roles = [{ scope: "server", role: "admin" }];
-    const roleText = formatBlockedRoles(roles);
-    const fallback = () => "Fallback message";
-    const membership = apiErrorMessage(
-      "group_not_allowed_for_device",
-      fallback,
-      { blockedRoles: roles },
-    );
-    const groupGrant = apiErrorMessage("group_has_devices", fallback, {
-      blockedRoles: roles,
-      devices: [{ id: "client-1", label: "Booth device" }],
-    });
-    const directGrant = apiErrorMessage(
-      "role_not_allowed_for_device",
-      fallback,
-      { blockedRoles: roles },
-    );
-
-    expect(membership).toContain(roleText);
-    expect(groupGrant).toContain(roleText);
-    expect(groupGrant).toContain("Booth device");
-    expect(directGrant).toContain(roleText);
-  });
-
-  it("does not interpolate malformed restriction details", () => {
-    const fallback = () => "Fallback message";
-    const generic = apiErrorMessage("group_has_devices", fallback);
-    const malformed = apiErrorMessage("group_has_devices", fallback, {
-      blockedRoles: [{ scope: "server", role: "admin" }],
-      devices: [{ id: "client-1", label: { untrusted: true } }],
-    });
-
-    expect(malformed).toBe(generic);
-    expect(malformed).not.toContain("[object Object]");
   });
 });

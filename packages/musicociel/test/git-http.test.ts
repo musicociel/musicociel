@@ -338,9 +338,9 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       const unlockedForceConfig = (await fetch(`${baseUrl}/api/config`, {
         headers: { Cookie: aliceCookie },
       }).then((res) => res.json())) as {
-        rights: { libraries: Record<string, string[]> };
+        roles: { libraries: Record<string, string[]> };
       };
-      expect(unlockedForceConfig.rights.libraries.hymns).toContain(
+      expect(unlockedForceConfig.roles.libraries.hymns).toContain(
         "git_push_force",
       );
       const forcePat = await createPat(baseUrl, aliceCookie, "Alice force", [
@@ -349,9 +349,9 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       const forcePatConfig = (await fetch(`${baseUrl}/api/config`, {
         headers: { Authorization: `Bearer ${forcePat}` },
       }).then((res) => res.json())) as {
-        rights: { libraries: Record<string, string[]> };
+        roles: { libraries: Record<string, string[]> };
       };
-      expect(forcePatConfig.rights.libraries.hymns).toContain("git_push_force");
+      expect(forcePatConfig.roles.libraries.hymns).toContain("git_push_force");
       await exec("git", ["-C", cloneDir, "push", "--force", "origin", "main"], {
         env: gitEnvWithAuth(`Bearer ${forcePat}`),
       });
@@ -461,9 +461,9 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       const lockedPassConfig = (await fetch(`${baseUrl}/api/config`, {
         headers: { Cookie: passCookie },
       }).then((res) => res.json())) as {
-        rights: { libraries: Record<string, string[]> };
+        roles: { libraries: Record<string, string[]> };
       };
-      expect(lockedPassConfig.rights.libraries.hymns).not.toContain("git_push");
+      expect(lockedPassConfig.roles.libraries.hymns).not.toContain("git_push");
       await deleteInitialLock({
         subject: "pass",
         scope: "library:",
@@ -477,10 +477,10 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       const passConfig = (await fetch(`${baseUrl}/api/config`, {
         headers: { Cookie: passCookie },
       }).then((res) => res.json())) as {
-        rights: { libraries: Record<string, string[]> };
+        roles: { libraries: Record<string, string[]> };
       };
-      expect(passConfig.rights.libraries.hymns).toContain("git_push");
-      expect(passConfig.rights.libraries.hymns).toContain("git_pull");
+      expect(passConfig.roles.libraries.hymns).toContain("git_push");
+      expect(passConfig.roles.libraries.hymns).toContain("git_pull");
 
       // 8. Device Git rights are assignable but inactive until the device lock is removed.
       const pairRes = await fetch(`${baseUrl}/api/auth/devices/pair`, {
@@ -518,9 +518,9 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       const lockedDeviceConfig = (await fetch(`${baseUrl}/api/config`, {
         headers: { Authorization: `Bearer ${pairingResult.token}` },
       }).then((res) => res.json())) as {
-        rights: { libraries: Record<string, string[]> };
+        roles: { libraries: Record<string, string[]> };
       };
-      expect(lockedDeviceConfig.rights.libraries.hymns).not.toContain(
+      expect(lockedDeviceConfig.roles.libraries.hymns).not.toContain(
         "git_push",
       );
       await deleteInitialLock({
@@ -536,10 +536,10 @@ describe("User Git smart-HTTP (/git/<library>) and Git rights", () => {
       const deviceConfig = (await fetch(`${baseUrl}/api/config`, {
         headers: { Authorization: `Bearer ${pairingResult.token}` },
       }).then((res) => res.json())) as {
-        rights: { libraries: Record<string, string[]> };
+        roles: { libraries: Record<string, string[]> };
       };
-      expect(deviceConfig.rights.libraries.hymns).toContain("git_push");
-      expect(deviceConfig.rights.libraries.hymns).toContain("git_pull");
+      expect(deviceConfig.roles.libraries.hymns).toContain("git_push");
+      expect(deviceConfig.roles.libraries.hymns).toContain("git_pull");
     } finally {
       await server.close();
     }

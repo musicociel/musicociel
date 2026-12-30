@@ -4,7 +4,7 @@ import {
   clearCurrentSession,
   getCurrentSession,
   loadCurrentSessionPlan,
-  LOCAL_SESSION_RIGHTS,
+  LOCAL_SESSION_ROLES,
   makeCurrentInSession,
   setCurrentSession,
   validateCurrentSession,
@@ -105,14 +105,14 @@ describe("current-session local parity", () => {
     setCurrentSession({
       room: created.id,
       name: "Stale Name",
-      rights: ["host"],
+      roles: ["host"],
     });
 
     await validateCurrentSession();
     expect(getCurrentSession()).toEqual({
       room: created.id,
       name: "Local Rehearsal",
-      rights: [...LOCAL_SESSION_RIGHTS],
+      roles: [...LOCAL_SESSION_ROLES],
     });
 
     await addToCurrentSession(

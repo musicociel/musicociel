@@ -83,14 +83,14 @@ function parseListRecord(value: string | null): CurrentListRecord | null {
       if (
         typeof candidate.room === "string" &&
         typeof candidate.name === "string" &&
-        Array.isArray(candidate.rights) &&
-        candidate.rights.every((r) => typeof r === "string")
+        Array.isArray(candidate.roles) &&
+        candidate.roles.every((r) => typeof r === "string")
       ) {
         return {
           kind: "session",
           room: candidate.room,
           name: candidate.name,
-          rights: candidate.rights as string[],
+          roles: candidate.roles as string[],
         };
       }
       return null;
@@ -233,11 +233,7 @@ export function clearCurrentList(storage?: StorageLike): void {
 export function canEditCurrentList(list: CurrentListRecord | null): boolean {
   if (!list) return false;
   if (list.kind === "setlist") return list.canEdit;
-  return (
-    list.rights.includes("host") ||
-    list.rights.includes("operator") ||
-    list.rights.includes("editPlan")
-  );
+  return list.roles.includes("host");
 }
 
 export function setlistHref(library: string, path: string): string {

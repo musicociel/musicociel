@@ -292,7 +292,7 @@
         if (routeStale()) return;
         canEdit = apiConfig
           ? hasLibraryRight(
-              apiConfig.rights.libraries,
+              apiConfig.roles.libraries,
               requestedLibrary,
               "editor",
             )

@@ -20,8 +20,8 @@ import {
   waitForCurrentSong,
   gotoApp,
   waitForAppUrl,
-  openSessionShare,
-  closeSessionShare,
+  openSessionActivity,
+  closeSessionActivity,
 } from "./helpers.js";
 
 const localPassword = "common-flow-password";
@@ -380,7 +380,7 @@ async function castDisplayGroup(
   groupName: string,
   cast: boolean,
 ): Promise<void> {
-  await openSessionShare(page);
+  await openSessionActivity(page);
   const displaySection = page
     .getByRole("heading", { name: "Display Groups", exact: true })
     .locator("xpath=ancestor::section[1]");
@@ -395,7 +395,7 @@ async function castDisplayGroup(
     await expect(groupRow.getByText("Casting", { exact: true })).toBeVisible();
   else
     await expect(groupRow.getByText("Casting", { exact: true })).toHaveCount(0);
-  await closeSessionShare(page);
+  await closeSessionActivity(page);
 }
 
 async function expectSignedInAs(page: Page, name: string): Promise<void> {
@@ -880,7 +880,7 @@ test("a paired device with cast access can operate a live session but not manage
     ).toHaveCount(0);
     await expect(
       device.page.getByRole("button", {
-        name: "People & sharing",
+        name: "Displays & participants",
         exact: true,
       }),
     ).toHaveCount(0);

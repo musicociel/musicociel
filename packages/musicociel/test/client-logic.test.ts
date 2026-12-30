@@ -25,16 +25,6 @@ import {
   isEditorSaveReady,
 } from "../src/client/lib/song-editor.js";
 import {
-  isLoopbackHostname,
-  preferredServerUrl,
-  buildAccessLinkUrl,
-  onlyLoopbackServerUrls,
-  usableServerUrls,
-} from "../src/client/lib/session-links.js";
-import { toggleDirectRight } from "../src/client/lib/access-links.js";
-import { rightLabel } from "../src/client/lib/rights-labels.js";
-import { buildPagedListUrl } from "../src/client/lib/paged-list.svelte.js";
-import {
   DEFAULT_OBS_OPTIONS,
   DEFAULT_PROJECTOR_SETTINGS,
   parseObsOptions,
@@ -136,6 +126,7 @@ import {
   sessionEntryTitle,
   sessionSongContent,
   appendPlanEntryOnce,
+  sessionCapabilitiesFromRoles,
   sessionSongActions,
   sessionPlanRowActions,
   sessionSongKey,
@@ -191,23 +182,6 @@ describe("client helpers", () => {
     });
   }
 
-  it("builds paged query URLs without mutating the source URL", () => {
-    expect(buildPagedListUrl("/api/auth/users?active=1", "Zoë", 50, 200)).toBe(
-      "/api/auth/users?active=1&q=Zo%C3%AB&offset=50&limit=200",
-    );
-  });
-
-  it("replaces existing paging parameters and preserves URL fragments", () => {
-    expect(
-      buildPagedListUrl(
-        "/api/auth/users?active=1&q=old&offset=8&limit=10#first",
-        "last name",
-        50,
-        200,
-      ),
-    ).toBe("/api/auth/users?active=1&q=last%20name&offset=50&limit=200#first");
-  });
-
   it("validates projector settings from local storage", () => {
     expect(parseProjectorSettings("{broken")).toEqual(
       DEFAULT_PROJECTOR_SETTINGS,
@@ -251,73 +225,6 @@ describe("client helpers", () => {
     expect(parseObsOptions("?size=11&color=red&layout=unknown")).toEqual(
       DEFAULT_OBS_OPTIONS,
     );
-  });
-
-  it("toggles ordered role tiers cleanly", () => {
-    expect(
-      toggleDirectRight("library:private", ["owner"], "owner", false),
-    ).toEqual(["editor"]);
-    expect(
-      toggleDirectRight("library:private", ["editor"], "editor", false),
-    ).toEqual(["viewer"]);
-    expect(
-      toggleDirectRight("library:private", ["viewer"], "viewer", false),
-    ).toEqual([]);
-    expect(
-      toggleDirectRight("session:room", ["operator"], "operator", false),
-    ).toEqual(["follower"]);
-    expect(
-      toggleDirectRight("library:private", ["owner", "viewer"], "owner", false),
-    ).toEqual(["viewer", "editor"]);
-    expect(
-      toggleDirectRight(
-        "library:private",
-        ["git_push_force"],
-        "git_push_force",
-        false,
-      ),
-    ).toEqual(["git_push"]);
-    expect(
-      toggleDirectRight("library:private", ["git_push"], "git_push", false),
-    ).toEqual(["git_pull"]);
-  });
-
-  it("labels roles by scope in English and French", () => {
-    const labels = [
-      ["admin", "server", "Administer server", "Administrer le serveur"],
-      [
-        "createLibraries",
-        "server",
-        "Create libraries",
-        "Créer des bibliothèques",
-      ],
-      ["createSessions", "server", "Create sessions", "Créer des sessions"],
-      ["viewer", "library:private", "Viewer", "Lecteur"],
-      ["editor", "library:private", "Editor", "Éditeur"],
-      ["owner", "library:private", "Owner", "Propriétaire"],
-      ["git_push", "library:private", "Git push", "Git push"],
-      ["git_push_force", "library:private", "Git force-push", "Git push forcé"],
-      ["follower", "session:room", "Follower", "Participant"],
-      ["operator", "session:room", "Operator", "Opérateur"],
-      ["host", "session:room", "Host", "Responsable"],
-      [
-        "cast",
-        "displayGroup:g1",
-        "Cast to displays",
-        "Diffuser vers les écrans",
-      ],
-    ] as const;
-    const storedLocale = getLocale();
-    try {
-      overwriteGetLocale(() => "en");
-      for (const [right, scope, english] of labels)
-        expect(rightLabel(right, scope)).toBe(english);
-      overwriteGetLocale(() => "fr");
-      for (const [right, scope, , french] of labels)
-        expect(rightLabel(right, scope)).toBe(french);
-    } finally {
-      overwriteGetLocale(() => storedLocale);
-    }
   });
 
   it("keeps downloaded lyrics when caching the pinned snapshot fails", async () => {
@@ -372,7 +279,7 @@ describe("client helpers", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("looks up cached libraries and rights without inherited keys", () => {
+  it("looks up cached libraries and roles without inherited keys", () => {
     const constructorLibrary: CachedLibrary = {
       songs: [],
       setlists: [{ path: "constructor", title: "Constructor" }],
@@ -394,18 +301,18 @@ describe("client helpers", () => {
     });
     expect(
       hasLibraryRight(
-        JSON.parse('{"__proto__":["edit"]}') as Record<string, string[]>,
+        JSON.parse('{"__proto__":["editor"]}') as Record<string, string[]>,
         "__proto__",
-        "edit",
+        "editor",
       ),
     ).toBe(true);
     expect(
-      hasLibraryRight({ constructor: ["edit"] }, "constructor", "edit"),
+      hasLibraryRight({ constructor: ["editor"] }, "constructor", "editor"),
     ).toBe(true);
-    expect(hasLibraryRight({}, "constructor", "edit")).toBe(false);
+    expect(hasLibraryRight({}, "constructor", "editor")).toBe(false);
   });
 
-  it("maps server rights and scope-management status into API config", async () => {
+  it("maps server roles and scope-management status into API config", async () => {
     vi.stubGlobal("window", {
       location: { href: "https://musicociel.test/musicociel/#/" },
     });
@@ -418,7 +325,7 @@ describe("client helpers", () => {
       return new Response(
         JSON.stringify({
           canManageAccess: true,
-          rights: {
+          roles: {
             server: [],
             libraries: { choir: ["viewer", "editor"] },
             displayGroups: { stage: ["cast"] },
@@ -435,11 +342,6 @@ describe("client helpers", () => {
     }
 
     expect(config.roles).toEqual({
-      server: [],
-      libraries: { choir: ["viewer", "editor"] },
-      displayGroups: { stage: ["cast"] },
-    });
-    expect(config.rights).toEqual({
       server: [],
       libraries: { choir: ["viewer", "editor"] },
       displayGroups: { stage: ["cast"] },
@@ -841,71 +743,6 @@ describe("client helpers", () => {
     ).resolves.toBe("new-head");
   });
 
-  it("uses a selected LAN origin for loopback follow links", () => {
-    const urls = usableServerUrls([
-      "http://192.168.1.12:8080/",
-      "http://192.168.1.13:8080/",
-      "https://invalid.example/",
-      "not a URL",
-    ]);
-    expect(urls).toEqual([
-      "http://192.168.1.12:8080",
-      "http://192.168.1.13:8080",
-    ]);
-    expect(isLoopbackHostname("localhost")).toBe(true);
-    expect(isLoopbackHostname("127.0.0.1")).toBe(true);
-    expect(isLoopbackHostname("[::1]")).toBe(true);
-    expect(isLoopbackHostname("musicociel.example")).toBe(false);
-    expect(
-      preferredServerUrl(
-        ["http://127.0.0.1:8080/", "http://192.168.1.12:8080/"],
-        "http://localhost:8080",
-      ),
-    ).toBe("http://192.168.1.12:8080");
-    expect(
-      buildAccessLinkUrl(
-        "secret",
-        "http://localhost:8080",
-        "localhost",
-        "http://192.168.1.12:8080",
-      ),
-    ).toBe("http://192.168.1.12:8080/auth/join?p=secret");
-    expect(
-      buildAccessLinkUrl(
-        "secret",
-        "https://musicociel.example",
-        "musicociel.example",
-        "http://192.168.1.12:8080",
-      ),
-    ).toBe("https://musicociel.example/auth/join?p=secret");
-    expect(
-      buildAccessLinkUrl(
-        "secret",
-        "https://musicociel.example",
-        "musicociel.example",
-        undefined,
-        "projector",
-      ),
-    ).toBe("https://musicociel.example/auth/join?p=secret&display=projector");
-    expect(
-      buildAccessLinkUrl(
-        "secret",
-        "https://musicociel.example",
-        "musicociel.example",
-        undefined,
-        "obs",
-      ),
-    ).toBe("https://musicociel.example/auth/join?p=secret&display=obs");
-    expect(
-      buildAccessLinkUrl(
-        "secret",
-        "http://[::1]:8080",
-        "[::1]",
-        "http://192.168.1.12:8080",
-      ),
-    ).toBe("http://192.168.1.12:8080/auth/join?p=secret");
-  });
-
   it("uses cached song content offline but evicts it after an online 404", async () => {
     const cachedBytes = new TextEncoder().encode("cached song");
     const getCached = vi.fn(async () => cachedBytes);
@@ -961,22 +798,6 @@ describe("client helpers", () => {
     await store.close();
   });
 
-  it("shows a hint only when the server advertises loopback URLs only", () => {
-    expect(onlyLoopbackServerUrls(["http://127.0.0.1:8080"])).toBe(true);
-    expect(onlyLoopbackServerUrls(["http://localhost:8080"])).toBe(true);
-    expect(
-      onlyLoopbackServerUrls([
-        "http://127.0.0.1:8080",
-        "http://192.168.1.12:8080",
-      ]),
-    ).toBe(false);
-    expect(onlyLoopbackServerUrls([])).toBe(false);
-    expect(m.loopbackServerHint({}, { locale: "en" }).toLowerCase()).toContain(
-      "phones",
-    );
-    expect(m.loopbackServerHint({}, { locale: "fr" })).toContain("téléphones");
-  });
-
   it("accepts capo input only as an integer from -11 through 11", () => {
     expect(capoFromInput("0")).toBe(0);
     expect(capoFromInput("-11")).toBe(-11);
@@ -1009,7 +830,22 @@ describe("client helpers", () => {
     );
   });
 
-  it("chooses session song actions from the plan and available rights", () => {
+  it("derives session capabilities from hierarchical roles", () => {
+    expect(sessionCapabilitiesFromRoles(["host"])).toEqual({
+      canEditPlan: true,
+      canSetSong: true,
+    });
+    expect(sessionCapabilitiesFromRoles(["operator"])).toEqual({
+      canEditPlan: false,
+      canSetSong: true,
+    });
+    expect(sessionCapabilitiesFromRoles(["follower"])).toEqual({
+      canEditPlan: false,
+      canSetSong: false,
+    });
+  });
+
+  it("chooses session song actions from the plan and capabilities", () => {
     const plan = [
       {
         id: "live",
@@ -1031,10 +867,9 @@ describe("client helpers", () => {
       },
     ];
     const song = { library: "demo", path: "song.cho" };
+    const capabilities = { canEditPlan: true, canSetSong: true };
 
-    expect(
-      sessionSongActions(plan, "live", song, ["editPlan", "setSong"]),
-    ).toEqual({
+    expect(sessionSongActions(plan, "live", song, capabilities)).toEqual({
       inPlan: true,
       addToPlan: true,
       addAndMakeCurrent: false,
@@ -1042,25 +877,29 @@ describe("client helpers", () => {
       makeCurrentEntryId: "duplicate",
     });
     expect(
-      sessionSongActions(plan, "duplicate", song, ["editPlan", "setSong"]),
+      sessionSongActions(plan, "duplicate", song, capabilities),
     ).toMatchObject({ makeCurrentEntryId: "live" });
     expect(
-      sessionSongActions(plan, undefined, song, ["editPlan", "setSong"]),
+      sessionSongActions(plan, undefined, song, capabilities),
     ).toMatchObject({ makeCurrentEntryId: "live" });
   });
 
   it("targets each session plan row's own entry", () => {
     expect(
-      sessionPlanRowActions({ id: "duplicate" }, "live", ["setSong"]),
+      sessionPlanRowActions({ id: "duplicate" }, "live", {
+        canSetSong: true,
+      }),
     ).toMatchObject({
       makeCurrent: true,
       makeCurrentEntryId: "duplicate",
     });
     expect(
-      sessionPlanRowActions({ id: "live" }, "live", ["setSong"]),
+      sessionPlanRowActions({ id: "live" }, "live", { canSetSong: true }),
     ).toMatchObject({ makeCurrent: false });
     expect(
-      sessionPlanRowActions({ id: "duplicate" }, "live", []),
+      sessionPlanRowActions({ id: "duplicate" }, "live", {
+        canSetSong: false,
+      }),
     ).toMatchObject({ makeCurrent: false });
   });
 
@@ -1076,7 +915,7 @@ describe("client helpers", () => {
     expect(appendPlanEntryOnce([entry], entry)).toBeUndefined();
   });
 
-  it("permits Add and make current only for unplanned songs with both rights", () => {
+  it("permits Add and make current only for unplanned songs with both capabilities", () => {
     const plan = [
       {
         id: "one",
@@ -1087,10 +926,15 @@ describe("client helpers", () => {
     ];
 
     expect(
-      sessionSongActions(plan, "one", { library: "demo", path: "new.cho" }, [
-        "editPlan",
-        "setSong",
-      ]),
+      sessionSongActions(
+        plan,
+        "one",
+        { library: "demo", path: "new.cho" },
+        {
+          canEditPlan: true,
+          canSetSong: true,
+        },
+      ),
     ).toEqual({
       inPlan: false,
       addToPlan: true,
@@ -1098,27 +942,45 @@ describe("client helpers", () => {
       makeCurrent: false,
     });
     expect(
-      sessionSongActions(plan, "one", { library: "demo", path: "new.cho" }, [
-        "editPlan",
-      ]),
+      sessionSongActions(
+        plan,
+        "one",
+        { library: "demo", path: "new.cho" },
+        {
+          canEditPlan: true,
+          canSetSong: false,
+        },
+      ),
     ).toMatchObject({
       addToPlan: true,
       addAndMakeCurrent: false,
       makeCurrent: false,
     });
     expect(
-      sessionSongActions(plan, "one", { library: "demo", path: "new.cho" }, [
-        "setSong",
-      ]),
+      sessionSongActions(
+        plan,
+        "one",
+        { library: "demo", path: "new.cho" },
+        {
+          canEditPlan: false,
+          canSetSong: true,
+        },
+      ),
     ).toMatchObject({
       addToPlan: false,
       addAndMakeCurrent: false,
       makeCurrent: false,
     });
     expect(
-      sessionSongActions(plan, "one", { library: "demo", path: "one.cho" }, [
-        "editPlan",
-      ]),
+      sessionSongActions(
+        plan,
+        "one",
+        { library: "demo", path: "one.cho" },
+        {
+          canEditPlan: true,
+          canSetSong: false,
+        },
+      ),
     ).toMatchObject({
       addToPlan: true,
       addAndMakeCurrent: false,
@@ -1915,7 +1777,7 @@ describe("client helpers", () => {
     const record = {
       room: "active-room",
       name: "Choir practice",
-      rights: ["editPlan", "setSong"],
+      roles: ["operator", "host"],
     };
 
     setCurrentSession(record, storage);
@@ -1947,16 +1809,16 @@ describe("client helpers", () => {
     expect(values.has("musicociel.viewed.a room")).toBe(false);
   });
 
-  it("refreshes current-session rights only for the stored room", () => {
+  it("refreshes current-session roles only for the stored room", () => {
     const current = {
       room: "current-room",
       name: "Current name",
-      rights: ["view"],
+      roles: ["follower"],
     };
     const update = {
       room: "older-room",
       name: "Updated name",
-      rights: ["view", "editPlan"],
+      roles: ["operator", "host"],
     };
 
     expect(refreshCurrentSessionRecord(current, update)).toBeUndefined();
@@ -1968,7 +1830,7 @@ describe("client helpers", () => {
     ).toEqual({
       ...current,
       name: update.name,
-      rights: update.rights,
+      roles: update.roles,
     });
   });
 
@@ -1976,12 +1838,12 @@ describe("client helpers", () => {
     const roomA = {
       room: "room-a",
       name: "Room A",
-      rights: ["view"],
+      roles: ["follower"],
     };
     const roomB = {
       room: "room-b",
       name: "Room B",
-      rights: ["admin"],
+      roles: ["host"],
     };
     let joinedSuccessfully = false;
 
@@ -2006,7 +1868,7 @@ describe("client helpers", () => {
     const record = {
       room: "other-tab",
       name: "Other tab session",
-      rights: ["view"],
+      roles: ["follower"],
     };
 
     syncCurrentSessionStorageChange(key, JSON.stringify(record));

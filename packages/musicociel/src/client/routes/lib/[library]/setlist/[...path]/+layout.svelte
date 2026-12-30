@@ -331,11 +331,10 @@
       ((isLocalLibraryId(activeResolvedRef.library) &&
         canEditLocalSongLibrary(activeResolvedRef.library)) ||
         apiConfig?.superuser ||
-        apiConfig?.rights.server.includes("edit") ||
         hasLibraryRight(
-          apiConfig?.rights.libraries,
+          apiConfig?.roles.libraries,
           activeResolvedRef.library,
-          "edit",
+          "editor",
         )),
     ),
   );
@@ -539,8 +538,7 @@
         ? backend.access === "write" || backend.kind === "local-files"
         : Boolean(
             apiConfig?.superuser ||
-            apiConfig?.rights.server.includes("edit") ||
-            hasLibraryRight(apiConfig?.rights.libraries, library, "edit"),
+            hasLibraryRight(apiConfig?.roles.libraries, library, "editor"),
           );
 
       if (isNew) {

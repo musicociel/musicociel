@@ -140,11 +140,6 @@ export interface ApiConfig {
   displayGroups: DisplayGroupSummary[];
   superuser: boolean;
   canManageAccess: boolean;
-  rights: {
-    server: string[];
-    libraries: Record<string, string[]>;
-    displayGroups?: Record<string, string[]>;
-  };
 }
 
 export interface DeviceIdentity {
@@ -213,12 +208,7 @@ export function hasLibraryRight(
   role: string,
 ): boolean {
   if (!libraries || !Object.hasOwn(libraries, name)) return false;
-  const roles = libraries[name] ?? [];
-  if (roles.includes(role)) return true;
-  if (role === "edit" && roles.includes("editor")) return true;
-  if (role === "view" && roles.includes("viewer")) return true;
-  if (role === "admin" && roles.includes("owner")) return true;
-  return false;
+  return (libraries[name] ?? []).includes(role);
 }
 
 export async function loadApiConfig(
@@ -236,7 +226,6 @@ export async function loadApiConfig(
       displayGroups: [],
       superuser: false,
       canManageAccess: false,
-      rights: { server: [], libraries: {} },
     };
   }
   const response = await fetcher("/api/config", {
@@ -247,9 +236,9 @@ export async function loadApiConfig(
   const raw = (await response.json()) as Partial<ApiConfig> & {
     passes?: Array<{ linkId: string; label?: string; expires: string }>;
   };
-  const serverRoles = raw.roles?.server ?? raw.rights?.server ?? [];
-  const libRoles = raw.roles?.libraries ?? raw.rights?.libraries ?? {};
-  const dgRoles = raw.roles?.displayGroups ?? raw.rights?.displayGroups ?? {};
+  const serverRoles = raw.roles?.server ?? [];
+  const libRoles = raw.roles?.libraries ?? {};
+  const dgRoles = raw.roles?.displayGroups ?? {};
   const isAdmin = Boolean(raw.isAdmin || serverRoles.includes("admin"));
   const pass =
     raw.pass ??
@@ -277,11 +266,6 @@ export async function loadApiConfig(
     displayGroups: raw.displayGroups ?? [],
     superuser: isAdmin,
     canManageAccess: Boolean(raw.canManageAccess || isAdmin),
-    rights: {
-      server: serverRoles,
-      libraries: libRoles,
-      displayGroups: dgRoles,
-    },
   };
 }
 
@@ -334,9 +318,6 @@ export interface LibraryHead {
     viewer: boolean;
     editor: boolean;
     owner: boolean;
-    view?: boolean;
-    edit?: boolean;
-    admin?: boolean;
   };
 }
 
@@ -507,19 +488,7 @@ export async function loadLibraries(
   } catch (error) {
     return { ...cachedLibraries(), reachable: true, error };
   }
-  const libraries = (value as LibraryHead[]).map((lib) => ({
-    ...lib,
-    ...(lib.rights
-      ? {
-          rights: {
-            ...lib.rights,
-            view: lib.rights.viewer,
-            edit: lib.rights.editor,
-            admin: lib.rights.owner,
-          },
-        }
-      : {}),
-  }));
+  const libraries = value as LibraryHead[];
   try {
     localStorage.setItem("musicociel.libraries", JSON.stringify(libraries));
   } catch (error) {

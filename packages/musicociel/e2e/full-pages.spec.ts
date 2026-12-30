@@ -7,7 +7,7 @@ import {
   gotoApp,
   openMoreMenu,
   openSessionPanel,
-  openSessionShare,
+  openSessionActivity,
   startSession,
 } from "./helpers.js";
 
@@ -84,7 +84,7 @@ test("session song list, manage page and inline conversion", async ({
   await expect(page).toHaveURL(/\/lib\/e2e\/edit\/be-thou-my-vision\.cho$/u);
   await gotoApp(page, appUrl(server.localUrl, `/session/${room}`));
 
-  await openSessionShare(page);
+  await openSessionActivity(page);
   await expect(page).toHaveURL(new RegExp(`/session/${room}/manage$`, "u"));
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/session/${room}$`, "u"));

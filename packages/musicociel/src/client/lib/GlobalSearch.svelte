@@ -27,7 +27,10 @@
     searchGlobalSetlists,
     searchGlobalSongs,
   } from "#lib/global-search";
-  import { sessionSongActions } from "#lib/session-state";
+  import {
+    sessionCapabilitiesFromRoles,
+    sessionSongActions,
+  } from "#lib/session-state";
   import {
     canStartLocalSessions,
     canStartRemoteSessions,
@@ -57,7 +60,6 @@
     makeCurrentDisabled?: boolean;
     plan?: SessionPlanEntry[];
     liveEntryId?: string;
-    rights?: readonly string[];
     onAddToPlan?: (song: GlobalSearchSong) => void | Promise<void>;
     onAddAndMakeCurrent?: (song: GlobalSearchSong) => void | Promise<void>;
     onMakeCurrent?: (
@@ -75,7 +77,6 @@
     makeCurrentDisabled = false,
     plan,
     liveEntryId,
-    rights,
     onAddToPlan,
     onAddAndMakeCurrent,
     onMakeCurrent,
@@ -134,17 +135,12 @@
   const actionLiveEntryId = $derived(
     onAddToPlan ? liveEntryId : currentSessionLiveEntryId,
   );
-  const actionRights = $derived(
+  const actionCapabilities = $derived(
     onAddToPlan
-      ? (rights ?? [
-          ...(canAddToPlan ? ["editPlan"] : []),
-          ...(canSetSong ? ["setSong"] : []),
-        ])
+      ? { canEditPlan: canAddToPlan, canSetSong }
       : currentSession
-        ? currentSession.rights
-        : currentSetlist?.canEdit
-          ? ["editPlan"]
-          : [],
+        ? sessionCapabilitiesFromRoles(currentSession.roles)
+        : { canEditPlan: Boolean(currentSetlist?.canEdit), canSetSong: false },
   );
   const actionPlanLoaded = $derived(
     onAddToPlan !== undefined ||
@@ -170,7 +166,7 @@
       actionPlan,
       actionLiveEntryId,
       song,
-      actionRights,
+      actionCapabilities,
     );
   }
 

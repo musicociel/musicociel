@@ -181,8 +181,7 @@
         if (id !== library) return;
         writable = Boolean(
           config?.superuser ||
-          config?.rights.server.includes("edit") ||
-          hasLibraryRight(config?.rights.libraries, id, "edit"),
+          hasLibraryRight(config?.roles.libraries, id, "editor"),
         );
       }
       const listed = await listLibraryPaths(id);

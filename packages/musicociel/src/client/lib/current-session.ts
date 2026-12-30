@@ -11,6 +11,7 @@ import {
   appendPlanEntryOnce,
   loadSessionSnapshot,
   saveSessionSnapshot,
+  sessionCapabilitiesFromRoles,
   sessionSongActions,
 } from "./session-state.js";
 import {
@@ -21,7 +22,7 @@ import {
   type PersistedLocalSession,
 } from "./local-sessions.js";
 
-export const LOCAL_SESSION_RIGHTS = ["host", "operator", "editPlan", "setSong"];
+export const LOCAL_SESSION_ROLES = ["follower", "operator", "host"];
 
 const storageKey = "musicociel.currentSession";
 const actionTimeoutMs = 10_000;
@@ -29,7 +30,7 @@ const actionTimeoutMs = 10_000;
 export interface CurrentSessionRecord {
   room: string;
   name: string;
-  rights: string[];
+  roles: string[];
 }
 
 export function refreshCurrentSessionRecord(
@@ -37,7 +38,7 @@ export function refreshCurrentSessionRecord(
   update: CurrentSessionRecord,
 ): CurrentSessionRecord | undefined {
   if (current?.room !== update.room) return undefined;
-  return { ...current, name: update.name, rights: update.rights };
+  return { ...current, name: update.name, roles: update.roles };
 }
 
 export function currentSessionRecordAfterJoin(
@@ -76,9 +77,9 @@ function parseRecord(value: string | null): CurrentSessionRecord | null {
       typeof parsed !== "object" ||
       typeof (parsed as CurrentSessionRecord).room !== "string" ||
       typeof (parsed as CurrentSessionRecord).name !== "string" ||
-      !Array.isArray((parsed as CurrentSessionRecord).rights) ||
-      !(parsed as CurrentSessionRecord).rights.every(
-        (right) => typeof right === "string",
+      !Array.isArray((parsed as CurrentSessionRecord).roles) ||
+      !(parsed as CurrentSessionRecord).roles.every(
+        (role) => typeof role === "string",
       )
     )
       return null;
@@ -234,13 +235,13 @@ export async function validateCurrentSession(): Promise<void> {
     const nextName = local.title || current.name || m.localSession();
     if (
       nextName !== current.name ||
-      current.rights.length !== LOCAL_SESSION_RIGHTS.length ||
-      !LOCAL_SESSION_RIGHTS.every((right) => current.rights.includes(right))
+      current.roles.length !== LOCAL_SESSION_ROLES.length ||
+      !LOCAL_SESSION_ROLES.every((role) => current.roles.includes(role))
     ) {
       setCurrentSession({
         room: current.room,
         name: nextName,
-        rights: [...LOCAL_SESSION_RIGHTS],
+        roles: [...LOCAL_SESSION_ROLES],
       });
     }
     return;
@@ -259,7 +260,7 @@ export async function validateCurrentSession(): Promise<void> {
     const sessions = (await response.json()) as Array<{
       id?: unknown;
       title?: unknown;
-      rights?: unknown;
+      roles?: unknown;
     }>;
     const active = sessions.find(({ id }) => id === current.room);
     if (!active) {
@@ -272,11 +273,11 @@ export async function validateCurrentSession(): Promise<void> {
         typeof active.title === "string" && active.title
           ? active.title
           : current.name,
-      rights: Array.isArray(active.rights)
-        ? active.rights.filter(
-            (right): right is string => typeof right === "string",
+      roles: Array.isArray(active.roles)
+        ? active.roles.filter(
+            (role): role is string => typeof role === "string",
           )
-        : current.rights,
+        : current.roles,
     });
   } catch (error) {
     void error;
@@ -553,26 +554,23 @@ export async function addToCurrentSession(
           typeof message.planVersion === "number"
             ? message.planVersion
             : undefined;
+        const capabilities = sessionCapabilitiesFromRoles(current.roles);
         const actions = sessionSongActions(
           plan,
           typeof liveEntry === "string" ? liveEntry : undefined,
           "library" in song ? song : { library: "", path: "" },
-          current.rights,
+          capabilities,
         );
         if (!actions.addToPlan) {
           finish(new Error(m.currentSessionPermission()));
           return;
         }
-        const canSetSong = (rights: readonly string[]) =>
-          rights.includes("operator") ||
-          rights.includes("host") ||
-          rights.includes("setSong");
-        if (makeCurrent && !canSetSong(current.rights)) {
+        if (makeCurrent && !capabilities.canSetSong) {
           finish(new Error(m.reconnectToMakeCurrent()));
           return;
         }
         const selectEntry = (entryId: string) => {
-          if (!canSetSong(current.rights)) {
+          if (!capabilities.canSetSong) {
             finish(new Error(m.reconnectToMakeCurrent()));
             return;
           }
@@ -697,11 +695,7 @@ export async function makeCurrentInSession(entryId: string): Promise<string> {
     throw error;
   }
   try {
-    if (
-      !current.rights.includes("operator") &&
-      !current.rights.includes("host") &&
-      !current.rights.includes("setSong")
-    )
+    if (!sessionCapabilitiesFromRoles(current.roles).canSetSong)
       throw new Error(m.reconnectToMakeCurrent());
     await withJoinedSession<void>(
       current.room,

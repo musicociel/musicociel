@@ -9,7 +9,7 @@ import {
   waitForCurrentSong,
   gotoApp,
   expectAppUrl,
-  openSessionShare,
+  openSessionActivity,
 } from "./helpers.js";
 
 test("keeps a chord-split word on one line at 320px", async ({
@@ -386,7 +386,7 @@ test("making a planned song current from its page updates a follower", async ({
   const contexts: BrowserContext[] = [];
   try {
     await startSession(page, server, "Song page current");
-    await openSessionShare(page);
+    await openSessionActivity(page);
     const followLink = await createGuestPass(page, {
       label: "E2E song page follower",
       roles: ["follower"],

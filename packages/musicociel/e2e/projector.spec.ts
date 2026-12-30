@@ -14,7 +14,7 @@ import {
   waitForAppUrl,
   waitForServiceWorkerControl,
   answerConfirmDialog,
-  openSessionShare,
+  openSessionActivity,
 } from "./helpers.js";
 
 test("projector fits, captions comment-only sections, and exits cleanly", async ({
@@ -30,7 +30,7 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
     await startSession(leader, server, "Projector leader");
     const roomId = appPath(leader.url()).split("/").at(-1);
     if (!roomId) throw new Error("Session route has no room id");
-    await openSessionShare(leader);
+    await openSessionActivity(leader);
     const slidesLink = await createGuestPass(leader, {
       label: "E2E projector slide control",
       roles: ["operator"],
@@ -499,7 +499,7 @@ test("projector persists the current slide for an offline reload", async ({
     ).toBeVisible();
     await waitForServiceWorkerControl(projector);
 
-    await openSessionShare(leader);
+    await openSessionActivity(leader);
     const slidesLink = await createGuestPass(leader, {
       label: "E2E projector snapshot slide control",
       roles: ["operator"],
@@ -557,7 +557,7 @@ test("projector clears cached content when a Guest Pass is paused", async ({
     const leader = page;
     await authenticateAsAdmin(leader, server);
     const roomId = await startSession(leader, server, "Revoked projector");
-    await openSessionShare(leader);
+    await openSessionActivity(leader);
     const followLink = await createGuestPass(leader, {
       label: "E2E revoked projector viewer",
       roles: ["follower"],

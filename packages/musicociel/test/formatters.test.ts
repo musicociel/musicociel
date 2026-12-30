@@ -4,31 +4,12 @@ import {
   getLocale,
   overwriteGetLocale,
 } from "../src/client/lib/paraglide/runtime.js";
-import { formatDirectoryDetails } from "../src/client/lib/directory-details.js";
 import { formatDate, formatDateTime } from "../src/client/lib/format-date.js";
 
 const originalLocale = getLocale();
 
 afterEach(() => {
   overwriteGetLocale(() => originalLocale);
-});
-
-describe("directory detail formatter", () => {
-  it("formats member counts with singular and plural translations", () => {
-    overwriteGetLocale(() => "en");
-    expect(formatDirectoryDetails({ memberCount: 1 })).toBe("1 member");
-    expect(formatDirectoryDetails({ memberCount: 2 })).toBe("2 members");
-    overwriteGetLocale(() => "fr");
-    expect(formatDirectoryDetails({ memberCount: 1 })).toBe("1 membre");
-    expect(formatDirectoryDetails({ memberCount: 2 })).toBe("2 membres");
-  });
-
-  it("localizes a device pairing code", () => {
-    overwriteGetLocale(() => "en");
-    expect(formatDirectoryDetails({ code: "ABCD" })).toBe("Code ABCD");
-    overwriteGetLocale(() => "fr");
-    expect(formatDirectoryDetails({ code: "ABCD" })).toBe("Code ABCD");
-  });
 });
 
 describe("locale-aware date formatting", () => {

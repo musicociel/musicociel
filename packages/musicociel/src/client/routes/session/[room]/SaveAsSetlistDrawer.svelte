@@ -46,8 +46,7 @@
     for (const lib of remoteLibs) {
       if (
         apiConfig?.superuser ||
-        apiConfig?.rights.server.includes("edit") ||
-        hasLibraryRight(apiConfig?.rights.libraries, lib.name, "edit")
+        hasLibraryRight(apiConfig?.roles.libraries, lib.name, "editor")
       ) {
         writable.push({ id: lib.name, label: lib.name });
       }

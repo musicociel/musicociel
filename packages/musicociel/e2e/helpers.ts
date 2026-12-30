@@ -349,9 +349,9 @@ export async function selectSong(
   await page.keyboard.press("Escape");
 }
 
-export async function closeSessionShare(page: Page): Promise<void> {
+export async function closeSessionActivity(page: Page): Promise<void> {
   const close = page.getByRole("link", {
-    name: "Close people and sharing",
+    name: "Close displays and participants",
     exact: true,
   });
   if (!(await close.isVisible())) return;
@@ -360,23 +360,25 @@ export async function closeSessionShare(page: Page): Promise<void> {
 }
 
 export async function openSessionPanel(page: Page): Promise<void> {
-  await closeSessionShare(page);
+  await closeSessionActivity(page);
   const toggle = page.locator('nav button[aria-controls="session-panel"]');
   if ((await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
-export async function openSessionShare(page: Page): Promise<void> {
+export async function openSessionActivity(page: Page): Promise<void> {
   await openSessionPanel(page);
   await page
-    .getByRole("button", { name: "People & sharing", exact: true })
+    .getByRole("button", { name: "Displays & participants", exact: true })
     .click();
-  await page.getByRole("tab", { name: "Share", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Session activity", exact: true }),
+  ).toBeVisible();
 }
 
 export async function closeSessionPanel(page: Page): Promise<void> {
-  await closeSessionShare(page);
+  await closeSessionActivity(page);
   const toggle = page.locator('nav button[aria-controls="session-panel"]');
   if ((await toggle.getAttribute("aria-expanded")) === "true") {
     const dialog = page.getByRole("dialog", { name: "Session", exact: true });

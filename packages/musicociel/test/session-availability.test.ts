@@ -8,7 +8,7 @@ import {
 function config(overrides: {
   sessions?: boolean;
   superuser?: boolean;
-  rights?: string[];
+  roles?: string[];
   localSessions?: boolean;
 }): ApiConfig {
   return {
@@ -23,22 +23,21 @@ function config(overrides: {
     needsBootstrap: false,
     mail: false,
     oidcProviders: [],
-    roles: { server: [], libraries: {}, displayGroups: {} },
-    displayGroups: [],
-    superuser: overrides.superuser ?? false,
-    canManageAccess: false,
-    rights: {
-      server: overrides.rights ?? [],
+    roles: {
+      server: overrides.roles ?? [],
       libraries: {},
       displayGroups: {},
     },
+    displayGroups: [],
+    superuser: overrides.superuser ?? false,
+    canManageAccess: false,
   };
 }
 
 describe("session availability", () => {
   it("allows remote sessions for permitted users while the server is reachable", () => {
     expect(
-      canStartRemoteSessions(config({ rights: ["createSessions"] }), "online"),
+      canStartRemoteSessions(config({ roles: ["createSessions"] }), "online"),
     ).toBe(true);
     expect(canStartRemoteSessions(config({ superuser: true }), "unknown")).toBe(
       true,
@@ -47,12 +46,12 @@ describe("session availability", () => {
 
   it("rejects remote sessions without the feature, permission, or server", () => {
     expect(
-      canStartRemoteSessions(config({ rights: ["createSessions"] }), "offline"),
+      canStartRemoteSessions(config({ roles: ["createSessions"] }), "offline"),
     ).toBe(false);
     expect(canStartRemoteSessions(config({}), "online")).toBe(false);
     expect(
       canStartRemoteSessions(
-        config({ sessions: false, rights: ["createSessions"] }),
+        config({ sessions: false, roles: ["createSessions"] }),
         "online",
       ),
     ).toBe(false);

@@ -81,7 +81,7 @@
       created: number | string;
       currentSong?: string;
       participants: number;
-      rights: string[];
+      roles: string[];
     }>
   >([]);
   let sessionRequest = $state<NewSessionRequest>();
@@ -90,14 +90,14 @@
   const canManageLibraries = $derived(
     Boolean(
       apiConfig?.features.account &&
-      (apiConfig.superuser || apiConfig.rights.server.includes("admin")),
+      (apiConfig.superuser || apiConfig.roles.server.includes("admin")),
     ),
   );
   const canCreateLibraries = $derived(
     Boolean(
       apiConfig?.features.account &&
       (apiConfig.superuser ||
-        apiConfig.rights.server.includes("createLibraries")),
+        apiConfig.roles.server.includes("createLibraries")),
     ),
   );
 
@@ -105,17 +105,16 @@
     const library = libraries.find((item) => item.name === name);
     return Boolean(
       apiConfig?.superuser ||
-      apiConfig?.rights.server.includes("edit") ||
-      library?.rights?.edit ||
-      hasLibraryRight(apiConfig?.rights.libraries, name, "edit"),
+      library?.rights?.editor ||
+      hasLibraryRight(apiConfig?.roles.libraries, name, "editor"),
     );
   }
 
   function canManageLibrary(library: LibraryHead): boolean {
     return Boolean(
       canManageLibraries ||
-      library.rights?.admin ||
-      hasLibraryRight(apiConfig?.rights.libraries, library.name, "admin"),
+      library.rights?.owner ||
+      hasLibraryRight(apiConfig?.roles.libraries, library.name, "owner"),
     );
   }
 

@@ -257,8 +257,7 @@
       else connectivityState.server = "offline";
       canEdit = Boolean(
         config?.superuser ||
-        config?.rights.server.includes("edit") ||
-        hasLibraryRight(config?.rights.libraries, requestedLibrary, "edit"),
+        hasLibraryRight(config?.roles.libraries, requestedLibrary, "editor"),
       );
       baseCommit =
         response?.headers.get("etag")?.replace(/^"|"$/g, "") ??

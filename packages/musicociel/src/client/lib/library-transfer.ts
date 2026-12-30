@@ -70,8 +70,8 @@ export async function listWritableLibraries(options?: {
     for (const library of libraryResult.libraries) {
       const canEdit = Boolean(
         config?.superuser ||
-        library.rights?.edit ||
-        hasLibraryRight(config?.rights.libraries, library.name, "editor"),
+        library.rights?.editor ||
+        hasLibraryRight(config?.roles.libraries, library.name, "editor"),
       );
       if (canEdit) {
         targets.push({

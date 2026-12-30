@@ -155,11 +155,25 @@ export function viewedEntryAfterLiveChange(
   return viewedEntryId;
 }
 
+export interface SessionActionCapabilities {
+  canEditPlan: boolean;
+  canSetSong: boolean;
+}
+
+export function sessionCapabilitiesFromRoles(
+  roles: readonly string[],
+): SessionActionCapabilities {
+  return {
+    canEditPlan: roles.includes("host"),
+    canSetSong: roles.includes("host") || roles.includes("operator"),
+  };
+}
+
 export function sessionSongActions(
   plan: Pick<SessionPlanEntry, "id" | "library" | "path">[],
   liveEntryId: string | undefined,
   song: { library: string; path: string },
-  rights: readonly string[],
+  capabilities: SessionActionCapabilities,
 ): SessionSongActions {
   const matching = plan
     .map((entry, index) => ({ entry, index }))
@@ -169,11 +183,7 @@ export function sessionSongActions(
   const liveIndex = plan.findIndex((entry) => entry.id === liveEntryId);
   const target = matching.find(({ index }) => index > liveIndex) ?? matching[0];
   const inPlan = matching.length > 0;
-  const canEditPlan = rights.includes("host") || rights.includes("editPlan");
-  const canSetSong =
-    rights.includes("operator") ||
-    rights.includes("host") ||
-    rights.includes("setSong");
+  const { canEditPlan, canSetSong } = capabilities;
   const addToPlan = canEditPlan;
   const addAndMakeCurrent = !inPlan && addToPlan && canSetSong;
   const makeCurrent = inPlan && canSetSong;
@@ -190,13 +200,9 @@ export function sessionSongActions(
 export function sessionPlanRowActions(
   entry: Pick<SessionPlanEntry, "id">,
   liveEntryId: string | undefined,
-  rights: readonly string[],
+  capabilities: Pick<SessionActionCapabilities, "canSetSong">,
 ): SessionSongActions {
-  const makeCurrent =
-    entry.id !== liveEntryId &&
-    (rights.includes("operator") ||
-      rights.includes("host") ||
-      rights.includes("setSong"));
+  const makeCurrent = entry.id !== liveEntryId && capabilities.canSetSong;
   return {
     inPlan: true,
     addToPlan: false,

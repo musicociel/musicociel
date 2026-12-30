@@ -9,7 +9,7 @@ export function canStartRemoteSessions(
   return Boolean(
     apiConfig?.features.sessions &&
     (apiConfig.superuser ||
-      apiConfig.rights.server.includes("createSessions")) &&
+      apiConfig.roles.server.includes("createSessions")) &&
     serverConnectivity !== "offline",
   );
 }

@@ -1203,9 +1203,6 @@ export async function startServer(
     git_pull: boolean;
     git_push: boolean;
     git_push_force: boolean;
-    view: boolean;
-    edit: boolean;
-    admin: boolean;
   } {
     const metadata = libraryMetadata.get(name);
     if (!metadata) {
@@ -1216,9 +1213,6 @@ export async function startServer(
         git_pull: false,
         git_push: false,
         git_push_force: false,
-        view: false,
-        edit: false,
-        admin: false,
       };
     }
     const scope = libraryScope(name);
@@ -1236,9 +1230,6 @@ export async function startServer(
       git_pull,
       git_push,
       git_push_force,
-      view: viewer,
-      edit: editor,
-      admin: owner,
     };
   }
   function writeElevationRequired(
@@ -1476,7 +1467,7 @@ export async function startServer(
           changedLibraryEntries.some(
             (entry) =>
               !libraryRightsFor(context.principal as Principal, entry.library)
-                .view,
+                .viewer,
           )
         )
           return false;
@@ -2154,7 +2145,7 @@ export async function startServer(
     }
     if (url.pathname === "/api/config" && req.method === "GET") {
       const principal = await resolveRequestPrincipal(req);
-      const rights = {
+      const roles = {
         server: serverRoles.filter((role) =>
           auth.can(principal, "server", role),
         ),
@@ -2212,7 +2203,7 @@ export async function startServer(
         isAdmin,
         superuser: isAdmin,
         canManageAccess,
-        rights,
+        roles,
       });
       return;
     }
@@ -2507,7 +2498,6 @@ export async function startServer(
             ...(room.currentEntry ? { currentEntry: room.currentEntry } : {}),
             ...(currentSong?.title ? { currentSong: currentSong.title } : {}),
             roles,
-            rights: roles,
           };
         }),
       );

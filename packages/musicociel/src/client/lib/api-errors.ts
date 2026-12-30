@@ -1,66 +1,6 @@
 import * as m from "./paraglide/messages.js";
-import { formatBlockedRoles, type BlockedRole } from "./group-client-access.js";
-import {
-  deviceStructurallyAllowed,
-  rolesForScope,
-} from "../../protocol/rights.js";
 
-interface ApiErrorDetails {
-  blockedRoles: BlockedRole[];
-  devices?: Array<{ id: string; label: string }>;
-}
-
-function isStringRecordArray(
-  value: unknown,
-  keys: readonly string[],
-): value is Array<Record<string, string>> {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (entry) =>
-        typeof entry === "object" &&
-        entry !== null &&
-        !Array.isArray(entry) &&
-        keys.every(
-          (key) => typeof (entry as Record<string, unknown>)[key] === "string",
-        ),
-    )
-  );
-}
-
-function parseErrorDetails(details: unknown): ApiErrorDetails | undefined {
-  if (typeof details !== "object" || details === null) return undefined;
-  const value = details as Record<string, unknown>;
-  if (
-    !isStringRecordArray(value.blockedRoles, ["scope", "role"]) ||
-    !value.blockedRoles.every(
-      (entry) =>
-        rolesForScope(entry.scope).includes(entry.role) &&
-        !deviceStructurallyAllowed(entry.scope, entry.role),
-    )
-  ) {
-    return undefined;
-  }
-  if (
-    value.devices !== undefined &&
-    !isStringRecordArray(value.devices, ["id", "label"])
-  ) {
-    return undefined;
-  }
-  return {
-    blockedRoles: value.blockedRoles.map(({ scope, role }) => ({
-      scope,
-      role,
-    })),
-    ...(value.devices
-      ? {
-          devices: value.devices.map(({ id, label }) => ({ id, label })),
-        }
-      : {}),
-  };
-}
-
-const apiErrorMessages: Record<string, (details?: unknown) => string> = {
+const apiErrorMessages: Record<string, () => string> = {
   account_disabled: () => m.accountDisabled(),
   account_unavailable: () => m.error(),
   body_too_large: () => m.requestTooLarge(),
@@ -77,23 +17,8 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   exists: () => m.resourceExists(),
   forbidden: () => m.forbidden(),
   group_exists: () => m.groupNameTaken(),
-  group_has_devices: (details) => {
-    const parsed = parseErrorDetails(details);
-    return parsed?.devices
-      ? m.groupHasDevicesWithBlockedRoles({
-          devices: parsed.devices.map((device) => device.label).join(", "),
-          roles: formatBlockedRoles(parsed.blockedRoles),
-        })
-      : m.groupHasDevices();
-  },
-  group_not_allowed_for_device: (details) => {
-    const parsed = parseErrorDetails(details);
-    return parsed
-      ? m.deviceGroupMembershipBlocked({
-          roles: formatBlockedRoles(parsed.blockedRoles),
-        })
-      : m.groupNotAllowedForClient();
-  },
+  group_has_devices: () => m.groupHasDevices(),
+  group_not_allowed_for_device: () => m.groupNotAllowedForClient(),
   identity_already_linked: () => m.identityAlreadyLinked(),
   ignored: () => m.ignored(),
   integrity: () => m.saveArrangementError(),
@@ -138,14 +63,7 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   pat_forbidden: () => m.patForbidden(),
   protected: () => m.protected(),
   rate_limited: () => m.rateLimited(),
-  role_not_allowed_for_device: (details) => {
-    const parsed = parseErrorDetails(details);
-    return parsed
-      ? m.roleNotAllowedForClientDetailed({
-          roles: formatBlockedRoles(parsed.blockedRoles),
-        })
-      : m.roleNotAllowedForClient();
-  },
+  role_not_allowed_for_device: () => m.roleNotAllowedForClient(),
   role_not_allowed_for_pass: () => m.roleNotAllowedForPass(),
   session_not_found: () => m.sessionNotFound(),
   sign_in_required: () => m.signInRequired(),
@@ -158,12 +76,8 @@ const apiErrorMessages: Record<string, (details?: unknown) => string> = {
   username_taken: () => m.usernameTaken(),
 };
 
-export function apiErrorMessage(
-  code: unknown,
-  fallback: () => string,
-  details?: unknown,
-): string {
+export function apiErrorMessage(code: unknown, fallback: () => string): string {
   return typeof code === "string" && Object.hasOwn(apiErrorMessages, code)
-    ? apiErrorMessages[code]!(details)
+    ? apiErrorMessages[code]!()
     : fallback();
 }

@@ -9,8 +9,8 @@ import {
   startSession,
   waitForCurrentSong,
   gotoApp,
-  openSessionShare,
-  closeSessionShare,
+  openSessionActivity,
+  closeSessionActivity,
 } from "./helpers.js";
 
 const screenshotDirectory = process.env.MUSICOCIEL_PAGED_VIEWER_SCREENSHOT_DIR;
@@ -545,7 +545,7 @@ test("session pages follow live sections and return after local paging", async (
     }
     await page.setViewportSize({ width: 1280, height: 720 });
 
-    await openSessionShare(page);
+    await openSessionActivity(page);
     const followLink = await createGuestPass(page, {
       label: "E2E paged reader follower",
       roles: ["follower"],
@@ -696,7 +696,7 @@ test("same-song plan entries keep followers on the live page", async ({
     );
     await closeSessionPanelForTest(page);
 
-    await openSessionShare(page);
+    await openSessionActivity(page);
     const followLink = await createGuestPass(page, {
       label: "E2E duplicate paged reader follower",
       roles: ["follower"],
@@ -740,7 +740,7 @@ test("same-song plan entries keep followers on the live page", async ({
 });
 
 async function closeSessionPanelForTest(page: import("@playwright/test").Page) {
-  await closeSessionShare(page);
+  await closeSessionActivity(page);
   const dialog = page.getByRole("dialog", { name: "Session", exact: true });
   if (await dialog.count()) {
     await dialog.locator("header").getByRole("button").click();
@@ -858,7 +858,7 @@ test("fragments long passages per viewport and follows every live fragment page"
       .getByRole("button", { name: "Display settings", exact: true })
       .click();
 
-    await openSessionShare(page);
+    await openSessionActivity(page);
     const followLink = await createGuestPass(page, {
       label: "E2E adaptive reader follower",
       roles: ["follower"],

@@ -90,13 +90,12 @@
   } from "#lib/session-loading";
   import * as m from "#lib/paraglide/messages.js";
   import { formatDateTime } from "#lib/format-date";
-  import { isLoopbackHostname, usableServerUrls } from "#lib/session-links";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     currentSessionRecordAfterJoin,
     clearCurrentSession,
     getCurrentSession,
-    LOCAL_SESSION_RIGHTS,
+    LOCAL_SESSION_ROLES,
     readCurrentSession,
     refreshCurrentSessionRecord,
     setCurrentSession,
@@ -138,6 +137,7 @@
     sessionEntryViewSettings,
     sessionEntryViewSettingsKey,
     sessionPlanEntryFromSource,
+    sessionCapabilitiesFromRoles,
     sessionSongActions,
     sessionPlanRowActions,
     mergePlanKeyCapoDraft,
@@ -191,16 +191,13 @@
   });
   let planVersion = $state(0);
   let apiConfig = $state<ApiConfig>();
-  let sessionRights = $state<string[]>([]);
-  let currentDeviceId = $state("");
+  let sessionRoles = $state<string[]>([]);
   let deviceName = $state(defaultGuestName());
   let pseudoDraft = $state("");
   let joinNamePromptOpen = $state(false);
   let accessRevoked = $state(false);
   let joiningSession = $state(false);
   let sessionEnded = $state(false);
-  let peopleRevision = $state(0);
-  let linksRevision = $state(0);
   let connected = $state(false);
   let participants = $state<LiveParticipant[]>([]);
   let message = $state("");
@@ -216,9 +213,6 @@
   let sectionPages = $state<number[][]>([]);
   let pagedEntryId = "";
   let pagedSongKey = "";
-  let serverUrls = $state<string[]>([]);
-  let selectedServerUrl = $state("");
-  let sessionsEnabled = $state(true);
   let localChannel:
     BroadcastLiveChannel<LocalSessionBroadcastMessage> | undefined;
   let mirrorChannel:
@@ -300,7 +294,7 @@
     string,
     { sourceKey: string; promise: Promise<void> }
   >();
-  const sessionRightNames = ["follower", "operator", "host"];
+  const sessionRoleNames = ["follower", "operator", "host"];
 
   const activeEntry = $derived(
     snapshot.plan.find(
@@ -377,18 +371,16 @@
       ? sessionSlideSection(snapshot.state, activeEntry?.id ?? "")
       : undefined,
   );
-  const canSetSong = $derived(
-    sessionRights.includes("operator") || sessionRights.includes("host"),
+  const sessionCapabilities = $derived(
+    sessionCapabilitiesFromRoles(sessionRoles),
   );
-  const canSetSlide = $derived(
-    sessionRights.includes("operator") || sessionRights.includes("host"),
+  const canSetSong = $derived(sessionCapabilities.canSetSong);
+  const canSetSlide = $derived(sessionCapabilities.canSetSong);
+  const canEditPlan = $derived(sessionCapabilities.canEditPlan);
+  const canOpenSessionActivity = $derived(
+    !isLocalSession && sessionRoles.includes("host"),
   );
-  const canEditPlan = $derived(sessionRights.includes("host"));
-  const canListParticipants = $derived(
-    !isLocalSession && sessionRights.includes("host"),
-  );
-  const canManageRights = $derived(sessionRights.includes("host"));
-  const canShare = $derived(!isLocalSession && sessionRights.includes("host"));
+  const canManageSession = $derived(sessionRoles.includes("host"));
   const canEditSong = $derived(
     Boolean(
       activeEntry &&
@@ -396,11 +388,10 @@
       (isLocalLibraryId(activeEntry.library)
         ? canEditLocalSongLibrary(activeEntry.library)
         : apiConfig?.superuser ||
-          apiConfig?.rights.server.includes("edit") ||
           hasLibraryRight(
-            apiConfig?.rights.libraries,
+            apiConfig?.roles.libraries,
             activeEntry.library,
-            "edit",
+            "editor",
           )),
     ),
   );
@@ -414,7 +405,7 @@
   const canCreateSession = $derived(
     Boolean(
       apiConfig?.superuser ||
-      apiConfig?.rights.server.includes("createSessions"),
+      apiConfig?.roles.server.includes("createSessions"),
     ),
   );
   const isViewingLive = $derived(
@@ -559,28 +550,6 @@
     songPage = nextPage;
   }
 
-  async function loadServerUrls() {
-    try {
-      const uiConfig = await loadUiConfig();
-      if (uiConfig.features.sessions === false) {
-        sessionsEnabled = false;
-        serverUrls = [];
-        selectedServerUrl = "";
-        return;
-      }
-      sessionsEnabled = true;
-      connectivityState.server = "online";
-      serverUrls = usableServerUrls(uiConfig.features.sessions.urls);
-      selectedServerUrl =
-        serverUrls.find((url) => !isLoopbackHostname(new URL(url).hostname)) ??
-        serverUrls[0] ??
-        "";
-    } catch (error) {
-      connectivityState.server = "offline";
-      console.error("Could not load server addresses", error);
-    }
-  }
-
   async function checkServerReachability() {
     try {
       await fetch(new URL("ui.json", location.href), { cache: "no-store" });
@@ -593,8 +562,6 @@
 
   async function refreshApiConfig(): Promise<ApiConfig> {
     apiConfig = await loadApiConfig();
-    currentDeviceId =
-      apiConfig.user?.id ?? apiConfig.device?.id ?? currentDeviceId;
     deviceName = apiConfig.user?.name ?? apiConfig.device?.label ?? deviceName;
     return apiConfig;
   }
@@ -602,7 +569,6 @@
   async function loadSessionRights(
     room: string,
   ): Promise<CurrentSessionRecord | false | undefined> {
-    if (!sessionsEnabled) return false;
     try {
       const response = await fetch("/api/sessions", {
         headers: {},
@@ -615,10 +581,9 @@
         title?: string;
         created: string;
         roles?: string[];
-        rights?: string[];
       }>;
       const session = sessions.find(({ id }) => id === room);
-      sessionRights = session?.roles ?? session?.rights ?? [];
+      sessionRoles = session?.roles ?? [];
       if (!session) {
         clearCurrentSession(room);
         return false;
@@ -628,7 +593,7 @@
         name:
           session.title ||
           m.sessionAt({ date: formatDateTime(session.created) }),
-        rights: sessionRights,
+        roles: sessionRoles,
       };
       if (!sessionEnded && !accessRevoked) {
         const refreshed = refreshCurrentSessionRecord(
@@ -649,7 +614,7 @@
     pendingPlanEditSent = false;
     sentPendingPlanEntries = undefined;
     makeCurrentAfterPlanEditEntryId = undefined;
-    sessionRights = [];
+    sessionRoles = [];
     participants = [];
     snapshot = { plan: [], state: null };
     viewedEntryId = "";
@@ -777,7 +742,7 @@
     if (accessRevoked || (sessionEnded && payload.type !== "ended")) return;
     if (payload.type === "created") {
       activeRoom = String(payload.room ?? "");
-      sessionRights = [...sessionRightNames];
+      sessionRoles = [...sessionRoleNames];
       if (activeRoom) {
         mirrorChannel?.close();
         mirrorChannel = openRemoteOfflineMirrorChannel(activeRoom);
@@ -825,7 +790,6 @@
       participants = Array.isArray(payload.participants)
         ? (payload.participants as LiveParticipant[])
         : [];
-      peopleRevision += 1;
     } else if (payload.type === "accessChanged") {
       if (activeRoom)
         void loadSessionRights(activeRoom).then((allowed) => {
@@ -868,9 +832,6 @@
       persistSnapshot();
       preloadPlanIfNeeded();
       message = m.planConflictNotice();
-    } else if (payload.type === "linksChanged") {
-      peopleRevision += 1;
-      linksRevision += 1;
     } else if (
       payload.type === "ended" ||
       isEndedJoinError(payload, joiningSession)
@@ -1151,7 +1112,6 @@
       await refreshApiConfig();
       deviceName =
         apiConfig?.user?.name ?? apiConfig?.device?.label ?? defaultGuestName();
-      currentDeviceId = apiConfig?.user?.id ?? apiConfig?.device?.id ?? "";
     } catch (cause) {
       console.error("Could not load device identity", cause);
       message = m.error();
@@ -1177,7 +1137,6 @@
           "device",
         );
         deviceName = device.name;
-        currentDeviceId = device.id;
       } catch {
         message = m.error();
         return;
@@ -1486,7 +1445,7 @@
       snapshot.plan,
       liveEntry?.id,
       song,
-      sessionRights,
+      sessionCapabilities,
     );
     if (!actions.addToPlan || (makeCurrentNow && !actions.addAndMakeCurrent))
       return;
@@ -1542,7 +1501,7 @@
   }
 
   function planRowActions(entry: SessionPlanEntry) {
-    return sessionPlanRowActions(entry, liveEntry?.id, sessionRights);
+    return sessionPlanRowActions(entry, liveEntry?.id, sessionCapabilities);
   }
 
   function removePlanEntry(id: string) {
@@ -1685,7 +1644,7 @@
   }
 
   async function endSession() {
-    if (sessionEnded || !canManageRights) return;
+    if (sessionEnded || !canManageSession) return;
     const confirmed = await confirmAction({
       title: m.endSession(),
       message: m.confirmEndSession(),
@@ -1833,7 +1792,7 @@
       return (
         sessionEnded ||
         accessRevoked ||
-        (sessionRights.length > 0 && (connected || snapshot.plan.length > 0))
+        (sessionRoles.length > 0 && (connected || snapshot.plan.length > 0))
       );
     },
     get canEdit() {
@@ -1848,48 +1807,20 @@
       return routeRoom;
     },
     get ready() {
-      return sessionEnded || accessRevoked || sessionRights.length > 0;
+      return sessionEnded || accessRevoked || sessionRoles.length > 0;
     },
     get ended() {
       return sessionEnded;
     },
-    get rights() {
-      return sessionRights;
-    },
-    get scope() {
-      return sessionScope;
-    },
     get participants() {
       return participants;
     },
-    get currentDeviceId() {
-      return currentDeviceId;
-    },
-    get canShare() {
-      return canShare;
-    },
-    get canListParticipants() {
-      return canListParticipants;
-    },
-    get canManageRights() {
-      return canManageRights;
+    get canOpen() {
+      return canOpenSessionActivity;
     },
     get message() {
       return message;
     },
-    get serverUrls() {
-      return serverUrls;
-    },
-    get selectedServerUrl() {
-      return selectedServerUrl;
-    },
-    get peopleRevision() {
-      return peopleRevision;
-    },
-    get linksRevision() {
-      return linksRevision;
-    },
-    selectServerUrl: (url) => (selectedServerUrl = url),
   });
 
   onMount(() => {
@@ -1902,7 +1833,6 @@
     const retryWhenVisible = () => {
       if (document.visibilityState === "visible") client?.retryNow();
     };
-    void loadServerUrls();
     window.addEventListener("keydown", handleKeyboard);
     window.addEventListener("online", retryConnection);
     document.addEventListener("visibilitychange", retryWhenVisible);
@@ -1911,7 +1841,6 @@
       const uiConfig = await loadUiConfig();
       if (isLocalSessionId(routeRoom)) {
         if (!uiConfig.features.localSessions) {
-          sessionsEnabled = false;
           await goto(resolve("/"));
           return;
         }
@@ -1972,7 +1901,7 @@
           const nextUrl = resolve("/session/[room]", { room: persisted.id });
           await goto(nextUrl, { replaceState: true });
         }
-        sessionRights = ["host"];
+        sessionRoles = ["host"];
         connected = true;
         planVersion = persisted.planVersion;
         localSongTexts = { ...persisted.songTexts };
@@ -1982,7 +1911,7 @@
           name:
             persisted.title ||
             m.sessionAt({ date: formatDateTime(persisted.createdAt) }),
-          rights: [...LOCAL_SESSION_RIGHTS],
+          roles: [...LOCAL_SESSION_ROLES],
         });
         if (appLinkParams(page.url.hash).get("follow") === "1")
           following = true;
@@ -2011,7 +1940,6 @@
         return;
       }
       if (uiConfig.features.sessions === false) {
-        sessionsEnabled = false;
         await goto(resolve("/"));
         return;
       }
@@ -2031,7 +1959,6 @@
         await loadSessionSong();
       }
       if (disposed) return;
-      currentDeviceId = "";
       deviceName =
         localStorage.getItem("musicociel.deviceName") ?? defaultGuestName();
       const socketUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
@@ -2216,7 +2143,6 @@
       {canSetSong}
       plan={snapshot.plan}
       liveEntryId={liveEntry?.id}
-      rights={sessionEnded ? [] : sessionRights}
       makeCurrentDisabled={!connected}
       onAddToPlan={(song) => addSearchSongToPlan(song)}
       onAddAndMakeCurrent={(song) => addSearchSongToPlan(song, true)}
@@ -2285,17 +2211,6 @@
                 : sessionMaxSlideLines(snapshot.state)}
             </output>
           </StepperControl>
-          {#if canManageRights && !sessionEnded && sessionScope}
-            <!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
-            <!-- eslint-disable svelte/no-navigation-without-resolve -->
-            <a
-              class="inline-flex min-h-10 items-center justify-center rounded-lg border border-neutral-200 px-3 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
-              href={`/auth/access/${encodeURIComponent(sessionScope)}`}
-            >
-              {m.manageAccess()}
-            </a>
-            <!-- eslint-enable svelte/no-navigation-without-resolve -->
-          {/if}
         </div>
       </section>
     {/if}
@@ -2473,14 +2388,14 @@
       onSaveAsSetlist={snapshot.plan.length > 0
         ? () => void saveAsSetlist?.open()
         : undefined}
-      onManage={(canShare || canListParticipants) && !sessionEnded
+      onManage={canOpenSessionActivity && !sessionEnded
         ? () =>
             void goto(resolve("/session/[room]/manage", { room: routeRoom }))
         : undefined}
-      accessHref={canManageRights && !sessionEnded && sessionScope
+      accessHref={canManageSession && !sessionEnded && sessionScope
         ? `/auth/access/${encodeURIComponent(sessionScope)}`
         : undefined}
-      onEndSession={canManageRights && !sessionEnded ? endSession : undefined}
+      onEndSession={canManageSession && !sessionEnded ? endSession : undefined}
     />
     <SongMetadataDrawer
       open={metadataOpen && Boolean(activeEntry)}

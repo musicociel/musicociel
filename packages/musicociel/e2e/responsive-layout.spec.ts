@@ -9,7 +9,7 @@ import {
   openSessionPanel,
   startSession,
   gotoApp,
-  openSessionShare,
+  openSessionActivity,
   closeSessionPanel,
   createGuestPassFromUi,
 } from "./helpers.js";
@@ -463,8 +463,8 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await capture("session-plan-key-capo");
   await page.keyboard.press("Escape");
-  await openSessionShare(page);
-  await capture("session-share");
+  await openSessionActivity(page);
+  await capture("session-activity");
   await createGuestPassFromUi(page, {
     label: "Small phone guest",
     role: "follower",
@@ -474,7 +474,6 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toBeVisible();
   await capture("session-share-dialog");
   await gotoApp(page, appUrl(server.localUrl, `/session/${activeRoom}/manage`));
-  await page.getByRole("tab", { name: "People", exact: true }).click();
   await capture("session-people");
   await closeSessionPanel(page);
   await page.getByRole("button", { name: "Search", exact: true }).click();

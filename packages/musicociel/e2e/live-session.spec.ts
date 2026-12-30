@@ -20,8 +20,8 @@ import {
   gotoApp,
   expectAppUrl,
   answerConfirmDialog,
-  openSessionShare,
-  closeSessionShare,
+  openSessionActivity,
+  closeSessionActivity,
 } from "./helpers.js";
 
 test("empty sessions reset key and capo before the first song", async ({
@@ -41,7 +41,7 @@ test("empty sessions reset key and capo before the first song", async ({
     .click();
   await expect(
     page.getByRole("link", { name: "Manage access", exact: true }),
-  ).toHaveAttribute("href", /^\/auth\/access\/session%3A[^/]+$/u);
+  ).toHaveCount(0);
   const key = page.getByRole("combobox", { name: "Key", exact: true });
   const capo = page.locator('[data-control-value="capo"]');
   await page.getByRole("button", { name: "Key +1", exact: true }).click();
@@ -59,6 +59,9 @@ test("empty sessions reset key and capo before the first song", async ({
 
   await page.getByRole("button", { name: "Hide display settings" }).click();
   await openSessionPanel(page);
+  await expect(
+    page.getByRole("link", { name: "Manage access", exact: true }),
+  ).toHaveAttribute("href", /^\/auth\/access\/session%3A[^/]+$/u);
   await page.getByRole("button", { name: "Add song", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   await search
@@ -286,7 +289,7 @@ test("live song and slide controls update followers", async ({
       .getByRole("button", { name: "Display settings", exact: true })
       .click();
 
-    await openSessionShare(leader);
+    await openSessionActivity(leader);
     const followLink = await createGuestPass(leader, {
       label: "E2E live follow",
       roles: ["follower"],
@@ -295,7 +298,7 @@ test("live song and slide controls update followers", async ({
       label: "E2E live slides",
       roles: ["operator"],
     });
-    await closeSessionShare(leader);
+    await closeSessionActivity(leader);
     const followerContext = await browser.newContext({
       serviceWorkers: "allow",
       viewport: desktopViewport,
@@ -1034,7 +1037,7 @@ test("the session header sync button follows the live song after browsing", asyn
     .toBe(true);
 });
 
-test("a setSong and setSlide grant remains usable immediately after swipes", async ({
+test("an operator grant remains usable immediately after swipes", async ({
   browser,
   page,
   server,
@@ -1051,12 +1054,12 @@ test("a setSong and setSlide grant remains usable immediately after swipes", asy
   );
   await openSessionPanel(page);
   await addSongToSessionPlan(page, "Swing Low");
-  await openSessionShare(page);
+  await openSessionActivity(page);
   const songAndSlideLink = await createGuestPass(page, {
     label: "E2E song and slide control",
     roles: ["operator"],
   });
-  await closeSessionShare(page);
+  await closeSessionActivity(page);
   expect(songAndSlideLink.grants).toEqual(
     expect.arrayContaining([
       expect.objectContaining({

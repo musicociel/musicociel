@@ -103,8 +103,7 @@
       const config = await loadApiConfig();
       canEdit = Boolean(
         config.superuser ||
-        config.rights.server.includes("edit") ||
-        hasLibraryRight(config.rights.libraries, library, "edit"),
+        hasLibraryRight(config.roles.libraries, library, "editor"),
       );
       if (!canEdit) {
         message = m.forbidden();
