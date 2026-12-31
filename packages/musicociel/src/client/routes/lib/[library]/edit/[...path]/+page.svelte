@@ -112,7 +112,7 @@
       const libraries = (await fetch("/api/libraries").then((response) =>
         response.json(),
       )) as LibraryHead[];
-      baseCommit = libraries.find((item) => item.name === library)?.head ?? "";
+      baseCommit = libraries.find((item) => item.id === library)?.head ?? "";
       if (!baseCommit) throw new Error(m.error());
       if (!creating) {
         path = routePath;

@@ -148,6 +148,7 @@ export async function publishSite(
   const seenNames = new Set<string>();
   const libraries: PublishedLibrary[] = [];
   const manifestEntries: Array<{
+    id: string;
     name: string;
     head: string;
     public: boolean;
@@ -275,6 +276,7 @@ export async function publishSite(
       setlists: scan.setlists.length,
     });
     manifestEntries.push({
+      id: name,
       name,
       head: version,
       public: true,

@@ -1,5 +1,6 @@
 import { BroadcastLiveChannel } from "@musicociel/live/client";
 import type { SessionPlanEntry, SessionState } from "../../protocol/index.js";
+import { v4 as randomUuidV4 } from "uuid";
 
 export const LOCAL_SESSION_PREFIX = "local:";
 export const LOCAL_SONG_COMMIT = "local";
@@ -35,20 +36,6 @@ export type RemoteOfflineMirrorMessage = {
 
 export function songTextKey(library: string, path: string): string {
   return `${library}\0${path}`;
-}
-
-function randomLocalId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.getRandomValues === "function"
-  ) {
-    const bytes = new Uint8Array(4);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  return Math.floor(Math.random() * 0xffffffff)
-    .toString(16)
-    .padStart(8, "0");
 }
 
 function readAll(
@@ -104,7 +91,7 @@ export function createLocalSession(
   },
   storage: Storage | undefined = globalThis.localStorage,
 ): PersistedLocalSession {
-  const id = options?.id ?? `${LOCAL_SESSION_PREFIX}${randomLocalId()}`;
+  const id = options?.id ?? `${LOCAL_SESSION_PREFIX}${randomUuidV4()}`;
   const session: PersistedLocalSession = {
     id,
     title: options?.title ?? "",

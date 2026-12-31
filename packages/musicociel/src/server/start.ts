@@ -1,7 +1,7 @@
 import { createServer as createHttpServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import { homedir } from "node:os";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -45,7 +45,6 @@ import {
   diffEntityChanges,
   formatEntityJson,
   patFromAuthHeader,
-  readJsonEntities,
   sessionTokenFromCookie,
   type AdminFileStore,
   type AuthEngine,
@@ -102,7 +101,6 @@ import {
 import {
   archiveLibraryFolder,
   markLibraryFolder,
-  renameLibraryFolder,
   restoreLibraryFolders,
 } from "./library-folders.js";
 import { mergeUiConfig, type ServerUiOverride } from "../protocol/ui-config.js";
@@ -141,7 +139,6 @@ import { createSmtpMailer, mailConfigured, type Mailer } from "./mailer.js";
 import {
   createPeerSyncService,
   createPeerAuthenticator,
-  peerLibraryVersion,
   type PeerManifest,
   type PeerSyncService,
   type PeerSyncStatus,
@@ -175,8 +172,8 @@ export interface LibraryConfig {
 }
 
 interface ManagedLibrary {
+  id: string;
   name: string;
-  createdAt: string;
 }
 
 type DisplayMode = "projector" | "obs";
@@ -188,7 +185,7 @@ interface DisplaysFile {
 
 interface LibraryMetadata {
   source: "cli" | "managed";
-  createdAt?: string;
+  name: string;
 }
 
 export interface PlanRefresh {
@@ -313,36 +310,55 @@ function normalizeCliLibraries(config: ServerConfig): LibraryConfig[] {
   return [];
 }
 
+function newLibraryId(existing: ReadonlySet<string>): string {
+  for (;;) {
+    const id = randomUUID();
+    if (!existing.has(id.toLowerCase())) return id;
+  }
+}
+
 async function loadManagedLibraries(store: AdminFileStore): Promise<{
   libraries: ManagedLibrary[];
   saved: Map<string, string>;
 }> {
-  const rawItems = await readJsonEntities<unknown>(store, "libraries");
+  const paths = (await store.list("libraries")).filter((path) =>
+    path.endsWith(".json"),
+  );
   const libraries: ManagedLibrary[] = [];
-  for (const item of rawItems) {
+  const saved = new Map<string, string>();
+  for (const path of paths) {
+    const raw = await store.read(path);
+    if (raw === undefined) continue;
+    let item: unknown;
+    try {
+      item = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    saved.set(path, raw);
     if (
       !item ||
       typeof item !== "object" ||
       !("name" in item) ||
       typeof item.name !== "string" ||
       !validLibraryName(item.name) ||
-      !("createdAt" in item) ||
-      typeof item.createdAt !== "string" ||
-      !Number.isFinite(Date.parse(item.createdAt))
+      !("id" in item) ||
+      typeof item.id !== "string" ||
+      !validLibraryName(item.id)
     )
       throw new Error("Managed library file contains an invalid library");
     libraries.push({
+      id: item.id,
       name: item.name,
-      createdAt: item.createdAt,
     });
   }
   assertUniqueLibraryNames(libraries);
-  const saved = new Map(
-    libraries.map((lib) => [
-      `libraries/${lib.name}.json`,
-      formatEntityJson(lib),
-    ]),
-  );
+  assertUniqueLibraryIds(libraries);
+  libraries.sort((a, b) => {
+    const [left, right] = [a.name.toLowerCase(), b.name.toLowerCase()];
+    if (left !== right) return left < right ? -1 : 1;
+    return a.id < b.id ? -1 : a.id === b.id ? 0 : 1;
+  });
   return { libraries, saved };
 }
 
@@ -355,7 +371,7 @@ async function saveManagedLibraries(
     "libraries",
     saved,
     libraries,
-    (lib) => lib.name,
+    (lib) => lib.id,
   );
   if (diff.changes.length === 0) return saved;
   await store.commit(diff.changes, "Update managed libraries");
@@ -413,6 +429,16 @@ function assertUniqueLibraryNames(libraries: Array<{ name: string }>): void {
     if (names.has(normalized))
       throw new Error(`Duplicate library name: ${library.name}`);
     names.add(normalized);
+  }
+}
+
+function assertUniqueLibraryIds(libraries: Array<{ id: string }>): void {
+  const ids = new Set<string>();
+  for (const library of libraries) {
+    const normalized = library.id.toLowerCase();
+    if (ids.has(normalized))
+      throw new Error(`Duplicate library id: ${library.id}`);
+    ids.add(normalized);
   }
 }
 
@@ -786,20 +812,29 @@ export async function startServer(
     ({ name }) => !hiddenByCliLibrary(name),
   );
   const libraryConfigs = [
-    ...cliLibraryConfigs,
-    ...openedManagedLibraries.map((library) => ({
+    ...cliLibraryConfigs.map((library) => ({
+      id: library.name,
       name: library.name,
-      path: join(realDataDir, "libraries", library.name),
+      path: library.path,
+    })),
+    ...openedManagedLibraries.map((library) => ({
+      id: library.id,
+      name: library.name,
+      path: join(realDataDir, "libraries", library.id),
     })),
   ];
   assertUniqueLibraryNames(libraryConfigs);
+  assertUniqueLibraryIds(libraryConfigs);
   const libraryMetadata = new Map<string, LibraryMetadata>();
   for (const library of cliLibraryConfigs)
-    libraryMetadata.set(library.name, { source: "cli" });
-  for (const library of openedManagedLibraries)
     libraryMetadata.set(library.name, {
+      source: "cli",
+      name: library.name,
+    });
+  for (const library of openedManagedLibraries)
+    libraryMetadata.set(library.id, {
       source: "managed",
-      createdAt: library.createdAt,
+      name: library.name,
     });
   await restoreLibraryFolders(
     realDataDir,
@@ -807,11 +842,13 @@ export async function startServer(
     libraryFolderOptions,
   );
   for (const library of libraryConfigs) {
+    if (!validLibraryName(library.id))
+      throw new Error(`Invalid library id: ${library.id}`);
     if (!validLibraryName(library.name))
       throw new Error(`Invalid library name: ${library.name}`);
     await mkdir(library.path, { recursive: true });
     const realLibraryPath = await realpath(library.path);
-    if (libraryMetadata.get(library.name)?.source === "managed") {
+    if (libraryMetadata.get(library.id)?.source === "managed") {
       if (resolve(realLibraryPath) !== resolve(library.path))
         throw new Error(
           `Managed library "${library.name}" must use its data directory path`,
@@ -1104,9 +1141,13 @@ export async function startServer(
           locale,
         ),
       })),
-      ...[...libraries.keys()].map((name) => ({
-        scope: libraryScope(name),
-        label: musicocielScopeLabel(libraryScope(name), name, locale),
+      ...[...libraries.keys()].map((id) => ({
+        scope: libraryScope(id),
+        label: musicocielScopeLabel(
+          libraryScope(id),
+          libraryMetadata.get(id)?.name ?? id,
+          locale,
+        ),
       })),
       ...live
         .listRooms(() => true)
@@ -1227,13 +1268,13 @@ export async function startServer(
   const libraries = new Map<string, GitWorkingCopy>();
   const openedLibraries = await Promise.all(
     libraryConfigs.map(async (library) => {
-      const createdAt = libraryMetadata.get(library.name)?.createdAt;
-      const options = createdAt
+      const managed = libraryMetadata.get(library.id)?.source === "managed";
+      const options = managed
         ? { init: true, standalone: true, parseLfsPointer }
         : { init: true, parseLfsPointer };
       const workingCopy = await openWorkingCopy(library.path, options);
-      if (createdAt) await markLibraryFolder(library.path, createdAt);
-      return [library.name, workingCopy] as const;
+      if (managed) await markLibraryFolder(library.path, library.id);
+      return [library.id, workingCopy] as const;
     }),
   );
   for (const [name, workingCopy] of openedLibraries)
@@ -1670,63 +1711,63 @@ export async function startServer(
     const index = stopWatching.indexOf(stop);
     if (index >= 0) stopWatching.splice(index, 1);
   }
-  /** Opens, renames or archives managed libraries to match the admin repository. */
+  /** Opens or archives managed libraries to match the admin repository. */
   async function reconcileManagedLibraries(): Promise<void> {
     const loaded = await loadManagedLibraries(adminStore);
     managedLibraries = loaded.libraries;
     savedManagedLibraries = loaded.saved;
     const librariesRoot = join(realDataDir, "libraries");
-    const moved: { from: string; to?: string }[] = [];
-    for (const [name, meta] of [...libraryMetadata]) {
+    const removed: string[] = [];
+    for (const [id, meta] of [...libraryMetadata]) {
       if (meta.source !== "managed") continue;
-      // The creation date identifies a library: a sync can rename it, or
-      // replace it by another library of the same name.
-      const current = managedLibraries.find(
-        (library) => library.createdAt === meta.createdAt,
-      );
-      if (current?.name === name) continue;
-      stopWatchingLibrary(name);
-      libraries.delete(name);
-      libraryMetadata.delete(name);
-      lfsStores.delete(name);
-      moved.push({ from: name, ...(current ? { to: current.name } : {}) });
-    }
-    for (const { from, to } of moved) {
-      if (!to) {
-        await archiveLibraryFolder(realDataDir, from);
+      const current = managedLibraries.find((library) => library.id === id);
+      if (current && !hiddenByCliLibrary(current.name)) {
+        // Renames only update display metadata: folders, scopes and references keep the id.
+        meta.name = current.name;
         continue;
       }
-      lfsStores.delete(to);
-      await renameLibraryFolder(realDataDir, from, to, libraryFolderOptions);
+      stopWatchingLibrary(id);
+      if (current) {
+        // A `--lib` library hides a managed one of the same display name without deleting it.
+        libraries.delete(id);
+        libraryMetadata.delete(id);
+        lfsStores.delete(id);
+        continue;
+      }
+      libraries.delete(id);
+      libraryMetadata.delete(id);
+      lfsStores.delete(id);
+      removed.push(id);
     }
+    for (const id of removed) await archiveLibraryFolder(realDataDir, id);
     await restoreLibraryFolders(
       realDataDir,
       managedLibraries,
       libraryFolderOptions,
     );
-    for (const { name, createdAt } of managedLibraries) {
+    for (const { id, name } of managedLibraries) {
       if (hiddenByCliLibrary(name)) continue;
-      if (!libraries.has(name)) {
-        const path = join(librariesRoot, name);
+      if (!libraries.has(id)) {
+        const path = join(librariesRoot, id);
         const library = await openWorkingCopy(path, {
           init: true,
           standalone: true,
           parseLfsPointer,
         });
-        await markLibraryFolder(path, createdAt);
+        await markLibraryFolder(path, id);
         const stop = await library.watch((commit) => {
-          void scheduleLibraryRefresh(name, commit).catch(() => undefined);
+          void scheduleLibraryRefresh(id, commit).catch(() => undefined);
         });
         stopWatching.push(stop);
-        stopWatchingByLibrary.set(name, stop);
-        libraries.set(name, library);
-        void scheduleLibraryRefresh(name, await library.head()).catch(
+        stopWatchingByLibrary.set(id, stop);
+        libraries.set(id, library);
+        void scheduleLibraryRefresh(id, await library.head()).catch(
           () => undefined,
         );
       }
-      libraryMetadata.set(name, {
+      libraryMetadata.set(id, {
         source: "managed",
-        createdAt,
+        name,
       });
     }
   }
@@ -1976,14 +2017,14 @@ export async function startServer(
         await applyAdminChanges();
         const adminHead = await adminStore.head();
         const libEntries: PeerManifest["libraries"] = [];
-        for (const name of libraries.keys()) {
-          const lib = peerSyncedLibrary(name);
+        for (const id of libraries.keys()) {
+          const lib = peerSyncedLibrary(id);
           if (!lib) continue;
-          const metadata = libraryMetadata.get(name);
+          const metadata = libraryMetadata.get(id);
           libEntries.push({
-            name,
+            id,
+            name: metadata?.name ?? id,
             head: await lib.head(),
-            ...(metadata?.createdAt ? { createdAt: metadata.createdAt } : {}),
           });
         }
         writeJson(res, 200, { adminHead, libraries: libEntries });
@@ -2002,20 +2043,14 @@ export async function startServer(
         if (!handled) writeJson(res, 404, { error: "not_found" });
         return;
       }
-      const libGitMatch =
-        /^\/api\/peer\/git\/libraries\/([^/]+)\/([^/]+)\/(.+)$/u.exec(
-          url.pathname,
-        );
+      const libGitMatch = /^\/api\/peer\/git\/libraries\/([^/]+)\/(.+)$/u.exec(
+        url.pathname,
+      );
       if (libGitMatch) {
         const libName = decodeURIComponent(libGitMatch[1] ?? "");
-        const version = decodeURIComponent(libGitMatch[2] ?? "");
-        const subPath = libGitMatch[3] ?? "";
+        const subPath = libGitMatch[2] ?? "";
         const library = peerSyncedLibrary(libName);
-        // The library may have been replaced since the peer read the manifest.
-        if (
-          !library ||
-          version !== peerLibraryVersion(libraryMetadata.get(libName) ?? {})
-        ) {
+        if (!library) {
           writeJson(res, 404, { error: "not_found" });
           return;
         }
@@ -2023,7 +2058,7 @@ export async function startServer(
           const store = await lfsStoreFor(libName);
           const handled = await handleLfsHttp(store, req, res, {
             subPath: subPath.slice("info/lfs/".length),
-            baseUrl: `${requestOriginOf(req)}/api/peer/git/libraries/${encodeURIComponent(libName)}/${encodeURIComponent(version)}/info/lfs`,
+            baseUrl: `${requestOriginOf(req)}/api/peer/git/libraries/${encodeURIComponent(libName)}/info/lfs`,
             canDownload: true,
             canUpload: true,
             onUploadComplete: () => {
@@ -2471,14 +2506,15 @@ export async function startServer(
       const result = await Promise.all(
         [...libraries]
           .filter(([name]) => libraryRightsFor(principal, name).viewer)
-          .map(async ([name, library]) => {
-            const metadata = libraryMetadata.get(name)!;
+          .map(async ([id, library]) => {
+            const metadata = libraryMetadata.get(id)!;
             return {
-              name,
+              id,
+              name: metadata.name,
               head: await library.head(),
               source: metadata.source,
-              public: anonymousLibraryViewer(name),
-              rights: libraryRightsFor(principal, name),
+              public: anonymousLibraryViewer(id),
+              rights: libraryRightsFor(principal, id),
             };
           }),
       );
@@ -2516,19 +2552,29 @@ export async function startServer(
       const name = payload.name;
       const isPublic = payload.public === true;
       await withLibraryMutationLock(async () => {
+        await reconcileManagedLibraries();
         if (
-          [...libraryMetadata.keys()].some(
-            (existing) => existing.toLowerCase() === name.toLowerCase(),
+          [...libraryMetadata.values()].some(
+            (existing) => existing.name.toLowerCase() === name.toLowerCase(),
+          ) ||
+          managedLibraries.some(
+            (existing) => existing.name.toLowerCase() === name.toLowerCase(),
           )
         ) {
           writeJson(res, 409, { error: "exists" });
           return;
         }
+        const id = newLibraryId(
+          new Set([
+            ...libraryMetadata.keys(),
+            ...managedLibraries.map((library) => library.id),
+          ]),
+        );
         const librariesRoot = join(realDataDir, "libraries");
         await mkdir(librariesRoot, { recursive: true });
         if (resolve(await realpath(librariesRoot)) !== resolve(librariesRoot))
           throw new Error("Managed library directory must be inside data dir");
-        const libraryPath = join(librariesRoot, name);
+        const libraryPath = join(librariesRoot, id);
         try {
           await mkdir(libraryPath);
         } catch (error) {
@@ -2548,24 +2594,24 @@ export async function startServer(
           });
           const createdHead = await library.head();
           stop = await library.watch((commit) => {
-            void scheduleLibraryRefresh(name, commit).catch(() => undefined);
+            void scheduleLibraryRefresh(id, commit).catch(() => undefined);
           });
           const record: ManagedLibrary = {
+            id,
             name,
-            createdAt: new Date().toISOString(),
           };
-          await markLibraryFolder(libraryPath, record.createdAt);
+          await markLibraryFolder(libraryPath, record.id);
           const next = [...managedLibraries, record];
           const saved = await saveManagedLibraries(
             adminStore,
             savedManagedLibraries,
             next,
           );
-          // A sync that isn't loaded yet can hold another library of that name.
-          const kept = await adminStore.read(`libraries/${name}.json`);
+          // A concurrent sync can theoretically have written another library at this id.
+          const kept = await adminStore.read(`libraries/${id}.json`);
           if (
-            (JSON.parse(kept ?? "{}") as Partial<ManagedLibrary>).createdAt !==
-            record.createdAt
+            (JSON.parse(kept ?? "{}") as Partial<ManagedLibrary>).id !==
+            record.id
           ) {
             stop();
             await rm(libraryPath, { recursive: true, force: true });
@@ -2574,15 +2620,15 @@ export async function startServer(
           }
           savedManagedLibraries = saved;
           managedLibraries = next;
-          libraries.set(record.name, library);
-          libraryMetadata.set(record.name, {
+          libraries.set(record.id, library);
+          libraryMetadata.set(record.id, {
             source: "managed",
-            createdAt: record.createdAt,
+            name: record.name,
           });
           if (principal.user) {
             await auth.grantSystem(
               userSubject(principal.user.id),
-              libraryScope(record.name),
+              libraryScope(record.id),
               ["owner"],
             );
           }
@@ -2590,16 +2636,16 @@ export async function startServer(
             await auth.setSubjectGrant(
               principal,
               "anonymous",
-              libraryScope(record.name),
+              libraryScope(record.id),
               ["viewer"],
             );
           }
           stopWatching.push(stop);
-          stopWatchingByLibrary.set(record.name, stop);
-          void scheduleLibraryRefresh(record.name, createdHead).catch(
+          stopWatchingByLibrary.set(record.id, stop);
+          void scheduleLibraryRefresh(record.id, createdHead).catch(
             () => undefined,
           );
-          writeJson(res, 201, { name: record.name });
+          writeJson(res, 201, { id: record.id, name: record.name });
         } catch (error) {
           stop?.();
           await rm(libraryPath, { recursive: true, force: true });
@@ -2615,9 +2661,9 @@ export async function startServer(
       libraryRouteParts.length === 3 &&
       (req.method === "PATCH" || req.method === "DELETE")
     ) {
-      let name: string;
+      let id: string;
       try {
-        name = decodeURIComponent(libraryRouteParts[2]!);
+        id = decodeURIComponent(libraryRouteParts[2]!);
       } catch {
         writeJson(res, 400, { error: "invalid_name" });
         return;
@@ -2629,31 +2675,41 @@ export async function startServer(
         return;
       }
       const isLibraryOwner = () =>
-        auth.can(principal, libraryScope(name), "owner");
+        auth.can(principal, libraryScope(id), "owner");
       if (!isLibraryOwner()) {
         writeJson(res, 403, { error: "forbidden" });
         return;
       }
       let requestedPublic: boolean | undefined;
+      let requestedName: string | undefined;
       if (req.method === "PATCH") {
         const payload = await requestObject(req);
         if (
           !payload ||
-          Object.keys(payload).some((key) => key !== "public") ||
-          typeof payload.public !== "boolean"
+          Object.keys(payload).some(
+            (key) => key !== "public" && key !== "name",
+          ) ||
+          ("public" in payload && typeof payload.public !== "boolean") ||
+          ("name" in payload && typeof payload.name !== "string") ||
+          (!("public" in payload) && !("name" in payload))
         ) {
           writeJson(res, 400, { error: "invalid_request" });
           return;
         }
-        requestedPublic = payload.public;
+        if ("name" in payload && !validLibraryName(payload.name as string)) {
+          writeJson(res, 400, { error: "invalid_name" });
+          return;
+        }
+        requestedPublic = payload.public as boolean | undefined;
+        requestedName = payload.name as string | undefined;
       }
       await withLibraryMutationLock(async () => {
-        // A sync may have replaced the library while waiting for the lock.
+        await reconcileManagedLibraries();
         if (!isLibraryOwner()) {
           writeJson(res, 403, { error: "forbidden" });
           return;
         }
-        const metadata = libraryMetadata.get(name);
+        const metadata = libraryMetadata.get(id);
         if (!metadata) {
           writeJson(res, 404, { error: "not_found" });
           return;
@@ -2663,28 +2719,58 @@ export async function startServer(
           return;
         }
         if (req.method === "PATCH") {
-          await auth.setSubjectGrant(
-            principal,
-            "anonymous",
-            libraryScope(name),
-            requestedPublic ? ["viewer"] : [],
-          );
+          if (requestedName && requestedName !== metadata.name) {
+            if (
+              [...libraryMetadata].some(
+                ([otherId, other]) =>
+                  otherId !== id &&
+                  other.name.toLowerCase() === requestedName!.toLowerCase(),
+              ) ||
+              managedLibraries.some(
+                (other) =>
+                  other.id !== id &&
+                  other.name.toLowerCase() === requestedName!.toLowerCase(),
+              )
+            ) {
+              writeJson(res, 409, { error: "exists" });
+              return;
+            }
+            const next = managedLibraries.map((item) =>
+              item.id === id ? { ...item, name: requestedName! } : item,
+            );
+            savedManagedLibraries = await saveManagedLibraries(
+              adminStore,
+              savedManagedLibraries,
+              next,
+            );
+            managedLibraries = next;
+            metadata.name = requestedName;
+          }
+          if (requestedPublic !== undefined) {
+            await auth.setSubjectGrant(
+              principal,
+              "anonymous",
+              libraryScope(id),
+              requestedPublic ? ["viewer"] : [],
+            );
+          }
           writeJson(res, 200, {
-            name,
-            public: anonymousLibraryViewer(name),
+            id,
+            name: metadata.name,
+            public: anonymousLibraryViewer(id),
           });
           return;
         }
-        const library = libraries.get(name);
+        const library = libraries.get(id);
         if (!library) {
           writeJson(res, 404, { error: "not_found" });
           return;
         }
         const previous = managedLibraries;
-        const next = previous.filter((item) => item.name !== name);
-        libraries.delete(name);
-        libraryMetadata.delete(name);
-        lfsStores.delete(name);
+        const next = previous.filter((item) => item.id !== id);
+        libraries.delete(id);
+        libraryMetadata.delete(id);
+        lfsStores.delete(id);
         let persisted = false;
         try {
           savedManagedLibraries = await saveManagedLibraries(
@@ -2694,10 +2780,10 @@ export async function startServer(
           );
           managedLibraries = next;
           persisted = true;
-          await auth.removeScope(`library:${name}`);
+          await auth.removeScope(`library:${id}`);
         } catch (error) {
-          libraries.set(name, library);
-          libraryMetadata.set(name, metadata);
+          libraries.set(id, library);
+          libraryMetadata.set(id, metadata);
           if (persisted) {
             managedLibraries = previous;
             savedManagedLibraries = await saveManagedLibraries(
@@ -2714,15 +2800,13 @@ export async function startServer(
           }
           throw error;
         }
-        stopWatchingLibrary(name);
-        await archiveLibraryFolder(realDataDir, name).catch(
-          (error: unknown) => {
-            console.error(
-              `Could not archive removed library "${name}"; retrying at the next start`,
-              error,
-            );
-          },
-        );
+        stopWatchingLibrary(id);
+        await archiveLibraryFolder(realDataDir, id).catch((error: unknown) => {
+          console.error(
+            `Could not archive removed library "${id}"; retrying at the next start`,
+            error,
+          );
+        });
         res.writeHead(204).end();
       });
       return;
@@ -3158,28 +3242,19 @@ export async function startServer(
       token: peerConfig.token,
       syncIntervalSec: peerConfig.syncIntervalSec ?? 60,
       adminDir: adminStore.dir,
-      getLibrary: ({ name, createdAt }) => {
-        const local = libraryMetadata.get(name)?.createdAt;
-        // `--lib` libraries have no creation date: their name identifies them.
-        if (
-          local !== undefined &&
-          createdAt !== undefined &&
-          local !== createdAt
-        ) {
-          return undefined;
-        }
-        const library = peerSyncedLibrary(name);
+      getLibrary: ({ id }) => {
+        const library = peerSyncedLibrary(id);
         if (!library) return undefined;
         return {
           dir: library.dir,
           head: () => library.head(),
-          lfsStore: () => lfsStoreFor(name),
+          lfsStore: () => lfsStoreFor(id),
         };
       },
       applyAdminChanges,
-      onLibraryUpdated: async (name, result) => {
-        announcedCommits.set(name, result.head);
-        await scheduleLibraryRefresh(name, result.head);
+      onLibraryUpdated: async (id, result) => {
+        announcedCommits.set(id, result.head);
+        await scheduleLibraryRefresh(id, result.head);
       },
     });
     adminStore.onCommit(() => peerSync?.scheduleSync());
@@ -3404,7 +3479,7 @@ export function cliUsageText(): string {
     "  musicociel publish [source...] --out <dir>        Build a static site",
     "",
     "Without a CLI library, the server starts empty. Add managed libraries in",
-    "the web interface; their paths are created under data/libraries/<name>.",
+    "the web interface; their paths are created under data/libraries/<id>.",
     "Library names use letters, numbers, hyphens, and underscores.",
   ].join("\n");
 }

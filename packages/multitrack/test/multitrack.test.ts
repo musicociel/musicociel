@@ -256,7 +256,9 @@ describe("multitrack model helpers", () => {
     expect(formatTime(-5)).toBe("0:00");
     expect(normalizeTrackName("  Vocals  ", "Track 1")).toBe("Vocals");
     expect(normalizeTrackName("   ", "Track 1")).toBe("Track 1");
-    expect(newTrackId()).toMatch(/^[a-z0-9]{10}$/);
+    expect(newTrackId()).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    );
   });
 });
 

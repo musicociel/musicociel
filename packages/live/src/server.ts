@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -432,7 +432,7 @@ export async function createLiveServer(
 
   async function participantFor(principal: unknown): Promise<LiveParticipant> {
     const supplied = options.participantOf?.(principal) ?? {
-      id: `guest-${idToken(9)}`,
+      id: `guest-${randomUUID()}`,
       name: "Guest",
     };
     if (!supplied.id || !supplied.name)
@@ -739,7 +739,7 @@ export async function createLiveServer(
         error(socket, "forbidden", "This principal cannot create live rooms");
         return;
       }
-      const roomId = idToken(9);
+      const roomId = randomUUID();
       try {
         await options.onCreate?.(principal, roomId);
         if (!(await permitted(principal, roomId, "join"))) {

@@ -106,12 +106,13 @@ test("transparent single-URL failover between primary and local peer preserves l
     });
     expect(loginRes.status).toBe(200);
     const adminCookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
-    await fetch(`${primaryUrl}/api/libraries`, {
+    const createLib = await fetch(`${primaryUrl}/api/libraries`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie },
       body: JSON.stringify({ name: "songs", public: false }),
     });
-    await fetch(`${primaryUrl}/api/libraries/songs/files/grace.cho`, {
+    const { id: libraryId } = (await createLib.json()) as { id: string };
+    await fetch(`${primaryUrl}/api/libraries/${libraryId}/files/grace.cho`, {
       method: "PUT",
       headers: { "Content-Type": "text/plain", Cookie: adminCookie },
       body: "{title: Amazing Grace}\n\n[G]Amazing grace how sweet the sound\n",
@@ -150,7 +151,7 @@ test("transparent single-URL failover between primary and local peer preserves l
     });
     expect(loginStatus).toBe(200);
 
-    await gotoApp(page, appUrl(proxy.url, "/lib/songs/song/grace.cho"));
+    await gotoApp(page, appUrl(proxy.url, `/lib/${libraryId}/song/grace.cho`));
     await expect(
       page.getByText("Amazing grace how sweet the sound"),
     ).toBeVisible({ timeout: 15_000 });
@@ -164,14 +165,14 @@ test("transparent single-URL failover between primary and local peer preserves l
     ).toBeVisible({ timeout: 15_000 });
 
     // Verify browser is still authenticated on local without re-logging in, and edit the song.
-    const editStatus = await page.evaluate(async () => {
-      const put = await fetch("/api/libraries/songs/files/grace.cho", {
+    const editStatus = await page.evaluate(async (libraryId) => {
+      const put = await fetch(`/api/libraries/${libraryId}/files/grace.cho`, {
         method: "PUT",
         headers: { "Content-Type": "text/plain" },
         body: "{title: Amazing Grace}\n\n[G]Saved a wretch like me\n",
       });
       return put.status;
-    });
+    }, libraryId);
     expect(editStatus).toBe(200);
 
     // Accounts and access can change on both servers during the outage.

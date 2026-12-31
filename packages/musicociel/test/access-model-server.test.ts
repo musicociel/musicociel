@@ -418,6 +418,7 @@ describe("musicociel server access model & Display Groups", () => {
       body: JSON.stringify({ name: "hymns", public: false }),
     });
     expect(libRes.status).toBe(201);
+    const { id: libraryId } = (await libRes.json()) as { id: string };
 
     // Anonymous cannot see private library
     const anonLibs = await fetch(`${base}/api/libraries`).then((r) => r.json());
@@ -432,7 +433,7 @@ describe("musicociel server access model & Display Groups", () => {
       },
       body: JSON.stringify({
         label: "Choir Guest",
-        grants: [{ scope: "library:hymns", roles: ["viewer"] }],
+        grants: [{ scope: `library:${libraryId}`, roles: ["viewer"] }],
         expiresInMinutes: 60,
       }),
     });

@@ -71,8 +71,8 @@ export function rolesForScope(scope: string): readonly string[] {
   }
 }
 
-export function libraryScope(name: string): string {
-  return `library:${name}`;
+export function libraryScope(id: string): string {
+  return `library:${id}`;
 }
 
 export function sessionScope(room: string): string {

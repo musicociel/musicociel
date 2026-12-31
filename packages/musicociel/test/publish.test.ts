@@ -102,11 +102,13 @@ describe("static site publication", () => {
     const manifest = JSON.parse(
       await readFile(join(outDir, "publications.json"), "utf8"),
     ) as Array<{
+      id: string;
       name: string;
       head: string;
       rights: { view: boolean; edit: boolean };
     }>;
     expect(manifest).toHaveLength(1);
+    expect(manifest[0]!.id).toBe("demo");
     expect(manifest[0]!.name).toBe("demo");
     expect(manifest[0]!.head).toBe(result.libraries[0]!.head);
     expect(manifest[0]!.rights).toEqual({

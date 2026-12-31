@@ -19,6 +19,9 @@ import {
   songTextKey,
 } from "../src/client/lib/local-sessions.js";
 
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
   return {
@@ -62,6 +65,7 @@ describe("local-sessions", () => {
     );
 
     expect(isLocalSessionId(created.id)).toBe(true);
+    expect(created.id.slice("local:".length)).toMatch(uuidV4);
     expect(isLocalSessionId("abc123")).toBe(false);
     expect(listLocalSessions(storage)).toHaveLength(1);
     expect(getLocalSession(created.id, storage)?.title).toBe("Sunday Local");
@@ -124,6 +128,7 @@ describe("current-session local parity", () => {
     expect(planAfterAdd?.liveEntryId).toBeUndefined();
 
     const firstId = planAfterAdd!.plan[0]!.id;
+    expect(firstId).toMatch(uuidV4);
     await makeCurrentInSession(firstId);
     const planAfterCurrent = await loadCurrentSessionPlan();
     expect(planAfterCurrent?.liveEntryId).toBe(firstId);

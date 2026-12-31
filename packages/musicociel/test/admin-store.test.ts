@@ -76,7 +76,7 @@ describe("Git-backed admin store", () => {
     expect(displaysB.get(group.id)?.name).toBe("Sanctuary");
   });
 
-  it("stores managed libraries as per-library libraries/<name>.json files in the admin repo", async () => {
+  it("stores managed libraries as per-library libraries/<id>.json files in the admin repo", async () => {
     const dataDir = await makeDir();
     const server = await startServer({
       dataDir,
@@ -128,16 +128,24 @@ describe("Git-backed admin store", () => {
         body: JSON.stringify({ name: "worship", public: false }),
       });
       expect(createRes.status).toBe(201);
-
-      const adminStore = await createGitAdminStore(dataDir);
-      const filesAfterCreate = await adminStore.list("libraries");
-      expect(filesAfterCreate).toEqual(["libraries/worship.json"]);
-      const raw = await adminStore.read("libraries/worship.json");
-      expect(JSON.parse(raw ?? "{}")).toMatchObject({
+      const created = (await createRes.json()) as { id: string; name: string };
+      expect(created).toEqual({
+        id: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+        ),
         name: "worship",
       });
 
-      const deleteRes = await fetch(`${baseUrl}/api/libraries/worship`, {
+      const adminStore = await createGitAdminStore(dataDir);
+      const filesAfterCreate = await adminStore.list("libraries");
+      expect(filesAfterCreate).toEqual([`libraries/${created.id}.json`]);
+      const raw = await adminStore.read(`libraries/${created.id}.json`);
+      expect(JSON.parse(raw ?? "{}")).toEqual({
+        id: created.id,
+        name: "worship",
+      });
+
+      const deleteRes = await fetch(`${baseUrl}/api/libraries/${created.id}`, {
         method: "DELETE",
         headers: { Cookie: cookie },
       });
@@ -212,14 +220,14 @@ describe("Git-backed admin store", () => {
 
   it("refuses changes to a library replaced since it was read", async () => {
     const store = await createGitAdminStore(await makeDir());
-    const path = "libraries/songs.json";
-    const record = (createdAt: string, marker = 0) =>
-      JSON.stringify({ name: "songs", marker, createdAt });
-    const old = record("2026-01-01T00:00:00.000Z");
-    const replacement = record("2026-02-02T00:00:00.000Z");
+    const path = "libraries/lib-songs.json";
+    const record = (id: string, marker = 0) =>
+      JSON.stringify({ id, name: "songs", marker });
+    const old = record("lib-old");
+    const replacement = record("lib-new");
     await store.commit([{ path, content: replacement }], "Replace");
 
-    for (const content of [null, record("2026-01-01T00:00:00.000Z", true)])
+    for (const content of [null, record("lib-old", true)])
       await expect(
         store.commit([{ path, content, previous: old }], "Stale change"),
       ).rejects.toMatchObject({ statusCode: 409 });

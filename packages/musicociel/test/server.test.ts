@@ -17,6 +17,7 @@ import {
 } from "../src/server/start.js";
 import { loadServerConfig } from "../src/server/config.js";
 import type { MailMessage, Mailer } from "../src/server/mailer.js";
+import { createGitAdminStore } from "../src/server/admin-store.js";
 import { createCookieSigner } from "@musicociel/auth/server";
 
 const directories: string[] = [];
@@ -1980,6 +1981,96 @@ describe("Musicociel server", () => {
     });
   });
 
+  it("hides a synced managed library whose display name a --lib library uses", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-hidden-managed-"));
+    directories.push(dataDir);
+    const store = await createGitAdminStore(dataDir);
+    await store.commit(
+      [
+        {
+          path: "libraries/lib-hidden.json",
+          content: JSON.stringify({
+            id: "lib-hidden",
+            name: "songs",
+          }),
+        },
+      ],
+      "Sync managed library",
+    );
+    const cliDir = await mkdtemp(join(tmpdir(), "musicociel-cli-songs-"));
+    directories.push(cliDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+      libraries: { songs: cliDir },
+      peer: { role: "local", id: "booth" },
+    });
+    runningServers.push(server);
+
+    expect([...server.libraries.keys()]).toEqual(["songs"]);
+    const libraries = (await fetch(
+      `http://127.0.0.1:${server.port}/api/libraries`,
+    ).then((response) => response.json())) as Array<{
+      id: string;
+      name: string;
+    }>;
+    expect(libraries).toEqual([
+      expect.objectContaining({ id: "songs", name: "songs" }),
+    ]);
+  });
+
+  it("adopts externally synced managed libraries before creating another", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "musicociel-synced-create-"));
+    directories.push(dataDir);
+    const server = await startServer({
+      dataDir,
+      port: 0,
+      host: "127.0.0.1",
+    });
+    runningServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const { cookie } = await bootstrapAdmin(server, baseUrl);
+
+    const externalStore = await createGitAdminStore(dataDir);
+    await externalStore.commit(
+      [
+        {
+          path: "libraries/lib-synced.json",
+          content: JSON.stringify({
+            id: "lib-synced",
+            name: "synced",
+          }),
+        },
+      ],
+      "Sync managed library",
+    );
+
+    const created = await fetch(`${baseUrl}/api/libraries`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ name: "local" }),
+    });
+    expect(created.status).toBe(201);
+    const { id: createdId } = (await created.json()) as { id: string };
+
+    const libraries = (await fetch(`${baseUrl}/api/libraries`, {
+      headers: { Cookie: cookie },
+    }).then((response) => response.json())) as Array<{
+      id: string;
+      name: string;
+    }>;
+    expect(libraries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "lib-synced", name: "synced" }),
+        expect.objectContaining({ id: createdId, name: "local" }),
+      ]),
+    );
+    expect(await externalStore.read("libraries/lib-synced.json")).toContain(
+      '"id": "lib-synced"',
+    );
+  });
+
   it("creates, protects, archives, and reuses managed libraries", async () => {
     const libraryPath = await createLibrary();
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-managed-"));
@@ -2017,6 +2108,12 @@ describe("Musicociel server", () => {
       body: JSON.stringify({ name: "worship" }),
     });
     expect(created.status).toBe(201);
+    const createdLibrary = (await created.json()) as {
+      id: string;
+      name: string;
+    };
+    const libraryId = createdLibrary.id;
+    expect(createdLibrary).toMatchObject({ name: "worship" });
 
     // Anonymous cannot see private managed library
     const anonList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
@@ -2029,6 +2126,30 @@ describe("Musicociel server", () => {
       headers: { Cookie: cookie },
     }).then((r) => r.json())) as Array<{ name: string }>;
     expect(adminList.map((l) => l.name).sort()).toEqual(["choir", "worship"]);
+
+    const clashingRename = await fetch(
+      `${baseUrl}/api/libraries/${encodeURIComponent(libraryId)}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ name: "choir" }),
+      },
+    );
+    expect(clashingRename.status).toBe(409);
+
+    const renamed = await fetch(
+      `${baseUrl}/api/libraries/${encodeURIComponent(libraryId)}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ name: "worship-renamed" }),
+      },
+    );
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toMatchObject({
+      id: libraryId,
+      name: "worship-renamed",
+    });
 
     const initialLocksResponse = await fetch(`${baseUrl}/api/auth/locks`, {
       headers: { Cookie: cookie },
@@ -2060,7 +2181,7 @@ describe("Musicociel server", () => {
       headers,
       body: JSON.stringify({
         subject: "anonymous",
-        scope: "library:worship",
+        scope: `library:${libraryId}`,
         roles: ["viewer"],
       }),
     });
@@ -2068,12 +2189,18 @@ describe("Musicociel server", () => {
     const publicList = (await fetch(`${baseUrl}/api/libraries`).then((r) =>
       r.json(),
     )) as Array<{ name: string }>;
-    expect(publicList.map((l) => l.name).sort()).toEqual(["choir", "worship"]);
+    expect(publicList.map((l) => l.name).sort()).toEqual([
+      "choir",
+      "worship-renamed",
+    ]);
 
     const lockResponse = await fetch(`${baseUrl}/api/auth/locks`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ scope: "library:worship", subject: "anonymous" }),
+      body: JSON.stringify({
+        scope: `library:${libraryId}`,
+        subject: "anonymous",
+      }),
     });
     expect(lockResponse.status).toBe(201);
     const { lock } = (await lockResponse.json()) as { lock: { id: string } };
@@ -2092,16 +2219,18 @@ describe("Musicociel server", () => {
     )) as Array<{ name: string; public: boolean }>;
     expect(unlockedList.map((l) => l.name).sort()).toEqual([
       "choir",
-      "worship",
+      "worship-renamed",
     ]);
-    expect(unlockedList.find((l) => l.name === "worship")?.public).toBe(true);
+    expect(unlockedList.find((l) => l.name === "worship-renamed")?.public).toBe(
+      true,
+    );
 
     const removeExactViewer = await fetch(`${baseUrl}/api/auth/grants`, {
       method: "PUT",
       headers,
       body: JSON.stringify({
         subject: "anonymous",
-        scope: "library:worship",
+        scope: `library:${libraryId}`,
         roles: [],
       }),
     });
@@ -2126,11 +2255,11 @@ describe("Musicociel server", () => {
     )) as Array<{ name: string; public: boolean }>;
     expect(classPublicList.map((l) => l.name).sort()).toEqual([
       "choir",
-      "worship",
+      "worship-renamed",
     ]);
-    expect(classPublicList.find((l) => l.name === "worship")?.public).toBe(
-      true,
-    );
+    expect(
+      classPublicList.find((l) => l.name === "worship-renamed")?.public,
+    ).toBe(true);
 
     const classLockResponse = await fetch(`${baseUrl}/api/auth/locks`, {
       method: "POST",
@@ -2154,10 +2283,13 @@ describe("Musicociel server", () => {
     );
 
     // Delete & archive
-    const delRes = await fetch(`${baseUrl}/api/libraries/worship`, {
-      method: "DELETE",
-      headers: { Cookie: cookie },
-    });
+    const delRes = await fetch(
+      `${baseUrl}/api/libraries/${encodeURIComponent(libraryId)}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: cookie },
+      },
+    );
     expect(delRes.status).toBe(204);
   });
 
@@ -2247,7 +2379,7 @@ describe("Musicociel server", () => {
     expect(parseCliArgs(["--trust-proxy"]).config.trustProxy).toBe(true);
     expect(() => parseCliArgs(["--ui", "ui.yml"])).toThrow(/Unknown option/u);
     expect(cliUsageText()).toContain("the server starts empty");
-    expect(cliUsageText()).toContain("data/libraries/<name>");
+    expect(cliUsageText()).toContain("data/libraries/<id>");
   });
 
   it("loads camelCase server config and validates it strictly", async () => {

@@ -57,7 +57,7 @@ describe("library availability", () => {
     ) as unknown as typeof fetch;
 
     await syncLibraryPublication(
-      { name: "songs" },
+      { id: "songs", name: "songs" },
       new MemoryPublicationStore(),
       "http://musicociel.test",
       fetcher,

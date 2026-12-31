@@ -117,7 +117,7 @@ Password policy is enforced whenever a password is created or changed. Because s
   - `localPassword` — use, set, change, and reset a local password. An effective `anonymous` grant also enables public username/password account creation.
 - **`auth:oidc:<provider>`**:
   - `signIn` — use that configured OIDC provider for sign-in, invite-based signup, and account linking. An effective `anonymous` grant also enables public first-login self-provisioning. The wildcard `user` subject never applies before an account exists; invites remain additive when public signup is disabled.
-- **`library:<name>`** (ordered tiers: `viewer < editor < owner`):
+- **`library:<id>`** (ordered tiers: `viewer < editor < owner`):
   - `viewer` — browse and view songs and setlists.
   - `editor` — edit songs and setlists (implies `viewer`).
   - `owner` — manage library access, guest links, and library lifecycle (implies `editor`). Public (`anonymous`) and Git grants are ordinary grants whose effectiveness is controlled by access locks; administrators can use admin-level grants or remove the relevant locks.
@@ -129,7 +129,9 @@ Password policy is enforced whenever a password is created or changed. Because s
 - **`displayGroup:<id>`**:
   - `cast` — cast sessions to all displays in the group and blank/uncast them (implied by `server:admin`).
 
-Scope families use the trailing-colon form (`library:`, `session:`, and `displayGroup:`). A grant stored on a family applies to every concrete scope in that family: for example, `library:` + `viewer` applies to `library:hymns`. Family grants are managed on their own “All …” access pages. Concrete scope pages show applicable family grants as inherited read-only rows; editing them requires permission to manage the family scope itself (or server administration). Deleting or replacing one concrete resource does not delete family-wide grants.
+Managed libraries use generated stable lowercase UUIDv4 identifiers in scopes, routes, repository URLs, synchronization metadata, and stored references; their display names can change without moving folders or invalidating grants and content references. Libraries configured with `--lib` use their configured CLI name as their immutable identifier.
+
+Scope families use the trailing-colon form (`library:`, `session:`, and `displayGroup:`). A grant stored on a family applies to every concrete scope in that family: for example, `library:` + `viewer` applies to `library:01234567-89ab-4cde-8abc-0123456789ab`. Family grants are managed on their own “All …” access pages. Concrete scope pages show applicable family grants as inherited read-only rows; editing them requires permission to manage the family scope itself (or server administration). Deleting or replacing one concrete resource does not delete family-wide grants.
 
 ### Credential-type limits and policy predicates
 

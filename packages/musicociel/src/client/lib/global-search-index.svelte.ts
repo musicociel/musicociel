@@ -57,6 +57,7 @@ let indexedSongs = $state.raw<GlobalSearchSong[]>([]);
 let indexedSetlists = $state.raw<GlobalSearchSetlist[]>([]);
 let indexedFiles = $state.raw<IndexedLibraryFile[]>([]);
 let libraryStatuses = $state.raw<Record<string, LibraryPreparationStatus>>({});
+let libraryNames = $state.raw<Record<string, string>>({});
 const songs = $derived(
   indexedSongs.filter((song) => isLibraryEnabled(song.library)),
 );
@@ -131,6 +132,9 @@ export const globalSearchIndex = {
   },
   get libraryStatuses() {
     return libraryStatuses;
+  },
+  get libraryNames() {
+    return libraryNames;
   },
   get preparation() {
     return preparation;
@@ -208,9 +212,9 @@ async function indexLibrary(
   headIsCurrent: boolean,
   forceSync = false,
 ): Promise<IndexedLibrary> {
-  const previous = await existingIndex(library.name);
+  const previous = await existingIndex(library.id);
   if (!sync && previous?.complete) {
-    setLibraryStatus(library.name, {
+    setLibraryStatus(library.id, {
       phase: "ready",
       done: previous.files.length,
       total: previous.files.length,
@@ -223,7 +227,7 @@ async function indexLibrary(
     previous.syncedHead === library.head &&
     !forceSync
   ) {
-    setLibraryStatus(library.name, {
+    setLibraryStatus(library.id, {
       phase: "ready",
       done: previous.files.length,
       total: previous.files.length,
@@ -232,10 +236,10 @@ async function indexLibrary(
   }
 
   setLibraryStatus(
-    library.name,
+    library.id,
     sync ? { phase: "syncing" } : { phase: "indexing" },
   );
-  const store = new BrowserPublicationStore(library.name);
+  const store = new BrowserPublicationStore(library.id);
   try {
     let synced = false;
     let syncFailed = false;
@@ -247,7 +251,7 @@ async function indexLibrary(
           location.origin,
           browserFetch,
           {
-            onProgress: throttledProgressStatus(library.name, "syncing"),
+            onProgress: throttledProgressStatus(library.id, "syncing"),
           },
         );
         synced = true;
@@ -255,14 +259,14 @@ async function indexLibrary(
         syncFailed = true;
         if (previous) {
           setLibraryStatus(
-            library.name,
+            library.id,
             statusForFailure(headIsCurrent, previous.files.length),
           );
           return previous;
         }
       }
     }
-    setLibraryStatus(library.name, { phase: "indexing" });
+    setLibraryStatus(library.id, { phase: "indexing" });
     const metadata = await store.listMetadata();
     const files: SearchIndexInputFile[] = metadata.map((file) => ({
       path: file.path,
@@ -271,7 +275,7 @@ async function indexLibrary(
       ...(file.version ? { commit: file.version } : {}),
     }));
     const updated = await updateSearchIndexFiles({
-      library: library.name,
+      library: library.id,
       commit: library.head,
       files,
       existing: previous ?? emptySearchIndexLibrary(),
@@ -281,14 +285,14 @@ async function indexLibrary(
           [...contents].map(([path, file]) => [path, file.bytes] as const),
         );
       },
-      onProgress: throttledProgressStatus(library.name, "indexing"),
+      onProgress: throttledProgressStatus(library.id, "indexing"),
     });
     const next: IndexedLibrary = { ...updated.data };
     if (synced) next.syncedHead = library.head;
     if (sync && !synced && !previous) next.complete = false;
-    await saveIndex(library.name, previous, next);
+    await saveIndex(library.id, previous, next);
     setLibraryStatus(
-      library.name,
+      library.id,
       syncFailed
         ? statusForFailure(headIsCurrent, next.files.length)
         : {
@@ -301,7 +305,7 @@ async function indexLibrary(
   } catch {
     const fallback = previous ?? emptySearchIndexLibrary();
     setLibraryStatus(
-      library.name,
+      library.id,
       statusForFailure(headIsCurrent, fallback.files.length),
     );
     return fallback;
@@ -406,28 +410,34 @@ async function indexLibraries(
     browserLibraries: uiConfig?.features.browserLibraries ?? true,
     localFiles: uiConfig?.features.localFiles ?? true,
   });
+  libraryNames = Object.fromEntries([
+    ...heads.map((library) => [library.id, library.name] as const),
+    ...localDescriptors.map(
+      (descriptor) => [descriptor.id, descriptor.name] as const,
+    ),
+  ]);
   const enabledHeads = heads.filter(
-    (library) => isLibraryEnabled(library.name) || forced.has(library.name),
+    (library) => isLibraryEnabled(library.id) || forced.has(library.id),
   );
   const enabledLocal = localDescriptors.filter(
     (descriptor) =>
       isLibraryEnabled(descriptor.id) || forced.has(descriptor.id),
   );
   const currentIds = new Set([
-    ...heads.map((library) => library.name),
+    ...heads.map((library) => library.id),
     ...localDescriptors.map((descriptor) => descriptor.id),
   ]);
   removeMissingStatuses(currentIds);
   for (const library of heads) {
-    if (!isLibraryEnabled(library.name) && !forced.has(library.name))
-      setLibraryStatus(library.name, { phase: "disabled" });
+    if (!isLibraryEnabled(library.id) && !forced.has(library.id))
+      setLibraryStatus(library.id, { phase: "disabled" });
   }
   for (const descriptor of localDescriptors) {
     if (!isLibraryEnabled(descriptor.id) && !forced.has(descriptor.id))
       setLibraryStatus(descriptor.id, { phase: "disabled" });
   }
   for (const library of enabledHeads)
-    setLibraryStatus(library.name, { phase: "waiting" });
+    setLibraryStatus(library.id, { phase: "waiting" });
   for (const descriptor of enabledLocal)
     setLibraryStatus(descriptor.id, { phase: "waiting" });
   async function mapPrioritized<T, R>(
@@ -446,15 +456,15 @@ async function indexLibraries(
   const [serverIndexed, localIndexed] = await Promise.all([
     mapPrioritized(
       enabledHeads,
-      (library) => library.name,
+      (library) => library.id,
       async (library) =>
         [
-          library.name,
+          library.id,
           await indexLibrary(
             library,
             sync,
             headsAreCurrent,
-            prioritized.has(library.name),
+            prioritized.has(library.id),
           ),
         ] as const,
     ),

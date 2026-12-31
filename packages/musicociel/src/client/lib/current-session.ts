@@ -4,6 +4,7 @@ import type {
   InlineLeadsheet,
   SessionPlanEntry,
 } from "../../protocol/index.js";
+import { v4 as randomUuidV4 } from "uuid";
 import { apiErrorMessage } from "./api-errors.js";
 import * as m from "./paraglide/messages.js";
 import {
@@ -495,7 +496,7 @@ export async function addToCurrentSession(
   const current = getCurrentSession();
   if (!current) throw new Error(m.sessionEnded());
   const newEntry: SessionPlanEntry = {
-    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+    id: randomUuidV4(),
     ...song,
   };
   if (isLocalSessionId(current.room)) {

@@ -105,20 +105,22 @@
   }
 </script>
 
-<div class="grid gap-3">
+<div class="grid min-w-0 gap-3">
   {#if grants.length === 0}
     <p class="text-sm text-neutral-500 dark:text-neutral-400">
       {t("noGrants")}
     </p>
   {:else}
-    <div class="grid gap-2">
+    <div class="grid min-w-0 gap-2">
       {#each grants as grant (grant.scope)}
         {const scope = $derived(scopeOf(grant.scope))}
         <section
-          class="grid gap-3 rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900"
+          class="grid min-w-0 gap-3 rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900"
         >
-          <div class="flex flex-wrap items-start justify-between gap-2">
-            <div class="min-w-0">
+          <div
+            class="flex w-full min-w-0 flex-wrap items-start justify-between gap-2"
+          >
+            <div class="min-w-0 flex-1">
               <h4 class="truncate text-sm font-semibold">
                 {scope?.label ?? grant.scope}
               </h4>

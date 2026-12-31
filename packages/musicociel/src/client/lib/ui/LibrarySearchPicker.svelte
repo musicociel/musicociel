@@ -33,16 +33,11 @@
     const needle = text.trim().toLowerCase();
     return Promise.resolve(
       libraries
-        .filter(
-          (library) =>
-            library.label.toLowerCase().includes(needle) ||
-            library.id.toLowerCase().includes(needle),
-        )
+        .filter((library) => library.label.toLowerCase().includes(needle))
         .slice(0, 8)
         .map((library) => ({
           key: library.id,
           label: library.label,
-          detail: library.label === library.id ? undefined : library.id,
         })),
     );
   }

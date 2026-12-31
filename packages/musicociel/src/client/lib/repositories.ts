@@ -248,7 +248,7 @@ export class RemoteRepository implements RepositoryBackend {
       (typeof window !== "undefined" ? window.location.origin : "");
     await this.withStore((store) =>
       syncLibraryPublication(
-        { name: this.id, ...(headHint ? { head: headHint } : {}) },
+        { id: this.id, ...(headHint ? { head: headHint } : {}) },
         store,
         resolvedOrigin,
         this.fetcher,

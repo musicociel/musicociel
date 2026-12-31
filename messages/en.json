@@ -206,6 +206,8 @@
   "removeLibrary": "Remove library",
   "confirmRemoveLibrary": "Remove {name}? Its files will remain in the server data directory.",
   "libraryRemoveFailed": "Could not remove the library.",
+  "renameLibrary": "Rename library",
+  "libraryRenameFailed": "Could not rename the library.",
   "deleteSong": "Delete song",
   "deleteSetlist": "Delete setlist",
   "delete": "Delete",

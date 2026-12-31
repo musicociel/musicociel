@@ -1203,7 +1203,7 @@ export async function createAccountStore(
         grp: [...user.groups],
         iat: current,
         exp,
-        jti: randomBytes(9).toString("base64url"),
+        jti: randomUUID(),
         ...(sessionOptions.elevatedUntilMs !== undefined
           ? { ele: Math.min(sessionOptions.elevatedUntilMs, exp) }
           : sessionOptions.elevated

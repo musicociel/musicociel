@@ -67,7 +67,7 @@ async function createGroup(page: Page, server: E2EServer): Promise<void> {
   await authApi(page, server, "POST", "/groups", { name: "Band" });
 }
 
-async function createLibrary(page: Page, name: string): Promise<void> {
+async function createLibrary(page: Page, name: string): Promise<string> {
   await page
     .getByRole("button", { name: "Add a library", exact: true })
     .click();
@@ -77,6 +77,12 @@ async function createLibrary(page: Page, name: string): Promise<void> {
     .getByRole("button", { name: "Create library", exact: true })
     .click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  return await page.evaluate(async (libraryName) => {
+    const libraries = (await (
+      await fetch("/api/libraries", { cache: "no-store" })
+    ).json()) as Array<{ id: string; name: string }>;
+    return libraries.find((library) => library.name === libraryName)!.id;
+  }, name);
 }
 
 async function seedBandSong(
@@ -112,12 +118,13 @@ async function createBandLibrary(
   page: Page,
   server: E2EServer,
   library: string,
-): Promise<void> {
+): Promise<string> {
   await createGroup(page, server);
   await gotoApp(page, server.localUrl);
-  await createLibrary(page, library);
-  await seedBandSong(page, server, library);
-  await grantGroupLibraryViewer(page, server, library, "Band");
+  const libraryId = await createLibrary(page, library);
+  await seedBandSong(page, server, libraryId);
+  await grantGroupLibraryViewer(page, server, libraryId, "Band");
+  return libraryId;
 }
 
 async function createGroupInvite(
@@ -464,11 +471,11 @@ test("a Band invite grants library viewer access without edit or Access controls
   page,
   server,
 }) => {
-  const library = "band-books";
+  const libraryName = "band-books";
   let member: MemberContext | undefined;
   try {
     await authenticateAsAdmin(page, server);
-    await createBandLibrary(page, server, library);
+    const library = await createBandLibrary(page, server, libraryName);
     const inviteUrl = await createGroupInvite(
       page,
       server,
@@ -500,11 +507,11 @@ test("upgrading and downgrading a Band group changes a member's song editing acc
   page,
   server,
 }) => {
-  const library = "band-editing";
+  const libraryName = "band-editing";
   let member: MemberContext | undefined;
   try {
     await authenticateAsAdmin(page, server);
-    await createBandLibrary(page, server, library);
+    const library = await createBandLibrary(page, server, libraryName);
     const inviteUrl = await createGroupInvite(
       page,
       server,

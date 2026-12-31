@@ -206,6 +206,8 @@
   "removeLibrary": "Supprimer la bibliothèque",
   "confirmRemoveLibrary": "Supprimer {name} ? Ses fichiers resteront dans le dossier de données du serveur.",
   "libraryRemoveFailed": "Impossible de supprimer la bibliothèque.",
+  "renameLibrary": "Renommer la bibliothèque",
+  "libraryRenameFailed": "Impossible de renommer la bibliothèque.",
   "deleteSong": "Supprimer le chant",
   "deleteSetlist": "Supprimer la liste",
   "delete": "Supprimer",

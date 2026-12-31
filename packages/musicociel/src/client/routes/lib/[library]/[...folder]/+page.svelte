@@ -19,7 +19,12 @@
   import { getContext, onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { isIgnoredFileName } from "@musicociel/repository";
-  import { hasLibraryRight, libraryFileUrl, loadApiConfig } from "#lib/api";
+  import {
+    hasLibraryRight,
+    libraryFileUrl,
+    loadApiConfig,
+    loadLibraries,
+  } from "#lib/api";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { confirmAction } from "#lib/confirm.svelte";
   import { connectivityState } from "#lib/connectivity.svelte";
@@ -239,8 +244,16 @@
         }
         writable = descriptor.canEdit && descriptor.kind !== "local-files";
       } else {
-        const config = await loadApiConfig().catch(() => undefined);
+        const [config, libraryResult] = await Promise.all([
+          loadApiConfig().catch(() => undefined),
+          loadLibraries().catch(() => ({
+            libraries: [],
+            reachable: false,
+          })),
+        ]);
         if (id !== library) return;
+        libraryName =
+          libraryResult.libraries.find((item) => item.id === id)?.name ?? id;
         writable = Boolean(
           config?.superuser ||
           hasLibraryRight(config?.roles.libraries, id, "editor"),

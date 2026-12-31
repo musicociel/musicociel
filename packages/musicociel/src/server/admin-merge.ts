@@ -10,8 +10,8 @@ import type { DisplayGroupRecord } from "./display-groups.js";
 type AdminFiles = ReadonlyMap<string, string>;
 
 interface LibraryEntity {
+  id: string;
   name: string;
-  createdAt: string;
 }
 
 interface LinkEntity {
@@ -25,29 +25,29 @@ function entities<T>(files: AdminFiles, dir: string): [string, T][] {
     .map(([path, raw]) => [path, JSON.parse(raw) as T]);
 }
 
-function replaceString(value: unknown, from: string, to: string): unknown {
-  if (value === from) return to;
-  if (Array.isArray(value))
-    return value.map((item) => replaceString(item, from, to));
-  if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      replaceString(item, from, to),
-    ]),
-  );
-}
-
-/** Renames our libraries whose name was also given to another library by the primary. */
+/** Renames our libraries whose display name was also given to another library by the primary. */
 function renameClashingLibraries(
   base: AdminFiles,
   ours: AdminFiles,
   theirs: AdminFiles,
   peerId: string,
 ): AdminFiles {
+  const libraryPaths = new Set(
+    [...base.keys(), ...ours.keys(), ...theirs.keys()].filter((path) =>
+      path.startsWith("libraries/"),
+    ),
+  );
+  const surviving = new Set(
+    [...libraryPaths].filter((path) =>
+      base.has(path)
+        ? ours.has(path) && theirs.has(path)
+        : ours.has(path) || theirs.has(path),
+    ),
+  );
   const created = (files: AdminFiles) =>
-    entities<LibraryEntity>(files, "libraries").map(([, library]) => library);
-  const known = new Set(created(base).map((library) => library.createdAt));
+    entities<LibraryEntity>(files, "libraries")
+      .filter(([path]) => surviving.has(path))
+      .map(([, library]) => library);
   const theirLibraries = created(theirs);
   const ourLibraries = created(ours);
   const taken = new Set(
@@ -56,36 +56,19 @@ function renameClashingLibraries(
   let result = ours;
   for (const library of ourLibraries) {
     const clash = theirLibraries.find(
-      ({ name }) => name.toLowerCase() === library.name.toLowerCase(),
+      ({ id, name }) =>
+        id !== library.id && name.toLowerCase() === library.name.toLowerCase(),
     );
-    if (
-      !clash ||
-      clash.createdAt === library.createdAt ||
-      known.has(library.createdAt) ||
-      known.has(clash.createdAt)
-    )
-      continue;
+    if (!clash) continue;
     const name = suffixedName(library.name, peerId, (candidate) =>
       taken.has(candidate.toLowerCase()),
     );
     taken.add(name.toLowerCase());
-    const [from, to] = [libraryScope(library.name), libraryScope(name)];
-    const renamed = new Map<string, string>();
-    for (const [path, raw] of result) {
-      if (path === `libraries/${library.name}.json`)
-        renamed.set(
-          `libraries/${name}.json`,
-          formatEntityJson({ ...library, name }),
-        );
-      else if (raw.includes(from))
-        renamed.set(
-          path === `grants/${scopeFileId(from)}.json`
-            ? `grants/${scopeFileId(to)}.json`
-            : path,
-          formatEntityJson(replaceString(JSON.parse(raw), from, to)),
-        );
-      else renamed.set(path, raw);
-    }
+    const renamed = new Map(result);
+    renamed.set(
+      `libraries/${library.id}.json`,
+      formatEntityJson({ id: library.id, name }),
+    );
     result = renamed;
   }
   return result;
@@ -126,8 +109,8 @@ function entityHasScreen(raw: string, id: string): boolean {
 }
 
 /** What `removeScope` does in the auth service, on the files. */
-function removeLibraryRights(files: Map<string, string>, name: string): void {
-  const scope = libraryScope(name);
+function removeLibraryRights(files: Map<string, string>, id: string): void {
+  const scope = libraryScope(id);
   files.delete(`grants/${scopeFileId(scope)}.json`);
   for (const dir of ["passes", "invites", "pairings"])
     for (const [path, entity] of entities<LinkEntity>(files, dir)) {
@@ -139,42 +122,14 @@ function removeLibraryRights(files: Map<string, string>, name: string): void {
     }
 }
 
-/** Forgets a library, and the rights on it, where it was since replaced by another of that name. */
-function dropReplacedLibraries(
-  base: AdminFiles,
-  ours: AdminFiles,
-  theirs: AdminFiles,
-): [AdminFiles, AdminFiles, AdminFiles] {
-  const sides = [base, ours, theirs].map((side) => new Map(side)) as [
-    Map<string, string>,
-    Map<string, string>,
-    Map<string, string>,
-  ];
-  const [was, mine, their] = sides.map(
-    (side) => new Map(entities<LibraryEntity>(side, "libraries")),
-  ) as [LibrariesByPath, LibrariesByPath, LibrariesByPath];
-  for (const path of new Set([...mine.keys(), ...their.keys()])) {
-    const [b, o, t] = [was, mine, their].map((side) => side.get(path));
-    const current = t && t.createdAt !== b?.createdAt ? t : (o ?? t)!;
-    [b, o, t].forEach((library, index) => {
-      if (!library || library.createdAt === current.createdAt) return;
-      sides[index]!.delete(path);
-      removeLibraryRights(sides[index]!, library.name);
-    });
-  }
-  return sides;
-}
-
-type LibrariesByPath = Map<string, LibraryEntity>;
-
-/** Rights on a library deleted on either side must not apply to a later library of that name. */
+/** Rights on a deleted library must not apply to a later library. */
 function dropRemovedLibraryRights(
   merged: Map<string, string>,
   sides: AdminFiles[],
 ): void {
   for (const side of sides)
-    for (const [path, { name }] of entities<LibraryEntity>(side, "libraries"))
-      if (!merged.has(path)) removeLibraryRights(merged, name);
+    for (const [path, { id }] of entities<LibraryEntity>(side, "libraries"))
+      if (!merged.has(path)) removeLibraryRights(merged, id);
 }
 
 /** Merges the venue's (`ours`) and the primary's (`theirs`) admin repositories. */
@@ -184,16 +139,12 @@ export function mergeAdminRepositories(
   theirs: AdminFiles,
   peerId: string,
 ): Map<string, string> {
-  const [was, mine, their] = dropReplacedLibraries(
-    base,
-    renameClashingLibraries(base, ours, theirs, peerId),
-    theirs,
-  );
-  const merged = mergeAdminFiles(was, mine, their, {
+  const mine = renameClashingLibraries(base, ours, theirs, peerId);
+  const merged = mergeAdminFiles(base, mine, theirs, {
     peerId,
     admin: { scope: "server", role: "admin" },
   });
-  dropRemovedLibraryRights(merged, [was, mine, their]);
-  assignScreensOnce(merged, their);
+  dropRemovedLibraryRights(merged, [base, mine, theirs]);
+  assignScreensOnce(merged, theirs);
   return merged;
 }

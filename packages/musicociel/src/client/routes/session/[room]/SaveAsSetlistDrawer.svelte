@@ -47,9 +47,9 @@
     for (const lib of remoteLibs) {
       if (
         apiConfig?.superuser ||
-        hasLibraryRight(apiConfig?.roles.libraries, lib.name, "editor")
+        hasLibraryRight(apiConfig?.roles.libraries, lib.id, "editor")
       ) {
-        writable.push({ id: lib.name, label: lib.name });
+        writable.push({ id: lib.id, label: lib.name });
       }
     }
     for (const local of localRepositories.listDescriptors({

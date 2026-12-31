@@ -20,7 +20,8 @@
     "dist"
   ],
   "dependencies": {
-    "@musicociel/plain-yaml": "*"
+    "@musicociel/plain-yaml": "*",
+    "uuid": "^14.0.3"
   },
   "scripts": {
     "build": "tsc -b",

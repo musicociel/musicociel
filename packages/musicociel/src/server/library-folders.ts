@@ -9,7 +9,7 @@ import {
 import { join, resolve } from "node:path";
 
 const markerPath = (folder: string) =>
-  join(folder, ".git", "musicociel-created-at");
+  join(folder, ".git", "musicociel-library-id");
 
 /** Some file systems ignore case; two libraries never differ only by it. */
 const sameFolder = (a: string, b: string) =>
@@ -25,13 +25,13 @@ async function readMarker(folder: string): Promise<string | undefined> {
   }
 }
 
-/** Records which library a folder holds: another one can take its name later. */
+/** Records which library a folder holds, so interrupted moves can be repaired. */
 export async function markLibraryFolder(
   folder: string,
-  createdAt: string,
+  id: string,
 ): Promise<void> {
   if ((await readMarker(folder)) === undefined)
-    await writeFile(markerPath(folder), createdAt, { mode: 0o600 });
+    await writeFile(markerPath(folder), id, { mode: 0o600 });
 }
 
 async function renameIfPresent(from: string, to: string): Promise<void> {
@@ -56,12 +56,12 @@ async function archivePathFor(dataDir: string, name: string): Promise<string> {
 }
 
 export interface LibraryFolderOptions {
-  /** Whether the LFS files of that name belong to a `--lib` library. */
+  /** Whether the LFS files of that folder belong to a `--lib` library. */
   isCliLibrary?: (name: string) => boolean;
 }
 
 export interface RestoreLibraryFoldersOptions extends LibraryFolderOptions {
-  /** Whether a library of that name was removed, for names no library uses. */
+  /** Whether a library using that folder was removed, for folders no library uses. */
   wasRemoved?: (name: string) => Promise<boolean>;
 }
 
@@ -87,7 +87,7 @@ export async function archiveLibraryFolder(
   }
 }
 
-/** Moves a library folder and its LFS files to the new name of the library. */
+/** Moves a library folder and its LFS files to the stable folder of the library. */
 export async function renameLibraryFolder(
   dataDir: string,
   from: string,
@@ -108,13 +108,14 @@ export async function renameLibraryFolder(
 }
 
 /**
- * Moves folders that hold another library than the one of their name, as when a
- * stop interrupted the moves after a removal or a sync. A folder without a
- * marker, or whose name no library is known to have used, is left as it is.
+ * Repairs folders that do not hold the stable library id their name indicates,
+ * as when a stop interrupted the moves after a removal or a sync. A folder
+ * without a marker, or whose name no library is known to have used, is left as
+ * it is.
  */
 export async function restoreLibraryFolders(
   dataDir: string,
-  libraries: readonly { name: string; createdAt: string }[],
+  libraries: readonly { id: string }[],
   options: RestoreLibraryFoldersOptions = {},
 ): Promise<void> {
   const root = join(dataDir, "libraries");
@@ -124,13 +125,13 @@ export async function restoreLibraryFolders(
   const renamed: { from: string; to: string }[] = [];
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const createdAt = await readMarker(join(root, entry.name));
-    if (createdAt === undefined) continue;
-    const library = libraries.find((item) => item.createdAt === createdAt);
-    if (library?.name === entry.name) continue;
-    if (library) renamed.push({ from: entry.name, to: library.name });
+    const marker = await readMarker(join(root, entry.name));
+    if (marker === undefined) continue;
+    const library = libraries.find((item) => item.id === marker);
+    if (library?.id === entry.name) continue;
+    if (library) renamed.push({ from: entry.name, to: library.id });
     else if (
-      libraries.some(({ name }) => sameFolder(name, entry.name)) ||
+      libraries.some(({ id }) => sameFolder(id, entry.name)) ||
       (await options.wasRemoved?.(entry.name))
     )
       await archiveLibraryFolder(dataDir, entry.name, options);

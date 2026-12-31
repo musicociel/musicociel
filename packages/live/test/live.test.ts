@@ -498,6 +498,11 @@ describe("live rooms", () => {
       id: string;
       name: string;
     }>;
+    const uuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+    expect(room).toMatch(uuid);
+    for (const { id } of participants)
+      expect(id.replace(/^guest-/u, "")).toMatch(uuid);
     expect(participants).toHaveLength(2);
     expect(new Set(participants.map(({ id }) => id)).size).toBe(2);
     expect(participants.map(({ name }) => name)).toEqual(["Guest", "Guest"]);

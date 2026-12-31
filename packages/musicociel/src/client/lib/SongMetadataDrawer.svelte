@@ -7,6 +7,7 @@
     libraryFolderHref,
     librarySongHref,
   } from "../routes/library-routes.js";
+  import { globalSearchIndex } from "./global-search-index.svelte.js";
   import { parentFolder } from "./library-files.js";
   import * as m from "./paraglide/messages.js";
 
@@ -132,7 +133,11 @@
           {@render row(m.path(), folderPath || "/", folderHref)}
         {/if}
         {#if library}
-          {@render row(m.library(), library, libraryHref)}
+          {@render row(
+            m.library(),
+            globalSearchIndex.libraryNames[library] ?? library,
+            libraryHref,
+          )}
         {/if}
         {#if detectedFormat}
           {@render row(m.format(), detectedFormat)}

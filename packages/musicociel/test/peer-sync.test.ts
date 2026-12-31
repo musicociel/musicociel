@@ -92,9 +92,10 @@ describe("Two-way peer sync", () => {
         body: JSON.stringify({ name: "songs", public: false }),
       });
       expect(createLibRes.status).toBe(201);
+      const { id: libraryId } = (await createLibRes.json()) as { id: string };
 
       const putSongRes = await fetch(
-        `${primaryUrl}/api/libraries/songs/files/grace.cho`,
+        `${primaryUrl}/api/libraries/${libraryId}/files/grace.cho`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -128,7 +129,7 @@ describe("Two-way peer sync", () => {
 
       // Same cookie minted on primary authenticates transparently on local!
       const localRead = await fetch(
-        `${localUrl}/api/libraries/songs/files/grace.cho`,
+        `${localUrl}/api/libraries/${libraryId}/files/grace.cho`,
         { headers: { Cookie: cookie } },
       );
       expect(localRead.status).toBe(200);
@@ -136,7 +137,7 @@ describe("Two-way peer sync", () => {
 
       // Edit song on local and push back to primary.
       const localEdit = await fetch(
-        `${localUrl}/api/libraries/songs/files/grace.cho`,
+        `${localUrl}/api/libraries/${libraryId}/files/grace.cho`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -149,15 +150,15 @@ describe("Two-way peer sync", () => {
 
       await local.syncPeerNow?.();
       const primaryReadAfterPush = await fetch(
-        `${primaryUrl}/api/libraries/songs/files/grace.cho`,
+        `${primaryUrl}/api/libraries/${libraryId}/files/grace.cho`,
         { headers: { Cookie: cookie } },
       );
       expect(await primaryReadAfterPush.text()).toContain("local edit");
 
       // Edit the same line on both sides while disconnected: otherwise the first
       // edit could reach the venue before the second one.
-      const primaryLib = primary.libraries.get("songs");
-      const localLib = local.libraries.get("songs");
+      const primaryLib = primary.libraries.get(libraryId);
+      const localLib = local.libraries.get(libraryId);
       expect(primaryLib).toBeDefined();
       expect(localLib).toBeDefined();
       if (!primaryLib || !localLib) return;
@@ -196,7 +197,7 @@ describe("Two-way peer sync", () => {
 
       // Local main fast-forwarded to primary, and conflict branch exists on primary.
       const localAfterConflict = await fetch(
-        `${localUrl}/api/libraries/songs/files/grace.cho`,
+        `${localUrl}/api/libraries/${libraryId}/files/grace.cho`,
         { headers: { Cookie: cookie } },
       );
       expect(await localAfterConflict.text()).toContain("Primary version line");
@@ -223,7 +224,7 @@ describe("Two-way peer sync", () => {
 
       await local.syncPeerNow?.();
       const rejectedOnLocal = await fetch(
-        `${localUrl}/api/libraries/songs/files/grace.cho`,
+        `${localUrl}/api/libraries/${libraryId}/files/grace.cho`,
         { headers: { Cookie: cookie } },
       );
       expect(rejectedOnLocal.status).toBe(404);
@@ -324,17 +325,27 @@ describe("Two-way peer sync", () => {
         content: `{title: ${name}}\n${name}\n`,
       });
 
+      const libraryIds = {} as Record<"primary" | "venue", string>;
       for (const [url, side] of [
         [primaryUrl, "primary"],
         [localUrl, "venue"],
       ] as const) {
         await call(url, "POST", "auth/groups", { name: `${side} band` });
-        await call(url, "POST", "libraries", { name: "songs", public: false });
-        await call(url, "PUT", `libraries/songs/files/${side}.cho`, song(side));
+        const created = await call(url, "POST", "libraries", {
+          name: "songs",
+          public: false,
+        });
+        libraryIds[side] = ((await created.json()) as { id: string }).id;
+        await call(
+          url,
+          "PUT",
+          `libraries/${libraryIds[side]}/files/${side}.cho`,
+          song(side),
+        );
       }
       await call(localUrl, "POST", "auth/passes", {
         label: "Venue guests",
-        grants: [{ scope: "library:songs", roles: ["viewer"] }],
+        grants: [{ scope: `library:${libraryIds.venue}`, roles: ["viewer"] }],
       });
       await call(primaryUrl, "PATCH", `auth/users/${member.id}`, {
         disabled: true,
@@ -355,14 +366,17 @@ describe("Two-way peer sync", () => {
         const groups = await (await call(url, "GET", "auth/groups")).text();
         expect(groups).toContain("primary band");
         expect(groups).toContain("venue band");
-        expect([...server.libraries.keys()].sort()).toEqual([
-          "songs",
-          "songs-booth",
-        ]);
-        await call(url, "GET", "libraries/songs/files/primary.cho");
-        await call(url, "GET", "libraries/songs-booth/files/venue.cho");
+        expect([...server.libraries.keys()].sort()).toEqual(
+          [libraryIds.primary, libraryIds.venue].sort(),
+        );
+        await call(
+          url,
+          "GET",
+          `libraries/${libraryIds.primary}/files/primary.cho`,
+        );
+        await call(url, "GET", `libraries/${libraryIds.venue}/files/venue.cho`);
         const passes = await (await call(url, "GET", "auth/passes")).text();
-        expect(passes).toContain("library:songs-booth");
+        expect(passes).toContain(`library:${libraryIds.venue}`);
         const users = await (await call(url, "GET", "auth/users")).text();
         expect(users).toContain("Renamed");
         const me = await fetch(`${url}/api/auth/me`, {
@@ -372,9 +386,9 @@ describe("Two-way peer sync", () => {
       }
 
       // A library removed at the venue is also removed from the primary.
-      await call(localUrl, "DELETE", "libraries/songs-booth");
+      await call(localUrl, "DELETE", `libraries/${libraryIds.venue}`);
       await local.syncPeerNow?.();
-      expect([...primary.libraries.keys()]).toEqual(["songs"]);
+      expect([...primary.libraries.keys()]).toEqual([libraryIds.primary]);
 
       let syncing = true;
       void local.syncPeerNow?.().finally(() => {
@@ -421,7 +435,7 @@ describe("Two-way peer sync", () => {
       ).json()) as { libraries: { name: string }[] };
       expect(manifest.libraries.map(({ name }) => name)).toEqual(["whole"]);
       const refs = await fetch(
-        `${primaryUrl}/api/peer/git/libraries/nested/-/info/refs?service=git-upload-pack`,
+        `${primaryUrl}/api/peer/git/libraries/nested/info/refs?service=git-upload-pack`,
         { headers },
       );
       expect(refs.status).toBe(404);
@@ -509,8 +523,8 @@ describe("Two-way peer sync", () => {
         {
           path: "libraries/songs.json",
           content: JSON.stringify({
+            id: "songs",
             name: "songs",
-            createdAt: "2026-01-01T00:00:00.000Z",
           }),
         },
       ],
@@ -527,17 +541,6 @@ describe("Two-way peer sync", () => {
       message: "Add",
       author: { name: "t", email: "t@t" },
     });
-    // A sync started before the library was replaced must not reach the new one.
-    for (const [createdAt, status] of [
-      ["2026-01-01T00:00:00.000Z", 200],
-      ["2025-01-01T00:00:00.000Z", 404],
-    ] as const) {
-      const refs = await fetch(
-        `http://127.0.0.1:${String(primary.port)}/api/peer/git/libraries/songs/${encodeURIComponent(createdAt)}/info/refs?service=git-receive-pack`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      expect(refs.status).toBe(status);
-    }
     const cliDir = await makeDir("musicociel-cli-");
     const git = (...args: string[]) =>
       exec("git", args, {
@@ -622,10 +625,10 @@ describe("Two-way peer sync", () => {
         body: JSON.stringify({ username: "admin", password: "password123" }),
       });
       const Cookie = login.headers.get("set-cookie")!.split(";")[0]!;
-      const path = "libraries/songs.json";
+      const path = "libraries/lib-synced.json";
       const content = JSON.stringify({
+        id: "lib-synced",
         name: "songs",
-        createdAt: "2026-01-01T00:00:00.000Z",
       });
       await store.commit([{ path, content }], "Sync");
       const created = await fetch(`${url}/libraries`, {
@@ -869,32 +872,33 @@ describe("Two-way peer sync", () => {
         });
         expect(response.status).toBe(200);
       };
-      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({
-          label: "lfs-test",
-          scopes: [
-            { scope: "library:audio", rights: ["git_pull", "git_push"] },
-          ],
-        }),
-      });
-      expect(patRes.status).toBe(201);
-      pat = ((await patRes.json()) as { token: string }).token;
-
       const createLib = await fetch(`${primaryUrl}/api/libraries`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({ name: "audio", public: true }),
       });
       expect(createLib.status).toBe(201);
-      await makeLibraryPublic("audio");
+      const { id: audioId } = (await createLib.json()) as { id: string };
+
+      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          label: "lfs-test",
+          scopes: [
+            { scope: `library:${audioId}`, rights: ["git_pull", "git_push"] },
+          ],
+        }),
+      });
+      expect(patRes.status).toBe(201);
+      pat = ((await patRes.json()) as { token: string }).token;
+      await makeLibraryPublic(audioId);
 
       // Commit v1 LFS object, then replace it with v2 on primary.
       const v1Bytes = Buffer.from("audio-version-1-bytes");
-      const v1Ptr = await uploadLfs(primaryUrl, "audio", v1Bytes);
+      const v1Ptr = await uploadLfs(primaryUrl, audioId, v1Bytes);
       const putV1 = await fetch(
-        `${primaryUrl}/api/libraries/audio/files/track.opus`,
+        `${primaryUrl}/api/libraries/${audioId}/files/track.opus`,
         {
           method: "PUT",
           headers: { Cookie: cookie },
@@ -905,9 +909,9 @@ describe("Two-way peer sync", () => {
       const v1Commit = ((await putV1.json()) as { commit: string }).commit;
 
       const v2Bytes = Buffer.from("audio-version-2-replacement");
-      const v2Ptr = await uploadLfs(primaryUrl, "audio", v2Bytes);
+      const v2Ptr = await uploadLfs(primaryUrl, audioId, v2Bytes);
       const putV2 = await fetch(
-        `${primaryUrl}/api/libraries/audio/files/track.opus`,
+        `${primaryUrl}/api/libraries/${audioId}/files/track.opus`,
         {
           method: "PUT",
           headers: { Cookie: cookie },
@@ -953,22 +957,22 @@ describe("Two-way peer sync", () => {
 
       // Venue A has both HEAD (v2) and historical (v1) LFS objects.
       const headRes = await fetch(
-        `${venueAUrl}/api/libraries/audio/files/track.opus`,
+        `${venueAUrl}/api/libraries/${audioId}/files/track.opus`,
       );
       expect(headRes.status).toBe(200);
       expect(Buffer.from(await headRes.arrayBuffer())).toEqual(v2Bytes);
 
       const histRes = await fetch(
-        `${venueAUrl}/api/libraries/audio/at/${v1Commit}/track.opus`,
+        `${venueAUrl}/api/libraries/${audioId}/at/${v1Commit}/track.opus`,
       );
       expect(histRes.status).toBe(200);
       expect(Buffer.from(await histRes.arrayBuffer())).toEqual(v1Bytes);
 
       // Push a new LFS object on Venue A -> syncs to primary -> syncs to Venue B.
       const v3Bytes = Buffer.from("recorded-at-venue-a");
-      const v3Ptr = await uploadLfs(venueAUrl, "audio", v3Bytes);
+      const v3Ptr = await uploadLfs(venueAUrl, audioId, v3Bytes);
       const putV3 = await fetch(
-        `${venueAUrl}/api/libraries/audio/files/local.opus`,
+        `${venueAUrl}/api/libraries/${audioId}/files/local.opus`,
         {
           method: "PUT",
           headers: { Cookie: cookie },
@@ -980,7 +984,7 @@ describe("Two-way peer sync", () => {
       const statusA2 = await venueA.syncPeerNow!();
       expect(statusA2.lastError).toBeUndefined();
       const primaryV3 = await fetch(
-        `${primaryUrl}/api/libraries/audio/files/local.opus`,
+        `${primaryUrl}/api/libraries/${audioId}/files/local.opus`,
       );
       expect(primaryV3.status).toBe(200);
       expect(Buffer.from(await primaryV3.arrayBuffer())).toEqual(v3Bytes);
@@ -988,14 +992,14 @@ describe("Two-way peer sync", () => {
       const statusB = await venueB.syncPeerNow!();
       expect(statusB.lastError).toBeUndefined();
       const venueBV3 = await fetch(
-        `${venueBUrl}/api/libraries/audio/files/local.opus`,
+        `${venueBUrl}/api/libraries/${audioId}/files/local.opus`,
       );
       expect(venueBV3.status).toBe(200);
       expect(Buffer.from(await venueBV3.arrayBuffer())).toEqual(v3Bytes);
 
-      // Peer LFS endpoint enforces auth and library createdAt version.
+      // Peer LFS endpoint enforces auth and library existence.
       const unauthBatch = await fetch(
-        `${primaryUrl}/api/peer/git/libraries/audio/wrong-version/info/lfs/objects/batch`,
+        `${primaryUrl}/api/peer/git/libraries/${audioId}/info/lfs/objects/batch`,
         {
           method: "POST",
           headers: { "Content-Type": LFS_MEDIA_TYPE },
@@ -1004,8 +1008,8 @@ describe("Two-way peer sync", () => {
       );
       expect(unauthBatch.status).toBe(401);
 
-      const wrongVerBatch = await fetch(
-        `${primaryUrl}/api/peer/git/libraries/audio/wrong-version/info/lfs/objects/batch`,
+      const missingBatch = await fetch(
+        `${primaryUrl}/api/peer/git/libraries/missing/info/lfs/objects/batch`,
         {
           method: "POST",
           headers: {
@@ -1015,7 +1019,7 @@ describe("Two-way peer sync", () => {
           body: JSON.stringify({ operation: "download", objects: [v1Ptr] }),
         },
       );
-      expect(wrongVerBatch.status).toBe(404);
+      expect(missingBatch.status).toBe(404);
     } finally {
       await venueB?.close();
       await venueA?.close();
@@ -1080,29 +1084,32 @@ describe("Two-way peer sync", () => {
         });
         expect(response.status).toBe(200);
       };
-      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({
-          label: "lfs",
-          scopes: [{ scope: "library:mix", rights: ["git_pull", "git_push"] }],
-        }),
-      });
-      expect(patRes.status).toBe(201);
-      const pat = ((await patRes.json()) as { token: string }).token;
-
       const createLib = await fetch(`${primaryUrl}/api/libraries`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({ name: "mix", public: true }),
       });
       expect(createLib.status).toBe(201);
-      await makeLibraryPublic("mix");
+      const { id: mixId } = (await createLib.json()) as { id: string };
+
+      const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          label: "lfs",
+          scopes: [
+            { scope: `library:${mixId}`, rights: ["git_pull", "git_push"] },
+          ],
+        }),
+      });
+      expect(patRes.status).toBe(201);
+      const pat = ((await patRes.json()) as { token: string }).token;
+      await makeLibraryPublic(mixId);
 
       // Commit one valid LFS file and one pointer whose object is not uploaded yet.
       const goodBytes = Buffer.from("good-audio");
       const goodOid = sha(goodBytes);
-      await fetch(`${primaryUrl}/git/mix/info/lfs/objects/${goodOid}`, {
+      await fetch(`${primaryUrl}/git/${mixId}/info/lfs/objects/${goodOid}`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${pat}`,
@@ -1110,7 +1117,7 @@ describe("Two-way peer sync", () => {
         },
         body: new Uint8Array(goodBytes),
       });
-      await fetch(`${primaryUrl}/api/libraries/mix/files/good.opus`, {
+      await fetch(`${primaryUrl}/api/libraries/${mixId}/files/good.opus`, {
         method: "PUT",
         headers: { Cookie: cookie },
         body: formatLfsPointer({ oid: goodOid, size: goodBytes.byteLength }),
@@ -1118,7 +1125,7 @@ describe("Two-way peer sync", () => {
 
       const lateBytes = Buffer.from("late-uploaded-audio");
       const lateOid = sha(lateBytes);
-      await fetch(`${primaryUrl}/api/libraries/mix/files/late.opus`, {
+      await fetch(`${primaryUrl}/api/libraries/${mixId}/files/late.opus`, {
         method: "PUT",
         headers: { Cookie: cookie },
         body: formatLfsPointer({ oid: lateOid, size: lateBytes.byteLength }),
@@ -1144,14 +1151,14 @@ describe("Two-way peer sync", () => {
       expect(s1.lastError).toContain(lateOid.slice(0, 12));
       // The valid object still synced despite the missing one.
       const goodRes = await fetch(
-        `${localUrl}/api/libraries/mix/files/good.opus`,
+        `${localUrl}/api/libraries/${mixId}/files/good.opus`,
       );
       expect(goodRes.status).toBe(200);
       expect(Buffer.from(await goodRes.arrayBuffer())).toEqual(goodBytes);
 
       // Late LFS upload on primary -> next sync recovers and clears lastError.
       const latePut = await fetch(
-        `${primaryUrl}/git/mix/info/lfs/objects/${lateOid}`,
+        `${primaryUrl}/git/${mixId}/info/lfs/objects/${lateOid}`,
         {
           method: "PUT",
           headers: {
@@ -1165,7 +1172,7 @@ describe("Two-way peer sync", () => {
       const s2 = await local.syncPeerNow!();
       expect(s2.lastError).toBeUndefined();
       const lateRes = await fetch(
-        `${localUrl}/api/libraries/mix/files/late.opus`,
+        `${localUrl}/api/libraries/${mixId}/files/late.opus`,
       );
       expect(lateRes.status).toBe(200);
       expect(Buffer.from(await lateRes.arrayBuffer())).toEqual(lateBytes);
@@ -1175,7 +1182,7 @@ describe("Two-way peer sync", () => {
       const localConflictBytes = Buffer.from("local-conflict-audio");
       const localConflictOid = sha(localConflictBytes);
       const localLfsPut = await fetch(
-        `${localUrl}/git/mix/info/lfs/objects/${localConflictOid}`,
+        `${localUrl}/git/${mixId}/info/lfs/objects/${localConflictOid}`,
         {
           method: "PUT",
           headers: {
@@ -1186,7 +1193,7 @@ describe("Two-way peer sync", () => {
         },
       );
       expect(localLfsPut.status).toBe(200);
-      await fetch(`${localUrl}/api/libraries/mix/files/good.opus`, {
+      await fetch(`${localUrl}/api/libraries/${mixId}/files/good.opus`, {
         method: "PUT",
         headers: { Cookie: cookie },
         body: formatLfsPointer({
@@ -1206,7 +1213,7 @@ describe("Two-way peer sync", () => {
       const primaryConflictBytes = Buffer.from("primary-conflict-audio");
       const primaryConflictOid = sha(primaryConflictBytes);
       await fetch(
-        `${primaryUrl}/git/mix/info/lfs/objects/${primaryConflictOid}`,
+        `${primaryUrl}/git/${mixId}/info/lfs/objects/${primaryConflictOid}`,
         {
           method: "PUT",
           headers: {
@@ -1216,7 +1223,7 @@ describe("Two-way peer sync", () => {
           body: new Uint8Array(primaryConflictBytes),
         },
       );
-      await fetch(`${primaryUrl}/api/libraries/mix/files/good.opus`, {
+      await fetch(`${primaryUrl}/api/libraries/${mixId}/files/good.opus`, {
         method: "PUT",
         headers: { Cookie: cookie },
         body: formatLfsPointer({
@@ -1231,7 +1238,7 @@ describe("Two-way peer sync", () => {
 
       // Local now serves primary's version.
       const resolvedLocal = await fetch(
-        `${localUrl}/api/libraries/mix/files/good.opus`,
+        `${localUrl}/api/libraries/${mixId}/files/good.opus`,
       );
       expect(Buffer.from(await resolvedLocal.arrayBuffer())).toEqual(
         primaryConflictBytes,
@@ -1239,7 +1246,7 @@ describe("Two-way peer sync", () => {
 
       // Primary received local's conflict-branch LFS object before the reset.
       const conflictObjOnPrimary = await fetch(
-        `${primaryUrl}/git/mix/info/lfs/objects/${localConflictOid}`,
+        `${primaryUrl}/git/${mixId}/info/lfs/objects/${localConflictOid}`,
         { headers: { Authorization: `Bearer ${pat}` } },
       );
       expect(conflictObjOnPrimary.status).toBe(200);
@@ -1252,7 +1259,7 @@ describe("Two-way peer sync", () => {
       await primary.close();
       const lateConflictBytes = Buffer.from("late-conflict-audio");
       const lateConflictOid = sha(lateConflictBytes);
-      await fetch(`${localUrl}/api/libraries/mix/files/good.opus`, {
+      await fetch(`${localUrl}/api/libraries/${mixId}/files/good.opus`, {
         method: "PUT",
         headers: { Cookie: cookie },
         body: formatLfsPointer({
@@ -1271,7 +1278,7 @@ describe("Two-way peer sync", () => {
       const primaryConflictBytes2 = Buffer.from("primary-conflict-audio-2");
       const primaryConflictOid2 = sha(primaryConflictBytes2);
       await fetch(
-        `${primaryUrl}/git/mix/info/lfs/objects/${primaryConflictOid2}`,
+        `${primaryUrl}/git/${mixId}/info/lfs/objects/${primaryConflictOid2}`,
         {
           method: "PUT",
           headers: {
@@ -1281,7 +1288,7 @@ describe("Two-way peer sync", () => {
           body: new Uint8Array(primaryConflictBytes2),
         },
       );
-      await fetch(`${primaryUrl}/api/libraries/mix/files/good.opus`, {
+      await fetch(`${primaryUrl}/api/libraries/${mixId}/files/good.opus`, {
         method: "PUT",
         headers: { Cookie: cookie },
         body: formatLfsPointer({
@@ -1293,14 +1300,14 @@ describe("Two-way peer sync", () => {
       const s4 = await local.syncPeerNow!();
       expect(s4.conflicts.length).toBe(2);
       const beforeLateConflict = await fetch(
-        `${primaryUrl}/git/mix/info/lfs/objects/${lateConflictOid}`,
+        `${primaryUrl}/git/${mixId}/info/lfs/objects/${lateConflictOid}`,
         { headers: { Authorization: `Bearer ${pat}` } },
       );
       expect(beforeLateConflict.status).toBe(404);
 
       // Now upload the missing conflict-branch object on the venue; next sync must upload it to primary.
       const lateConflictPut = await fetch(
-        `${localUrl}/git/mix/info/lfs/objects/${lateConflictOid}`,
+        `${localUrl}/git/${mixId}/info/lfs/objects/${lateConflictOid}`,
         {
           method: "PUT",
           headers: {
@@ -1314,7 +1321,7 @@ describe("Two-way peer sync", () => {
       const s5 = await local.syncPeerNow!();
       expect(s5.lastError).toBeUndefined();
       const afterLateConflict = await fetch(
-        `${primaryUrl}/git/mix/info/lfs/objects/${lateConflictOid}`,
+        `${primaryUrl}/git/${mixId}/info/lfs/objects/${lateConflictOid}`,
         { headers: { Authorization: `Bearer ${pat}` } },
       );
       expect(afterLateConflict.status).toBe(200);
@@ -1367,22 +1374,26 @@ describe("Two-way peer sync", () => {
         body: JSON.stringify({ username: "admin", password: "password123" }),
       });
       const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+      const createLib = await fetch(`${primaryUrl}/api/libraries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ name: "race", public: true }),
+      });
+      expect(createLib.status).toBe(201);
+      const { id: raceId } = (await createLib.json()) as { id: string };
+
       const patRes = await fetch(`${primaryUrl}/api/auth/tokens`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({
           label: "race-test",
-          scopes: [{ scope: "library:race", rights: ["git_pull", "git_push"] }],
+          scopes: [
+            { scope: `library:${raceId}`, rights: ["git_pull", "git_push"] },
+          ],
         }),
       });
       expect(patRes.status).toBe(201);
       const pat = ((await patRes.json()) as { token: string }).token;
-
-      await fetch(`${primaryUrl}/api/libraries`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({ name: "race", public: true }),
-      });
 
       local = await startServer({
         dataDir: localDir,
@@ -1405,9 +1416,9 @@ describe("Two-way peer sync", () => {
       const { createPeerSyncService } = await import("../src/server/peer.js");
       const { openLfsStore } = await import("@musicociel/git-lfs/server");
       const { execFileSync } = await import("node:child_process");
-      const libDir = join(localDir, "libraries", "race");
+      const libDir = join(localDir, "libraries", raceId);
       const adminDir = join(localDir, "admin");
-      const store = await openLfsStore(join(localDir, "lfs", "race"));
+      const store = await openLfsStore(join(localDir, "lfs", raceId));
       const racedBytes = Buffer.from("raced-commit-audio");
       const racedOid = sha(racedBytes);
       let injected = false;
@@ -1419,7 +1430,7 @@ describe("Two-way peer sync", () => {
         syncIntervalSec: 3600,
         adminDir,
         getLibrary: (lib) =>
-          lib.name === "race"
+          lib.id === raceId
             ? {
                 dir: libDir,
                 head: async () => {
@@ -1468,7 +1479,7 @@ describe("Two-way peer sync", () => {
         const s2 = await sync.syncNow();
         expect(s2.lastError).toBeUndefined();
         const racedOnPrimary = await fetch(
-          `${primaryUrl}/git/race/info/lfs/objects/${racedOid}`,
+          `${primaryUrl}/git/${raceId}/info/lfs/objects/${racedOid}`,
           { headers: { Authorization: `Bearer ${pat}` } },
         );
         expect(racedOnPrimary.status).toBe(200);

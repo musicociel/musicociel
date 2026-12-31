@@ -13,6 +13,7 @@ import {
   type RepositoryBackend,
   type RepositoryKind,
 } from "@musicociel/repository";
+import { v4 as randomUuidV4 } from "uuid";
 import * as m from "./paraglide/messages.js";
 
 export const BROWSER_LOCAL_LIBRARY_ID = "local:library";
@@ -50,14 +51,8 @@ export function isLocalFolderId(id: string | undefined): boolean {
   return Boolean(id?.startsWith(LOCAL_FOLDER_PREFIX));
 }
 
-function makeFolderId(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/gu, "-")
-    .replace(/^-+|-+$/gu, "")
-    .slice(0, 32);
-  const suffix = Math.random().toString(36).slice(2, 8);
-  return `${LOCAL_FOLDER_PREFIX}${slug || "folder"}-${suffix}`;
+function makeFolderId(): string {
+  return `${LOCAL_FOLDER_PREFIX}${randomUuidV4()}`;
 }
 
 export class LocalRepositoryManager {
@@ -295,7 +290,7 @@ export class LocalRepositoryManager {
     const grantedRead =
       grantedWrite || (await ensureHandlePermission(handle, "read"));
     if (!grantedRead) return undefined;
-    const id = makeFolderId(handle.name);
+    const id = makeFolderId();
     const backend = new FileSystemFolderRepository(id, handle.name, handle);
     this.folders.set(id, { backend, permissionNeeded: false });
     try {
@@ -322,13 +317,10 @@ export class LocalRepositoryManager {
       readonly lastModified?: number;
       arrayBuffer(): Promise<ArrayBuffer>;
     }>,
-    fallbackName = "Folder",
   ): Promise<LocalLibraryDescriptor | undefined> {
     const fileArray = Array.from(files);
     if (fileArray.length === 0) return undefined;
-    const firstRelative = fileArray[0]?.webkitRelativePath ?? "";
-    const rootName = firstRelative.split("/")[0]?.trim() || fallbackName;
-    const id = makeFolderId(rootName);
+    const id = makeFolderId();
     const backend = await SnapshotFolderRepository.fromFileList(id, fileArray);
     this.folders.set(id, { backend, permissionNeeded: false });
     this.notify();

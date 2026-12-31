@@ -1,4 +1,5 @@
 import { edit, parse } from "@musicociel/plain-yaml";
+import { v4 as randomUuidV4 } from "uuid";
 
 export type InlineLeadsheetType = "chordpro" | "opensong" | "abc" | "nwctxt";
 
@@ -480,11 +481,7 @@ export function isSetlist(text: string): boolean {
 }
 
 export function newEntryId(): string {
-  const bytes = new Uint8Array(6);
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0"))
-    .join("")
-    .slice(0, 10);
+  return randomUuidV4();
 }
 
 function entriesNode(doc: any): any[] {

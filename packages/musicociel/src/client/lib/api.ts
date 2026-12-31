@@ -310,6 +310,9 @@ export async function leaveGuestPass(): Promise<void> {
 }
 
 export interface LibraryHead {
+  /** Stable identifier used in routes, scopes, sync and repository URLs. */
+  id: string;
+  /** Mutable display name. */
   name: string;
   head: string;
   source?: "cli" | "managed";
@@ -328,6 +331,20 @@ export interface LibraryLoadResult {
   libraries: LibraryHead[];
   reachable: boolean;
   error?: unknown;
+}
+
+function asLibraryHeads(value: unknown[]): LibraryHead[] {
+  return value.filter(
+    (item): item is LibraryHead =>
+      typeof item === "object" &&
+      item !== null &&
+      "id" in item &&
+      typeof item.id === "string" &&
+      "name" in item &&
+      typeof item.name === "string" &&
+      "head" in item &&
+      typeof item.head === "string",
+  );
 }
 
 export const browserFetch: typeof fetch = (input, init) =>
@@ -355,7 +372,7 @@ export function cachedLibraries(): {
     const value: unknown = JSON.parse(saved);
     if (!Array.isArray(value))
       throw new Error("Cached libraries are not an array");
-    return { libraries: value as LibraryHead[] };
+    return { libraries: asLibraryHeads(value) };
   } catch (error) {
     try {
       localStorage.removeItem("musicociel.libraries");
@@ -431,9 +448,7 @@ export async function readLibraryFileAtHead(
   const value: unknown = await headsResponse.json();
   if (!Array.isArray(value))
     throw new Error("Library response is not an array");
-  const head = (value as LibraryHead[]).find(
-    (item) => item.name === library,
-  )?.head;
+  const head = asLibraryHeads(value).find((item) => item.id === library)?.head;
   if (!head) throw new Error(`Library not found: ${library}`);
   const fileResponse = await fetcher(librarySnapshotUrl(library, head, path));
   if (!fileResponse.ok)
@@ -491,7 +506,7 @@ export async function loadLibraries(
   } catch (error) {
     return { ...cachedLibraries(), reachable: true, error };
   }
-  const libraries = value as LibraryHead[];
+  const libraries = asLibraryHeads(value);
   try {
     localStorage.setItem("musicociel.libraries", JSON.stringify(libraries));
   } catch (error) {
@@ -518,9 +533,7 @@ export async function getCurrentLibraryHead(
   const value: unknown = await response.json();
   if (!Array.isArray(value))
     throw new Error("Library response is not an array");
-  const head = (value as LibraryHead[]).find(
-    (item) => item.name === library,
-  )?.head;
+  const head = asLibraryHeads(value).find((item) => item.id === library)?.head;
   if (!head) throw new Error(`Library not found: ${library}`);
   return head;
 }

@@ -140,13 +140,14 @@ describe("Cross-server live relay & HMAC-signed failover snapshots", () => {
       });
       const cookie = loginRes.headers.get("set-cookie")?.split(";")[0] ?? "";
 
-      await fetch(`${primaryUrl}/api/libraries`, {
+      const createLib = await fetch(`${primaryUrl}/api/libraries`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({ name: "songs", public: false }),
       });
+      const { id: libraryId } = (await createLib.json()) as { id: string };
       const putSong = await fetch(
-        `${primaryUrl}/api/libraries/songs/files/grace.cho`,
+        `${primaryUrl}/api/libraries/${libraryId}/files/grace.cho`,
         {
           method: "PUT",
           headers: { "Content-Type": "text/plain", Cookie: cookie },
@@ -208,7 +209,7 @@ describe("Cross-server live relay & HMAC-signed failover snapshots", () => {
       const plan = [
         {
           id: "e1",
-          library: "songs",
+          library: libraryId,
           path: "grace.cho",
           commit,
           title: "Amazing Grace",
@@ -359,11 +360,12 @@ describe("Cross-server live relay & HMAC-signed failover snapshots", () => {
     const urls = [primaryUrl];
     try {
       const Cookie = await loginCookie(primaryUrl);
-      await fetch(`${primaryUrl}/api/libraries`, {
+      const createLib = await fetch(`${primaryUrl}/api/libraries`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie },
         body: JSON.stringify({ name: "songs", public: false }),
       });
+      const { id: libraryId } = (await createLib.json()) as { id: string };
       for (const [id, token] of Object.entries(tokens)) {
         const venue = await startServer({
           ...common,
@@ -374,7 +376,8 @@ describe("Cross-server live relay & HMAC-signed failover snapshots", () => {
         urls.push(`http://127.0.0.1:${String(venue.port)}`);
         expect((await venue.syncPeerNow?.())?.connected).toBe(true);
       }
-      const song = (url: string) => `${url}/api/libraries/songs/files/a.cho`;
+      const song = (url: string) =>
+        `${url}/api/libraries/${libraryId}/files/a.cho`;
       for (const [index, from] of urls.entries()) {
         const body = `{title: Edit ${String(index)}}\n`;
         const put = await fetch(song(from), {

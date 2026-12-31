@@ -22,15 +22,11 @@ export type PeerSyncOutcome =
   | { status: "conflict"; head: string; conflictBranch: string };
 
 export interface PeerManifestLibrary {
+  /** Stable identifier used in repository URLs, scopes and stored references. */
+  id: string;
+  /** Mutable display name, for diagnostics only. */
   name: string;
   head: string;
-  /** Tells a managed library from an earlier one of that name; absent for a `--lib` one. */
-  createdAt?: string;
-}
-
-/** Part of a library's sync URL, so that it never reaches a later one of that name. */
-export function peerLibraryVersion(library: { createdAt?: string }): string {
-  return library.createdAt ?? "-";
 }
 
 export interface PeerManifest {
@@ -149,17 +145,17 @@ export interface PeerSyncServiceOptions {
   token: string;
   syncIntervalSec: number;
   adminDir: string;
-  /** The same library here, not just one of the same name. */
+  /** The local repository for the stable library identifier, if it may sync here. */
   getLibrary: (library: PeerManifestLibrary) => PeerLocalLibrary | undefined;
   /** Loads whatever the admin repository now contains. */
   applyAdminChanges: () => Promise<void>;
-  onLibraryUpdated: (name: string, result: PeerSyncOutcome) => Promise<void>;
+  onLibraryUpdated: (id: string, result: PeerSyncOutcome) => Promise<void>;
 }
 
 export interface PeerSyncService {
   syncNow(): Promise<PeerSyncStatus>;
   scheduleSync(): void;
-  notifyLocalLfsUpload(libraryName: string): void;
+  notifyLocalLfsUpload(libraryId: string): void;
   getStatus(): PeerSyncStatus;
   /** Resolves once no sync is writing to the repositories any more. */
   stop(): Promise<void>;
@@ -282,10 +278,9 @@ export function createPeerSyncService(
       // Pass 1: upload local LFS objects missing on primary, then sync Git for all libraries.
       for (const lib of manifest.libraries) {
         if (stopped) break;
-        const version = peerLibraryVersion(lib);
-        const key = `${lib.name}\0${version}`;
+        const key = lib.id;
         activeKeys.add(key);
-        const remoteUrl = `${baseUrl}/api/peer/git/libraries/${encodeURIComponent(lib.name)}/${encodeURIComponent(version)}`;
+        const remoteUrl = `${baseUrl}/api/peer/git/libraries/${encodeURIComponent(lib.id)}`;
         const local = options.getLibrary(lib);
         if (!local) continue;
 
@@ -297,7 +292,7 @@ export function createPeerSyncService(
 
         try {
           const localHead = await local.head();
-          const uploadSeq = localUploadSeqs.get(lib.name) ?? 0;
+          const uploadSeq = localUploadSeqs.get(lib.id) ?? 0;
           const hasPendingUpload = uploadSeq > state.pushedUploadSeq;
           const hasPendingPointers = state.pendingUploadPointers.size > 0;
           let pushClean = !hasPendingPointers;
@@ -384,13 +379,13 @@ export function createPeerSyncService(
               state.pendingUploadPointers.set(pointer.oid, pointer);
             }
             nextConflicts.push({
-              library: lib.name,
+              library: lib.id,
               branch: result.conflictBranch,
               at: new Date().toISOString(),
             });
           }
           if (result.status !== "up-to-date") {
-            await options.onLibraryUpdated(lib.name, result);
+            await options.onLibraryUpdated(lib.id, result);
           }
           syncedLibraries.push({
             lib,
@@ -530,11 +525,8 @@ export function createPeerSyncService(
     debounceTimer.unref?.();
   }
 
-  function notifyLocalLfsUpload(libraryName: string): void {
-    localUploadSeqs.set(
-      libraryName,
-      (localUploadSeqs.get(libraryName) ?? 0) + 1,
-    );
+  function notifyLocalLfsUpload(libraryId: string): void {
+    localUploadSeqs.set(libraryId, (localUploadSeqs.get(libraryId) ?? 0) + 1);
     scheduleSync();
   }
 

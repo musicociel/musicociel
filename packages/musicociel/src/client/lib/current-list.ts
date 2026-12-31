@@ -470,7 +470,7 @@ export async function buildSessionEntryForSong(
     options?.getHead ??
     (async (library: string) => {
       const libs = await getLibraries();
-      const head = libs.find((item) => item.name === library)?.head;
+      const head = libs.find((item) => item.id === library)?.head;
       if (!head) throw new Error(`Library not found: ${library}`);
       return head;
     });

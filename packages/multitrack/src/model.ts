@@ -1,3 +1,5 @@
+import { v4 as randomUuidV4 } from "uuid";
+
 export interface TrackClip {
   id: string;
   start: number;
@@ -587,9 +589,5 @@ export function normalizeTrackName(name: string, fallback: string): string {
 }
 
 export function newTrackId(): string {
-  const bytes = new Uint8Array(6);
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0"))
-    .join("")
-    .slice(0, 10);
+  return randomUuidV4();
 }

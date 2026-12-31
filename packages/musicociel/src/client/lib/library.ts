@@ -28,7 +28,7 @@ export function cachedLibraryFor(
 }
 
 export async function syncLibraryPublication(
-  library: { name: string; head?: string },
+  library: { id: string; head?: string },
   store: PublicationStore,
   origin: string,
   fetcher: typeof fetch,
@@ -39,7 +39,7 @@ export async function syncLibraryPublication(
 ): Promise<void> {
   await loadUiConfig(fetcher);
   const baseUrl = new URL(
-    libraryBaseUrl(library.name, options?.pageUrl),
+    libraryBaseUrl(library.id, options?.pageUrl),
     origin,
   ).toString();
   await syncPublication({

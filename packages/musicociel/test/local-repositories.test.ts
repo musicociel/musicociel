@@ -24,6 +24,9 @@ import {
 } from "../src/client/lib/shared-tracks.js";
 import { localRepositories } from "../src/client/lib/local-repositories.js";
 
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
 function uniqueDb(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -122,6 +125,7 @@ describe("LocalRepositoryManager", () => {
       },
     ]);
     expect(descriptor).toBeDefined();
+    expect(descriptor?.id.slice(LOCAL_FOLDER_PREFIX.length)).toMatch(uuidV4);
     expect(descriptor?.name).toBe("MySongs");
     expect(descriptor?.canEdit).toBe(false);
 

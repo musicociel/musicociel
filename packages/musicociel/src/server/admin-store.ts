@@ -38,7 +38,7 @@ export interface GitAdminStore extends AdminFileStoreLike {
   onCommit(listener: () => void): void;
 }
 
-/** Whether a library was replaced by another one of the same name. */
+/** Whether a library entity was replaced since it was read. */
 function isReplacedLibrary(
   path: string,
   previous: string | undefined,
@@ -46,9 +46,9 @@ function isReplacedLibrary(
 ): boolean {
   if (!path.startsWith("libraries/") || !previous || !current) return false;
   const [before, after] = [previous, current].map(
-    (raw) => JSON.parse(raw) as { createdAt?: string },
+    (raw) => JSON.parse(raw) as { id?: string },
   );
-  return before!.createdAt !== after!.createdAt;
+  return before!.id !== after!.id;
 }
 
 function normalizePrefix(prefix: string): string {

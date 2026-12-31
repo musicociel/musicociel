@@ -83,6 +83,8 @@
   let libraryActionBusy = $state(false);
   let libraryActionError = $state("");
   let libraryToRemove = $state<LibraryHead>();
+  let libraryToRename = $state<LibraryHead>();
+  let renameLibraryName = $state("");
   let activeSessions = $state<
     Array<{
       id: string;
@@ -113,12 +115,12 @@
     ),
   );
 
-  function canEditLibrary(name: string): boolean {
-    const library = libraries.find((item) => item.name === name);
+  function canEditLibrary(id: string): boolean {
+    const library = libraries.find((item) => item.id === id);
     return Boolean(
       apiConfig?.superuser ||
       library?.rights?.editor ||
-      hasLibraryRight(apiConfig?.roles.libraries, name, "editor"),
+      hasLibraryRight(apiConfig?.roles.libraries, id, "editor"),
     );
   }
 
@@ -126,7 +128,7 @@
     return Boolean(
       canManageLibraries ||
       library.rights?.owner ||
-      hasLibraryRight(apiConfig?.roles.libraries, library.name, "owner"),
+      hasLibraryRight(apiConfig?.roles.libraries, library.id, "owner"),
     );
   }
 
@@ -274,10 +276,7 @@
     const files = input.files;
     if (!files?.length) return;
     try {
-      const descriptor = await localRepositories.openFolderSnapshot(
-        files,
-        m.localFolderBadge(),
-      );
+      const descriptor = await localRepositories.openFolderSnapshot(files);
       if (descriptor) await refreshLocalLibraries();
     } finally {
       input.value = "";
@@ -308,20 +307,20 @@
   }
 
   function libraryAccessHref(library: LibraryHead): string {
-    return `/auth/access/${encodeURIComponent(`library:${library.name}`)}`;
+    return `/auth/access/${encodeURIComponent(`library:${library.id}`)}`;
   }
 
   function libraryGitUrl(library: LibraryHead): string {
-    return `${page.url.origin}/git/${encodeURIComponent(library.name)}`;
+    return `${page.url.origin}/git/${encodeURIComponent(library.id)}`;
   }
 
   let visibleLibraries = $derived(
     libraries.map((library) => {
       return {
         ...library,
-        canEdit: canEditLibrary(library.name),
+        canEdit: canEditLibrary(library.id),
         canManage: canManageLibrary(library),
-        enabled: isLibraryEnabled(library.name),
+        enabled: isLibraryEnabled(library.id),
       };
     }),
   );
@@ -424,10 +423,10 @@
 
   async function syncSpecificLibrary(library: LibraryHead) {
     if (loading || syncing) return;
-    syncing = library.name;
+    syncing = library.id;
     error = "";
     try {
-      await refreshGlobalSearchIndex(library.name, true);
+      await refreshGlobalSearchIndex(library.id, true);
     } catch (cause) {
       console.error(`Could not sync library "${library.name}"`, cause);
       const reachability = await checkServerReachability();
@@ -481,9 +480,60 @@
     }
   }
 
+  function requestRenameLibrary(library: LibraryHead) {
+    if (
+      library.source !== "managed" ||
+      !canManageLibrary(library) ||
+      libraryActionBusy
+    )
+      return;
+    libraryActionError = "";
+    renameLibraryName = library.name;
+    libraryToRename = library;
+  }
+
+  async function renameLibrary(event: Event) {
+    event.preventDefault();
+    const library = libraryToRename;
+    if (!library || libraryActionBusy) return;
+    const name = renameLibraryName.trim();
+    libraryActionBusy = true;
+    libraryActionError = "";
+    try {
+      const response = await elevatedFetch(
+        `/api/libraries/${encodeURIComponent(library.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        },
+      );
+      if (response.status === 409) {
+        libraryActionError = m.libraryExists();
+        return;
+      }
+      if (response.status === 400) {
+        const result = (await response.json()) as { error?: string };
+        libraryActionError =
+          result.error === "invalid_name"
+            ? m.invalidLibraryName()
+            : m.libraryRenameFailed();
+        return;
+      }
+      if (!response.ok) throw new Error("Could not rename library");
+      libraryToRename = undefined;
+      renameLibraryName = "";
+      await refresh();
+    } catch {
+      libraryActionError = m.libraryRenameFailed();
+    } finally {
+      libraryActionBusy = false;
+    }
+  }
+
   function requestRemoveLibrary(library: LibraryHead) {
     if (
-      !canManageLibraries ||
+      !canManageLibrary(library) ||
       library.source !== "managed" ||
       libraryActionBusy
     )
@@ -494,16 +544,16 @@
 
   async function removeLibrary() {
     const library = libraryToRemove;
-    if (!library || !canManageLibraries || libraryActionBusy) return;
+    if (!library || !canManageLibrary(library) || libraryActionBusy) return;
     libraryActionBusy = true;
     libraryActionError = "";
     try {
       const response = await elevatedFetch(
-        `/api/libraries/${encodeURIComponent(library.name)}`,
+        `/api/libraries/${encodeURIComponent(library.id)}`,
         { method: "DELETE", headers: {} },
       );
       if (!response.ok) throw new Error("Could not remove library");
-      const store = new BrowserPublicationStore(library.name);
+      const store = new BrowserPublicationStore(library.id);
       try {
         for (const path of await store.list()) await store.delete(path);
       } catch (cause) {
@@ -636,7 +686,9 @@
     </p>
   {/if}
   {#if error}<Alert variant="error">{error}</Alert>{/if}
-  {#if libraryActionError && !addLibraryOpen}<Alert variant="error">
+  {#if libraryActionError && !addLibraryOpen && !libraryToRename}<Alert
+      variant="error"
+    >
       {libraryActionError}
     </Alert>{/if}
   {#if loading}
@@ -725,7 +777,8 @@
           {/if}
           {#if preparation.current}
             <span class="max-w-32 truncate text-xs text-neutral-500">
-              {preparation.current}
+              {globalSearchIndex.libraryNames[preparation.current] ??
+                preparation.current}
             </span>
           {/if}
         {/if}
@@ -832,7 +885,7 @@
           </header>
         </section>
       {/each}
-      {#each visibleLibraries as library (library.name)}
+      {#each visibleLibraries as library (library.id)}
         <section
           aria-label={library.name}
           class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
@@ -843,7 +896,7 @@
                 <a
                   class="hover:underline"
                   href={resolve("/lib/[library]/[...folder]", {
-                    library: library.name,
+                    library: library.id,
                     folder: "",
                   })}
                 >
@@ -861,12 +914,12 @@
               {#if !library.enabled}
                 <Badge>{m.disabledBadge()}</Badge>
               {/if}
-              {#if libraryPreparationLabel(library.name)}
+              {#if libraryPreparationLabel(library.id)}
                 <span class="shrink-0 text-xs text-neutral-500">
-                  {libraryPreparationLabel(library.name)}
-                  {libraryPreparationProgress(library.name)}
+                  {libraryPreparationLabel(library.id)}
+                  {libraryPreparationProgress(library.id)}
                 </span>
-              {:else if syncing === library.name}
+              {:else if syncing === library.id}
                 <span class="text-xs text-neutral-500">{m.syncing()}</span>
               {/if}
             </div>
@@ -875,7 +928,7 @@
                 <a
                   class={libraryCreateActionClass}
                   href={resolve("/lib/[library]/edit/[...path]", {
-                    library: library.name,
+                    library: library.id,
                     path: "",
                   })}
                   aria-label={m.newSongInLibrary({ name: library.name })}
@@ -887,7 +940,7 @@
                 <a
                   class={libraryCreateActionClass}
                   href={resolve("/lib/[library]/setlist/[...path]", {
-                    library: library.name,
+                    library: library.id,
                     path: "",
                   })}
                   aria-label={m.newSetlistInLibrary({ name: library.name })}
@@ -897,10 +950,7 @@
                   <span class="max-sm:hidden">{m.setlist()}</span>
                 </a>
               {/if}
-              <LibraryAvailabilitySwitch
-                id={library.name}
-                name={library.name}
-              />
+              <LibraryAvailabilitySwitch id={library.id} name={library.name} />
               <Menu
                 label={m.libraryActions({ name: library.name })}
                 class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -921,6 +971,17 @@
                   {m.syncLibrary()}
                 </button>
                 {#if library.canManage}
+                  {#if library.source === "managed"}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={libraryActionBusy}
+                      class={menuItemClass}
+                      onclick={() => requestRenameLibrary(library)}
+                    >
+                      {m.rename()}
+                    </button>
+                  {/if}
                   <AuthLink
                     role="menuitem"
                     class={menuItemClass}
@@ -928,7 +989,7 @@
                   >
                     {m.manageAccess()}
                   </AuthLink>
-                  {#if library.source === "managed" && canManageLibraries}
+                  {#if library.source === "managed"}
                     <button
                       type="button"
                       role="menuitem"
@@ -978,7 +1039,7 @@
           bind:value={newLibraryName}
           name="name"
           required
-          pattern={"[A-Za-z0-9][A-Za-z0-9_\\-]{0,62}"}
+          pattern={"[A-Za-z0-9][A-Za-z0-9_-]{0,62}"}
           title={m.invalidLibraryName()}
           autocomplete="off"
           data-autofocus
@@ -998,6 +1059,48 @@
         </Button>
         <Button type="submit" disabled={libraryActionBusy}>
           {m.createLibrary()}
+        </Button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if libraryToRename}
+  <Modal
+    title={m.renameLibrary()}
+    onClose={() => (libraryToRename = undefined)}
+  >
+    <form class="grid gap-4" onsubmit={renameLibrary}>
+      <label class="grid gap-1 text-sm">
+        <span
+          class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+        >
+          {m.libraryName()}
+        </span>
+        <input
+          bind:value={renameLibraryName}
+          name="name"
+          required
+          pattern={"[A-Za-z0-9][A-Za-z0-9_-]{0,62}"}
+          title={m.invalidLibraryName()}
+          autocomplete="off"
+          data-autofocus
+          class={`${inputClass} w-full`}
+        />
+      </label>
+      {#if libraryActionError}
+        <Alert variant="error">{libraryActionError}</Alert>
+      {/if}
+      <div class="flex justify-end gap-2">
+        <Button
+          variant="secondary"
+          disabled={libraryActionBusy}
+          onclick={() => (libraryToRename = undefined)}
+        >
+          {m.cancel()}
+        </Button>
+        <Button type="submit" disabled={libraryActionBusy}>
+          {m.rename()}
         </Button>
       </div>
     </form>

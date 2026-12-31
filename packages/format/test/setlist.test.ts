@@ -75,7 +75,9 @@ entries:
       const entry = parseSetlist(added).entries[2];
 
       expect(entry?.extends).toBe("songs/three.cho");
-      expect(entry?.id).toBeTruthy();
+      expect(entry?.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+      );
       expect(entry?.id).not.toBe("one");
       expect(entry?.id).not.toBe("two");
     },

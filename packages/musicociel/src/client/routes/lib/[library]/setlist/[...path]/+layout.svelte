@@ -50,8 +50,10 @@
     parseSongOrEmpty,
     songTitleFromPath,
   } from "../../../../../../core/index.js";
+  import { v4 as randomUuidV4 } from "uuid";
   import {
     loadApiConfig,
+    getLibraries,
     hasLibraryRight,
     principalKey,
     type ApiConfig,
@@ -82,6 +84,7 @@
     localRepositories,
     supportsDirectoryPicker,
   } from "#lib/local-repositories";
+  import { libraryDisplayName } from "#lib/library-display";
   import * as m from "#lib/paraglide/messages.js";
   import { repositories } from "#lib/repositories";
   import {
@@ -153,6 +156,7 @@
   );
 
   let apiConfig = $state<ApiConfig>();
+  let libraryHeads = $state<Array<{ id: string; name: string }>>([]);
   let pathInput = $state("setlists/new.musicociel");
   let source = $state(
     `format: musicociel/1\ntype: setlist\ntitle: New Setlist\nentries: []\n`,
@@ -509,7 +513,9 @@
         referencePath,
         entry.extends,
       );
-      return ref.library !== library ? ref.library : undefined;
+      return ref.library !== library
+        ? libraryDisplayName(ref.library, libraryHeads)
+        : undefined;
     } catch {
       return undefined;
     }
@@ -638,6 +644,7 @@
     loadedSongs.clear();
     try {
       apiConfig = await loadApiConfig().catch(() => undefined);
+      libraryHeads = await getLibraries().catch(() => []);
       await repositories.init();
       const backend = await repositories.get(library);
       if (!backend) {
@@ -927,7 +934,7 @@
     if (id === NEW_ENTRY) {
       applySource(
         appendSong(source, {
-          id: `inline-${Date.now().toString(36)}`,
+          id: randomUuidV4(),
           ...entry,
         }),
       );

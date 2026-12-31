@@ -27,6 +27,7 @@
 
   interface BackgroundFile {
     library: string;
+    label: string;
     path: string;
   }
 
@@ -72,13 +73,13 @@
     const store = new BrowserPublicationStore(background.library);
     try {
       const library = (await getLibraries()).find(
-        (item) => item.name === background.library,
+        (item) => item.id === background.library,
       );
       if (!library) {
         setBackgroundUrl("");
         return;
       }
-      if (isLibraryEnabledLocally(library.name)) {
+      if (isLibraryEnabledLocally(library.id)) {
         await syncLibraryPublication(library, store, location.origin, fetch);
       }
       const file = await store.get(background.path);
@@ -118,9 +119,9 @@
       const libraries = await getLibraries();
       const found = await Promise.all(
         libraries.map(async (library) => {
-          const store = new BrowserPublicationStore(library.name);
+          const store = new BrowserPublicationStore(library.id);
           try {
-            if (isLibraryEnabledLocally(library.name)) {
+            if (isLibraryEnabledLocally(library.id)) {
               await syncLibraryPublication(
                 library,
                 store,
@@ -130,7 +131,11 @@
             }
             return (await store.list())
               .filter((path) => /\.(?:png|jpe?g|webp|gif|svg)$/iu.test(path))
-              .map((path) => ({ library: library.name, path }));
+              .map((path) => ({
+                library: library.id,
+                label: library.name,
+                path,
+              }));
           } finally {
             await store.close();
           }
@@ -244,7 +249,7 @@
           {/if}
           {#each files as file (`${file.library}\0${file.path}`)}
             <option value={`${file.library}\0${file.path}`}>
-              {file.library} · {file.path}
+              {file.label} · {file.path}
             </option>
           {/each}
         </select>

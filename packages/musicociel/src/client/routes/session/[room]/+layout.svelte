@@ -36,6 +36,7 @@
   } from "../../../../core/index.js";
   import { inlineLeadsheetTypeForSongFormat } from "#lib/inline-leadsheet";
   import { songSlideSections } from "../../../../core/abc-slides.js";
+  import { v4 as randomUuidV4 } from "uuid";
   import type { InlineLeadsheet } from "@musicociel/format";
   import { BroadcastLiveChannel, LiveClient } from "@musicociel/live/client";
   import type { SocketConstructor } from "@musicociel/live/client";
@@ -45,6 +46,7 @@
     isLocalLibraryId,
     localRepositories,
   } from "#lib/local-repositories";
+  import { libraryDisplayName } from "#lib/library-display";
   import {
     createLocalSession,
     endLocalSession,
@@ -286,7 +288,9 @@
         key: entry.key,
         capo: entry.capo,
         comment: entry.comment,
-        libraryLabel: isLibraryPlanEntry(entry) ? entry.library : undefined,
+        libraryLabel: isLibraryPlanEntry(entry)
+          ? libraryDisplayName(entry.library, libraries)
+          : undefined,
         isInline: isInlinePlanEntry(entry),
         isActive: activeEntry?.id === entry.id,
         isLive: liveEntry?.id === entry.id,
@@ -1114,10 +1118,10 @@
   }
 
   async function libraryHead(name: string): Promise<string | undefined> {
-    let head = libraries.find((item) => item.name === name)?.head;
+    let head = libraries.find((item) => item.id === name)?.head;
     if (!head) {
       libraries = await getLibraries();
-      head = libraries.find((item) => item.name === name)?.head;
+      head = libraries.find((item) => item.id === name)?.head;
     }
     return head;
   }
@@ -1181,13 +1185,13 @@
         return;
       }
       const query = appLinkParams(page.url.hash);
-      const libraryName = query.get("library") ?? libraries[0]?.name;
+      const libraryName = query.get("library") ?? libraries[0]?.id;
       const setlistPath = query.get("setlist");
       let plan: SessionPlanEntry[] = [];
       if (libraryName && setlistPath) {
         const head = isLocalLibraryId(libraryName)
           ? LOCAL_SONG_COMMIT
-          : libraries.find((item) => item.name === libraryName)?.head;
+          : libraries.find((item) => item.id === libraryName)?.head;
         if (head)
           plan = await planFromSetlist(libraryName, setlistPath, head, {
             remote: true,
@@ -1479,9 +1483,7 @@
       }
     }
     localSongTexts[songTextKey(song.library, song.path)] = source;
-    const id =
-      globalThis.crypto?.randomUUID?.() ??
-      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const id = randomUuidV4();
     let entry: SessionPlanEntry;
     if (!isLocalSession && isLocalLibraryId(song.library)) {
       const detectedFormat = songFormat(song.path, source);
@@ -1612,9 +1614,7 @@
     const derivedMeta = metadata(parsed.song);
     const title = values.title || derivedMeta.title;
     if (targetId === NEW_ENTRY) {
-      const id =
-        globalThis.crypto?.randomUUID?.() ??
-        `inline-${Date.now().toString(36)}`;
+      const id = randomUuidV4();
       const entry: SessionPlanEntry = {
         id,
         leadsheet: values.leadsheet,
@@ -1862,7 +1862,7 @@
                   // Offline or static: fall back to cached publication head.
                 }
                 head =
-                  libraries.find((item) => item.name === libraryName)?.head ??
+                  libraries.find((item) => item.id === libraryName)?.head ??
                   (await storeFor(libraryName).getMeta("head")) ??
                   LOCAL_SONG_COMMIT;
               }

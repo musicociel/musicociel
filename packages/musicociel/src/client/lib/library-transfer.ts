@@ -71,11 +71,11 @@ export async function listWritableLibraries(options?: {
       const canEdit = Boolean(
         config?.superuser ||
         library.rights?.editor ||
-        hasLibraryRight(config?.roles.libraries, library.name, "editor"),
+        hasLibraryRight(config?.roles.libraries, library.id, "editor"),
       );
       if (canEdit) {
         targets.push({
-          id: library.name,
+          id: library.id,
           label: library.name,
           isLocal: false,
         });
@@ -115,7 +115,7 @@ async function serverLibraryHead(
   fetcher: typeof fetch = fetch,
 ): Promise<string> {
   const result = await loadLibraries(fetcher);
-  const head = result.libraries.find((item) => item.name === library)?.head;
+  const head = result.libraries.find((item) => item.id === library)?.head;
   if (!head) throw new Error(`Could not resolve head for ${library}`);
   return head;
 }

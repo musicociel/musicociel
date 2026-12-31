@@ -22,9 +22,9 @@ const merge = (base: Entities, ours: Entities, theirs: Entities) =>
       ),
     ].map(([path, raw]) => [path, JSON.parse(raw) as unknown]),
   );
-const library = (createdAt: string, name = "songs") => ({
+const library = (id: string, name = "songs") => ({
+  id,
   name,
-  createdAt,
 });
 const grants = (scope: string, subject: string) => ({
   [`grants/${scopeFileId(scope)}.json`]: {
@@ -34,46 +34,63 @@ const grants = (scope: string, subject: string) => ({
 });
 
 describe("mergeAdminRepositories", () => {
-  it("renames the venue's library and its rights on a name clash", () => {
+  it("renames the venue's library display name on a name clash without moving its rights", () => {
     expect(
       merge(
         {},
         {
-          "libraries/songs.json": library("2026-01-02"),
-          ...grants("library:songs", "user:x"),
+          "libraries/lib-venue.json": library("lib-venue"),
+          ...grants("library:lib-venue", "user:x"),
         },
         {
-          "libraries/songs.json": library("2026-01-01"),
-          ...grants("library:songs", "user:y"),
+          "libraries/lib-primary.json": library("lib-primary"),
+          ...grants("library:lib-primary", "user:y"),
         },
       ),
     ).toEqual({
-      "libraries/songs.json": library("2026-01-01"),
-      "libraries/songs-venue-booth.json": library(
-        "2026-01-02",
-        "songs-venue-booth",
-      ),
-      ...grants("library:songs", "user:y"),
-      ...grants("library:songs-venue-booth", "user:x"),
+      "libraries/lib-primary.json": library("lib-primary"),
+      "libraries/lib-venue.json": library("lib-venue", "songs-venue-booth"),
+      ...grants("library:lib-primary", "user:y"),
+      ...grants("library:lib-venue", "user:x"),
+    });
+  });
+
+  it("lets a primary rename win a display name used by an existing venue library", () => {
+    const base = {
+      "libraries/lib-venue.json": library("lib-venue"),
+      "libraries/lib-primary.json": library("lib-primary", "other"),
+    };
+    expect(
+      merge(base, base, {
+        "libraries/lib-venue.json": library("lib-venue"),
+        "libraries/lib-primary.json": library("lib-primary", "songs"),
+      }),
+    ).toEqual({
+      "libraries/lib-venue.json": library("lib-venue", "songs-venue-booth"),
+      "libraries/lib-primary.json": library("lib-primary", "songs"),
     });
   });
 
   it("drops rights added to a library that the other side removed", () => {
-    const base = { "libraries/songs.json": library("2026-01-01") };
+    const base = {
+      "libraries/lib-songs.json": library("lib-songs"),
+    };
     expect(
-      merge(base, { ...base, ...grants("library:songs", "user:x") }, {}),
+      merge(base, { ...base, ...grants("library:lib-songs", "user:x") }, {}),
     ).toEqual({});
   });
 
   it("keeps old rights and settings away from a recreated library", () => {
-    const old = { "libraries/songs.json": library("2026-01-01") };
+    const old = {
+      "libraries/lib-old.json": library("lib-old"),
+    };
     const venue = {
-      "libraries/songs.json": library("2026-01-01"),
-      ...grants("library:songs", "user:x"),
+      "libraries/lib-old.json": library("lib-old"),
+      ...grants("library:lib-old", "user:x"),
     };
     const recreated = {
-      "libraries/songs.json": library("2026-01-02"),
-      ...grants("library:songs", "user:y"),
+      "libraries/lib-new.json": library("lib-new"),
+      ...grants("library:lib-new", "user:y"),
     };
     expect(merge(old, venue, recreated)).toEqual(recreated);
     expect(merge(old, recreated, venue)).toEqual(recreated);
@@ -84,21 +101,25 @@ describe("mergeAdminRepositories", () => {
       id: "l",
       grants: scopes.map((scope) => ({ scope, roles: ["viewer"] })),
     });
-    const old = { "libraries/songs.json": library("2026-01-01") };
+    const old = {
+      "libraries/lib-old.json": library("lib-old"),
+    };
     const venue = {
       ...old,
-      "passes/a.json": link("library:songs"),
-      "passes/b.json": link("library:songs", "library:other"),
-      "invites/c.json": link("library:songs"),
-      "invites/d.json": { ...link("library:songs"), groups: ["g"] },
-      "pairings/e.json": link("library:songs"),
+      "passes/a.json": link("library:lib-old"),
+      "passes/b.json": link("library:lib-old", "library:other"),
+      "invites/c.json": link("library:lib-old"),
+      "invites/d.json": { ...link("library:lib-old"), groups: ["g"] },
+      "pairings/e.json": link("library:lib-old"),
     };
     const kept = {
       "passes/b.json": link("library:other"),
       "invites/d.json": { ...link(), groups: ["g"] },
       "pairings/e.json": link(),
     };
-    const recreated = { "libraries/songs.json": library("2026-01-02") };
+    const recreated = {
+      "libraries/lib-new.json": library("lib-new"),
+    };
     expect(merge(old, venue, recreated)).toEqual({ ...recreated, ...kept });
     expect(merge(old, recreated, venue)).toEqual({ ...recreated, ...kept });
     expect(merge(old, venue, {})).toEqual(kept);

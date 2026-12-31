@@ -584,7 +584,7 @@ describe("client helpers", () => {
         ),
     );
     await syncLibraryPublication(
-      { name: "demo", head },
+      { id: "demo", name: "demo", head },
       store,
       "http://musicociel.test",
       fetcher,
@@ -600,7 +600,7 @@ describe("client helpers", () => {
     const head = "b".repeat(40);
     const fetcher = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        new Response(JSON.stringify([{ name: "demo", head }]), {
+        new Response(JSON.stringify([{ id: "demo", name: "demo", head }]), {
           status: 200,
         }),
     );
@@ -721,7 +721,9 @@ describe("client helpers", () => {
         calls.push(String(input));
         if (calls.length === 1)
           return new Response(
-            JSON.stringify([{ name: "demo", head: "a".repeat(40) }]),
+            JSON.stringify([
+              { id: "demo", name: "demo", head: "a".repeat(40) },
+            ]),
           );
         return new Response("latest source");
       }),
@@ -1049,7 +1051,7 @@ describe("client helpers", () => {
     const values = new Map([
       [
         "musicociel.libraries",
-        JSON.stringify([{ name: "demo", head: "a".repeat(40) }]),
+        JSON.stringify([{ id: "demo", name: "demo", head: "a".repeat(40) }]),
       ],
     ]);
     vi.stubGlobal("localStorage", {
@@ -1063,7 +1065,7 @@ describe("client helpers", () => {
       });
       expect(unreachable).toMatchObject({
         reachable: false,
-        libraries: [{ name: "demo" }],
+        libraries: [{ id: "demo", name: "demo" }],
       });
 
       const endpointError = await loadLibraries(
@@ -1071,7 +1073,7 @@ describe("client helpers", () => {
       );
       expect(endpointError).toMatchObject({
         reachable: true,
-        libraries: [{ name: "demo" }],
+        libraries: [{ id: "demo", name: "demo" }],
       });
       expect(endpointError.error).toMatchObject({ message: "HTTP 503" });
     } finally {

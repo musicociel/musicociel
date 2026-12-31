@@ -189,6 +189,10 @@
     onOpenSong?.(song);
   }
 
+  function libraryLabel(id: string): string {
+    return globalSearchIndex.libraryNames[id] ?? id;
+  }
+
   function lyricSnippet(song: GlobalSearchSong, query: string): string {
     return globalSearchQueryMatchesLyrics(song, query) && song.firstLyricLine
       ? song.firstLyricLine
@@ -498,7 +502,7 @@
                 <span
                   class="block truncate text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
                 >
-                  {setlist.library} · {setlist.path}
+                  {libraryLabel(setlist.library)} · {setlist.path}
                 </span>
               </a>
               {#if canStartLocalSession || canStartRemoteSession}
@@ -554,7 +558,7 @@
                     <span class="shrink-0" aria-hidden="true">·</span>
                   {/if}
                   <span class="min-w-0 flex-1 truncate">
-                    {song.library} · {song.path}
+                    {libraryLabel(song.library)} · {song.path}
                   </span>
                 </span>
                 {#if lyricSnippet(song, searchQuery)}
