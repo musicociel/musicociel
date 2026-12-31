@@ -10,6 +10,84 @@ import {
   waitForAppUrl,
 } from "./helpers.js";
 
+test("home shows proactive preparation progress and search results expose song metadata", async ({
+  page,
+  server,
+}) => {
+  let releaseDownloads = () => {};
+  const downloadsGate = new Promise<void>((resolve) => {
+    releaseDownloads = resolve;
+  });
+  await page.route("**/api/libraries/e2e/at/**", async (route) => {
+    await downloadsGate;
+    await route.continue();
+  });
+  try {
+    await gotoApp(page, server.localUrl);
+    await expect(page.getByText(/Preparing search/u)).toBeVisible();
+    await expect(
+      page.getByRole("progressbar", { name: "Preparing search" }),
+    ).toBeVisible();
+    releaseDownloads();
+    await expect(page.getByText(/Preparing search/u)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const search = page.getByRole("dialog", { name: "Search" });
+    const input = search.getByRole("searchbox", { name: /Search songs/u });
+    await input.fill("Chord Style");
+    const chordRow = search.locator("li").filter({ hasText: "Chord Style" });
+    await expect(chordRow).toBeVisible({ timeout: 1000 });
+    await expect(chordRow.getByText(/Key\s+Bb/u)).toBeVisible();
+    await expect(chordRow.getByTitle("Has lyrics")).toBeVisible();
+    await expect(chordRow.getByTitle("Has guitar chords")).toBeVisible();
+    await expect(chordRow.getByTitle("Has a score")).toHaveCount(0);
+
+    await input.fill("Instrumental Chords");
+    const scoreRow = search
+      .locator("li")
+      .filter({ hasText: "Instrumental Chords" });
+    await expect(scoreRow).toBeVisible();
+    await expect(scoreRow.getByText(/Key\s+C/u)).toBeVisible();
+    await expect(scoreRow.getByText("E2E Ensemble")).toBeVisible();
+    await expect(scoreRow.getByTitle("Has a score")).toBeVisible();
+    await expect(scoreRow.getByTitle("Has guitar chords")).toBeVisible();
+    await expect(scoreRow.getByTitle("Has lyrics")).toHaveCount(0);
+  } finally {
+    releaseDownloads();
+    await page.unroute("**/api/libraries/e2e/at/**");
+  }
+});
+
+test("library browsing stays responsive while publication files download", async ({
+  page,
+  server,
+}) => {
+  let startedDownloads = 0;
+  let releaseDownloads = () => {};
+  const downloadsGate = new Promise<void>((resolve) => {
+    releaseDownloads = resolve;
+  });
+  await page.route("**/api/libraries/e2e/at/**", async (route) => {
+    startedDownloads += 1;
+    await downloadsGate;
+    await route.continue();
+  });
+  try {
+    await gotoApp(page, server.localUrl);
+    await expect
+      .poll(() => startedDownloads, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(4);
+    await page.getByRole("link", { name: "e2e", exact: true }).click();
+    await expect(
+      page.getByText("chord-style.cho", { exact: true }),
+    ).toBeVisible({
+      timeout: 2000,
+    });
+  } finally {
+    releaseDownloads();
+  }
+});
+
 test("global search refreshes its cached song index when reopened", async ({
   page,
   server,

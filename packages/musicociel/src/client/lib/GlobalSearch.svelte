@@ -38,6 +38,7 @@
   import { loadApiConfig, type ApiConfig } from "#lib/api";
   import type { NewSessionRequest } from "#lib/session-links";
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
+  import SongFeatureIcons from "#lib/SongFeatureIcons.svelte";
   import SegmentedControl from "@musicociel/ui/SegmentedControl.svelte";
   import type { SessionPlanEntry } from "../../protocol/index.js";
   import { globalSearchQuery } from "#lib/global-search-state";
@@ -186,6 +187,12 @@
       return;
     open = false;
     onOpenSong?.(song);
+  }
+
+  function lyricSnippet(song: GlobalSearchSong, query: string): string {
+    return globalSearchQueryMatchesLyrics(song, query) && song.firstLyricLine
+      ? song.firstLyricLine
+      : "";
   }
 
   $effect(() => {
@@ -437,13 +444,13 @@
     aria-label={m.search()}
   >
     <header
-      class="flex shrink-0 items-center gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800"
+      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800"
     >
       <IconButton icon={X} label={m.close()} onclick={() => (open = false)} />
       <input
         bind:this={searchInput}
         bind:value={$globalSearchQuery}
-        class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 dark:border-neutral-700 dark:bg-neutral-900"
+        class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 max-[400px]:min-w-[calc(100%-3rem)] dark:border-neutral-700 dark:bg-neutral-900"
         type="search"
         placeholder={searchLabel}
         aria-label={searchLabel}
@@ -515,23 +522,48 @@
                 })}
                 onclick={(event) => openSongFromResult(event, song)}
               >
-                <span class="block truncate text-base font-semibold leading-5">
-                  {song.title}
+                <span class="flex min-w-0 items-center gap-2">
+                  <span
+                    class="min-w-0 flex-1 truncate text-base font-semibold leading-5"
+                  >
+                    {song.title}
+                  </span>
+                  <SongFeatureIcons
+                    hasLyrics={song.hasLyrics}
+                    hasChords={song.hasChords}
+                    hasScore={song.hasScore}
+                  />
                 </span>
                 <span
-                  class="block truncate text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
+                  class="flex min-w-0 items-baseline gap-1 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
                 >
-                  {[
-                    song.artist,
-                    song.key ? formatSongKey(song.key) : "",
-                    `${song.library} · ${song.path}`,
-                    globalSearchQueryMatchesLyrics(song, searchQuery)
-                      ? song.firstLyricLine
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {#if song.key}
+                    <span
+                      class="shrink-0 rounded bg-brand-50 px-1 font-semibold text-brand-800 dark:bg-brand-950 dark:text-brand-200"
+                    >
+                      <span class="sr-only">{m.key()}</span>
+                      {formatSongKey(song.key)}
+                    </span>
+                  {/if}
+                  {#if song.artist}
+                    <span
+                      class="max-w-36 shrink-0 truncate font-medium text-neutral-600 dark:text-neutral-300"
+                    >
+                      {song.artist}
+                    </span>
+                    <span class="shrink-0" aria-hidden="true">·</span>
+                  {/if}
+                  <span class="min-w-0 flex-1 truncate">
+                    {song.library} · {song.path}
+                  </span>
                 </span>
+                {#if lyricSnippet(song, searchQuery)}
+                  <span
+                    class="block truncate text-[11px] italic leading-4 text-brand-800 dark:text-brand-200"
+                  >
+                    “{lyricSnippet(song, searchQuery)}”
+                  </span>
+                {/if}
               </a>
               {#if actionPlanLoaded && (onAddToPlan !== undefined || currentSession !== null || isSetlistQuickAdd)}
                 <div class="flex shrink-0 items-center gap-1">

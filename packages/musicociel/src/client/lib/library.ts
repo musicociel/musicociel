@@ -3,6 +3,7 @@ import { parseSetlist } from "@musicociel/format";
 import {
   syncPublication,
   type PublicationStore,
+  type PublicationSyncProgress,
 } from "@musicociel/publication/client";
 import type { RepositoryBackend } from "@musicociel/repository";
 import { parseSong, scanLibrary } from "../../core/index.js";
@@ -31,7 +32,10 @@ export async function syncLibraryPublication(
   store: PublicationStore,
   origin: string,
   fetcher: typeof fetch,
-  options?: { pageUrl?: string },
+  options?: {
+    pageUrl?: string;
+    onProgress?: (progress: PublicationSyncProgress) => void;
+  },
 ): Promise<void> {
   await loadUiConfig(fetcher);
   const baseUrl = new URL(
@@ -42,6 +46,7 @@ export async function syncLibraryPublication(
     fetch: fetcher,
     baseUrl,
     store,
+    ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
   });
   if (library.head) await store.putMeta("head", library.head);
 }

@@ -10,6 +10,7 @@
     MoreVertical,
     Music,
     Pencil,
+    SlidersHorizontal,
     Trash2,
     Upload,
   } from "@lucide/svelte";
@@ -17,12 +18,18 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { getContext, onMount } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { isIgnoredFileName } from "@musicociel/repository";
   import { hasLibraryRight, libraryFileUrl, loadApiConfig } from "#lib/api";
   import { APP_HEADER_CONTEXT, type AppHeaderContext } from "#lib/app-header";
   import { confirmAction } from "#lib/confirm.svelte";
   import { connectivityState } from "#lib/connectivity.svelte";
-  import { refreshGlobalSearchIndex } from "#lib/global-search-index.svelte";
+  import { formatSongKey } from "#lib/chord-style";
+  import {
+    globalSearchIndex,
+    refreshGlobalSearchIndex,
+  } from "#lib/global-search-index.svelte";
+  import SongFeatureIcons from "#lib/SongFeatureIcons.svelte";
   import {
     createLibraryFolder,
     deleteLibraryEntry,
@@ -80,20 +87,64 @@
   let fileInput = $state<HTMLInputElement>();
 
   const listing = $derived(folderListing(paths, folder));
-  const icons = { song: Music, setlist: ListMusic, other: File };
+  const icons = {
+    song: Music,
+    setlist: ListMusic,
+    arrangement: SlidersHorizontal,
+    other: File,
+  };
+  const indexedFilesByPath = $derived.by(() => {
+    const map = new SvelteMap<
+      string,
+      (typeof globalSearchIndex.files)[number]
+    >();
+    for (const file of globalSearchIndex.files)
+      if (file.library === library) map.set(file.path, file);
+    return map;
+  });
+  const indexedSongsByPath = $derived.by(() => {
+    const map = new SvelteMap<
+      string,
+      (typeof globalSearchIndex.allSongs)[number]
+    >();
+    for (const song of globalSearchIndex.allSongs)
+      if (song.library === library) map.set(song.path, song);
+    return map;
+  });
+  const indexedSetlistsByPath = $derived.by(() => {
+    const map = new SvelteMap<
+      string,
+      (typeof globalSearchIndex.allSetlists)[number]
+    >();
+    for (const setlist of globalSearchIndex.allSetlists)
+      if (setlist.library === library) map.set(setlist.path, setlist);
+    return map;
+  });
   const entries = $derived([
     ...listing.folders.map((item) => ({
       ...item,
       folder: true,
       href: folderHref(item.path),
       Icon: Folder,
+      kind: undefined,
+      indexed: undefined,
+      song: undefined,
+      setlist: undefined,
     })),
-    ...listing.files.map((item) => ({
-      ...item,
-      folder: false,
-      href: fileHref(item.path),
-      Icon: icons[fileKind(item.path)],
-    })),
+    ...listing.files.map((item) => {
+      const indexed = indexedFilesByPath.get(item.path);
+      const kind = indexed?.kind ?? fileKind(item.path);
+      return {
+        ...item,
+        folder: false,
+        href: fileHref(item.path),
+        Icon: icons[kind],
+        kind,
+        indexed,
+        song: indexedSongsByPath.get(item.path),
+        setlist: indexedSetlistsByPath.get(item.path),
+      };
+    }),
   ]);
   const crumbs = $derived(
     folder
@@ -122,11 +173,27 @@
   }
 
   function fileHref(path: string): string | undefined {
-    const kind = fileKind(path);
+    const indexed = indexedFilesByPath.get(path);
+    const kind = indexed?.kind ?? fileKind(path);
     if (kind === "other") return undefined;
+    if (kind === "arrangement")
+      return indexed?.songPath
+        ? resolve("/lib/[library]/daw/[...path]", {
+            library,
+            path: indexed.songPath,
+          })
+        : undefined;
     return kind === "setlist"
       ? librarySetlistHref(library, path)
       : librarySongHref(library, path);
+  }
+
+  function usefulSongTitle(path: string, title: string): string {
+    const stem = fileName(path)
+      .replace(/\.[^.]+$/, "")
+      .trim()
+      .toLowerCase();
+    return title.trim().toLowerCase() === stem ? "" : title;
   }
 
   function newFileHref(kind: "song" | "setlist"): string {
@@ -355,7 +422,7 @@
 
   function download(path: string) {
     error = "";
-    if (fileKind(path) !== "other") {
+    if ((indexedFilesByPath.get(path)?.kind ?? fileKind(path)) !== "other") {
       downloadPath = path;
       return;
     }
@@ -535,11 +602,63 @@
           >
             {#snippet label()}
               <entry.Icon size={18} class="shrink-0" aria-hidden="true" />
-              <span class="min-w-0 truncate">{entry.name}</span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-medium">{entry.name}</span>
+                {#if !entry.folder}
+                  <span
+                    class="flex h-4 min-w-0 items-center gap-1 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
+                  >
+                    {#if entry.song}
+                      {#if entry.song.key}
+                        <span
+                          class="shrink-0 rounded bg-brand-50 px-1 font-semibold text-brand-800 dark:bg-brand-950 dark:text-brand-200"
+                        >
+                          <span class="sr-only">{m.key()}</span>
+                          {formatSongKey(entry.song.key)}
+                        </span>
+                      {/if}
+                      <span class="min-w-0 flex-1 truncate">
+                        {#if usefulSongTitle(entry.path, entry.song.title)}
+                          <span
+                            class="font-medium text-neutral-600 dark:text-neutral-300"
+                          >
+                            {usefulSongTitle(entry.path, entry.song.title)}
+                          </span>
+                        {/if}
+                        {#if entry.song.artist}
+                          {#if usefulSongTitle(entry.path, entry.song.title)}
+                            <span aria-hidden="true"> · </span>
+                          {/if}
+                          {entry.song.artist}
+                        {/if}
+                      </span>
+                      <SongFeatureIcons
+                        hasLyrics={entry.song.hasLyrics}
+                        hasChords={entry.song.hasChords}
+                        hasScore={entry.song.hasScore}
+                        size={12}
+                      />
+                    {:else if entry.kind === "arrangement"}
+                      <span class="shrink-0 font-medium">
+                        {m.arrangement()}
+                      </span>
+                      {#if entry.indexed?.songPath}
+                        <span class="min-w-0 flex-1 truncate">
+                          {fileName(entry.indexed.songPath)}
+                        </span>
+                      {/if}
+                    {:else if entry.setlist}
+                      <span class="min-w-0 flex-1 truncate">
+                        {entry.setlist.title}
+                      </span>
+                    {/if}
+                  </span>
+                {/if}
+              </span>
             {/snippet}
             {#if entry.href}
               <a
-                class="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm"
+                class="flex min-h-12 min-w-0 flex-1 items-center gap-2 text-sm"
                 href={entry.href}
                 draggable="true"
                 ondragstart={(event) => dragOut(event, entry)}
@@ -549,7 +668,7 @@
             {:else}
               <button
                 type="button"
-                class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm"
+                class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm"
                 draggable="true"
                 ondragstart={(event) => dragOut(event, entry)}
                 onclick={() => download(entry.path)}

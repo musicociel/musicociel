@@ -109,6 +109,63 @@ async function exerciseBrowser(page: Page, rootUrl: string, library: string) {
   await expect(row(page, "songs kept")).toHaveCount(0);
 }
 
+test("library browsing uses indexed metadata and arrangement classification", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e"));
+  const chordRow = row(page, "chord-style.cho");
+  await expect(chordRow).toContainText("chord-style.cho");
+  await expect(
+    chordRow.getByText("Chord Style", { exact: true }),
+  ).toBeVisible();
+  await expect(chordRow.getByText(/Key\s+Bb/u)).toBeVisible();
+  await expect(chordRow.getByTitle("Has lyrics")).toBeVisible();
+  await expect(chordRow.getByTitle("Has guitar chords")).toBeVisible();
+  await expect(chordRow.getByTitle("Has a score")).toHaveCount(0);
+
+  const scoreRow = row(page, "instrumental.abc");
+  await expect(scoreRow).toContainText("instrumental.abc");
+  await expect(scoreRow.getByText("Instrumental Chords")).toBeVisible();
+  await expect(scoreRow.getByText("E2E Ensemble")).toBeVisible();
+  await expect(scoreRow.getByTitle("Has a score")).toBeVisible();
+  await expect(scoreRow.getByTitle("Has lyrics")).toHaveCount(0);
+
+  const openSongRow = row(page, "opensong.xml");
+  await expect(openSongRow).toContainText("Lantern Way");
+  await expect(openSongRow).toContainText("Rina Vale");
+  await expect(openSongRow.getByTitle("Has lyrics")).toBeVisible();
+  await expect(openSongRow.getByTitle("Has guitar chords")).toBeVisible();
+  await expect(openSongRow.locator("a").first()).toHaveAttribute(
+    "href",
+    /\/lib\/e2e\/song\/opensong\.xml$/u,
+  );
+
+  await page.getByTestId("library-upload").setInputFiles({
+    name: "arrangement-demo.musicociel",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      [
+        "format: musicociel/1",
+        "type: arrangement",
+        "leadsheet: chord-style.cho",
+        "tracks: []",
+        "",
+      ].join("\n"),
+    ),
+  });
+  const arrangementRow = row(page, "arrangement-demo.musicociel");
+  await expect(arrangementRow).toContainText("Arrangement");
+  await expect(arrangementRow).toContainText("chord-style.cho");
+  const arrangementLink = arrangementRow.locator("a").first();
+  await expect(arrangementLink).toHaveAttribute(
+    "href",
+    /\/lib\/e2e\/daw\/chord-style\.cho$/u,
+  );
+  await arrangementLink.click();
+  await expect(page).toHaveURL(/\/lib\/e2e\/daw\/chord-style\.cho$/u);
+});
+
 test("home lists libraries and buttons without a song table", async ({
   page,
   server,

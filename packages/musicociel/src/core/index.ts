@@ -324,6 +324,37 @@ function splitDirAndStem(path: string): { dir: string; stem: string } {
   return { dir, stem };
 }
 
+export function arrangementTargetPath(
+  arrangementPath: string,
+  arrangement: LibraryArrangementInspection,
+  songPaths: readonly string[],
+): string | undefined {
+  if (arrangement.leadsheet) {
+    try {
+      const resolved = resolveReference(arrangementPath, arrangement.leadsheet);
+      return songPaths.includes(resolved) ? resolved : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const arrParts = splitDirAndStem(arrangementPath);
+  const partsByPath = new Map(
+    songPaths.map((path) => [path, splitDirAndStem(path)] as const),
+  );
+  const exact = songPaths.find((path) => {
+    const parts = partsByPath.get(path)!;
+    return (
+      parts.dir === arrParts.dir &&
+      parts.stem.toLowerCase() === arrParts.stem.toLowerCase()
+    );
+  });
+  if (exact) return exact;
+  const sameDir = songPaths.filter(
+    (path) => partsByPath.get(path)!.dir === arrParts.dir,
+  );
+  return sameDir.length === 1 ? sameDir[0] : undefined;
+}
+
 export type LibraryArrangementInspection = {
   leadsheet?: string;
   tracks?: unknown[];
@@ -411,29 +442,12 @@ export async function scanLibrary(
   }
 
   for (const { path: arrangementPath, arrangement } of arrangements) {
-    let target: SongSummary | undefined;
-    if (arrangement.leadsheet) {
-      try {
-        const resolved = resolveReference(
-          arrangementPath,
-          arrangement.leadsheet,
-        );
-        target = songsByPath.get(resolved);
-      } catch {
-        target = undefined;
-      }
-    } else {
-      const arrParts = splitDirAndStem(arrangementPath);
-      const sameDirSongs = songs.filter(
-        (song) => splitDirAndStem(song.path).dir === arrParts.dir,
-      );
-      target =
-        sameDirSongs.find(
-          (song) =>
-            splitDirAndStem(song.path).stem.toLowerCase() ===
-            arrParts.stem.toLowerCase(),
-        ) ?? (sameDirSongs.length === 1 ? sameDirSongs[0] : undefined);
-    }
+    const targetPath = arrangementTargetPath(
+      arrangementPath,
+      arrangement,
+      songs.map((song) => song.path),
+    );
+    const target = targetPath ? songsByPath.get(targetPath) : undefined;
     if (target && !target.arrangementPath) {
       target.arrangementPath = arrangementPath;
       if (arrangement.tracks?.length) {

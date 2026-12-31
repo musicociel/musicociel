@@ -171,14 +171,19 @@ describe("incremental global search indexing", () => {
     const result = await updateSearchIndexFiles({
       library: "band",
       commit: "commit",
-      files: [input("set.musicociel", "1"), input("arr.musicociel", "1")],
+      files: [
+        input("set.musicociel", "1"),
+        input("arr.musicociel", "1"),
+        input("arr.cho", "1"),
+      ],
       existing: emptySearchIndexLibrary(),
       readMany: async () =>
         contents({
           "set.musicociel":
             "format: musicociel/1\ntype: setlist\ntitle: Sunday\nentries: []\n",
           "arr.musicociel":
-            "format: musicociel/1\ntype: arrangement\ntitle: Arrangement\n",
+            "format: musicociel/1\ntype: arrangement\ntitle: Arrangement\nleadsheet: arr.cho\n",
+          "arr.cho": "{title: Arrangement song}\nLyrics\n",
         }),
     });
 
@@ -187,10 +192,91 @@ describe("incremental global search indexing", () => {
       title: "Sunday",
       path: "set.musicociel",
     });
-    expect(result.data.songs).toHaveLength(0);
+    expect(result.data.songs).toHaveLength(1);
     expect(result.data.files.map((file) => file.kind)).toEqual([
       "setlist",
-      "other",
+      "arrangement",
+      "song",
+    ]);
+    expect(result.data.files[1]?.songPath).toBe("arr.cho");
+  });
+  it("associates arrangements with valid songs added in a later index update", async () => {
+    const arrangement = "format: musicociel/1\ntype: arrangement\ntracks: []\n";
+    const openSong =
+      "<song><title>Lantern Way</title><lyrics>At dawn</lyrics></song>";
+    const first = await updateSearchIndexFiles({
+      library: "band",
+      commit: "commit-1",
+      files: [input("arr.musicociel", "1")],
+      existing: emptySearchIndexLibrary(),
+      readMany: async () => contents({ "arr.musicociel": arrangement }),
+    });
+    expect(first.data.files[0]).toMatchObject({
+      kind: "arrangement",
+    });
+    expect(first.data.files[0]?.songPath).toBeUndefined();
+
+    const reads: string[] = [];
+    const second = await updateSearchIndexFiles({
+      library: "band",
+      commit: "commit-2",
+      files: [input("arr.musicociel", "1"), input("arr.xml", "1")],
+      existing: first.data,
+      readMany: async (paths) => {
+        reads.push(...paths);
+        return contents({ "arr.xml": openSong });
+      },
+    });
+
+    expect(reads).toEqual(["arr.xml"]);
+    expect(second.data.files[0]).toMatchObject({
+      kind: "arrangement",
+      songPath: "arr.xml",
+    });
+  });
+
+  it("uses the only valid song in a folder as an arrangement fallback", async () => {
+    const result = await updateSearchIndexFiles({
+      library: "band",
+      commit: "commit",
+      files: [
+        input("songs/performance.musicociel", "1"),
+        input("songs/melody.cho", "1"),
+      ],
+      existing: emptySearchIndexLibrary(),
+      readMany: async () =>
+        contents({
+          "songs/performance.musicociel":
+            "format: musicociel/1\ntype: arrangement\ntracks: []\n",
+          "songs/melody.cho": "{title: Melody}\nLyrics\n",
+        }),
+    });
+
+    expect(result.data.files[0]).toMatchObject({
+      kind: "arrangement",
+      songPath: "songs/melody.cho",
+    });
+  });
+
+  it("reports indexing progress for files that need parsing", async () => {
+    const progress: Array<{ done: number; total: number }> = [];
+    await updateSearchIndexFiles({
+      library: "band",
+      commit: "commit",
+      files: [input("a.cho", "1"), input("b.cho", "1")],
+      existing: emptySearchIndexLibrary(),
+      readMany: async () =>
+        contents({
+          "a.cho": "{title: Alpha}\nLyrics",
+          "b.cho": "{title: Beta}\nLyrics",
+        }),
+      onProgress: (value) => progress.push(value),
+    });
+
+    expect(progress).toEqual([
+      { done: 0, total: 2 },
+      { done: 1, total: 2 },
+      { done: 2, total: 2 },
     ]);
   });
 });

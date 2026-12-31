@@ -22,6 +22,7 @@
   import { pickLocalFiles } from "@musicociel/repository";
   import { connectivityState } from "#lib/connectivity.svelte";
   import GlobalSearch from "#lib/GlobalSearch.svelte";
+  import { refreshGlobalSearchIndex } from "#lib/global-search-index.svelte";
   import CurrentSessionToast from "#lib/CurrentSessionToast.svelte";
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
@@ -99,6 +100,16 @@
     }
   });
   onMount(() => {
+    let searchIndexFrame = window.requestAnimationFrame(() => {
+      searchIndexFrame = window.requestAnimationFrame(() => {
+        if (
+          page.route.id !== "/obs" &&
+          page.route.id !== "/display" &&
+          !projector
+        )
+          void refreshGlobalSearchIndex();
+      });
+    });
     void replayElevatedRequest().then((replayed) => {
       if (replayed) window.location.reload();
     });
@@ -135,6 +146,7 @@
       },
     });
     return () => {
+      window.cancelAnimationFrame(searchIndexFrame);
       unwatchTheme();
       window.removeEventListener("vite:preloadError", handlePreloadError);
     };

@@ -19,6 +19,11 @@ export interface PublicationBatch {
   meta?: Record<string, string>;
 }
 
+export interface PublicationSyncProgress {
+  done: number;
+  total: number;
+}
+
 export interface PublicationStore {
   get(
     path: string,
@@ -166,6 +171,28 @@ async function writeBatch(
     await store.putMeta(key, value);
 }
 
+// Browsers commonly allow six HTTP/1.1 connections per origin. Leave some
+// capacity for interactive requests instead of saturating all of them.
+const PUBLICATION_DOWNLOAD_CONCURRENCY = 4;
+let activePublicationDownloads = 0;
+const publicationDownloadQueue: Array<() => void> = [];
+
+function acquirePublicationDownload(): Promise<void> {
+  if (activePublicationDownloads < PUBLICATION_DOWNLOAD_CONCURRENCY) {
+    activePublicationDownloads += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    publicationDownloadQueue.push(resolve);
+  });
+}
+
+function releasePublicationDownload(): void {
+  const next = publicationDownloadQueue.shift();
+  if (next) next();
+  else activePublicationDownloads -= 1;
+}
+
 async function mapConcurrent<T, R>(
   items: readonly T[],
   concurrency: number,
@@ -203,6 +230,7 @@ export async function syncPublication(options: {
   baseUrl: string;
   store: PublicationStore;
   includeLfs?: boolean;
+  onProgress?: (progress: PublicationSyncProgress) => void;
 }): Promise<{ downloaded: string[]; deleted: string[]; version: string }> {
   const fetcher = options.fetch;
   const manifestBase = options.baseUrl.endsWith("/")
@@ -289,32 +317,49 @@ export async function syncPublication(options: {
     if (!available.has(file.path)) deleted.push(file.path);
   }
 
-  const staged = await mapConcurrent(changed, 6, async (file) => {
-    const encodedPath = file.path.split("/").map(encodeURIComponent).join("/");
-    const fileUrl = new URL(
-      `${publicationBase}${encodedPath}`,
-      finalManifestUrl,
-    );
-    if (fileUrl.origin !== finalManifestUrl.origin)
-      throw new Error("Invalid publication manifest");
-    const fileResponse = await fetcher(fileUrl);
-    if (!fileResponse.ok)
-      throw new Error(
-        `Could not fetch ${file.path}: HTTP ${fileResponse.status}`,
+  if (changed.length) options.onProgress?.({ done: 0, total: changed.length });
+  let downloadedCount = 0;
+  const staged = await mapConcurrent(
+    changed,
+    PUBLICATION_DOWNLOAD_CONCURRENCY,
+    async (file) => {
+      const encodedPath = file.path
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/");
+      const fileUrl = new URL(
+        `${publicationBase}${encodedPath}`,
+        finalManifestUrl,
       );
-    const bytes = new Uint8Array(await fileResponse.arrayBuffer());
-    if (
-      bytes.byteLength !== file.size ||
-      (await digestSha256(bytes)) !== file.sha256
-    )
-      throw new Error(`Integrity check failed for ${file.path}`);
-    return {
-      path: file.path,
-      bytes,
-      sha256: file.sha256,
-      version: publication.version,
-    };
-  });
+      if (fileUrl.origin !== finalManifestUrl.origin)
+        throw new Error("Invalid publication manifest");
+      await acquirePublicationDownload();
+      let bytes: Uint8Array;
+      try {
+        const fileResponse = await fetcher(fileUrl);
+        if (!fileResponse.ok)
+          throw new Error(
+            `Could not fetch ${file.path}: HTTP ${fileResponse.status}`,
+          );
+        bytes = new Uint8Array(await fileResponse.arrayBuffer());
+      } finally {
+        releasePublicationDownload();
+      }
+      if (
+        bytes.byteLength !== file.size ||
+        (await digestSha256(bytes)) !== file.sha256
+      )
+        throw new Error(`Integrity check failed for ${file.path}`);
+      downloadedCount += 1;
+      options.onProgress?.({ done: downloadedCount, total: changed.length });
+      return {
+        path: file.path,
+        bytes,
+        sha256: file.sha256,
+        version: publication.version,
+      };
+    },
+  );
 
   await writeBatch(options.store, {
     writes: staged,

@@ -6,7 +6,7 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import { resolve } from "$app/paths";
   import { goto } from "$app/navigation";
-  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { SvelteSet } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
     EllipsisVertical,
@@ -20,7 +20,6 @@
     RefreshCw,
   } from "@lucide/svelte";
   import {
-    browserFetch,
     checkServerReachability,
     hasLibraryRight,
     loadApiConfig,
@@ -28,7 +27,6 @@
     type ApiConfig,
     type LibraryHead,
   } from "#lib/api";
-  import { syncLibraryPublication } from "#lib/library";
   import {
     LOCAL_FILE_ACCEPT,
     localRepositories,
@@ -48,6 +46,11 @@
   import * as m from "#lib/paraglide/messages.js";
   import { formatDateTime } from "#lib/format-date";
   import { connectivityState } from "#lib/connectivity.svelte";
+  import {
+    globalSearchIndex,
+    refreshGlobalSearchIndex,
+    type LibraryPreparationStatus,
+  } from "#lib/global-search-index.svelte";
   import {
     canStartLocalSessions,
     canStartRemoteSessions,
@@ -86,7 +89,6 @@
   >([]);
   let sessionRequest = $state<NewSessionRequest>();
   const actionClass = buttonClass("secondary", "sm", "shrink-0 cursor-pointer");
-  const stores = new SvelteMap<string, BrowserPublicationStore>();
   const canManageLibraries = $derived(
     Boolean(
       apiConfig?.features.account &&
@@ -116,15 +118,6 @@
       library.rights?.owner ||
       hasLibraryRight(apiConfig?.roles.libraries, library.name, "owner"),
     );
-  }
-
-  function storeFor(name: string): BrowserPublicationStore {
-    let store = stores.get(name);
-    if (!store) {
-      store = new BrowserPublicationStore(name);
-      stores.set(name, store);
-    }
-    return store;
   }
 
   const canUseLocalFiles = $derived(apiConfig?.features.localFiles ?? true);
@@ -340,6 +333,36 @@
     }),
   );
 
+  const preparation = $derived(globalSearchIndex.preparation);
+
+  function libraryPreparation(
+    id: string,
+  ): LibraryPreparationStatus | undefined {
+    return globalSearchIndex.libraryStatuses[id];
+  }
+
+  function libraryPreparationLabel(id: string): string {
+    const status = libraryPreparation(id);
+    if (!status) return "";
+    if (status.phase === "syncing") return m.syncing();
+    if (status.phase === "indexing") return m.indexing();
+    if (status.phase === "offline") return m.cached();
+    if (status.phase === "error") return m.searchPreparationError();
+    return "";
+  }
+
+  function libraryPreparationProgress(id: string): string {
+    const status = libraryPreparation(id);
+    if (
+      !status ||
+      (status.phase !== "syncing" && status.phase !== "indexing") ||
+      status.done === undefined ||
+      status.total === undefined
+    )
+      return "";
+    return `${status.done}/${status.total}`;
+  }
+
   async function refresh() {
     loading = true;
     error = "";
@@ -389,29 +412,6 @@
       loading = false;
       return;
     }
-    for (const library of libraries) {
-      if (!isLibraryEnabled(library.name)) continue;
-      syncing = library.name;
-      const store = storeFor(library.name);
-      if (libraryResult.reachable) {
-        try {
-          await syncLibraryPublication(
-            library,
-            store,
-            location.origin,
-            browserFetch,
-          );
-        } catch (cause) {
-          console.error(`Could not sync library "${library.name}"`, cause);
-          syncErrors.push(
-            labelValue(
-              library.name,
-              cause instanceof Error ? cause.message : String(cause),
-            ),
-          );
-        }
-      }
-    }
     if (syncErrors.length) {
       const reachability = await checkServerReachability();
       connectivityState.server = reachability.reachable ? "online" : "offline";
@@ -434,13 +434,7 @@
     syncing = library.name;
     error = "";
     try {
-      await syncLibraryPublication(
-        library,
-        storeFor(library.name),
-        location.origin,
-        browserFetch,
-      );
-      connectivityState.server = "online";
+      await refreshGlobalSearchIndex(library.name, true);
     } catch (cause) {
       console.error(`Could not sync library "${library.name}"`, cause);
       const reachability = await checkServerReachability();
@@ -516,19 +510,16 @@
         { method: "DELETE", headers: {} },
       );
       if (!response.ok) throw new Error("Could not remove library");
-      const store = stores.get(library.name);
-      if (store) {
-        try {
-          for (const path of await store.list()) await store.delete(path);
-        } catch (cause) {
-          console.warn(
-            "Could not evict removed library from offline cache",
-            cause,
-          );
-        } finally {
-          await store.close().catch(() => undefined);
-          stores.delete(library.name);
-        }
+      const store = new BrowserPublicationStore(library.name);
+      try {
+        for (const path of await store.list()) await store.delete(path);
+      } catch (cause) {
+        console.warn(
+          "Could not evict removed library from offline cache",
+          cause,
+        );
+      } finally {
+        await store.close().catch(() => undefined);
       }
       libraryToRemove = undefined;
       await refresh();
@@ -556,7 +547,6 @@
     void refresh();
     return () => {
       window.removeEventListener("storage", syncLocalSessions);
-      for (const store of stores.values()) void store.close();
     };
   });
 </script>
@@ -656,7 +646,10 @@
       icon={RefreshCw}
       disabled={loading}
       class={`shrink-0 ${loading ? "[&_svg]:animate-spin" : ""}`}
-      onclick={refresh}
+      onclick={() => {
+        void refreshGlobalSearchIndex();
+        void refresh();
+      }}
     >
       {m.sync()}
     </Button>
@@ -796,9 +789,43 @@
   {/if}
 
   <section class="min-w-0" aria-labelledby="libraries-heading">
-    <h2 id="libraries-heading" class="mb-2 text-base font-semibold">
-      {m.libraries()}
-    </h2>
+    <div class="mb-2 flex min-h-6 items-center gap-3">
+      <h2 id="libraries-heading" class="shrink-0 text-base font-semibold">
+        {m.libraries()}
+      </h2>
+      <div class="flex min-w-0 flex-1 items-center gap-2" aria-live="polite">
+        {#if preparation.active}
+          <span class="shrink-0 text-xs text-neutral-600 dark:text-neutral-300">
+            {#if preparation.total && !preparation.indeterminate}
+              {m.preparingSearchProgress({
+                done: preparation.done,
+                total: preparation.total,
+              })}
+            {:else}
+              {m.preparingSearch()}
+            {/if}
+          </span>
+          {#if preparation.total && !preparation.indeterminate}
+            <progress
+              class="h-1.5 min-w-0 flex-1 accent-brand-700"
+              value={preparation.done}
+              max={preparation.total}
+              aria-label={m.preparingSearch()}
+            ></progress>
+          {:else}
+            <progress
+              class="h-1.5 min-w-0 flex-1 accent-brand-700"
+              aria-label={m.preparingSearch()}
+            ></progress>
+          {/if}
+          {#if preparation.current}
+            <span class="max-w-32 truncate text-xs text-neutral-500">
+              {preparation.current}
+            </span>
+          {/if}
+        {/if}
+      </div>
+    </div>
     <div class="grid gap-3">
       {#each localLibraries as local (local.id)}
         <section
@@ -821,6 +848,12 @@
               <Badge>{localLibraryBadge(local)}</Badge>
               {#if !isLibraryEnabled(local.id)}
                 <Badge>{m.disabledBadge()}</Badge>
+              {/if}
+              {#if libraryPreparationLabel(local.id)}
+                <span class="shrink-0 text-xs text-neutral-500">
+                  {libraryPreparationLabel(local.id)}
+                  {libraryPreparationProgress(local.id)}
+                </span>
               {/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
@@ -881,7 +914,12 @@
               {#if !library.enabled}
                 <Badge>{m.disabledBadge()}</Badge>
               {/if}
-              {#if syncing === library.name}
+              {#if libraryPreparationLabel(library.name)}
+                <span class="shrink-0 text-xs text-neutral-500">
+                  {libraryPreparationLabel(library.name)}
+                  {libraryPreparationProgress(library.name)}
+                </span>
+              {:else if syncing === library.name}
                 <span class="text-xs text-neutral-500">{m.syncing()}</span>
               {/if}
             </div>

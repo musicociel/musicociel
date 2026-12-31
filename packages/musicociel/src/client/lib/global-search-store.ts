@@ -64,7 +64,7 @@ export class GlobalSearchIndexStore {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(this.databaseName, 2);
+      const request = indexedDB.open(this.databaseName, 3);
       request.onupgradeneeded = () => {
         const database = request.result;
         for (const storeName of ["files", "songs", "setlists"]) {

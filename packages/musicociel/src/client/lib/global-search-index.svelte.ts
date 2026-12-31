@@ -10,6 +10,7 @@ import type { GlobalSearchSetlist, GlobalSearchSong } from "#lib/global-search";
 import {
   emptySearchIndexLibrary,
   updateSearchIndexFiles,
+  type SearchIndexFileState,
   type SearchIndexInputFile,
   type SearchIndexLibraryData,
 } from "#lib/global-search-indexer";
@@ -26,20 +27,80 @@ import { sha256 } from "@musicociel/publication/client";
 
 type IndexedLibrary = SearchIndexLibraryData;
 
+export type IndexedLibraryFile = SearchIndexFileState & { library: string };
+
+export type LibraryPreparationPhase =
+  | "waiting"
+  | "syncing"
+  | "indexing"
+  | "ready"
+  | "offline"
+  | "error"
+  | "disabled";
+
+export interface LibraryPreparationStatus {
+  phase: LibraryPreparationPhase;
+  done?: number;
+  total?: number;
+}
+
+export interface LibraryPreparationSummary {
+  active: boolean;
+  indeterminate: boolean;
+  done: number;
+  total: number;
+  current?: string;
+}
+
 let libraries: Record<string, IndexedLibrary> = {};
 let indexedSongs = $state.raw<GlobalSearchSong[]>([]);
 let indexedSetlists = $state.raw<GlobalSearchSetlist[]>([]);
+let indexedFiles = $state.raw<IndexedLibraryFile[]>([]);
+let libraryStatuses = $state.raw<Record<string, LibraryPreparationStatus>>({});
 const songs = $derived(
   indexedSongs.filter((song) => isLibraryEnabled(song.library)),
 );
 const setlists = $derived(
   indexedSetlists.filter((setlist) => isLibraryEnabled(setlist.library)),
 );
+const preparation = $derived.by((): LibraryPreparationSummary => {
+  let active = false;
+  let indeterminate = false;
+  let done = 0;
+  let total = 0;
+  let current: string | undefined;
+  const entries = Object.entries(libraryStatuses);
+  for (const [library, status] of entries) {
+    if (
+      status.phase !== "waiting" &&
+      status.phase !== "syncing" &&
+      status.phase !== "indexing"
+    )
+      continue;
+    active = true;
+    current ??= library;
+    if (status.done !== undefined && status.total !== undefined) {
+      done += Math.min(status.done, status.total);
+      total += status.total;
+    } else {
+      indeterminate = true;
+    }
+  }
+  return {
+    active,
+    indeterminate,
+    done,
+    total,
+    ...(current ? { current } : {}),
+  };
+});
 let ready = $state(false);
 let loading = $state(false);
 let cacheUnavailable = $state(false);
 let refreshing: Promise<void> | undefined;
 let refreshAgain = false;
+let priorityLibraries: string[] = [];
+let forcedLibraries: string[] = [];
 
 const persistentIndex = new GlobalSearchIndexStore();
 
@@ -47,8 +108,17 @@ export const globalSearchIndex = {
   get songs() {
     return songs;
   },
+  get allSongs() {
+    return indexedSongs;
+  },
   get setlists() {
     return setlists;
+  },
+  get allSetlists() {
+    return indexedSetlists;
+  },
+  get files() {
+    return indexedFiles;
   },
   get ready() {
     return ready;
@@ -59,7 +129,28 @@ export const globalSearchIndex = {
   get cacheUnavailable() {
     return cacheUnavailable;
   },
+  get libraryStatuses() {
+    return libraryStatuses;
+  },
+  get preparation() {
+    return preparation;
+  },
 };
+
+function setLibraryStatus(
+  library: string,
+  status: LibraryPreparationStatus,
+): void {
+  libraryStatuses = { ...libraryStatuses, [library]: status };
+}
+
+function removeMissingStatuses(currentIds: ReadonlySet<string>): void {
+  const entries = Object.entries(libraryStatuses);
+  if (entries.every(([library]) => currentIds.has(library))) return;
+  libraryStatuses = Object.fromEntries(
+    entries.filter(([library]) => currentIds.has(library)),
+  );
+}
 
 async function existingIndex(
   library: string,
@@ -78,23 +169,76 @@ async function saveIndex(
     .catch(() => {});
 }
 
+function statusForFailure(
+  headIsCurrent: boolean,
+  fileCount: number,
+): LibraryPreparationStatus {
+  return {
+    phase: headIsCurrent ? "error" : "offline",
+    done: fileCount,
+    total: fileCount,
+  };
+}
+
+function throttledProgressStatus(
+  library: string,
+  phase: "syncing" | "indexing",
+): (progress: { done: number; total: number }) => void {
+  let lastUpdate = 0;
+  return (progress) => {
+    const current = globalThis.performance?.now() ?? Date.now();
+    if (
+      progress.done !== 0 &&
+      progress.done !== progress.total &&
+      current - lastUpdate < 100
+    )
+      return;
+    lastUpdate = current;
+    setLibraryStatus(library, {
+      phase,
+      done: progress.done,
+      total: progress.total,
+    });
+  };
+}
+
 async function indexLibrary(
   library: LibraryHead,
   sync: boolean,
   headIsCurrent: boolean,
+  forceSync = false,
 ): Promise<IndexedLibrary> {
   const previous = await existingIndex(library.name);
-  if (!sync && previous?.complete) return previous;
+  if (!sync && previous?.complete) {
+    setLibraryStatus(library.name, {
+      phase: "ready",
+      done: previous.files.length,
+      total: previous.files.length,
+    });
+    return previous;
+  }
   if (
     headIsCurrent &&
     previous?.complete &&
-    previous.syncedHead === library.head
-  )
+    previous.syncedHead === library.head &&
+    !forceSync
+  ) {
+    setLibraryStatus(library.name, {
+      phase: "ready",
+      done: previous.files.length,
+      total: previous.files.length,
+    });
     return previous;
+  }
 
+  setLibraryStatus(
+    library.name,
+    sync ? { phase: "syncing" } : { phase: "indexing" },
+  );
   const store = new BrowserPublicationStore(library.name);
   try {
     let synced = false;
+    let syncFailed = false;
     if (sync) {
       try {
         await syncLibraryPublication(
@@ -102,12 +246,23 @@ async function indexLibrary(
           store,
           location.origin,
           browserFetch,
+          {
+            onProgress: throttledProgressStatus(library.name, "syncing"),
+          },
         );
         synced = true;
       } catch {
-        if (previous) return previous;
+        syncFailed = true;
+        if (previous) {
+          setLibraryStatus(
+            library.name,
+            statusForFailure(headIsCurrent, previous.files.length),
+          );
+          return previous;
+        }
       }
     }
+    setLibraryStatus(library.name, { phase: "indexing" });
     const metadata = await store.listMetadata();
     const files: SearchIndexInputFile[] = metadata.map((file) => ({
       path: file.path,
@@ -126,14 +281,30 @@ async function indexLibrary(
           [...contents].map(([path, file]) => [path, file.bytes] as const),
         );
       },
+      onProgress: throttledProgressStatus(library.name, "indexing"),
     });
     const next: IndexedLibrary = { ...updated.data };
     if (synced) next.syncedHead = library.head;
     if (sync && !synced && !previous) next.complete = false;
     await saveIndex(library.name, previous, next);
+    setLibraryStatus(
+      library.name,
+      syncFailed
+        ? statusForFailure(headIsCurrent, next.files.length)
+        : {
+            phase: "ready",
+            done: next.files.length,
+            total: next.files.length,
+          },
+    );
     return next;
   } catch {
-    return previous ?? emptySearchIndexLibrary();
+    const fallback = previous ?? emptySearchIndexLibrary();
+    setLibraryStatus(
+      library.name,
+      statusForFailure(headIsCurrent, fallback.files.length),
+    );
+    return fallback;
   } finally {
     await store.close().catch(() => {});
   }
@@ -188,9 +359,12 @@ async function localInputFiles(
 async function indexLocalLibrary(
   descriptor: LocalLibraryDescriptor,
 ): Promise<IndexedLibrary> {
-  if (descriptor.permissionNeeded)
+  if (descriptor.permissionNeeded) {
+    setLibraryStatus(descriptor.id, { phase: "ready", done: 0, total: 0 });
     return { ...emptySearchIndexLibrary(), complete: true };
+  }
   const previous = await existingIndex(descriptor.id);
+  setLibraryStatus(descriptor.id, { phase: "indexing" });
   try {
     const files = await localInputFiles(descriptor);
     const updated = await updateSearchIndexFiles({
@@ -199,11 +373,23 @@ async function indexLocalLibrary(
       files,
       existing: previous ?? emptySearchIndexLibrary(),
       read: (path) => descriptor.backend.read(path),
+      onProgress: throttledProgressStatus(descriptor.id, "indexing"),
     });
     await saveIndex(descriptor.id, previous, updated.data);
+    setLibraryStatus(descriptor.id, {
+      phase: "ready",
+      done: updated.data.files.length,
+      total: updated.data.files.length,
+    });
     return updated.data;
   } catch {
-    return previous ?? emptySearchIndexLibrary();
+    const fallback = previous ?? emptySearchIndexLibrary();
+    setLibraryStatus(descriptor.id, {
+      phase: "error",
+      done: fallback.files.length,
+      total: fallback.files.length,
+    });
+    return fallback;
   }
 }
 
@@ -211,6 +397,8 @@ async function indexLibraries(
   heads: LibraryHead[],
   sync: boolean,
   headsAreCurrent = false,
+  prioritized: ReadonlySet<string> = new Set(),
+  forced: ReadonlySet<string> = new Set(),
 ) {
   await localRepositories.init();
   const uiConfig = await loadUiConfig(browserFetch).catch(() => undefined);
@@ -218,25 +406,63 @@ async function indexLibraries(
     browserLibraries: uiConfig?.features.browserLibraries ?? true,
     localFiles: uiConfig?.features.localFiles ?? true,
   });
+  const enabledHeads = heads.filter(
+    (library) => isLibraryEnabled(library.name) || forced.has(library.name),
+  );
+  const enabledLocal = localDescriptors.filter(
+    (descriptor) =>
+      isLibraryEnabled(descriptor.id) || forced.has(descriptor.id),
+  );
+  const currentIds = new Set([
+    ...heads.map((library) => library.name),
+    ...localDescriptors.map((descriptor) => descriptor.id),
+  ]);
+  removeMissingStatuses(currentIds);
+  for (const library of heads) {
+    if (!isLibraryEnabled(library.name) && !forced.has(library.name))
+      setLibraryStatus(library.name, { phase: "disabled" });
+  }
+  for (const descriptor of localDescriptors) {
+    if (!isLibraryEnabled(descriptor.id) && !forced.has(descriptor.id))
+      setLibraryStatus(descriptor.id, { phase: "disabled" });
+  }
+  for (const library of enabledHeads)
+    setLibraryStatus(library.name, { phase: "waiting" });
+  for (const descriptor of enabledLocal)
+    setLibraryStatus(descriptor.id, { phase: "waiting" });
+  async function mapPrioritized<T, R>(
+    items: readonly T[],
+    id: (item: T) => string,
+    run: (item: T) => Promise<R>,
+  ): Promise<R[]> {
+    const first = items.filter((item) => prioritized.has(id(item)));
+    const rest = items.filter((item) => !prioritized.has(id(item)));
+    const firstResults: R[] = [];
+    for (const item of first) firstResults.push(await run(item));
+    const restResults = await Promise.all(rest.map(run));
+    return [...firstResults, ...restResults];
+  }
+
   const [serverIndexed, localIndexed] = await Promise.all([
-    Promise.all(
-      heads
-        .filter((library) => isLibraryEnabled(library.name))
-        .map(
-          async (library) =>
-            [
-              library.name,
-              await indexLibrary(library, sync, headsAreCurrent),
-            ] as const,
-        ),
+    mapPrioritized(
+      enabledHeads,
+      (library) => library.name,
+      async (library) =>
+        [
+          library.name,
+          await indexLibrary(
+            library,
+            sync,
+            headsAreCurrent,
+            prioritized.has(library.name),
+          ),
+        ] as const,
     ),
-    Promise.all(
-      localDescriptors
-        .filter((descriptor) => isLibraryEnabled(descriptor.id))
-        .map(
-          async (descriptor) =>
-            [descriptor.id, await indexLocalLibrary(descriptor)] as const,
-        ),
+    mapPrioritized(
+      enabledLocal,
+      (descriptor) => descriptor.id,
+      async (descriptor) =>
+        [descriptor.id, await indexLocalLibrary(descriptor)] as const,
     ),
   ]);
   const indexed = [...serverIndexed, ...localIndexed];
@@ -250,6 +476,9 @@ async function indexLibraries(
   if (changed) {
     indexedSongs = indexed.flatMap(([, library]) => library.songs);
     indexedSetlists = indexed.flatMap(([, library]) => library.setlists);
+    indexedFiles = indexed.flatMap(([name, library]) =>
+      library.files.map((file) => ({ ...file, library: name })),
+    );
   }
   if (sync)
     cacheUnavailable = serverIndexed.some(([, library]) => !library.complete);
@@ -264,7 +493,17 @@ async function refresh() {
       await indexLibraries(cachedLibraries().libraries, false);
     const result = await librariesPromise;
     if (result.reachable) connectivityState.server = "online";
-    await indexLibraries(result.libraries, true, result.reachable);
+    const prioritized = new Set(priorityLibraries);
+    const forced = new Set(forcedLibraries);
+    priorityLibraries = [];
+    forcedLibraries = [];
+    await indexLibraries(
+      result.libraries,
+      true,
+      result.reachable,
+      prioritized,
+      forced,
+    );
     if (result.error && !result.libraries.length) {
       cacheUnavailable = true;
     }
@@ -273,7 +512,18 @@ async function refresh() {
   }
 }
 
-export function refreshGlobalSearchIndex(): Promise<void> {
+export function refreshGlobalSearchIndex(
+  priorityLibrary?: string,
+  includeDisabled = false,
+): Promise<void> {
+  if (priorityLibrary && !priorityLibraries.includes(priorityLibrary))
+    priorityLibraries.push(priorityLibrary);
+  if (
+    priorityLibrary &&
+    includeDisabled &&
+    !forcedLibraries.includes(priorityLibrary)
+  )
+    forcedLibraries.push(priorityLibrary);
   if (refreshing) {
     refreshAgain = true;
     return refreshing;

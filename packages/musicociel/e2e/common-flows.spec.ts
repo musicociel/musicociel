@@ -176,8 +176,7 @@ async function openBandSong(
 ): Promise<void> {
   await gotoApp(page, appUrl(server.localUrl, `/lib/${library}/songs`));
   const songLink = page.getByRole("link", {
-    name: "band-hymn.cho",
-    exact: true,
+    name: /band-hymn\.cho/u,
   });
   await expect(songLink).toBeVisible();
   await expect(songLink).toHaveAttribute(
@@ -855,8 +854,7 @@ test("a paired device with cast access can operate a live session but not manage
     });
     await gotoApp(device.page, appUrl(server.localUrl, "/lib/e2e"));
     const librarySong = device.page.getByRole("link", {
-      name: "amazing-grace.cho",
-      exact: true,
+      name: /amazing-grace\.cho/u,
     });
     await expect(librarySong).toBeVisible();
     await expect(librarySong).toHaveAttribute("href", /\/lib\/e2e\//u);

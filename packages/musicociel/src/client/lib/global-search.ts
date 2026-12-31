@@ -1,10 +1,17 @@
-import { extractAbcLyrics } from "@musicociel/abc";
-import { metadata, sectionLines, sections } from "@musicociel/chordpro";
+import { extractAbcLeadsheet, extractAbcLyrics } from "@musicociel/abc";
+import { validChordName } from "@musicociel/chords";
+import {
+  metadata,
+  sectionLines,
+  sections,
+  transposeGridLine,
+} from "@musicociel/chordpro";
 import {
   abcSourceForSong,
   parseSong,
   songFormat,
   songTitleFromPath,
+  type SongFormat,
 } from "../../core/index.js";
 import { normalizeSearch } from "./search.js";
 
@@ -25,6 +32,10 @@ export interface GlobalSearchSong {
   title: string;
   artist?: string;
   key?: string;
+  format?: SongFormat;
+  hasLyrics?: true;
+  hasChords?: true;
+  hasScore?: true;
   firstLyricLine: string;
   searchTitle: string;
   searchArtist: string;
@@ -47,6 +58,25 @@ function normalizePathForSearch(path: string): string {
   return normalizeSearch(`${path} ${path.split("/").at(-1) ?? ""}`);
 }
 
+function abcSourceHasChords(source: string): boolean {
+  try {
+    return extractAbcLeadsheet(source).some((line) =>
+      line.segments.some((segment) => segment.chord),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function gridLineHasChord(raw: string): boolean {
+  let found = false;
+  transposeGridLine(raw, (token) => {
+    if (validChordName(token)) found = true;
+    return token;
+  });
+  return found;
+}
+
 export function extractGlobalSearchSong(
   library: string,
   path: string,
@@ -54,17 +84,49 @@ export function extractGlobalSearchSong(
   contentHash: string,
   text: string,
 ): GlobalSearchSong {
+  const format = songFormat(path, text);
+  let abcSource: string | undefined;
+  try {
+    abcSource = abcSourceForSong(text, format);
+  } catch {
+    abcSource = undefined;
+  }
   let details: ReturnType<typeof metadata> = {};
   let lyricLines: string[] = [];
+  let hasChords = false;
   try {
-    const song = parseSong(path, text);
+    const song = parseSong(path, text, format);
     details = metadata(song);
+    const songSections = sections(song);
     const nonLyricLines = new Set(
-      sections(song)
+      songSections
         .filter((section) => section.type === "grid" || section.type === "tab")
         .flatMap((section) => sectionLines(song, section)),
     );
-    const abcSource = abcSourceForSong(text, songFormat(path, text));
+    const abcHasChords =
+      abcSource !== undefined
+        ? abcSourceHasChords(abcSource)
+        : songSections.some(
+            (section) =>
+              section.type === "abc" &&
+              abcSourceHasChords(
+                sectionLines(song, section)
+                  .map((line) => line.raw)
+                  .join("\n"),
+              ),
+          );
+    hasChords =
+      song.lines.some((line) =>
+        line.segments?.some((segment) => segment.chord),
+      ) ||
+      abcHasChords ||
+      songSections.some(
+        (section) =>
+          section.type === "grid" &&
+          sectionLines(song, section).some((line) =>
+            gridLineHasChord(line.raw),
+          ),
+      );
     lyricLines =
       abcSource !== undefined
         ? extractAbcLyrics(abcSource)
@@ -82,6 +144,7 @@ export function extractGlobalSearchSong(
   } catch {
     details = {};
     lyricLines = [];
+    hasChords = false;
   }
   const title = details.title?.trim() || songTitleFromPath(path);
   const artist = details.artist?.trim();
@@ -93,6 +156,10 @@ export function extractGlobalSearchSong(
     title,
     ...(artist ? { artist } : {}),
     ...(details.key?.trim() ? { key: details.key.trim() } : {}),
+    ...(format ? { format } : {}),
+    ...(lyricLines.length ? { hasLyrics: true as const } : {}),
+    ...(hasChords ? { hasChords: true as const } : {}),
+    ...(abcSource !== undefined ? { hasScore: true as const } : {}),
     firstLyricLine: lyricLines[0] ?? "",
     searchTitle: normalizeSearch(title),
     searchArtist: normalizeSearch(artist ?? ""),

@@ -51,6 +51,36 @@ describe("publication sync", () => {
     expect(requested).toHaveLength(2);
   });
 
+  it("reports download progress as changed files complete", async () => {
+    const manifest = buildPublication(
+      [
+        { path: "a.cho", content: "song a" },
+        { path: "b.cho", content: "song b" },
+      ],
+      "a".repeat(40),
+    );
+    const progress: Array<{ done: number; total: number }> = [];
+    const fetcher = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("publication.json"))
+        return new Response(JSON.stringify(manifest));
+      return new Response(url.endsWith("a.cho") ? "song a" : "song b");
+    }) as typeof fetch;
+
+    await syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store: new MemoryPublicationStore(),
+      onProgress: (value) => progress.push(value),
+    });
+
+    expect(progress).toEqual([
+      { done: 0, total: 2 },
+      { done: 1, total: 2 },
+      { done: 2, total: 2 },
+    ]);
+  });
+
   it("downloads changed files only and removes obsolete entries", async () => {
     const manifest = buildPublication(
       [{ path: "a.cho", content: "song" }],
@@ -212,7 +242,7 @@ describe("publication sync", () => {
     expect(fileDownloads).toBe(1);
   });
 
-  it("downloads changed files with bounded concurrency", async () => {
+  it("shares bounded download concurrency across synchronizations", async () => {
     const entries = Array.from({ length: 12 }, (_, index) => ({
       path: `song-${index}.cho`,
       content: "song",
@@ -246,21 +276,27 @@ describe("publication sync", () => {
       } as Response;
     }) as typeof fetch;
 
-    const sync = syncPublication({
+    const first = syncPublication({
       fetch: fetcher,
       baseUrl: "https://example.test/library/",
       store: new MemoryPublicationStore(),
     });
-    await vi.waitFor(() => expect(started).toBe(6), {
+    const second = syncPublication({
+      fetch: fetcher,
+      baseUrl: "https://example.test/library/",
+      store: new MemoryPublicationStore(),
+    });
+    await vi.waitFor(() => expect(started).toBe(4), {
       interval: 1,
       timeout: 1000,
     });
-    expect(maxActive).toBe(6);
+    expect(maxActive).toBe(4);
     release();
-    const result = await sync;
+    const [firstResult, secondResult] = await Promise.all([first, second]);
 
-    expect(result.downloaded).toHaveLength(12);
-    expect(maxActive).toBeLessThanOrEqual(6);
+    expect(firstResult.downloaded).toHaveLength(12);
+    expect(secondResult.downloaded).toHaveLength(12);
+    expect(maxActive).toBeLessThanOrEqual(4);
   });
 
   it("leaves the store unchanged when a later file download fails", async () => {

@@ -1,5 +1,6 @@
 import { sha256 } from "@musicociel/publication/client";
 import {
+  arrangementTargetPath,
   inspectLibraryFile,
   isIndexableLibraryPath,
 } from "../../core/index.js";
@@ -10,12 +11,14 @@ import {
   type GlobalSearchSong,
 } from "./global-search.js";
 
-export type SearchIndexFileKind = "song" | "setlist" | "other";
+export type SearchIndexFileKind = "song" | "setlist" | "arrangement" | "other";
 
 export interface SearchIndexFileState {
   path: string;
   fingerprint: string;
   kind: SearchIndexFileKind;
+  leadsheet?: string;
+  songPath?: string;
 }
 
 export interface SearchIndexLibraryData {
@@ -24,6 +27,11 @@ export interface SearchIndexLibraryData {
   files: SearchIndexFileState[];
   complete: boolean;
   syncedHead?: string;
+}
+
+export interface SearchIndexProgress {
+  done: number;
+  total: number;
 }
 
 export interface SearchIndexInputFile {
@@ -87,6 +95,7 @@ export async function updateSearchIndexFiles(options: {
   existing: SearchIndexLibraryData;
   read?: (path: string) => Promise<Uint8Array>;
   readMany?: (paths: readonly string[]) => Promise<Map<string, Uint8Array>>;
+  onProgress?: (progress: SearchIndexProgress) => void;
 }): Promise<{ data: SearchIndexLibraryData; changed: boolean }> {
   const existing = options.existing;
   const previousFiles = new Map(
@@ -130,6 +139,7 @@ export async function updateSearchIndexFiles(options: {
       previous?.fingerprint === file.fingerprint &&
       ((previous.kind === "song" && previousSong) ||
         (previous.kind === "setlist" && previousSetlist) ||
+        previous.kind === "arrangement" ||
         previous.kind === "other")
     ) {
       reusePrevious(file.path, previous);
@@ -154,6 +164,8 @@ export async function updateSearchIndexFiles(options: {
   let complete = true;
   const decoder = new TextDecoder();
   let sliceStart = now();
+  let processed = 0;
+  if (toRead.length) options.onProgress?.({ done: 0, total: toRead.length });
   for (let start = 0; start < toRead.length; start += READ_BATCH_SIZE) {
     const batch = toRead.slice(start, start + READ_BATCH_SIZE);
     let contents = new Map<string, Uint8Array>();
@@ -202,6 +214,15 @@ export async function updateSearchIndexFiles(options: {
             fingerprint,
             kind: "setlist",
           });
+        } else if (inspected.type === "arrangement") {
+          states.set(item.file.path, {
+            path: item.file.path,
+            fingerprint,
+            kind: "arrangement",
+            ...(inspected.arrangement.leadsheet
+              ? { leadsheet: inspected.arrangement.leadsheet }
+              : {}),
+          });
         } else {
           states.set(item.file.path, {
             path: item.file.path,
@@ -213,10 +234,31 @@ export async function updateSearchIndexFiles(options: {
         complete = false;
         if (item.previous) reusePrevious(item.file.path, item.previous);
       }
+      processed += 1;
+      options.onProgress?.({ done: processed, total: toRead.length });
       if (now() - sliceStart >= PROCESSING_TIME_SLICE_MS) {
         await yieldToEventLoop();
         sliceStart = now();
       }
+    }
+  }
+
+  const songPaths = [...songs.keys()];
+  for (const [path, state] of states) {
+    if (state.kind !== "arrangement") continue;
+    const songPath = arrangementTargetPath(
+      path,
+      { leadsheet: state.leadsheet },
+      songPaths,
+    );
+    if (state.songPath !== songPath) {
+      states.set(path, {
+        path: state.path,
+        fingerprint: state.fingerprint,
+        kind: "arrangement",
+        ...(state.leadsheet ? { leadsheet: state.leadsheet } : {}),
+        ...(songPath ? { songPath } : {}),
+      });
     }
   }
 
