@@ -178,12 +178,21 @@ test("adds generated score tracks for NWCTXT and embedded ABC songs", async ({
   page,
   server,
 }) => {
-  for (const path of ["score-song.nwctxt", "abc-mixed.cho"]) {
-    await gotoApp(page, appUrl(server.localUrl, `/lib/e2e/daw/${path}`));
-    const scoreTrack = await waitForGeneratedScoreTrack(page);
-    await expect(scoreTrack.getByLabel("Track name")).toHaveValue("Score");
-    await expect(scoreTrack.locator("[data-waveform-canvas]")).toHaveCount(1);
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/daw/score-song.nwctxt"),
+  );
+  const drawer = page.locator("#rehearsal-drawer");
+  for (const name of ["Melody", "Accompaniment"]) {
+    const track = drawer.locator("[data-track-row]").filter({ hasText: name });
+    await expect(track).toHaveCount(1, { timeout: 20_000 });
+    await expect(track.locator("[data-waveform-canvas]")).toHaveCount(1);
   }
+
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/daw/abc-mixed.cho"));
+  const scoreTrack = await waitForGeneratedScoreTrack(page);
+  await expect(scoreTrack.getByLabel("Track name")).toHaveValue("Score");
+  await expect(scoreTrack.locator("[data-waveform-canvas]")).toHaveCount(1);
 });
 
 test("shows a generated score error for unplayable ABC", async ({
@@ -328,4 +337,197 @@ test("persists generated score mixer settings in the shared arrangement", async 
   } finally {
     await viewerContext.close();
   }
+});
+
+test("exposes independent generated tracks for explicit ABC voices", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, appUrl(server.url, "/lib/e2e/daw/multi-voice-score.abc"));
+  const drawer = page.locator("#rehearsal-drawer");
+  const melody = drawer
+    .locator("[data-track-row]")
+    .filter({ hasText: "Melody" });
+  const accompaniment = drawer
+    .locator("[data-track-row]")
+    .filter({ hasText: "Accompaniment" });
+  await expect(melody).toHaveCount(1, { timeout: 20_000 });
+  await expect(accompaniment).toHaveCount(1);
+  await expect(melody.getByLabel("Track name")).toHaveValue("Melody");
+  await expect(accompaniment.getByLabel("Track name")).toHaveValue(
+    "Accompaniment",
+  );
+  await expect(melody.getByLabel("Volume Melody")).toBeVisible();
+  await expect(accompaniment.getByLabel("Volume Accompaniment")).toBeVisible();
+  await melody.getByRole("button", { name: "Mute Melody" }).click();
+  await expect(
+    melody.getByRole("button", { name: "Mute Melody" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    accompaniment.getByRole("button", { name: "Mute Accompaniment" }),
+  ).toHaveAttribute("aria-pressed", "false");
+});
+
+test("highlights precise notes and lets users browse pages while playing", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 700, height: 650 });
+  await gotoApp(
+    page,
+    appUrl(server.url, "/lib/e2e/song/multi-voice-score.abc"),
+  );
+  await expect(
+    page.locator('[data-abc-score][data-abc-rendered="true"]'),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+  const bar = page.locator("[data-rehearsal-bar]");
+  const seek = bar.getByRole("slider", { name: "Seek playback" });
+  await expect(seek).toBeEnabled({ timeout: 20_000 });
+  await seek.evaluate((input: HTMLInputElement) => {
+    input.value = "8";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await bar.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.locator('[data-playing-note="true"]').first()).toBeVisible({
+    timeout: 5_000,
+  });
+
+  const paged = page.locator(".paged-view");
+  const followButton = bar.getByRole("button", {
+    name: "Follow playback",
+    exact: true,
+  });
+  await expect(followButton).toHaveAttribute("aria-pressed", "true");
+  const currentPage = Number(await paged.getAttribute("data-current-page"));
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(paged).toHaveAttribute(
+    "data-current-page",
+    String(currentPage + 1),
+  );
+  await expect(followButton).toHaveAttribute("aria-pressed", "false");
+  await page.waitForTimeout(700);
+  await expect(paged).toHaveAttribute(
+    "data-current-page",
+    String(currentPage + 1),
+  );
+  await followButton.click();
+  await expect(followButton).toHaveAttribute("aria-pressed", "true");
+  await expect(paged).not.toHaveAttribute(
+    "data-current-page",
+    String(currentPage + 1),
+  );
+  await bar.getByRole("button", { name: "Pause", exact: true }).click();
+});
+
+test("follows and highlights lyrics in chords and lyrics-only views", async ({
+  page,
+  server,
+}) => {
+  await page.setViewportSize({ width: 500, height: 650 });
+  await gotoApp(
+    page,
+    appUrl(server.url, "/lib/e2e/song/multi-voice-score.abc"),
+  );
+  await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+  const bar = page.locator("[data-rehearsal-bar]");
+  const seek = bar.getByRole("slider", { name: "Seek playback" });
+  await expect(seek).toBeEnabled({ timeout: 20_000 });
+
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  const displayMode = page.getByRole("group", { name: "Display mode" });
+  await displayMode
+    .getByRole("button", { name: "Lyrics + chords", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  const paged = page.locator(".paged-view");
+  const pageCount = Number(await paged.getAttribute("data-page-count"));
+  expect(pageCount).toBeGreaterThan(1);
+
+  await seek.evaluate((input: HTMLInputElement) => {
+    input.value = "28";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect
+    .poll(async () => Number(await paged.getAttribute("data-current-page")), {
+      timeout: 5_000,
+    })
+    .toBeGreaterThan(0);
+  await expect(
+    page.locator('[data-playing-lyric="true"]').first(),
+  ).toBeVisible();
+
+  const followButton = bar.getByRole("button", {
+    name: "Follow playback",
+    exact: true,
+  });
+  const followedPage = Number(await paged.getAttribute("data-current-page"));
+  await page
+    .getByRole("button", { name: "Previous page", exact: true })
+    .click();
+  await expect(paged).toHaveAttribute(
+    "data-current-page",
+    String(followedPage - 1),
+  );
+  await expect(followButton).toHaveAttribute("aria-pressed", "false");
+  await page.waitForTimeout(700);
+  await expect(paged).toHaveAttribute(
+    "data-current-page",
+    String(followedPage - 1),
+  );
+  await followButton.click();
+  await expect(followButton).toHaveAttribute("aria-pressed", "true");
+  await expect(paged).toHaveAttribute(
+    "data-current-page",
+    String(followedPage),
+  );
+
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await displayMode
+    .getByRole("button", { name: "Lyrics", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-playing-lyric="true"]').first(),
+  ).toBeVisible();
+});
+test("highlights lyrics in a later ABC tune", async ({ page, server }) => {
+  await gotoApp(
+    page,
+    appUrl(server.url, "/lib/e2e/song/multi-abc-sections.cho"),
+  );
+  await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+  const bar = page.locator("[data-rehearsal-bar]");
+  const seek = bar.getByRole("slider", { name: "Seek playback" });
+  await expect(seek).toBeEnabled({ timeout: 20_000 });
+
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+  await page
+    .getByRole("group", { name: "Display mode" })
+    .getByRole("button", { name: "Lyrics + chords", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Display settings", exact: true })
+    .click();
+
+  await seek.evaluate((input: HTMLInputElement) => {
+    input.value = "2.1";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(page.locator('[data-playing-lyric="true"]').first()).toBeVisible(
+    { timeout: 5_000 },
+  );
+  await expect(
+    page.locator('[data-playing-lyric="true"]').first(),
+  ).toContainText("Sing");
 });

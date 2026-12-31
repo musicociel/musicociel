@@ -11,13 +11,12 @@ import {
   type TrackConfig,
 } from "@musicociel/multitrack";
 import {
-  abcPlaybackPositionAt,
+  abcPlaybackPositionsAt,
   abcPlaybackTimeAtPosition,
   type AbcPlaybackPosition,
   type AbcPlaybackTimeline,
 } from "../../../../../../core/abc-playback.js";
 import {
-  generatedScoreTrackId,
   installGeneratedScoreTrack,
   removeGeneratedScoreTrack,
 } from "#lib/generated-score-track";
@@ -56,7 +55,7 @@ export function createRehearsal(song: RehearsalSong) {
   let scoreRenderGeneration = 0;
   let scoreTimeline = $state<AbcPlaybackTimeline | undefined>();
   let renderedScoreKey = "";
-  let sharedGeneratedScoreConfig = $state<TrackConfig | undefined>();
+  let sharedGeneratedScoreConfigs = $state<TrackConfig[]>([]);
   let generatedScoreConfigResolved = $state(false);
 
   const songSectionItems = $derived.by<SectionItem[]>(() => {
@@ -79,18 +78,14 @@ export function createRehearsal(song: RehearsalSong) {
   const canSelectSectionForRehearsal = $derived(
     rehearsalOpen && (markMode || mtState.markers.length > 0),
   );
-  const generatedScorePosition = $derived.by<AbcPlaybackPosition | undefined>(
-    () => {
-      if (!rehearsalOpen || !scoreTimeline) return undefined;
-      const track = mtState.tracks.find(
-        (item) => item.id === generatedScoreTrackId,
-      );
-      if (!track?.loaded) return undefined;
-      const scoreTime = mtState.currentTime - track.offset;
-      if (scoreTime < 0) return undefined;
-      return abcPlaybackPositionAt(scoreTimeline, scoreTime);
-    },
-  );
+  const generatedScorePositions = $derived.by<AbcPlaybackPosition[]>(() => {
+    if (!rehearsalOpen || !scoreTimeline) return [];
+    const track = mtState.tracks.find((item) => item.generated === "abc-score");
+    if (!track?.loaded) return [];
+    const scoreTime = mtState.currentTime - track.offset;
+    if (scoreTime < 0) return [];
+    return abcPlaybackPositionsAt(scoreTimeline, scoreTime);
+  });
 
   $effect(() => {
     const open = rehearsalOpen;
@@ -115,7 +110,7 @@ export function createRehearsal(song: RehearsalSong) {
       abcSource,
       audioTransposition,
       controller.signal,
-      sharedGeneratedScoreConfig,
+      sharedGeneratedScoreConfigs,
     )
       .then((timeline) => {
         if (generation !== scoreRenderGeneration) return;
@@ -155,7 +150,7 @@ export function createRehearsal(song: RehearsalSong) {
     scoreRenderGeneration += 1;
     renderedScoreKey = "";
     scoreTimeline = undefined;
-    sharedGeneratedScoreConfig = undefined;
+    sharedGeneratedScoreConfigs = [];
     generatedScoreConfigResolved = false;
     engine.setMarkers([]);
     engine.setLoop(null);
@@ -185,9 +180,7 @@ export function createRehearsal(song: RehearsalSong) {
         loadedLocal.generatedTracks.length > 0 ||
         loadedLocal.markers.length > 0)
     ) {
-      sharedGeneratedScoreConfig = loadedLocal.generatedTracks.find(
-        (track) => track.generated === "abc-score",
-      );
+      sharedGeneratedScoreConfigs = loadedLocal.generatedTracks;
       generatedScoreConfigResolved = true;
       engine.setMarkers(loadedLocal.markers);
       if (loadedLocal.tracks.length > 0) rehearsalOpen = true;
@@ -206,9 +199,7 @@ export function createRehearsal(song: RehearsalSong) {
       if (generation !== tracksLoadGeneration) return;
       generatedScoreConfigResolved = true;
       if (!shared) return;
-      sharedGeneratedScoreConfig = shared.generatedTracks.find(
-        (track) => track.generated === "abc-score",
-      );
+      sharedGeneratedScoreConfigs = shared.generatedTracks;
       engine.setMarkers(shared.markers);
       if (shared.tracks.length > 0) rehearsalOpen = true;
       const cache = getLfsCache();
@@ -339,9 +330,7 @@ export function createRehearsal(song: RehearsalSong) {
     if (!scoreTimeline) return;
     const time = abcPlaybackTimeAtPosition(scoreTimeline, position);
     if (time === undefined) return;
-    const track = mtState.tracks.find(
-      (item) => item.id === generatedScoreTrackId,
-    );
+    const track = mtState.tracks.find((item) => item.generated === "abc-score");
     engine.seek(time + (track?.offset ?? 0));
   }
 
@@ -405,10 +394,11 @@ export function createRehearsal(song: RehearsalSong) {
     get canSelectSection() {
       return canSelectSectionForRehearsal;
     },
-    get scorePosition() {
-      return generatedScorePosition;
+    get scorePositions() {
+      return generatedScorePositions;
     },
     selectScorePosition: handleScorePositionSelect,
+    stopFollowing: () => (followPlayback = false),
     toggleFollow: () => (followPlayback = !followPlayback),
     toggleMarkMode: () => (markMode = !markMode),
     toggle: toggleRehearsal,

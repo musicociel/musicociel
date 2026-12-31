@@ -1,5 +1,5 @@
 import { scoreRenderingAbortError } from "./score-audio-errors.js";
-import { renderMidiPartsToStereo } from "./score-audio-render-core.js";
+import { renderMidiPartsToMono } from "./score-audio-render-core.js";
 import { loadSoundfontBytes } from "./soundfont-cache.js";
 
 interface RenderRequest {
@@ -7,7 +7,7 @@ interface RenderRequest {
   id: number;
   soundFontUrl: string;
   sampleRate: number;
-  midiParts: ArrayBuffer[];
+  midiParts: { midi: ArrayBuffer; offsetSeconds: number }[];
 }
 
 interface CancelRequest {
@@ -30,14 +30,10 @@ const cancelled = new Set<number>();
 async function render(request: RenderRequest): Promise<void> {
   try {
     const soundFont = await loadSoundfontBytes(request.soundFontUrl);
-    const rendered = await renderMidiPartsToStereo(
-      soundFont,
-      request.midiParts,
-      {
-        sampleRate: request.sampleRate,
-        shouldCancel: () => cancelled.has(request.id),
-      },
-    );
+    const rendered = await renderMidiPartsToMono(soundFont, request.midiParts, {
+      sampleRate: request.sampleRate,
+      shouldCancel: () => cancelled.has(request.id),
+    });
     if (cancelled.has(request.id)) {
       throw scoreRenderingAbortError();
     }

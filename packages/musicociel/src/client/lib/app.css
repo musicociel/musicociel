@@ -271,6 +271,15 @@ a {
   white-space: pre-wrap;
 }
 
+.playback-lyric-active {
+  color: var(--color-rose-700);
+  font-weight: 700;
+}
+
+.dark .playback-lyric-active {
+  color: var(--color-rose-300);
+}
+
 .abc-block {
   max-width: 100%;
   color: inherit;

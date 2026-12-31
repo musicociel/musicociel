@@ -147,9 +147,17 @@ export function extractAbcLyrics(abcSource: string): string[] {
   return [...verseGroups.flat(), ...endLyrics];
 }
 
+export interface AbcLeadsheetPlaybackToken {
+  text: string;
+  startChar: number;
+  endChar: number;
+  tuneIndex: number;
+}
+
 export interface AbcLeadsheetSegment {
   chord?: string;
   lyrics: string;
+  playbackTokens?: AbcLeadsheetPlaybackToken[];
 }
 
 export type AbcLeadsheetAnchor =
@@ -395,7 +403,9 @@ function emptyLeadsheetLine(voice?: string): AbcLeadsheetLine {
 
 interface LeadsheetAnchorContext {
   includeAnchors: boolean;
+  includePlaybackTokens: boolean;
   tuneIndex: number;
+  positionOffset: number;
   lyricIndex?: number;
 }
 
@@ -451,6 +461,16 @@ function leadsheetLines(
       }
       current ??= { lyrics: "" };
       current.lyrics += `${token.text}${token.trailingSpace ? " " : ""}`;
+      const event = events[token.eventIndex];
+      if (event && context.includePlaybackTokens) {
+        current.playbackTokens ??= [];
+        current.playbackTokens.push({
+          text: `${token.text}${token.trailingSpace ? " " : ""}`,
+          startChar: event.startChar + context.positionOffset,
+          endChar: event.endChar + context.positionOffset,
+          tuneIndex: context.tuneIndex,
+        });
+      }
     }
     if (current?.lyrics) segments.push(current);
     if (!segments.length) return undefined;
@@ -509,10 +529,7 @@ function chordOnlyLine(
     segments.push({ chord: event.chord, lyrics: "" });
   }
   if (!segments.length) return undefined;
-  const anchor = musicAnchor(events, 0, events.length - 1, {
-    includeAnchors: context.includeAnchors,
-    tuneIndex: context.tuneIndex,
-  });
+  const anchor = musicAnchor(events, 0, events.length - 1, context);
   return {
     segments,
     ...(voice ? { voice } : {}),
@@ -530,6 +547,7 @@ interface AlignedLyrics {
 
 export interface ExtractAbcLeadsheetOptions {
   includeAnchors?: boolean;
+  includePlaybackTokens?: boolean;
 }
 
 /**
@@ -561,11 +579,19 @@ export function extractAbcLeadsheet(
   let lyricLayout: AbcLyricLayout | undefined;
   let currentVoice: string | undefined;
   const currentTuneIndex = () => Math.max(0, tuneIndex);
-  const anchorContext = (lyricIndex?: number): LeadsheetAnchorContext => ({
-    includeAnchors: options.includeAnchors === true,
-    tuneIndex: currentTuneIndex(),
-    ...(lyricIndex !== undefined ? { lyricIndex } : {}),
-  });
+  const tuneOffsets = [...normalized.matchAll(/^X:/gmu)].map(
+    (match) => match.index ?? 0,
+  );
+  const anchorContext = (lyricIndex?: number): LeadsheetAnchorContext => {
+    const contextTuneIndex = currentTuneIndex();
+    return {
+      includeAnchors: options.includeAnchors === true,
+      includePlaybackTokens: options.includePlaybackTokens === true,
+      tuneIndex: contextTuneIndex,
+      positionOffset: -(tuneOffsets[contextTuneIndex] ?? 0),
+      ...(lyricIndex !== undefined ? { lyricIndex } : {}),
+    };
+  };
 
   const flushUnusedMusic = () => {
     if (!pendingMusic || pendingMusic.used) return;

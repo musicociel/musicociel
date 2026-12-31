@@ -165,6 +165,12 @@ function durationTicks(duration: NWCTXTDuration): number {
   return Math.round(computeDuration(duration));
 }
 
+function unscaledDurationTicks(duration: NWCTXTDuration): number {
+  const unscaledDuration = { ...duration };
+  delete unscaledDuration.Triplet;
+  return Math.round(computeDuration(unscaledDuration));
+}
+
 function abcDuration(ticks: number): string {
   // Durations are expressed in units of L:1/16. One sixteenth is 120 ticks
   // in nwctxt's 480-ticks-per-quarter model.
@@ -201,31 +207,7 @@ function abcPitch(position: NWCTXTPosition, clefBaseNote: number): string {
 }
 
 function abcNotatedDuration(duration: NWCTXTDuration): string {
-  const unscaledDuration = { ...duration };
-  delete unscaledDuration.Triplet;
-  return abcDuration(Math.round(computeDuration(unscaledDuration)));
-}
-
-function abcTupletPrefix(duration: NWCTXTDuration): string {
-  return duration.Triplet === "First" ? "(3" : "";
-}
-
-function abcPitchedEvent(
-  positions: readonly NWCTXTPosition[],
-  duration: NWCTXTDuration,
-  clefBaseNote: number,
-): string {
-  const length = abcNotatedDuration(duration);
-  const tuplet = abcTupletPrefix(duration);
-  if (positions.length === 0) return `${tuplet}z${length}`;
-  const tied = positions.some((position) => position.tie) ? "-" : "";
-  if (positions.length === 1) {
-    return `${tuplet}${abcPitch(positions[0]!, clefBaseNote)}${length}${tied}`;
-  }
-  const pitches = positions
-    .map((position) => abcPitch(position, clefBaseNote))
-    .join("");
-  return `${tuplet}[${pitches}]${length}${tied}`;
+  return abcDuration(unscaledDurationTicks(duration));
 }
 
 function abcClef(clef: NWCTXTClefFields): string {
@@ -251,6 +233,7 @@ function abcKey(key: NWCTXTKeyFields, warnings: ConversionWarnings): string {
   if (!signature.length) return key.Tonic === "A" ? "Am" : "C";
   const sharps = signature.filter((item) => item.endsWith("#")).length;
   const flats = signature.filter((item) => item.endsWith("b")).length;
+  if (!sharps && !flats) return key.Tonic === "A" ? "Am" : "C";
   const sharp = sharps > 0;
   const order = sharp ? sharpOrder : flatOrder;
   const count = sharp ? sharps : flats;
@@ -329,98 +312,16 @@ function abcBar(bar: NWCTXTBarFields): string {
 
 type LyricSlot = "lyric" | "skip";
 
-type LyricLayer = "main" | "overlay";
-
 interface MeasureItem {
   start: number;
   duration: number;
   content: string;
-  overlayContent?: string;
-  overlayDuration?: number;
   lyricSlot?: LyricSlot;
 }
 
 interface LyricLayerState {
   slurOpen: boolean;
   ties: Map<number, number>;
-}
-
-interface StaffState {
-  parts: string[];
-  measureItems: MeasureItem[];
-  measures: MeasureItem[][];
-  measureCursor: number;
-  staffCursor: number;
-  lyricLayers: Record<LyricLayer, LyricLayerState>;
-}
-
-function finishMeasure(state: StaffState, bar: string): void {
-  const main = state.measureItems.map((item) => item.content).join(" ");
-  const overlayItems = state.measureItems.filter(
-    (item) => item.overlayContent && item.overlayDuration !== undefined,
-  );
-  let measure = main;
-  if (overlayItems.length) {
-    const layers: Array<{ end: number; items: MeasureItem[] }> = [];
-    for (const item of overlayItems) {
-      const end = item.start + item.overlayDuration!;
-      const layer = layers.find((candidate) => item.start >= candidate.end);
-      if (layer) {
-        layer.items.push(item);
-        layer.end = end;
-      } else {
-        layers.push({ end, items: [item] });
-      }
-    }
-    const serializedLayers = layers.map((layer) => {
-      const parts: string[] = [];
-      let cursor = 0;
-      for (const item of layer.items) {
-        if (item.start > cursor) {
-          parts.push(`x${abcDuration(item.start - cursor)}`);
-        }
-        parts.push(item.overlayContent!);
-        cursor = item.start + item.overlayDuration!;
-      }
-      return parts.join(" ");
-    });
-    measure = `${measure} & ${serializedLayers.join(" & ")}`;
-  }
-  if (measure.trim()) state.parts.push(measure);
-  state.parts.push(bar);
-  state.measures.push([...state.measureItems]);
-  state.staffCursor += state.measureCursor;
-  state.measureItems = [];
-  state.measureCursor = 0;
-}
-
-function pushMeasureItem(
-  state: StaffState,
-  durationTicksValue: number,
-  content: string,
-  overlay?: { durationTicks: number; content: string },
-  lyricSlot?: LyricSlot,
-): void {
-  const item: MeasureItem = {
-    start: state.measureCursor,
-    duration: durationTicksValue,
-    content,
-    ...(lyricSlot ? { lyricSlot } : {}),
-  };
-  if (overlay) {
-    item.overlayContent = overlay.content;
-    item.overlayDuration = overlay.durationTicks;
-  }
-  state.measureItems.push(item);
-  state.measureCursor += durationTicksValue;
-}
-
-function pushOverlayItem(state: StaffState, content: string): void {
-  state.measureItems.push({
-    start: state.measureCursor,
-    duration: 0,
-    content,
-  });
 }
 
 type MusicFields<Name extends NWCTXTMusicItem["name"]> =
@@ -706,13 +607,6 @@ function evaluatePitchedEvent(
   };
 }
 
-function slurredEvent(
-  event: string,
-  evaluation: PitchedEventEvaluation,
-): string {
-  return `${evaluation.slurStart ? "(" : ""}${event}${evaluation.slurEnd ? ")" : ""}`;
-}
-
 const flowLabels: Record<string, string> = {
   Coda: "Coda",
   Segno: "Segno",
@@ -726,183 +620,548 @@ const flowLabels: Record<string, string> = {
   DSalFine: "D.S. al Fine",
 };
 
+interface VoiceEvent {
+  start: number;
+  duration: number;
+  positions: readonly NWCTXTPosition[];
+  durationSpec: NWCTXTDuration;
+  rest: boolean;
+  slurStart: boolean;
+  slurEnd: boolean;
+  measureIndex: number;
+  end?: number;
+  altered?: boolean;
+  tupletCount?: number;
+}
+
+interface MeasureDecoration {
+  start: number;
+  order: number;
+  upper?: string;
+  lower?: string;
+}
+
+interface ConvertedMeasure {
+  duration: number;
+  bar: string;
+  upper: VoiceEvent[];
+  lower: VoiceEvent[];
+  decorations: MeasureDecoration[];
+  lyricItems: MeasureItem[];
+}
+
+interface StaffConversionState {
+  measures: ConvertedMeasure[];
+  current: ConvertedMeasure;
+  measureCursor: number;
+  staffCursor: number;
+  clefBaseNote: number;
+  seenMusic: boolean;
+  decorationOrder: number;
+  lyricLayer: LyricLayerState;
+  lowerLyricLayer: LyricLayerState;
+}
+
+function emptyMeasure(): ConvertedMeasure {
+  return {
+    duration: 0,
+    bar: "|",
+    upper: [],
+    lower: [],
+    decorations: [],
+    lyricItems: [],
+  };
+}
+
+function finishConvertedMeasure(
+  state: StaffConversionState,
+  bar: string,
+): void {
+  state.current.duration = state.measureCursor;
+  state.current.bar = bar;
+  state.measures.push(state.current);
+  state.staffCursor += state.measureCursor;
+  state.measureCursor = 0;
+  state.current = emptyMeasure();
+}
+
+function pushDecoration(
+  state: StaffConversionState,
+  decoration: { upper?: string; lower?: string; both?: string },
+): void {
+  state.current.decorations.push({
+    start: state.measureCursor,
+    order: state.decorationOrder++,
+    ...(decoration.upper ? { upper: decoration.upper } : {}),
+    ...(decoration.lower ? { lower: decoration.lower } : {}),
+    ...(decoration.both
+      ? { upper: decoration.both, lower: decoration.both }
+      : {}),
+  });
+}
+
+function abcPitchCore(
+  positions: readonly NWCTXTPosition[],
+  clefBaseNote: number,
+): string {
+  const pitches = positions
+    .map((position) => abcPitch(position, clefBaseNote))
+    .join("");
+  return positions.length === 1 ? pitches : `[${pitches}]`;
+}
+
+function makePitchedEvent(
+  state: StaffConversionState,
+  layer: LyricLayerState,
+  positions: readonly NWCTXTPosition[],
+  duration: NWCTXTDuration,
+  options: NWCTXTNoteOptions | undefined,
+): { event: VoiceEvent; acceptsLyric: boolean } {
+  const start = state.measureCursor;
+  const absoluteStart = state.staffCursor + start;
+  const evaluation = evaluatePitchedEvent(
+    layer,
+    [...positions],
+    duration,
+    absoluteStart,
+    options,
+  );
+  return {
+    event: {
+      start,
+      duration: durationTicks(duration),
+      positions,
+      durationSpec: duration,
+      rest: false,
+      slurStart: evaluation.slurStart,
+      slurEnd: evaluation.slurEnd,
+      measureIndex: state.measures.length,
+    },
+    acceptsLyric: evaluation.acceptsLyric,
+  };
+}
+
+function makeRestEvent(
+  state: StaffConversionState,
+  duration: NWCTXTDuration,
+): VoiceEvent {
+  return {
+    start: state.measureCursor,
+    duration: durationTicks(duration),
+    positions: [],
+    durationSpec: duration,
+    rest: true,
+    slurStart: false,
+    slurEnd: false,
+    measureIndex: state.measures.length,
+  };
+}
+
+function pushUpperEvent(
+  state: StaffConversionState,
+  event: VoiceEvent,
+  lyricSlot?: LyricSlot,
+): void {
+  state.current.upper.push(event);
+  state.current.lyricItems.push({
+    start: event.start,
+    duration: event.duration,
+    content: "",
+    ...(lyricSlot ? { lyricSlot } : {}),
+  });
+  state.measureCursor += event.duration;
+}
+
+function staffMeasureStarts(measures: readonly ConvertedMeasure[]): number[] {
+  const starts: number[] = [];
+  let cursor = 0;
+  for (const measure of measures) {
+    starts.push(cursor);
+    cursor += measure.duration;
+  }
+  return starts;
+}
+
+function normalizeVoiceEvents(
+  measures: readonly ConvertedMeasure[],
+  voice: "upper" | "lower",
+  warnings: ConversionWarnings,
+): VoiceEvent[][] {
+  const starts = staffMeasureStarts(measures);
+  const events = measures.flatMap((measure, measureIndex) =>
+    measure[voice].map((event) => ({
+      ...event,
+      measureIndex,
+      end: (starts[measureIndex] ?? 0) + event.start + event.duration,
+    })),
+  );
+  events.sort(
+    (left, right) =>
+      (starts[left.measureIndex] ?? 0) +
+      left.start -
+      ((starts[right.measureIndex] ?? 0) + right.start),
+  );
+
+  for (const [index, event] of events.entries()) {
+    const start = (starts[event.measureIndex] ?? 0) + event.start;
+    const measureEnd =
+      (starts[event.measureIndex] ?? 0) +
+      measures[event.measureIndex]!.duration;
+    if ((event.end ?? start) > measureEnd) event.altered = true;
+    for (let nextIndex = index + 1; nextIndex < events.length; nextIndex += 1) {
+      const next = events[nextIndex]!;
+      const nextStart = (starts[next.measureIndex] ?? 0) + next.start;
+      if (nextStart <= start) continue;
+      if (nextStart < (event.end ?? start)) {
+        event.end = nextStart;
+        event.altered = true;
+        warnings.messages.add(
+          "Overlapping split-stem notes were shortened in ABC conversion",
+        );
+      }
+      break;
+    }
+  }
+
+  const groups: VoiceEvent[][] = [];
+  let group: VoiceEvent[] = [];
+  const closeGroup = () => {
+    if (group.length) groups.push(group);
+    group = [];
+  };
+  for (const event of events) {
+    const marker = event.durationSpec.Triplet;
+    if (!marker) {
+      closeGroup();
+      continue;
+    }
+    if (marker === "First" && group.length) closeGroup();
+    if (!group.length) group = [];
+    group.push(event);
+    if (marker === "End") closeGroup();
+  }
+  closeGroup();
+  for (const tuplet of groups) {
+    if (tuplet.some((event) => event.altered)) continue;
+    tuplet[0]!.tupletCount = tuplet.length;
+  }
+
+  return measures.map((measure, measureIndex) => {
+    const measureStart = starts[measureIndex] ?? 0;
+    const measureEnd = measureStart + measure.duration;
+    return events.filter((event) => {
+      const start = (starts[event.measureIndex] ?? 0) + event.start;
+      return start < measureEnd && (event.end ?? start) > measureStart;
+    });
+  });
+}
+
+interface VoiceSegment {
+  start: number;
+  end: number;
+  event: VoiceEvent;
+  first: boolean;
+  last: boolean;
+}
+
+function hiddenRest(duration: number): string | undefined {
+  const ticks = Math.round(duration);
+  return ticks > 0 ? `x${abcDuration(ticks)}` : undefined;
+}
+
+function serializeVoiceSegment(
+  segment: VoiceSegment,
+  clefBaseNote: number,
+): string | undefined {
+  const duration =
+    Math.round((segment.end - segment.start) * 1_000_000) / 1_000_000;
+  if (duration <= 0) return undefined;
+  const event = segment.event;
+  const full = segment.first && segment.last && !event.altered;
+  const length = full
+    ? abcNotatedDuration(event.durationSpec)
+    : abcDuration(Math.round(duration));
+  const tuplet =
+    full && segment.first && event.tupletCount
+      ? `(3:2:${event.tupletCount}`
+      : "";
+  const slurStart = !event.rest && segment.first && event.slurStart ? "(" : "";
+  const tied =
+    !event.rest &&
+    (!segment.last || event.positions.some((position) => position.tie))
+      ? "-"
+      : "";
+  const slurEnd = !event.rest && segment.last && event.slurEnd ? ")" : "";
+  const core = event.rest ? "z" : abcPitchCore(event.positions, clefBaseNote);
+  return `${tuplet}${slurStart}${core}${length}${tied}${slurEnd}`;
+}
+
+function serializeVoiceMeasure(
+  measure: ConvertedMeasure,
+  events: readonly VoiceEvent[],
+  decorations: readonly MeasureDecoration[],
+  voice: "upper" | "lower",
+  clefBaseNote: number,
+): string {
+  const segments: VoiceSegment[] = [];
+  for (const event of events) {
+    const item = event as VoiceEvent & {
+      serializationStart?: number;
+      serializationEnd?: number;
+      serializationFirst?: boolean;
+      serializationLast?: boolean;
+    };
+    segments.push({
+      start: item.serializationStart ?? event.start,
+      end: item.serializationEnd ?? event.start + event.duration,
+      event,
+      first: item.serializationFirst ?? true,
+      last: item.serializationLast ?? true,
+    });
+  }
+  type OutputItem =
+    | { kind: "segment"; start: number; order: number; segment: VoiceSegment }
+    | { kind: "decoration"; start: number; order: number; text: string };
+  const outputItems: OutputItem[] = [
+    ...segments.map((segment, order) => ({
+      kind: "segment" as const,
+      start: segment.start,
+      order: order + 1_000_000,
+      segment,
+    })),
+    ...decorations.flatMap((decoration) => {
+      const text = decoration[voice];
+      return text
+        ? [
+            {
+              kind: "decoration" as const,
+              start: decoration.start,
+              order: decoration.order,
+              text,
+            },
+          ]
+        : [];
+    }),
+  ].sort((left, right) =>
+    left.start !== right.start
+      ? left.start - right.start
+      : left.order - right.order,
+  );
+
+  const tokens: string[] = [];
+  let cursor = 0;
+  for (const item of outputItems) {
+    if (item.start > cursor) {
+      const filler = hiddenRest(item.start - cursor);
+      if (filler) tokens.push(filler);
+      cursor = item.start;
+    }
+    if (item.kind === "decoration") {
+      tokens.push(item.text);
+      continue;
+    }
+    if (item.segment.end <= cursor) continue;
+    const serialized = serializeVoiceSegment(item.segment, clefBaseNote);
+    if (serialized) {
+      tokens.push(serialized);
+      cursor = Math.max(cursor, item.segment.end);
+    }
+  }
+  if (measure.duration > cursor) {
+    const filler = hiddenRest(measure.duration - cursor);
+    if (filler) tokens.push(filler);
+  }
+  return tokens.join(" ").replace(/\s+/gu, " ").trim();
+}
+
+function serializeStaffVoice(
+  measures: readonly ConvertedMeasure[],
+  voice: "upper" | "lower",
+  warnings: ConversionWarnings,
+  clefBaseNote: number,
+): string[] {
+  const normalized = normalizeVoiceEvents(measures, voice, warnings);
+  const starts = staffMeasureStarts(measures);
+  return measures.map((measure, measureIndex) => {
+    const measureStart = starts[measureIndex] ?? 0;
+    const measureEnd = measureStart + measure.duration;
+    const events = normalized[measureIndex]!.map((event) => {
+      const absoluteStart = (starts[event.measureIndex] ?? 0) + event.start;
+      const absoluteEnd = event.end ?? absoluteStart + event.duration;
+      const start = Math.max(absoluteStart, measureStart) - measureStart;
+      const end = Math.min(absoluteEnd, measureEnd) - measureStart;
+      return {
+        ...event,
+        serializationStart: start,
+        serializationEnd: end,
+        serializationFirst: absoluteStart >= measureStart,
+        serializationLast: absoluteEnd <= measureEnd,
+      };
+    });
+    const music = serializeVoiceMeasure(
+      measure,
+      events,
+      measure.decorations,
+      voice,
+      clefBaseNote,
+    );
+    return [music, measure.bar].filter(Boolean).join(" ");
+  });
+}
+
+interface ConvertedVoice {
+  id: string;
+  declaration: string;
+  body: string[];
+  mixerName?: string;
+}
+
+interface ConvertedStaff {
+  voices: ConvertedVoice[];
+  scoreToken: string;
+}
+
 function convertStaff(
   staff: NWCTXTStaff,
   index: number,
   defaults: { key: string; timeSignature: string; tempo?: string },
   warnings: ConversionWarnings,
-): { id: string; declaration: string; body: string[] } {
-  const id = `${index + 1}`;
+  voiceIds: { next: number },
+): ConvertedStaff {
   const initialClef =
     firstMusicValue(staff, "Clef") ??
     ({ Type: "Treble" } satisfies NWCTXTClefFields);
-
-  let clefBaseNote = clefToBaseNote(initialClef);
-  const state: StaffState = {
-    parts: [],
-    measureItems: [],
+  const hasLowerVoice = staff.music.some(
+    (item) =>
+      (item.name === "Chord" && item.fields.Pos2 && item.fields.Dur2) ||
+      item.name === "RestChord",
+  );
+  const state: StaffConversionState = {
     measures: [],
+    current: emptyMeasure(),
     measureCursor: 0,
     staffCursor: 0,
-    lyricLayers: {
-      main: { slurOpen: false, ties: new Map() },
-      overlay: { slurOpen: false, ties: new Map() },
-    },
+    clefBaseNote: clefToBaseNote(initialClef),
+    seenMusic: false,
+    decorationOrder: 0,
+    lyricLayer: { slurOpen: false, ties: new Map() },
+    lowerLyricLayer: { slurOpen: false, ties: new Map() },
   };
-  let seenMusic = false;
 
   for (const item of staff.music) {
     switch (item.name) {
       case "Clef": {
         const clef = item.fields;
-        clefBaseNote = clefToBaseNote(clef);
-        if (seenMusic) pushOverlayItem(state, `[K:clef=${abcClef(clef)}]`);
+        state.clefBaseNote = clefToBaseNote(clef);
+        if (state.seenMusic)
+          pushDecoration(state, { both: `[K:clef=${abcClef(clef)}]` });
         break;
       }
       case "Key": {
         const key = abcKey(item.fields, warnings);
-        if (seenMusic || key !== defaults.key)
-          pushOverlayItem(state, `[K:${key}]`);
+        if (state.seenMusic || key !== defaults.key)
+          pushDecoration(state, { both: `[K:${key}]` });
         break;
       }
       case "TimeSig": {
         const timeSignature = abcTimeSignature(item.fields.Signature);
-        if (seenMusic || timeSignature !== defaults.timeSignature)
-          pushOverlayItem(state, `[M:${timeSignature}]`);
+        if (state.seenMusic || timeSignature !== defaults.timeSignature)
+          pushDecoration(state, { both: `[M:${timeSignature}]` });
         break;
       }
       case "Tempo": {
         const tempo = `[Q:${abcTempoBase(item.fields.Base)}=${item.fields.Tempo}]`;
         const defaultTempo = `[Q:${defaults.tempo ?? ""}]`;
-        if (seenMusic || tempo !== defaultTempo) pushOverlayItem(state, tempo);
+        if (state.seenMusic || tempo !== defaultTempo)
+          pushDecoration(state, { both: tempo });
         break;
       }
       case "Note": {
-        seenMusic = true;
+        state.seenMusic = true;
         const positions = [item.fields.Pos];
-        const evaluation = evaluatePitchedEvent(
-          state.lyricLayers.main,
+        const { event, acceptsLyric } = makePitchedEvent(
+          state,
+          state.lyricLayer,
           positions,
           item.fields.Dur,
-          state.staffCursor + state.measureCursor,
           item.fields.Opts,
         );
-        pushMeasureItem(
-          state,
-          durationTicks(item.fields.Dur),
-          slurredEvent(
-            abcPitchedEvent(positions, item.fields.Dur, clefBaseNote),
-            evaluation,
-          ),
-          undefined,
-          evaluation.acceptsLyric ? "lyric" : "skip",
-        );
+        pushUpperEvent(state, event, acceptsLyric ? "lyric" : "skip");
         break;
       }
       case "Chord": {
-        seenMusic = true;
-        const start = state.staffCursor + state.measureCursor;
-        const mainTicks = durationTicks(item.fields.Dur);
-        const mainEvaluation = evaluatePitchedEvent(
-          state.lyricLayers.main,
+        state.seenMusic = true;
+        const { event, acceptsLyric } = makePitchedEvent(
+          state,
+          state.lyricLayer,
           item.fields.Pos,
           item.fields.Dur,
-          start,
           item.fields.Opts,
         );
-        const overlayEvaluation =
-          item.fields.Pos2 && item.fields.Dur2
-            ? evaluatePitchedEvent(
-                state.lyricLayers.overlay,
+        const lowerDuration =
+          item.fields.Dur2 &&
+          item.fields.Dur.Triplet &&
+          !item.fields.Dur2.Triplet &&
+          unscaledDurationTicks(item.fields.Dur) ===
+            unscaledDurationTicks(item.fields.Dur2)
+            ? { ...item.fields.Dur2, Triplet: item.fields.Dur.Triplet }
+            : item.fields.Dur2;
+        const lower =
+          item.fields.Pos2 && lowerDuration
+            ? makePitchedEvent(
+                state,
+                state.lowerLyricLayer,
                 item.fields.Pos2,
-                item.fields.Dur2,
-                start,
+                lowerDuration,
                 item.fields.Opts,
-              )
+              ).event
             : undefined;
-        const overlay =
-          item.fields.Pos2 && item.fields.Dur2 && overlayEvaluation
-            ? {
-                durationTicks: durationTicks(item.fields.Dur2),
-                content: slurredEvent(
-                  abcPitchedEvent(
-                    item.fields.Pos2,
-                    item.fields.Dur2,
-                    clefBaseNote,
-                  ),
-                  overlayEvaluation,
-                ),
-              }
-            : undefined;
-        const lyricSlot = mainEvaluation.acceptsLyric
-          ? ("lyric" as const)
-          : ("skip" as const);
-        pushMeasureItem(
-          state,
-          mainTicks,
-          slurredEvent(
-            abcPitchedEvent(item.fields.Pos, item.fields.Dur, clefBaseNote),
-            mainEvaluation,
-          ),
-          overlay,
-          lyricSlot,
-        );
+        if (lower) state.current.lower.push(lower);
+        pushUpperEvent(state, event, acceptsLyric ? "lyric" : "skip");
         break;
       }
       case "Rest": {
-        seenMusic = true;
-        pushMeasureItem(
-          state,
-          durationTicks(item.fields.Dur),
-          `${abcTupletPrefix(item.fields.Dur)}z${abcNotatedDuration(item.fields.Dur)}`,
-        );
+        state.seenMusic = true;
+        pushUpperEvent(state, makeRestEvent(state, item.fields.Dur));
         break;
       }
       case "RestChord": {
-        seenMusic = true;
-        const overlayTicks = durationTicks(item.fields.Dur2);
-        const evaluation = evaluatePitchedEvent(
-          state.lyricLayers.overlay,
+        state.seenMusic = true;
+        const upper = makeRestEvent(state, item.fields.Dur);
+        const lower = makePitchedEvent(
+          state,
+          state.lowerLyricLayer,
           item.fields.Pos2,
           item.fields.Dur2,
-          state.staffCursor + state.measureCursor,
           item.fields.Opts,
-        );
-        pushMeasureItem(
-          state,
-          durationTicks(item.fields.Dur),
-          `${abcTupletPrefix(item.fields.Dur)}z${abcNotatedDuration(item.fields.Dur)}`,
-          {
-            durationTicks: overlayTicks,
-            content: slurredEvent(
-              abcPitchedEvent(item.fields.Pos2, item.fields.Dur2, clefBaseNote),
-              evaluation,
-            ),
-          },
-        );
+        ).event;
+        state.current.lower.push(lower);
+        pushUpperEvent(state, upper);
         break;
       }
       case "Bar":
-        finishMeasure(state, abcBar(item.fields));
+        finishConvertedMeasure(state, abcBar(item.fields));
         break;
       case "Ending": {
-        if (state.measureItems.length) finishMeasure(state, "|");
         const endings = (item.fields.Endings ?? []).filter(
           (ending): ending is number => typeof ending === "number",
         );
-        pushOverlayItem(state, `[${endings.join(",") || "1"}`);
+        pushDecoration(state, {
+          both: `[${endings.join(",") || "1"}`,
+        });
         break;
       }
       case "Dynamic":
-        pushOverlayItem(state, `!${item.fields.Style}!`);
+        pushDecoration(state, { upper: `!${item.fields.Style}!` });
         break;
       case "TempoVariance": {
         const style = item.fields.Style;
-        if (style === "Fermata") pushOverlayItem(state, "!fermata!");
-        else if (style === "Breath Mark") pushOverlayItem(state, "!breath!");
+        if (style === "Fermata") pushDecoration(state, { upper: "!fermata!" });
+        else if (style === "Breath Mark")
+          pushDecoration(state, { upper: "!breath!" });
         else if (style) {
           const annotation = annotationText(style);
-          if (annotation) pushOverlayItem(state, annotation);
+          if (annotation) pushDecoration(state, { upper: annotation });
         }
         break;
       }
@@ -911,13 +1170,13 @@ function convertStaff(
         const text =
           item.name === "Text" ? item.fields.Text : item.fields.Style;
         const annotation = text ? annotationText(text) : undefined;
-        if (annotation) pushOverlayItem(state, annotation);
+        if (annotation) pushDecoration(state, { upper: annotation });
         break;
       }
       case "Flow": {
         const label = flowLabels[item.fields.Style] ?? item.fields.Style;
         const annotation = annotationText(label);
-        if (annotation) pushOverlayItem(state, annotation);
+        if (annotation) pushDecoration(state, { upper: annotation });
         break;
       }
       case "MPC":
@@ -930,25 +1189,66 @@ function convertStaff(
     }
   }
 
-  if (state.measureItems.length) finishMeasure(state, "|]");
+  if (
+    state.measureCursor ||
+    state.current.upper.length ||
+    state.current.lower.length ||
+    state.current.decorations.length
+  ) {
+    finishConvertedMeasure(state, "|]");
+  }
 
   const label = voiceText(
     staff.properties.AddStaff?.Label ??
       staff.properties.AddStaff?.Name ??
       `Staff ${index + 1}`,
   );
-  return {
-    id,
-    declaration: `V:${id} clef=${abcClef(initialClef)} name="${label}"`,
+  const upperId = `${voiceIds.next++}`;
+  const upperMusic = serializeStaffVoice(
+    state.measures,
+    "upper",
+    warnings,
+    clefToBaseNote(initialClef),
+  );
+  const upperLyrics = staffLyrics(
+    staff,
+    state.measures.map((measure) => measure.lyricItems),
+  );
+  const voices: ConvertedVoice[] = [
+    {
+      id: upperId,
+      declaration: `V:${upperId} clef=${abcClef(initialClef)} name="${label}"`,
+      body: [
+        `V:${upperId}`,
+        upperMusic.join(" ").replace(/\s+/gu, " ").trim(),
+        ...upperLyrics.flatMap((line) => [
+          `%musicociel-lyrics ${JSON.stringify(line.metadata)}`,
+          `w:${line.text}`,
+        ]),
+      ].filter((line) => line.trim()),
+    },
+  ];
+  if (!hasLowerVoice) {
+    return { voices, scoreToken: upperId };
+  }
+
+  const lowerId = `${voiceIds.next++}`;
+  const lowerMusic = serializeStaffVoice(
+    state.measures,
+    "lower",
+    warnings,
+    clefToBaseNote(initialClef),
+  );
+  voices.push({
+    id: lowerId,
+    declaration: `V:${lowerId} clef=${abcClef(initialClef)}`,
+    mixerName: `${label} lower`,
     body: [
-      `V:${id}`,
-      state.parts.join(" ").replace(/\s+/gu, " ").trim(),
-      ...staffLyrics(staff, state.measures).flatMap((line) => [
-        `%musicociel-lyrics ${JSON.stringify(line.metadata)}`,
-        `w:${line.text}`,
-      ]),
+      `V:${lowerId}`,
+      lowerMusic.join(" ").replace(/\s+/gu, " ").trim(),
     ].filter((line) => line.trim()),
-  };
+  });
+  return { voices, scoreToken: `(${upperId} ${lowerId})` };
 }
 
 function staffSimpleFullTuneRepeatPasses(
@@ -1029,11 +1329,13 @@ export function convertNwctxtToAbc(source: string): NwctxtConversionResult {
     ? `${abcTempoBase(tempoFields.Base)}=${tempoFields.Tempo}`
     : undefined;
   const defaults = { key, timeSignature, ...(tempo ? { tempo } : {}) };
-  const voices = parsed.staffs.flatMap((staff, index) =>
+  const voiceIds = { next: 1 };
+  const convertedStaves = parsed.staffs.flatMap((staff, index) =>
     staff.properties.StaffProperties?.Visible === false
       ? []
-      : [convertStaff(staff, index, defaults, warnings)],
+      : [convertStaff(staff, index, defaults, warnings, voiceIds)],
   );
+  const voices = convertedStaves.flatMap((staff) => staff.voices);
   const repeatPasses = simpleFullTuneRepeatPasses(parsed);
   const songInfo = parsed.properties.SongInfo;
   const lines = [
@@ -1044,9 +1346,21 @@ export function convertNwctxtToAbc(source: string): NwctxtConversionResult {
     "L:1/16",
     ...(tempo ? [`Q:${tempo}`] : []),
     `K:${key}`,
+    ...(convertedStaves.length
+      ? [
+          `%%score ${convertedStaves.map((staff) => staff.scoreToken).join(" ")}`,
+        ]
+      : []),
     ...(repeatPasses !== undefined && repeatPasses !== 2
       ? [`%musicociel-repeat-passes ${repeatPasses}`]
       : []),
+    ...voices.flatMap((voice, index) =>
+      voice.mixerName
+        ? [
+            `%musicociel-voice-name ${JSON.stringify({ index, name: voice.mixerName })}`,
+          ]
+        : [],
+    ),
     ...voices.map((voice) => voice.declaration),
   ];
   for (const voice of voices) lines.push(...voice.body);

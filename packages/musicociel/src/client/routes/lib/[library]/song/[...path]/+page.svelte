@@ -606,7 +606,7 @@
         onSelectSection={rehearsal.canSelectSection
           ? rehearsal.selectSection
           : undefined}
-        scorePosition={rehearsal.scorePosition}
+        scorePositions={rehearsal.scorePositions}
         followScorePosition={rehearsal.open && rehearsal.followPlayback}
         onSelectScorePosition={rehearsal.open
           ? rehearsal.selectScorePosition
@@ -615,6 +615,9 @@
         bind:page={songPage}
         bind:itemPages={sectionFirstPages}
         onPageCount={handleSongPageCount}
+        onPageChange={(_page, detail) => {
+          if (detail.byUser) rehearsal.stopFollowing();
+        }}
       />
     {/if}
   </main>

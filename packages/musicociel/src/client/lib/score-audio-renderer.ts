@@ -1,5 +1,6 @@
 import soundFontUrl from "generaluser/GeneralUser.sf2?url";
 import { scoreRenderingAbortError } from "./score-audio-errors.js";
+import type { PositionedMidiPart } from "./score-audio-render-core.js";
 
 export interface RenderedScoreAudioData {
   sampleRate: number;
@@ -43,6 +44,11 @@ function copyToArrayBuffer(part: ArrayBuffer | Uint8Array): ArrayBuffer {
     part.byteOffset,
     part.byteOffset + part.byteLength,
   ) as ArrayBuffer;
+}
+
+interface WorkerMidiPart {
+  midi: ArrayBuffer;
+  offsetSeconds: number;
 }
 
 function getWorker(): Worker {
@@ -89,14 +95,17 @@ function getWorker(): Worker {
 }
 
 export function renderScoreAudio(
-  midiParts: readonly (ArrayBuffer | Uint8Array)[],
+  midiParts: readonly PositionedMidiPart[],
   options: { sampleRate?: number; signal?: AbortSignal } = {},
 ): Promise<RenderedScoreAudioData> {
   if (options.signal?.aborted)
     return Promise.reject(scoreRenderingAbortError());
   const id = nextRenderId;
   nextRenderId += 1;
-  const parts = midiParts.map(copyToArrayBuffer);
+  const parts: WorkerMidiPart[] = midiParts.map((part) => ({
+    midi: copyToArrayBuffer(part.midi),
+    offsetSeconds: part.offsetSeconds ?? 0,
+  }));
 
   return new Promise<RenderedScoreAudioData>((resolve, reject) => {
     let instance: Worker;
@@ -119,10 +128,10 @@ export function renderScoreAudio(
         type: "render",
         id,
         soundFontUrl,
-        sampleRate: options.sampleRate ?? 48_000,
+        sampleRate: options.sampleRate ?? 32_000,
         midiParts: parts,
       },
-      parts,
+      parts.map((part) => part.midi),
     );
   });
 }

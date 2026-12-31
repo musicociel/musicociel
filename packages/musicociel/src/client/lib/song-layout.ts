@@ -29,9 +29,17 @@ export function songDisplayModeFromStorage(
   return value == null ? "score" : "chords";
 }
 
+export interface PlaybackLyricToken {
+  text: string;
+  startChar: number;
+  endChar: number;
+  tuneIndex: number;
+}
+
 export interface LayoutSegment {
   chord?: string;
   lyrics: string;
+  playbackTokens?: PlaybackLyricToken[];
 }
 
 export interface ChordLineMeasurement {
@@ -212,11 +220,91 @@ export function projectorCommentText(
 
 export function layoutChordLine(line: ChordProLine): LayoutSegment[] {
   return (
-    line.segments?.map(({ chord, lyrics }) => ({
-      ...(chord ? { chord } : {}),
-      lyrics,
+    line.segments?.map((segment) => ({
+      ...(segment.chord ? { chord: segment.chord } : {}),
+      lyrics: segment.lyrics,
+      ...("playbackTokens" in segment && Array.isArray(segment.playbackTokens)
+        ? {
+            playbackTokens: segment.playbackTokens as PlaybackLyricToken[],
+          }
+        : {}),
     })) ?? [{ lyrics: line.raw }]
   );
+}
+
+function sourcePlaybackTokens(
+  segments: readonly LayoutSegment[],
+): PlaybackLyricToken[] {
+  return segments.flatMap((segment) => segment.playbackTokens ?? []);
+}
+
+function distributePlaybackTokens(
+  sourceTokens: readonly PlaybackLyricToken[],
+  items: ChordLineItem[],
+): void {
+  if (!sourceTokens.length) return;
+  let tokenIndex = 0;
+  let tokenOffset = 0;
+  let aligned = true;
+
+  const skipSeparators = () => {
+    while (tokenIndex < sourceTokens.length) {
+      const token = sourceTokens[tokenIndex]!;
+      if (tokenOffset >= token.text.length) {
+        tokenIndex += 1;
+        tokenOffset = 0;
+        continue;
+      }
+      if (/\s/u.test(token.text[tokenOffset] ?? "")) {
+        tokenOffset += 1;
+        continue;
+      }
+      break;
+    }
+  };
+
+  const consume = (text: string): PlaybackLyricToken[] | undefined => {
+    if (!text.trim()) return [];
+    const pieces: PlaybackLyricToken[] = [];
+    let remaining = text;
+    while (remaining.length > 0) {
+      skipSeparators();
+      const token = sourceTokens[tokenIndex];
+      if (!token) return undefined;
+      const available = token.text.slice(tokenOffset);
+      let count = 0;
+      while (
+        count < remaining.length &&
+        count < available.length &&
+        remaining[count] === available[count]
+      ) {
+        count += 1;
+      }
+      if (count === 0) return undefined;
+      pieces.push({
+        text: remaining.slice(0, count),
+        startChar: token.startChar,
+        endChar: token.endChar,
+        tuneIndex: token.tuneIndex,
+      });
+      tokenOffset += count;
+      remaining = remaining.slice(count);
+    }
+    return pieces;
+  };
+
+  for (const item of items) {
+    if (item.type !== "word") continue;
+    for (const segment of item.segments) {
+      if (!aligned) return;
+      const pieces = consume(segment.lyrics);
+      if (!pieces) {
+        aligned = false;
+        return;
+      }
+      if (pieces.length) segment.playbackTokens = pieces;
+    }
+  }
 }
 
 export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
@@ -277,6 +365,7 @@ export function layoutChordWords(line: ChordProLine): ChordLineItem[] {
     }
   }
   flushWord();
+  distributePlaybackTokens(sourcePlaybackTokens(segments), items);
   return items;
 }
 

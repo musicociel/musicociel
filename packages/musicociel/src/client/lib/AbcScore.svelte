@@ -31,7 +31,7 @@
     slideRanges?: AbcScoreSlideRange[];
     activeSection?: number;
     onSelectSection?: (section: number) => void;
-    playbackPosition?: AbcScoreMusicPosition;
+    playbackPositions?: AbcScoreMusicPosition[];
     onSelectPlaybackPosition?: (position: AbcScoreMusicPosition) => void;
     onSlideAnchorsChange?: (anchors: AbcScoreSlideAnchor[]) => void;
     onSystemsChange?: (systems: AbcScoreSystemRange[]) => void;
@@ -46,7 +46,7 @@
     slideRanges = [],
     activeSection,
     onSelectSection,
-    playbackPosition,
+    playbackPositions = [],
     onSelectPlaybackPosition,
     onSlideAnchorsChange,
     onSystemsChange,
@@ -81,6 +81,21 @@
       typeof element.endChar === "number" &&
       element.endChar >= element.startChar
     );
+  }
+
+  function flattenedVoiceIndexes(tune: AbcTuneLike): Record<string, number> {
+    const indexes: Record<string, number> = {};
+    for (const line of tune.lines ?? []) {
+      for (const [staffIndex, staff] of (line.staff ?? []).entries()) {
+        for (const [voiceIndex, voice] of (staff.voices ?? []).entries()) {
+          const key = `${staffIndex}:${voiceIndex}`;
+          if (indexes[key] === undefined && voice.length > 0) {
+            indexes[key] = Object.keys(indexes).length;
+          }
+        }
+      }
+    }
+    return indexes;
   }
 
   function referenceVoice(tune: AbcTuneLike): AbcVoiceReference | undefined {
@@ -275,15 +290,21 @@
           "abc-score-lyric-candidate",
         );
       }
+      const voiceIndexes = flattenedVoiceIndexes(tune);
       for (const line of tune.lines ?? []) {
-        for (const staff of line.staff ?? []) {
-          for (const voice of staff.voices ?? []) {
+        for (const [staffIndex, staff] of (line.staff ?? []).entries()) {
+          for (const [voiceIndex, voice] of (staff.voices ?? []).entries()) {
+            const flattenedVoiceIndex =
+              voiceIndexes[`${staffIndex}:${voiceIndex}`];
             for (const element of voice) {
               if (!positioned(element)) continue;
               const position = {
                 tuneIndex,
                 startChar: element.startChar!,
                 endChar: element.endChar!,
+                ...(flattenedVoiceIndex !== undefined
+                  ? { voiceIndex: flattenedVoiceIndex }
+                  : {}),
               };
               const candidates = abcScoreSectionsAtPosition(
                 slideAnchors,
@@ -295,6 +316,21 @@
                 null,
               );
               for (const graphic of element.abselem?.elemset ?? []) {
+                graphic.setAttribute("data-score-note-position", "true");
+                graphic.setAttribute("data-score-note-tune", String(tuneIndex));
+                graphic.setAttribute(
+                  "data-score-note-start",
+                  String(element.startChar),
+                );
+                graphic.setAttribute(
+                  "data-score-note-end",
+                  String(element.endChar),
+                );
+                if (flattenedVoiceIndex !== undefined)
+                  graphic.setAttribute(
+                    "data-score-note-voice",
+                    String(flattenedVoiceIndex),
+                  );
                 annotateCandidate(
                   graphic,
                   candidates,
@@ -343,6 +379,39 @@
     if (Number.isInteger(section) && section >= 0) onSelectSection(section);
   }
 
+  function noteElementFromEvent(event: Event): Element | undefined {
+    if (!(event.target instanceof Element)) return undefined;
+    const element = event.target.closest("[data-score-note-position]");
+    return element && container?.contains(element) ? element : undefined;
+  }
+
+  function playbackPositionForNote(
+    element: Element,
+  ): AbcScoreMusicPosition | undefined {
+    const tuneIndex = Number(element.getAttribute("data-score-note-tune"));
+    const startChar = Number(element.getAttribute("data-score-note-start"));
+    const endChar = Number(element.getAttribute("data-score-note-end"));
+    const voiceValue = element.getAttribute("data-score-note-voice");
+    const voiceIndex = voiceValue === null ? Number.NaN : Number(voiceValue);
+    if (
+      !Number.isInteger(tuneIndex) ||
+      tuneIndex < 0 ||
+      !Number.isInteger(startChar) ||
+      startChar < 0 ||
+      !Number.isInteger(endChar) ||
+      endChar < startChar
+    )
+      return undefined;
+    return {
+      tuneIndex,
+      startChar,
+      endChar,
+      ...(Number.isInteger(voiceIndex) && voiceIndex >= 0
+        ? { voiceIndex }
+        : {}),
+    };
+  }
+
   function systemFromEvent(event: Event): HTMLElement | undefined {
     if (!(event.target instanceof Element)) return undefined;
     const system = event.target.closest<HTMLElement>(".abc-score-system");
@@ -374,6 +443,14 @@
   }
 
   function handleScoreClick(event: MouseEvent) {
+    const note = noteElementFromEvent(event);
+    if (note && onSelectPlaybackPosition) {
+      const position = playbackPositionForNote(note);
+      if (position) {
+        onSelectPlaybackPosition(position);
+        return;
+      }
+    }
     const element = candidateElementFromEvent(event);
     if (element && onSelectSection) {
       selectCandidate(element);
@@ -583,7 +660,7 @@
   $effect(() => {
     const target = container;
     if (!target) return;
-    const position = playbackPosition;
+    const positions = playbackPositions;
     const ranges = systemRanges;
     const selectable = Boolean(onSelectPlaybackPosition) && !onSelectSection;
     void rendered;
@@ -593,9 +670,11 @@
     for (const [index, system] of systems.entries()) {
       const range = ranges[index];
       const playbackActive =
-        position !== undefined &&
+        positions.length > 0 &&
         range !== undefined &&
-        abcScoreSystemOverlapsMusicPosition(range, position);
+        positions.some((position) =>
+          abcScoreSystemOverlapsMusicPosition(range, position),
+        );
       system.classList.toggle("abc-score-playback", playbackActive);
       if (playbackActive) {
         system.dataset.liveScorePosition = "true";
@@ -612,6 +691,26 @@
         system.removeAttribute("tabindex");
         system.removeAttribute("aria-label");
       }
+    }
+
+    for (const element of target.querySelectorAll(
+      "[data-score-note-position]",
+    )) {
+      const notePosition = playbackPositionForNote(element);
+      const active =
+        notePosition !== undefined &&
+        positions.some(
+          (position) =>
+            position.tuneIndex === notePosition.tuneIndex &&
+            position.startChar < notePosition.endChar &&
+            position.endChar > notePosition.startChar &&
+            (position.voiceIndex === undefined ||
+              notePosition.voiceIndex === undefined ||
+              position.voiceIndex === notePosition.voiceIndex),
+        );
+      element.classList.toggle("abc-score-playing-note", active);
+      if (active) element.setAttribute("data-playing-note", "true");
+      else element.removeAttribute("data-playing-note");
     }
   });
 </script>
@@ -696,6 +795,28 @@
   .abc-score :global(.abc-score-playback-selectable:focus-visible) {
     outline: 2px solid var(--color-rose-600);
     outline-offset: 2px;
+  }
+
+  .abc-score
+    :global(.abc-score-playing-note :where(path, line, polyline, polygon)) {
+    fill: color-mix(in srgb, var(--color-rose-600) 92%, transparent);
+    stroke: color-mix(in srgb, var(--color-rose-600) 92%, transparent);
+  }
+
+  .abc-score :global(.abc-score-playing-note:is(text, tspan)) {
+    fill: color-mix(in srgb, var(--color-rose-600) 92%, transparent);
+    font-weight: 700;
+  }
+
+  :global(.dark)
+    .abc-score
+    :global(.abc-score-playing-note :where(path, line, polyline, polygon)) {
+    fill: color-mix(in srgb, var(--color-rose-300) 94%, transparent);
+    stroke: color-mix(in srgb, var(--color-rose-300) 94%, transparent);
+  }
+
+  :global(.dark) .abc-score :global(.abc-score-playing-note:is(text, tspan)) {
+    fill: color-mix(in srgb, var(--color-rose-300) 94%, transparent);
   }
 
   .abc-score :global(.abc-score-slide-text) {

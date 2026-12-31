@@ -69,6 +69,12 @@
   const loopState = $derived<"off" | "a" | "ab">(
     mt.loop?.enabled ? "ab" : loopDraftStart !== null ? "a" : "off",
   );
+  const canFollowPlayback = $derived(
+    mt.markers.length > 0 ||
+      mt.tracks.some(
+        (track) => track.generated === "abc-score" && track.loaded,
+      ),
+  );
   const loopLabel = $derived(
     loopState === "ab"
       ? m.clearLoop()
@@ -305,9 +311,9 @@
         icon={BookOpenCheck}
         label={m.followPlayback()}
         pressed={followPlayback}
-        disabled={mt.markers.length === 0}
+        disabled={!canFollowPlayback}
         class={`!h-9 !min-h-9 !w-9 !min-w-9 shrink-0 ${
-          followPlayback && mt.markers.length > 0
+          followPlayback && canFollowPlayback
             ? "!bg-brand-50 !text-brand-700 dark:!bg-brand-950 dark:!text-brand-200"
             : ""
         }`}

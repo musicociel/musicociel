@@ -84,7 +84,7 @@
   let scoreRenderGeneration = 0;
   let scoreRenderController:
     InstanceType<typeof window.AbortController> | undefined;
-  let generatedScoreBaseConfig: TrackConfig | undefined;
+  let generatedScoreBaseConfigs: TrackConfig[] = [];
   let arrangementLoading: Promise<void> = Promise.resolve();
   // Incremented by user edits so a slow initial load cannot overwrite them.
   let trackMutationEpoch = 0;
@@ -247,7 +247,7 @@
           getSongTransposition(library, path),
         ),
         controller.signal,
-        generatedScoreBaseConfig,
+        generatedScoreBaseConfigs,
       );
     } catch (cause) {
       if (cause instanceof Error && cause.name === "AbortError") return;
@@ -273,7 +273,7 @@
     engine.setLoop(null);
     engine.setSpatialMode("stereo");
     trackBlobs = {};
-    generatedScoreBaseConfig = undefined;
+    generatedScoreBaseConfigs = [];
     loopDraftStart = null;
     rehearsalError = "";
     latencyMs = undefined;
@@ -329,9 +329,7 @@
       shared = await loadSharedArrangement(requestedLibrary, requestedPath);
       if (stale()) return;
       sharedArrangement = shared;
-      generatedScoreBaseConfig = shared?.generatedTracks.find(
-        (track) => track.generated === "abc-score",
-      );
+      generatedScoreBaseConfigs = shared?.generatedTracks ?? [];
       if (shared) {
         const nextRefs: typeof sharedTrackRefs = {};
         const nextIds: Record<string, boolean> = {};
@@ -357,10 +355,9 @@
         localLoaded.markers.length > 0),
     );
     if (hasLocalDraft && localLoaded) {
-      generatedScoreBaseConfig =
-        localLoaded.generatedTracks.find(
-          (track) => track.generated === "abc-score",
-        ) ?? generatedScoreBaseConfig;
+      if (localLoaded.generatedTracks.length > 0) {
+        generatedScoreBaseConfigs = localLoaded.generatedTracks;
+      }
       hasUnsavedChanges = true;
       engine.setMarkers(localLoaded.markers);
       for (const item of localLoaded.tracks) {

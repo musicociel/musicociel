@@ -494,13 +494,23 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
       ],
       generatedTracks: [
         {
-          id: "abc-score",
-          name: "Score",
+          id: "abc-score-voice-1",
+          name: "Soprano",
           gain: 0.7,
           pan: 0.25,
           mute: true,
           solo: true,
-          offset: 0.5,
+          offset: 0,
+          generated: "abc-score",
+        },
+        {
+          id: "abc-score-voice-2",
+          name: "Alto",
+          gain: 0.9,
+          pan: -0.25,
+          mute: false,
+          solo: false,
+          offset: 0,
           generated: "abc-score",
         },
       ],
@@ -510,7 +520,7 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
 
     expect(saved.arrangement.arrangementPath).toBe("grace.musicociel");
     expect(saved.arrangement.tracks).toHaveLength(1);
-    expect(saved.arrangement.generatedTracks).toHaveLength(1);
+    expect(saved.arrangement.generatedTracks).toHaveLength(2);
     expect(saved.arrangement.rawText).toContain("type: abc-score");
     expect(saved.arrangement.rawText).toContain("mute: true");
     expect(saved.arrangement.rawText).toContain("solo: true");
@@ -525,13 +535,23 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
     expect(loaded?.tracks[0]?.config.solo).toBe(true);
     expect(loaded?.generatedTracks).toEqual([
       {
-        id: "abc-score",
-        name: "Score",
+        id: "abc-score-voice-1",
+        name: "Soprano",
         gain: 0.7,
         pan: 0.25,
         mute: true,
         solo: true,
-        offset: 0.5,
+        offset: 0,
+        generated: "abc-score",
+      },
+      {
+        id: "abc-score-voice-2",
+        name: "Alto",
+        gain: 0.9,
+        pan: -0.25,
+        mute: false,
+        solo: false,
+        offset: 0,
         generated: "abc-score",
       },
     ]);

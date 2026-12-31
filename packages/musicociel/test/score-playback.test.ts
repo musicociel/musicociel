@@ -3,9 +3,10 @@ import { BasicMIDI } from "spessasynth_core";
 import { describe, expect, it } from "vitest";
 import {
   abcPlaybackPositionAt,
+  abcPlaybackPositionsAt,
   abcPlaybackTimeAtPosition,
 } from "../src/core/abc-playback.js";
-import { renderMidiPartsToStereo } from "../src/client/lib/score-audio-render-core.js";
+import { renderMidiPartsToMono } from "../src/client/lib/score-audio-render-core.js";
 import {
   abcAudioTransposition,
   abcTransposition,
@@ -14,13 +15,14 @@ import { prepareScorePlayback } from "../src/client/lib/score-playback.js";
 
 const simpleAbc = "X:1\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nC D E F|G4|]";
 
-function parseMidiPart(part: Uint8Array): BasicMIDI {
+function parseMidiPart(part: { midi: Uint8Array }): BasicMIDI {
+  const bytes = part.midi;
   return BasicMIDI.fromArrayBuffer(
-    part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength),
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   );
 }
 
-function midiNoteOnPitches(part: Uint8Array): number[] {
+function midiNoteOnPitches(part: { midi: Uint8Array }): number[] {
   const midi = parseMidiPart(part);
   return midi.tracks.flatMap((track) =>
     track.events
@@ -41,7 +43,7 @@ describe("ABC score playback preparation", () => {
     expect(prepared.timeline.notes).toHaveLength(1);
     expect(prepared.timeline.notes[0]?.pitch).toBe(62);
     expect(prepared.midiParts).toHaveLength(1);
-    expect(prepared.midiParts[0]?.byteLength).toBeGreaterThan(20);
+    expect(prepared.midiParts[0]?.midi.byteLength).toBeGreaterThan(20);
     expect(midiNoteOnPitches(prepared.midiParts[0]!)).toEqual([62]);
   });
 
@@ -83,7 +85,7 @@ describe("ABC score playback preparation", () => {
       "C4 :|",
     ].join("\n");
     const prepared = await prepareScorePlayback(abc, 0);
-    expect(prepared.midiParts).toHaveLength(3);
+    expect(prepared.midiParts).toHaveLength(1);
     expect(prepared.timeline.duration).toBeCloseTo(6, 3);
     expect(prepared.timeline.notes.map((note) => note.start)).toEqual([
       0, 2, 4,
@@ -92,7 +94,7 @@ describe("ABC score playback preparation", () => {
       new Set(prepared.timeline.notes.map((note) => note.startChar)).size,
     ).toBe(1);
     for (const part of prepared.midiParts)
-      expect(parseMidiPart(part).duration).toBeCloseTo(2, 3);
+      expect(parseMidiPart(part).duration).toBeCloseTo(6, 3);
   });
 
   it("concatenates multi-tune playback and preserves multi-voice timing", async () => {
@@ -117,7 +119,16 @@ describe("ABC score playback preparation", () => {
       "G4|",
     ].join("\n");
     const prepared = await prepareScorePlayback(abc, 0);
-    expect(prepared.midiParts).toHaveLength(2);
+    expect(prepared.midiParts).toHaveLength(3);
+    expect(
+      prepared.midiParts.filter((part) => part.tuneIndex === 0),
+    ).toHaveLength(2);
+    expect(
+      prepared.midiParts.filter((part) => part.tuneIndex === 1),
+    ).toHaveLength(1);
+    expect(
+      prepared.midiParts.find((part) => part.tuneIndex === 1)?.offsetSeconds,
+    ).toBeCloseTo(2, 3);
     expect(prepared.timeline.tunes).toHaveLength(2);
     expect(prepared.timeline.tunes[1]?.start).toBeCloseTo(
       prepared.timeline.tunes[0]!.duration,
@@ -142,6 +153,63 @@ describe("ABC score playback preparation", () => {
         startChar: secondTuneNote?.startChar ?? 0,
       }),
     ).toBeCloseTo(2, 3);
+  });
+
+  it("extracts explicit ABC voices as independent mixer voices", async () => {
+    const abc = [
+      "X:1",
+      "M:4/4",
+      "L:1/4",
+      "Q:1/4=120",
+      "K:C",
+      "%%score (1 2)",
+      '%musicociel-voice-name {"index":1,"name":"Lower"}',
+      'V:1 clef=treble name="Upper"',
+      "V:2 clef=treble",
+      "V:1",
+      "C4|",
+      "V:2",
+      "E,4|",
+    ].join("\n");
+    const prepared = await prepareScorePlayback(abc, 0);
+    expect(prepared.voices).toEqual([
+      { index: 0, id: "voice-1", name: "Upper" },
+      { index: 1, id: "voice-2", name: "Lower" },
+    ]);
+    expect(prepared.midiParts).toHaveLength(2);
+    expect(prepared.midiParts.map((part) => part.voiceIndex)).toEqual([0, 1]);
+    expect(midiNoteOnPitches(prepared.midiParts[0]!)).toEqual([60]);
+    expect(midiNoteOnPitches(prepared.midiParts[1]!)).toEqual([52]);
+    expect(
+      new Set(prepared.timeline.notes.map((note) => note.voiceIndex)),
+    ).toEqual(new Set([0, 1]));
+  });
+
+  it("keeps simultaneous voice positions independent", async () => {
+    const abc = [
+      "X:1",
+      "M:4/4",
+      "L:1/4",
+      "Q:1/4=120",
+      "K:C",
+      "%%score (1 2)",
+      "V:1",
+      "C4|",
+      "V:2",
+      "E,4|",
+    ].join("\n");
+    const prepared = await prepareScorePlayback(abc, 0);
+    const positions = abcPlaybackPositionsAt(prepared.timeline, 0.1);
+    expect(positions).toHaveLength(2);
+    expect(positions.map((position) => position.voiceIndex).sort()).toEqual([
+      0, 1,
+    ]);
+  });
+
+  it("keeps MIDI open through trailing notated rests", async () => {
+    const abc = "X:1\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nC z3|]";
+    const prepared = await prepareScorePlayback(abc, 0);
+    expect(parseMidiPart(prepared.midiParts[0]!).duration).toBeCloseTo(2, 3);
   });
 
   it("rejects tunes without playable written notes", async () => {
@@ -174,12 +242,12 @@ describe("ABC score playback preparation", () => {
 });
 
 describe("offline score rendering", () => {
-  it("renders nonzero stereo audio from generated MIDI", async () => {
+  it("renders nonzero mono audio from generated MIDI", async () => {
     const prepared = await prepareScorePlayback(simpleAbc, 0);
     const soundFont = await readFile(
       "node_modules/generaluser/GeneralUser.sf2",
     );
-    const rendered = await renderMidiPartsToStereo(
+    const rendered = await renderMidiPartsToMono(
       soundFont.buffer.slice(
         soundFont.byteOffset,
         soundFont.byteOffset + soundFont.byteLength,
@@ -187,7 +255,7 @@ describe("offline score rendering", () => {
       prepared.midiParts,
       { sampleRate: 24_000, tailSeconds: 0.1 },
     );
-    expect(rendered.channels).toHaveLength(2);
+    expect(rendered.channels).toHaveLength(1);
     expect(rendered.duration).toBeGreaterThan(
       prepared.timeline.duration + 0.05,
     );
@@ -199,7 +267,7 @@ describe("offline score rendering", () => {
     expect(peak).toBeGreaterThan(0.001);
   }, 10_000);
 
-  it("renders multiple tunes sequentially into one stereo buffer", async () => {
+  it("renders multiple tunes sequentially into one mono buffer", async () => {
     const abc = [
       "X:1",
       "M:4/4",
@@ -218,7 +286,7 @@ describe("offline score rendering", () => {
     const soundFont = await readFile(
       "node_modules/generaluser/GeneralUser.sf2",
     );
-    const rendered = await renderMidiPartsToStereo(
+    const rendered = await renderMidiPartsToMono(
       soundFont.buffer.slice(
         soundFont.byteOffset,
         soundFont.byteOffset + soundFont.byteLength,
@@ -250,7 +318,7 @@ describe("offline score rendering", () => {
     );
     let checks = 0;
     await expect(
-      renderMidiPartsToStereo(
+      renderMidiPartsToMono(
         soundFont.buffer.slice(
           soundFont.byteOffset,
           soundFont.byteOffset + soundFont.byteLength,

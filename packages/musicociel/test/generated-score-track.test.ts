@@ -13,7 +13,7 @@ describe("generated score track installation", () => {
     ).rejects.toThrow("no playable notes");
     const track = engine
       .getState()
-      .tracks.find((item) => item.id === generatedScoreTrackId);
+      .tracks.find((item) => item.id === generatedScoreTrackId(0));
     expect(track?.loaded).toBe(false);
     expect(track?.error).toContain("no playable notes");
   });

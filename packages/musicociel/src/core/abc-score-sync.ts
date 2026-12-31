@@ -36,6 +36,7 @@ export interface AbcScoreMusicPosition {
   tuneIndex: number;
   startChar: number;
   endChar: number;
+  voiceIndex?: number;
 }
 
 export interface AbcScoreSystemRangeLike {

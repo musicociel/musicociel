@@ -25,6 +25,8 @@
     segmentLyricText,
     transposeForKeyAndCapo,
     type Notation,
+    type PlaybackLyricToken,
+    type LayoutSegment,
   } from "./song-layout.js";
   import { continuedSectionDetails, sectionLabel } from "./section-label.js";
   import PagedView from "./PagedView.svelte";
@@ -32,8 +34,11 @@
     songSlideSections,
     type SlideSongSection,
   } from "../../core/abc-slides.js";
+  import { abcTuneStartOffsets } from "../../core/abc-tunes.js";
   import {
     abcScoreSectionPageMapping,
+    abcScoreSectionsAtPosition,
+    abcScoreSlideAnchors,
     abcScoreSystemOverlapsMusicPosition,
     type AbcScoreMusicPosition,
     type AbcScoreSlideAnchor,
@@ -55,7 +60,7 @@
     onlySection?: number;
     activeSection?: number;
     onSelectSection?: (section: number) => void;
-    scorePosition?: AbcScoreMusicPosition;
+    scorePositions?: AbcScoreMusicPosition[];
     followScorePosition?: boolean;
     onSelectScorePosition?: (position: AbcScoreMusicPosition) => void;
     followActiveSection?: boolean;
@@ -86,7 +91,7 @@
     onlySection,
     activeSection,
     onSelectSection,
-    scorePosition,
+    scorePositions = [],
     followScorePosition = false,
     onSelectScorePosition,
     followActiveSection = false,
@@ -126,14 +131,25 @@
       : songSections.filter((section) => section.index === onlySection),
   );
   const scoreOnly = $derived(sectionsAreScoreOnly(visibleSections));
-  const visibleSectionLayouts = $derived(
-    visibleSections.map((section) => {
+  const visibleSectionLayouts = $derived.by(() => {
+    let nextAbcTuneIndexOffset = 0;
+    return visibleSections.map((section) => {
       const isAbc = section.type === "abc";
+      const tuneIndexOffset = nextAbcTuneIndexOffset;
       const abcSource = isAbc ? sectionRawContent(song, section) : undefined;
+      if (abcSource) {
+        nextAbcTuneIndexOffset += Math.max(
+          1,
+          abcTuneStartOffsets(abcSource).length,
+        );
+      }
       const abcLyrics = abcSource ? extractAbcLyrics(abcSource) : [];
       const slideSection = section as SlideSongSection;
       const abcLeadsheet = abcSource
-        ? extractAbcLeadsheet(abcSource)
+        ? extractAbcLeadsheet(abcSource, {
+            includeAnchors: true,
+            includePlaybackTokens: true,
+          })
         : undefined;
       const visibleAbcLeadsheet =
         abcLeadsheet && slideSection.abcLineStart !== undefined
@@ -147,7 +163,17 @@
           ? (visibleAbcLeadsheet ?? []).map((line) => {
               if (line.empty)
                 return { type: "empty" as const, raw: "", ending: "\n" };
-              const segments = line.segments;
+              const segments = line.segments.map((segment) => ({
+                ...segment,
+                ...(segment.playbackTokens
+                  ? {
+                      playbackTokens: segment.playbackTokens.map((token) => ({
+                        ...token,
+                        tuneIndex: token.tuneIndex + tuneIndexOffset,
+                      })),
+                    }
+                  : {}),
+              }));
               return {
                 type: "lyrics" as const,
                 raw: segments
@@ -158,6 +184,8 @@
                   .join(""),
                 ending: "\n",
                 segments,
+                ...(line.anchor ? { anchor: line.anchor } : {}),
+                ...(line.voice ? { voice: line.voice } : {}),
               };
             })
           : sectionLines(song, section);
@@ -190,10 +218,11 @@
         isAbc,
         abcSource,
         abcLyrics,
+        tuneIndexOffset,
         lines: sourceLines.map(layoutLine),
       };
-    }),
-  );
+    });
+  });
   const scoreParts = $derived.by(() => {
     // Virtual ABC slides share one source section; render its notation once.
     const parts: Array<{
@@ -241,6 +270,19 @@
       })),
     ),
   );
+  const playbackScoreAnchors = $derived(
+    abcScoreSlideAnchors(scoreSource, scoreSlideRanges),
+  );
+  const playbackSection = $derived.by(() => {
+    for (const position of scorePositions) {
+      const section = abcScoreSectionsAtPosition(
+        playbackScoreAnchors,
+        position,
+      )[0];
+      if (section !== undefined) return section;
+    }
+    return undefined;
+  });
   const scoreMode = $derived(showScore && scoreOnly && Boolean(scoreSource));
   type RenderedSectionLayout = (typeof visibleSectionLayouts)[number];
   type RenderedLineLayout = RenderedSectionLayout["lines"][number];
@@ -324,13 +366,25 @@
   });
 
   $effect(() => {
-    if (!scoreMode || !followScorePosition || scorePosition === undefined)
+    if (!followScorePosition || scorePositions.length === 0) return;
+    if (scoreMode) {
+      const systemIndex = renderedScoreSystems.findIndex((system) =>
+        scorePositions.some((position) =>
+          abcScoreSystemOverlapsMusicPosition(system, position),
+        ),
+      );
+      if (systemIndex < 0) return;
+      const targetPage = fragmentPages[systemIndex];
+      if (targetPage !== undefined && page !== targetPage) page = targetPage;
       return;
-    const systemIndex = renderedScoreSystems.findIndex((system) =>
-      abcScoreSystemOverlapsMusicPosition(system, scorePosition),
-    );
-    if (systemIndex < 0) return;
-    const targetPage = fragmentPages[systemIndex];
+    }
+    const fragmentIndex = playbackFragmentIndex();
+    const targetPage =
+      fragmentIndex !== undefined
+        ? fragmentPages[fragmentIndex]
+        : playbackSection !== undefined
+          ? sectionPageMapping.firstPages[playbackSection]
+          : undefined;
     if (targetPage !== undefined && page !== targetPage) page = targetPage;
   });
 
@@ -370,6 +424,86 @@
       changed = true;
     }
     if (changed) sectionPartCounts = nextPartCounts;
+  }
+
+  function lyricPlaybackText(
+    segment: LayoutSegment,
+    lineLayout: RenderedLineLayout,
+    itemIndex: number,
+    mode: "layout" | "nonblank" | "plain",
+  ): string {
+    if (mode === "layout")
+      return segmentLyricText(segment, lineLayout.chordWords, itemIndex);
+    if (mode === "nonblank") return segment.lyrics || "\u00a0";
+    return segment.lyrics;
+  }
+
+  function playbackLyricPieces(
+    segment: LayoutSegment,
+    text: string,
+  ): PlaybackLyricToken[] | undefined {
+    const pieces = segment.playbackTokens;
+    return pieces?.length && pieces.map((piece) => piece.text).join("") === text
+      ? pieces
+      : undefined;
+  }
+
+  function playbackLyricTokenActive(token: PlaybackLyricToken): boolean {
+    return scorePositions.some(
+      (position) =>
+        position.tuneIndex === token.tuneIndex &&
+        position.startChar < token.endChar &&
+        position.endChar > token.startChar,
+    );
+  }
+
+  function anchorOverlapsPlaybackPositions(
+    anchor: unknown,
+    abcSource: string | undefined,
+    tuneIndexOffset: number,
+  ): boolean {
+    if (!anchor || typeof anchor !== "object" || !abcSource) return false;
+    const music = anchor as {
+      kind?: string;
+      tuneIndex?: number;
+      startChar?: number;
+      endChar?: number;
+    };
+    if (
+      music.kind !== "music" ||
+      typeof music.tuneIndex !== "number" ||
+      typeof music.startChar !== "number" ||
+      typeof music.endChar !== "number"
+    )
+      return false;
+    const tuneIndex = music.tuneIndex;
+    const offset = abcTuneStartOffsets(abcSource)[tuneIndex] ?? 0;
+    const startChar = music.startChar - offset;
+    const endChar = music.endChar - offset;
+    return scorePositions.some(
+      (position) =>
+        position.tuneIndex === tuneIndex + tuneIndexOffset &&
+        position.startChar < endChar &&
+        position.endChar > startChar,
+    );
+  }
+
+  function playbackFragmentIndex(): number | undefined {
+    for (const [fragmentIndex, fragment] of visibleSectionFragments.entries()) {
+      if (!fragment.sectionLayout.isAbc) continue;
+      for (const line of fragment.lines) {
+        const anchor = (line.line as { anchor?: unknown }).anchor;
+        if (
+          anchorOverlapsPlaybackPositions(
+            anchor,
+            fragment.sectionLayout.abcSource,
+            fragment.sectionLayout.tuneIndexOffset,
+          )
+        )
+          return fragmentIndex;
+      }
+    }
+    return undefined;
   }
 
   function accessibleSectionTitle(section: Parameters<typeof sectionLabel>[0]) {
@@ -684,6 +818,30 @@
   });
 </script>
 
+{#snippet lyricPlaybackContent(
+  segment: LayoutSegment,
+  lineLayout: RenderedLineLayout,
+  itemIndex: number,
+  mode: "layout" | "nonblank" | "plain",
+)}
+  {#if playbackLyricPieces(segment, lyricPlaybackText(segment, lineLayout, itemIndex, mode))}
+    {#each playbackLyricPieces(segment, lyricPlaybackText(segment, lineLayout, itemIndex, mode)) ?? [] as piece, pieceIndex (`${itemIndex}-${pieceIndex}-${piece.startChar}`)}
+      <span
+        class={{
+          "playback-lyric-active": playbackLyricTokenActive(piece),
+        }}
+        data-playing-lyric={playbackLyricTokenActive(piece)
+          ? "true"
+          : undefined}
+      >
+        {piece.text}
+      </span>
+    {/each}
+  {:else}
+    {lyricPlaybackText(segment, lineLayout, itemIndex, mode)}
+  {/if}
+{/snippet}
+
 {#snippet sectionItems()}
   {#each visibleSectionFragments as fragmentLayout (fragmentLayout.key)}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -817,10 +975,11 @@
                             )}
                           </span>
                           <span class="lyric-segment">
-                            {segmentLyricText(
+                            {@render lyricPlaybackContent(
                               segment,
-                              lineLayout.chordWords,
+                              lineLayout,
                               itemIndex,
+                              "layout",
                             )}
                           </span>
                         </span>
@@ -833,11 +992,23 @@
                             &nbsp;
                           </span>
                           <span class="lyric-segment">
-                            {segment.lyrics || "\u00a0"}
+                            {@render lyricPlaybackContent(
+                              segment,
+                              lineLayout,
+                              itemIndex,
+                              "nonblank",
+                            )}
                           </span>
                         </span>
                       {:else}
-                        <span class="lyric-segment">{segment.lyrics}</span>
+                        <span class="lyric-segment">
+                          {@render lyricPlaybackContent(
+                            segment,
+                            lineLayout,
+                            itemIndex,
+                            "plain",
+                          )}
+                        </span>
                       {/if}
                     {/each}
                   </span>
@@ -863,7 +1034,7 @@
     slideRanges={scoreSlideRanges}
     {activeSection}
     {onSelectSection}
-    playbackPosition={scorePosition}
+    playbackPositions={scorePositions}
     onSelectPlaybackPosition={onSelectScorePosition}
     onSlideAnchorsChange={(anchors) => (scoreSlideAnchors = anchors)}
     onSystemsChange={(systems) => (renderedScoreSystems = systems)}

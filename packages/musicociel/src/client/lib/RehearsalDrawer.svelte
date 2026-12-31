@@ -459,7 +459,14 @@
 
   function availableTimelineWidth(): number {
     if (!scrollContainer) return 720;
-    const headerWidth = scrollContainer.clientWidth >= 640 ? 240 : 176;
+    const measuredHeader = scrollContainer.querySelector(
+      "[data-track-row] > div:first-child",
+    );
+    const fallbackWidth = scrollContainer.clientWidth >= 640 ? 240 : 176;
+    const headerWidth =
+      measuredHeader instanceof HTMLElement
+        ? measuredHeader.getBoundingClientRect().width
+        : fallbackWidth;
     return Math.max(120, scrollContainer.clientWidth - headerWidth);
   }
 
@@ -1133,7 +1140,7 @@
             class="sticky top-0 z-30 flex h-10 border-b border-neutral-300 bg-neutral-200/95 backdrop-blur-xs dark:border-neutral-800 dark:bg-neutral-900/95"
           >
             <div
-              class="sticky left-0 z-40 flex w-44 shrink-0 items-center justify-between border-r border-neutral-300 bg-neutral-200 px-3 text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 sm:w-60"
+              class="sticky left-0 z-40 flex w-44 shrink-0 items-center justify-between border-r border-neutral-300 bg-neutral-200 px-3 text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 sm:w-60 lg:w-72"
             >
               <span>{m.tracks()} ({mt.tracks.length})</span>
               <span class="font-mono text-[10px] font-normal">
@@ -1229,7 +1236,7 @@
             >
               <!-- Sticky Track Header -->
               <div
-                class="sticky left-0 z-20 flex w-44 shrink-0 overflow-hidden border-r border-neutral-300 bg-white dark:border-neutral-800 dark:bg-neutral-900 sm:w-60"
+                class="sticky left-0 z-20 flex w-44 shrink-0 overflow-hidden border-r border-neutral-300 bg-white dark:border-neutral-800 dark:bg-neutral-900 sm:w-60 lg:w-72"
               >
                 <div class={`w-1.5 shrink-0 ${palette.accent}`}></div>
                 <div
@@ -1239,6 +1246,7 @@
                     <input
                       type="text"
                       value={track.name}
+                      title={track.name}
                       aria-label={m.trackName()}
                       class="min-w-0 flex-1 rounded-sm border border-transparent bg-transparent px-1 py-0.5 text-xs font-semibold text-neutral-900 hover:border-neutral-300 focus:border-brand-500 focus:bg-white dark:text-neutral-100 dark:hover:border-neutral-700 dark:focus:bg-neutral-950 sm:text-sm"
                       onchange={(event) =>
@@ -1358,6 +1366,7 @@
                         <IconButton
                           icon={ChevronLeft}
                           label={m.nudgeEarlier()}
+                          disabled={generated}
                           class="!h-6 !min-h-6 !w-6 !min-w-6 shrink-0"
                           onclick={() =>
                             onUpdateTrack(track.id, {
@@ -1369,6 +1378,7 @@
                           step="5"
                           value={Math.round(track.offset * 1000)}
                           aria-label={`${m.offsetMs()} ${track.name}`}
+                          disabled={generated}
                           class="w-12 min-w-0 flex-1 rounded-sm border border-neutral-300 bg-white px-1 py-0.5 text-center font-mono text-[11px] tabular-nums dark:border-neutral-700 dark:bg-neutral-950"
                           onchange={(event) => {
                             const ms = Number(
@@ -1384,6 +1394,7 @@
                         <IconButton
                           icon={ChevronRight}
                           label={m.nudgeLater()}
+                          disabled={generated}
                           class="!h-6 !min-h-6 !w-6 !min-w-6 shrink-0"
                           onclick={() =>
                             onUpdateTrack(track.id, {
@@ -1393,7 +1404,7 @@
                         <IconButton
                           icon={RotateCcw}
                           label={m.resetOffset()}
-                          disabled={track.offset === 0}
+                          disabled={generated || track.offset === 0}
                           class="!h-6 !min-h-6 !w-6 !min-w-6 shrink-0"
                           onclick={() => onUpdateTrack(track.id, { offset: 0 })}
                         />

@@ -63,6 +63,26 @@ w:Sing-ing through the light
     ]);
   });
 
+  it("optionally exposes note-positioned lyric tokens", () => {
+    const lines = extractAbcLeadsheet(
+      `X:1
+K:C
+C D E F |
+w:Sing-ing through light
+`,
+      { includePlaybackTokens: true },
+    );
+    const tokens = lines[0]?.segments[0]?.playbackTokens;
+    expect(tokens?.map((token) => token.text).join("")).toBe(
+      lines[0]?.segments[0]?.lyrics,
+    );
+    expect(tokens?.length).toBeGreaterThan(1);
+    expect(tokens?.every((token) => token.tuneIndex === 0)).toBe(true);
+    expect(tokens?.every((token) => token.endChar > token.startChar)).toBe(
+      true,
+    );
+  });
+
   it("ignores non-chord annotations and aligns across skipped rests", () => {
     expect(
       extractAbcLeadsheet(`X:1

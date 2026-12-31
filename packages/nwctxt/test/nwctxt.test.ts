@@ -40,9 +40,10 @@ describe("convertNwctxtToAbc", () => {
     expect(abc).toContain("Q:1/4=96");
     expect(abc).toContain("K:D");
     expect(abc).toContain('V:1 clef=treble name="Melody"');
-    expect(abc).toContain('V:2 clef=bass name="Left hand"');
+    expect(abc).toContain('V:3 clef=bass name="Left hand"');
     expect(abc).toContain('"D" A,4 D3 [FB]2 |');
-    expect(abc).toContain("z8 z8 & x8 A,16- :|");
+    expect(abc).toContain("z8 z8 :|");
+    expect(abc).toContain("x8 A,8- :|");
     expect(abc).toContain("[2 F8 F8 |]");
     expect(abc).toContain("w:Morn-ing~ light Sec-ond");
     expect(abc).not.toContain("w:Sec-ond verse");
@@ -65,7 +66,7 @@ describe("convertNwctxtToAbc", () => {
 !NoteWorthyComposer-End
 `);
 
-    expect(abc).toContain("(3B2 c2 d2 e4 f4 g4");
+    expect(abc).toContain("(3:2:3B2 c2 d2 e4 f4 g4");
     expect(abc).not.toContain("/3");
   });
 
@@ -84,7 +85,70 @@ describe("convertNwctxtToAbc", () => {
 !NoteWorthyComposer-End
 `);
 
-    expect(abc).toContain("B2 c2 d8 e4 & A4 & x2 B4 |");
+    expect(abc).toContain("%%score (1 2)");
+    expect(abc).toContain("V:1\nB2 c2 d8 e4 |");
+    expect(abc).toContain("V:2\nA2 B4 x10 |");
+  });
+
+  it("treats a neutral NWC C key signature as C major", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Neutral key"
+|AddStaff|Name:"Melody"
+|Clef|Type:Treble
+|Key|Signature:C|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:Whole|Pos:0
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("K:C");
+    expect(abc).not.toContain("K:F");
+  });
+
+  it("limits partial tuplets to their explicit extent", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Partial triplets"
+|AddStaff|Name:"Melody"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Note|Dur:8th,Triplet=First|Pos:0
+|Note|Dur:8th,Triplet=End|Pos:1
+|Note|Dur:4th|Pos:2
+|Note|Dur:4th|Pos:3
+|Note|Dur:4th|Pos:4
+|Note|Dur:4th|Pos:5
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("(3:2:2B2 c2 d4 e4 f4 g4");
+  });
+
+  it("keeps split-stem upper and lower voices on one ABC staff", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Split staff"
+|AddStaff|Name:"Women"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Chord|Dur:4th|Pos:0|Dur2:4th|Pos2:-3
+|Chord|Dur:4th|Pos:1|Dur2:4th|Pos2:-2
+|Chord|Dur:4th|Pos:2|Dur2:4th|Pos2:-1
+|Chord|Dur:4th|Pos:3|Dur2:4th|Pos2:0
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("%%score (1 2)");
+    expect(abc).toContain('V:1 clef=treble name="Women"');
+    expect(abc).toContain("V:2 clef=treble");
+    expect(abc).toContain(
+      '%musicociel-voice-name {"index":1,"name":"Women lower"}',
+    );
+    expect(abc).toContain("V:1\nB4 c4 d4 e4 |");
+    expect(abc).toContain("V:2\nF4 G4 A4 B4 |");
   });
 
   it("marks simple full-tune repeat counts for playback", () => {

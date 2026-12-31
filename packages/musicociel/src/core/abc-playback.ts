@@ -7,6 +7,11 @@ export interface AbcFlattenedEvent {
   instrument?: number;
   startChar?: number;
   endChar?: number;
+  channel?: number;
+  type?: string;
+  text?: string;
+  gap?: number;
+  cents?: number;
 }
 
 export interface AbcFlattenedAudio {
@@ -29,6 +34,7 @@ export interface AbcPlaybackNote {
   startChar: number;
   endChar: number;
   tuneIndex: number;
+  voiceIndex: number;
 }
 
 export interface AbcPlaybackTune {
@@ -46,6 +52,7 @@ export interface AbcPlaybackPosition {
   tuneIndex: number;
   startChar: number;
   endChar: number;
+  voiceIndex?: number;
 }
 
 export function abcSecondsPerWholeNote(
@@ -127,7 +134,7 @@ export function abcPlaybackTimelineFromFlattenedTunes(
     const secondsPerWhole = abcSecondsPerWholeNote(item.tune, item.flattened);
     const duration = item.flattened.totalDuration * secondsPerWhole;
     tunes.push({ start: timeOffset, duration });
-    for (const track of item.flattened.tracks) {
+    for (const [voiceIndex, track] of item.flattened.tracks.entries()) {
       for (const event of track) {
         if (
           event.cmd !== "note" ||
@@ -148,6 +155,7 @@ export function abcPlaybackTimelineFromFlattenedTunes(
           startChar: event.startChar! - sourceOffset,
           endChar: event.endChar! - sourceOffset,
           tuneIndex,
+          voiceIndex,
         });
       }
     }
@@ -214,4 +222,24 @@ export function abcPlaybackTimeAtPosition(
     if (best === undefined || note.start < best) best = note.start;
   }
   return best;
+}
+
+export function abcPlaybackPositionsAt(
+  timeline: AbcPlaybackTimeline,
+  time: number,
+): AbcPlaybackPosition[] {
+  if (!Number.isFinite(time) || time < 0 || time > timeline.duration + 0.0005)
+    return [];
+  const positions = new Map<number, AbcPlaybackPosition>();
+  for (const note of timeline.notes) {
+    if (note.start > time + 0.0005) break;
+    if (time >= note.start + note.duration - 0.0005) continue;
+    positions.set(note.voiceIndex, {
+      tuneIndex: note.tuneIndex,
+      startChar: note.startChar,
+      endChar: note.endChar,
+      voiceIndex: note.voiceIndex,
+    });
+  }
+  return [...positions.values()];
 }

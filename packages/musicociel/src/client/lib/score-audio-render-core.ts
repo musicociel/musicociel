@@ -14,6 +14,11 @@ export interface RenderedScoreAudio {
   partDurations: number[];
 }
 
+export interface PositionedMidiPart {
+  midi: ArrayBuffer | Uint8Array;
+  offsetSeconds?: number;
+}
+
 export interface RenderScoreAudioOptions {
   sampleRate?: number;
   tailSeconds?: number;
@@ -28,9 +33,9 @@ function exactArrayBuffer(bytes: ArrayBuffer | Uint8Array): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
-export async function renderMidiPartsToStereo(
+export async function renderMidiPartsToMono(
   soundFontBytes: ArrayBuffer | Uint8Array,
-  midiParts: readonly (ArrayBuffer | Uint8Array)[],
+  midiParts: readonly PositionedMidiPart[],
   options: RenderScoreAudioOptions = {},
 ): Promise<RenderedScoreAudio> {
   if (midiParts.length === 0) throw new Error("No MIDI data to render");
@@ -45,22 +50,24 @@ export async function renderMidiPartsToStereo(
     exactArrayBuffer(soundFontBytes),
   );
   cancelled();
-  const midis = midiParts.map((part) =>
-    BasicMIDI.fromArrayBuffer(exactArrayBuffer(part)),
+  const midis = midiParts.map((part) => ({
+    midi: BasicMIDI.fromArrayBuffer(exactArrayBuffer(part.midi)),
+    offsetSeconds: Math.max(0, part.offsetSeconds ?? 0),
+  }));
+  const partDurations = midis.map(({ midi }) => midi.duration);
+  const musicalDuration = Math.max(
+    0,
+    ...midis.map(({ midi, offsetSeconds }) => offsetSeconds + midi.duration),
   );
-  const partDurations = midis.map((midi) => midi.duration);
-  const segmentSeconds = partDurations.map((duration, index) =>
-    index === partDurations.length - 1 ? duration + tailSeconds : duration,
+  const sampleCount = Math.max(
+    1,
+    Math.ceil(sampleRate * (musicalDuration + tailSeconds)),
   );
-  const segmentSamples = segmentSeconds.map((duration) =>
-    Math.max(1, Math.ceil(sampleRate * duration)),
-  );
-  const sampleCount = segmentSamples.reduce((sum, count) => sum + count, 0);
-  const left = new Float32Array(sampleCount);
-  const right = new Float32Array(sampleCount);
+  const mono = new Float32Array(sampleCount);
+  const chunkLeft = new Float32Array(128);
+  const chunkRight = new Float32Array(128);
 
-  let outputOffset = 0;
-  for (const [midiIndex, midi] of midis.entries()) {
+  for (const { midi, offsetSeconds } of midis) {
     cancelled();
     const synth = new SpessaSynthProcessor(sampleRate, {
       eventsEnabled: false,
@@ -73,26 +80,42 @@ export async function renderMidiPartsToStereo(
     sequencer.loadNewSongList([midi]);
     sequencer.play();
 
-    const targetSamples = segmentSamples[midiIndex]!;
+    const outputOffset = Math.min(
+      sampleCount,
+      Math.max(0, Math.round(sampleRate * offsetSeconds)),
+    );
+    const targetSamples = Math.max(
+      0,
+      Math.min(
+        sampleCount - outputOffset,
+        Math.ceil(sampleRate * (midi.duration + tailSeconds)),
+      ),
+    );
     let filled = 0;
     while (filled < targetSamples) {
       cancelled();
       sequencer.processTick();
       const count = Math.min(128, targetSamples - filled);
-      synth.process(left, right, outputOffset + filled, count);
+      chunkLeft.fill(0);
+      chunkRight.fill(0);
+      synth.process(chunkLeft, chunkRight, 0, count);
+      const outputStart = outputOffset + filled;
+      for (let index = 0; index < count; index += 1) {
+        mono[outputStart + index] +=
+          ((chunkLeft[index] ?? 0) + (chunkRight[index] ?? 0)) * 0.5;
+      }
       filled += count;
-      if (filled % 8192 < 128) {
+      if (filled % 262_144 < 128) {
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }
-    outputOffset += targetSamples;
   }
 
   return {
     sampleRate,
-    channels: [left, right],
+    channels: [mono],
     duration: sampleCount / sampleRate,
-    musicalDuration: partDurations.reduce((sum, duration) => sum + duration, 0),
+    musicalDuration,
     partDurations,
   };
 }

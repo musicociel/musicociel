@@ -51,13 +51,23 @@ describe("LocalTrackStore", () => {
       await store.saveSpatialMode("main", "grace.cho", "hrtf");
       await store.saveGeneratedTracks("main", "grace.cho", [
         {
-          id: "abc-score",
-          name: "Score",
+          id: "abc-score-voice-1",
+          name: "Soprano",
           gain: 0.5,
           pan: 0.25,
           mute: true,
           solo: false,
-          offset: 0.125,
+          offset: 0,
+          generated: "abc-score",
+        },
+        {
+          id: "abc-score-voice-2",
+          name: "Alto",
+          gain: 0.8,
+          pan: -0.4,
+          mute: false,
+          solo: true,
+          offset: 0,
           generated: "abc-score",
         },
       ]);
@@ -80,13 +90,23 @@ describe("LocalTrackStore", () => {
       });
       expect(loaded.generatedTracks).toEqual([
         {
-          id: "abc-score",
-          name: "Score",
+          id: "abc-score-voice-1",
+          name: "Soprano",
           gain: 0.5,
           pan: 0.25,
           mute: true,
           solo: false,
-          offset: 0.125,
+          offset: 0,
+          generated: "abc-score",
+        },
+        {
+          id: "abc-score-voice-2",
+          name: "Alto",
+          gain: 0.8,
+          pan: -0.4,
+          mute: false,
+          solo: true,
+          offset: 0,
           generated: "abc-score",
         },
       ]);
