@@ -81,16 +81,11 @@ test("opening local files via fallback input displays ChordPro songs", async ({
   await expect(page.getByText("Opened from disk")).toBeVisible();
 });
 
-test("browser-local library falls back to IndexedDB when OPFS is disabled", async ({
+test("browser-local library persists songs over the advertised HTTP URL", async ({
   page,
   server,
 }) => {
-  await page.addInitScript(() => {
-    (
-      window as unknown as { __MUSICOCIEL_DISABLE_OPFS__?: boolean }
-    ).__MUSICOCIEL_DISABLE_OPFS__ = true;
-  });
-  await gotoApp(page, server.localUrl);
+  await gotoApp(page, server.url);
 
   const libraries = page.getByRole("region", { name: "Libraries" });
   const localCard = libraries
@@ -101,21 +96,17 @@ test("browser-local library falls back to IndexedDB when OPFS is disabled", asyn
   await localCard.getByRole("link", { name: "Local", exact: true }).click();
   await page.getByRole("link", { name: "New song", exact: true }).click();
 
-  await page
-    .getByRole("textbox", { name: "File path" })
-    .fill("idb-fallback.cho");
+  await page.getByRole("textbox", { name: "File path" }).fill("idb-http.cho");
   await page
     .getByRole("textbox", { name: "Source" })
-    .fill("{title: IndexedDB Fallback Song}\n\n[D]Saved in IndexedDB\n");
+    .fill("{title: IndexedDB HTTP Song}\n\n[D]Saved in IndexedDB\n");
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(
-    page.getByRole("heading", { name: "IndexedDB Fallback Song" }),
+    page.getByRole("heading", { name: "IndexedDB HTTP Song" }),
   ).toBeVisible();
   await expect(page.locator("header.song-topbar")).toBeVisible();
-  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library"));
+  await gotoApp(page, appUrl(server.url, "/lib/local:library"));
   await page.reload();
-  await expect(
-    page.getByRole("link", { name: "idb-fallback.cho" }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "idb-http.cho" })).toBeVisible();
 });

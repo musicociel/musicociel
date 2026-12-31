@@ -3,16 +3,15 @@ import type {
   PublicationStore,
 } from "@musicociel/publication/client";
 import {
-  OpfsRepository,
-  supportsOpfs,
-  type OpfsDirectoryProvider,
+  readStoredBinaryValue,
+  storeBinaryValue,
+  type StoredBinaryValue,
 } from "@musicociel/repository";
-
 interface StoredFile {
   key: string;
   library: string;
   path: string;
-  bytes: ArrayBuffer;
+  content: StoredBinaryValue;
 }
 
 interface StoredMeta {
@@ -82,7 +81,7 @@ export class IndexedDbPublicationStore implements PublicationStore {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(databaseName, 2);
+      const request = indexedDB.open(databaseName, 3);
       request.onupgradeneeded = () => {
         const database = request.result;
         for (
@@ -123,13 +122,12 @@ export class IndexedDbPublicationStore implements PublicationStore {
     ]);
     const file = results[0] as StoredFile | undefined;
     const metadata = results[1] as StoredFileMetadata | undefined;
-    return file && metadata
-      ? {
-          bytes: new Uint8Array(file.bytes),
-          sha256: metadata.sha256,
-          ...(metadata.version ? { version: metadata.version } : {}),
-        }
-      : undefined;
+    if (!file || !metadata) return undefined;
+    return {
+      bytes: await readStoredBinaryValue(file.content),
+      sha256: metadata.sha256,
+      ...(metadata.version ? { version: metadata.version } : {}),
+    };
   }
 
   async getMany(
@@ -160,15 +158,17 @@ export class IndexedDbPublicationStore implements PublicationStore {
     }
     await transactionComplete(transaction);
     const result = new Map<string, ClientPublicationFile>();
-    for (const [path, file] of files) {
-      const info = metadata.get(path);
-      if (!info) continue;
-      result.set(path, {
-        bytes: new Uint8Array(file.bytes),
-        sha256: info.sha256,
-        ...(info.version ? { version: info.version } : {}),
-      });
-    }
+    await Promise.all(
+      [...files].map(async ([path, file]) => {
+        const info = metadata.get(path);
+        if (!info) return;
+        result.set(path, {
+          bytes: await readStoredBinaryValue(file.content),
+          sha256: info.sha256,
+          ...(info.version ? { version: info.version } : {}),
+        });
+      }),
+    );
     return result;
   }
 
@@ -187,7 +187,7 @@ export class IndexedDbPublicationStore implements PublicationStore {
       key: this.fileKey(path),
       library: this.library,
       path,
-      bytes: copyBuffer(bytes),
+      content: storeBinaryValue(bytes),
     } satisfies StoredFile);
     transaction.objectStore("fileMetadata").put({
       key: this.fileKey(path),
@@ -243,7 +243,7 @@ export class IndexedDbPublicationStore implements PublicationStore {
         key: this.fileKey(file.path),
         library: this.library,
         path: file.path,
-        bytes: copyBuffer(file.bytes),
+        content: storeBinaryValue(file.bytes),
       } satisfies StoredFile);
       metadataStore.put({
         key: this.fileKey(file.path),
@@ -375,11 +375,6 @@ export class IndexedDbPublicationStore implements PublicationStore {
   }
 }
 
-interface OpfsPublicationIndex {
-  files: Record<string, { sha256: string; version?: string }>;
-  meta: Record<string, string>;
-}
-
 export interface ClientPublicationFile {
   bytes: Uint8Array<ArrayBuffer>;
   sha256: string;
@@ -396,286 +391,21 @@ export interface ClientPublicationStore extends PublicationStore {
   close(): Promise<void>;
 }
 
-const opfsStoreQueues = new Map<string, Promise<unknown>>();
-
-export class OpfsPublicationStore implements ClientPublicationStore {
-  private readonly repo: OpfsRepository;
-  private readonly indexPath = "_index.json";
-
-  constructor(
-    readonly library: string,
-    options?: { getDirectory?: OpfsDirectoryProvider },
-  ) {
-    this.repo = new OpfsRepository(library, library, {
-      prefix: ["musicociel", "publications"],
-      ...(options?.getDirectory ? { getDirectory: options.getDirectory } : {}),
-    });
-  }
-
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const previous = opfsStoreQueues.get(this.library) ?? Promise.resolve();
-    const run = previous.then(task, task);
-    opfsStoreQueues.set(
-      this.library,
-      run.catch(() => {}),
-    );
-    return run;
-  }
-
-  private async readIndex(): Promise<OpfsPublicationIndex> {
-    try {
-      const text = await this.repo.readText(this.indexPath);
-      const parsed = JSON.parse(text) as Partial<OpfsPublicationIndex>;
-      return {
-        files:
-          parsed.files && typeof parsed.files === "object" ? parsed.files : {},
-        meta: parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {},
-      };
-    } catch {
-      return { files: {}, meta: {} };
-    }
-  }
-
-  private async writeIndex(index: OpfsPublicationIndex): Promise<void> {
-    await this.repo.write([
-      { path: this.indexPath, content: JSON.stringify(index) },
-    ]);
-  }
-
-  private filePath(path: string): string {
-    return `files/${path}`;
-  }
-
-  private snapshotPath(commit: string, path: string): string {
-    return `snapshots/${commit}/${path}`;
-  }
-
-  async get(path: string) {
-    return this.enqueue(async () => {
-      const index = await this.readIndex();
-      const info = index.files[path];
-      if (!info) return undefined;
-      try {
-        const raw = await this.repo.read(this.filePath(path));
-        const bytes = new Uint8Array(raw.byteLength);
-        bytes.set(raw);
-        return {
-          bytes,
-          sha256: info.sha256,
-          ...(info.version ? { version: info.version } : {}),
-        };
-      } catch {
-        return undefined;
-      }
-    });
-  }
-
-  async getMany(
-    paths: readonly string[],
-  ): Promise<Map<string, ClientPublicationFile>> {
-    return this.enqueue(async () => {
-      const index = await this.readIndex();
-      const result = new Map<string, ClientPublicationFile>();
-      let next = 0;
-      const worker = async (): Promise<void> => {
-        while (next < paths.length) {
-          const path = paths[next]!;
-          next += 1;
-          const info = index.files[path];
-          if (!info) continue;
-          try {
-            const raw = await this.repo.read(this.filePath(path));
-            const bytes = new Uint8Array(raw.byteLength);
-            bytes.set(raw);
-            result.set(path, {
-              bytes,
-              sha256: info.sha256,
-              ...(info.version ? { version: info.version } : {}),
-            });
-          } catch {
-            // Missing files are omitted from the result.
-          }
-        }
-      };
-      await Promise.all(
-        Array.from({ length: Math.min(6, paths.length) }, () => worker()),
-      );
-      return result;
-    });
-  }
-
-  async put(
-    path: string,
-    bytes: Uint8Array,
-    sha256: string,
-    version?: string,
-  ): Promise<void> {
-    return this.enqueue(async () => {
-      await this.repo.write([{ path: this.filePath(path), content: bytes }]);
-      const index = await this.readIndex();
-      index.files[path] = {
-        sha256,
-        ...(version ? { version } : {}),
-      };
-      await this.writeIndex(index);
-    });
-  }
-
-  async delete(path: string): Promise<void> {
-    return this.enqueue(async () => {
-      await this.repo.delete(this.filePath(path));
-      const index = await this.readIndex();
-      if (path in index.files) {
-        delete index.files[path];
-        await this.writeIndex(index);
-      }
-    });
-  }
-
-  async list(): Promise<string[]> {
-    return this.enqueue(async () => {
-      const index = await this.readIndex();
-      return Object.keys(index.files).sort((a, b) => a.localeCompare(b));
-    });
-  }
-
-  async listMetadata() {
-    return this.enqueue(async () => {
-      const index = await this.readIndex();
-      return Object.entries(index.files).map(([path, info]) => ({
-        path,
-        sha256: info.sha256,
-        ...(info.version ? { version: info.version } : {}),
-      }));
-    });
-  }
-
-  async writeBatch(batch: PublicationBatch): Promise<void> {
-    return this.enqueue(async () => {
-      const changes = [
-        ...batch.writes.map((file) => ({
-          path: this.filePath(file.path),
-          content: file.bytes,
-        })),
-        ...batch.removals.map((path) => ({
-          path: this.filePath(path),
-          delete: true as const,
-        })),
-      ];
-      if (changes.length) {
-        const lanes: (typeof changes)[] = Array.from(
-          { length: Math.min(6, changes.length) },
-          () => [],
-        );
-        changes.forEach((change, index) =>
-          lanes[index % lanes.length]!.push(change),
-        );
-        await Promise.all(lanes.map((lane) => this.repo.write(lane)));
-      }
-      const index = await this.readIndex();
-      for (const file of batch.writes) {
-        index.files[file.path] = {
-          sha256: file.sha256,
-          ...(file.version ? { version: file.version } : {}),
-        };
-      }
-      for (const update of batch.versionUpdates) {
-        const info = index.files[update.path];
-        if (info) info.version = update.version;
-      }
-      for (const path of batch.removals) delete index.files[path];
-      for (const [key, value] of Object.entries(batch.meta ?? {}))
-        index.meta[key] = value;
-      await this.writeIndex(index);
-    });
-  }
-
-  async getMeta(key: string): Promise<string | undefined> {
-    return this.enqueue(async () => {
-      const index = await this.readIndex();
-      return index.meta[key];
-    });
-  }
-
-  async putMeta(key: string, value: string): Promise<void> {
-    return this.enqueue(async () => {
-      const index = await this.readIndex();
-      index.meta[key] = value;
-      await this.writeIndex(index);
-    });
-  }
-
-  async getSnapshot(
-    commit: string,
-    path: string,
-  ): Promise<Uint8Array<ArrayBuffer> | undefined> {
-    return this.enqueue(async () => {
-      try {
-        const raw = await this.repo.read(this.snapshotPath(commit, path));
-        const bytes = new Uint8Array(raw.byteLength);
-        bytes.set(raw);
-        return bytes;
-      } catch {
-        return undefined;
-      }
-    });
-  }
-
-  async putSnapshot(
-    commit: string,
-    path: string,
-    bytes: Uint8Array,
-  ): Promise<void> {
-    return this.enqueue(async () => {
-      await this.repo.write([
-        { path: this.snapshotPath(commit, path), content: bytes },
-      ]);
-    });
-  }
-
-  async close(): Promise<void> {
-    await (opfsStoreQueues.get(this.library) ?? Promise.resolve()).catch(
-      () => {},
-    );
-  }
-}
-
 export async function createPublicationStore(
   library: string,
   options?: {
-    preferOpfs?: boolean;
-    getDirectory?: OpfsDirectoryProvider;
     databaseName?: string;
   },
-): Promise<OpfsPublicationStore | IndexedDbPublicationStore> {
-  if (
-    options?.preferOpfs !== false &&
-    (await supportsOpfs(
-      options?.getDirectory
-        ? { getDirectory: options.getDirectory }
-        : undefined,
-    ))
-  ) {
-    return new OpfsPublicationStore(
-      library,
-      options?.getDirectory
-        ? { getDirectory: options.getDirectory }
-        : undefined,
-    );
-  }
+): Promise<IndexedDbPublicationStore> {
   return new IndexedDbPublicationStore(library, options?.databaseName);
 }
 
 export class BrowserPublicationStore implements ClientPublicationStore {
-  private readonly delegatePromise: Promise<
-    OpfsPublicationStore | IndexedDbPublicationStore
-  >;
+  private readonly delegatePromise: Promise<IndexedDbPublicationStore>;
 
   constructor(
     readonly library: string,
     options?: {
-      preferOpfs?: boolean;
-      getDirectory?: OpfsDirectoryProvider;
       databaseName?: string;
     },
   ) {
@@ -689,16 +419,7 @@ export class BrowserPublicationStore implements ClientPublicationStore {
   async getMany(
     paths: readonly string[],
   ): Promise<Map<string, ClientPublicationFile>> {
-    const delegate = await this.delegatePromise;
-    if (delegate.getMany) return delegate.getMany(paths);
-    const result = new Map<string, ClientPublicationFile>();
-    await Promise.all(
-      paths.map(async (path) => {
-        const file = await delegate.get(path);
-        if (file) result.set(path, file);
-      }),
-    );
-    return result;
+    return (await this.delegatePromise).getMany(paths);
   }
 
   async put(

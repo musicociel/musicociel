@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LocalTrackStore } from "../src/client/lib/local-tracks.js";
 
 describe("LocalTrackStore", () => {
@@ -18,6 +18,7 @@ describe("LocalTrackStore", () => {
       const blob1 = new Blob([new Uint8Array([10, 20, 30, 40])], {
         type: "audio/wav",
       });
+      const arrayBufferSpy = vi.spyOn(blob1, "arrayBuffer");
       await store.addTrack(
         "main",
         "grace.cho",
@@ -32,6 +33,7 @@ describe("LocalTrackStore", () => {
         },
         blob1,
       );
+      expect(arrayBufferSpy).not.toHaveBeenCalled();
 
       await store.updateTrack("main", "grace.cho", "t1", {
         name: "Grand Piano",

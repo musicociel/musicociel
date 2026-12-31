@@ -1,12 +1,7 @@
 export type RepositoryAccess = "read" | "write" | "admin";
 
 export type RepositoryKind =
-  | "indexeddb"
-  | "opfs"
-  | "fs-folder"
-  | "snapshot-folder"
-  | "local-files"
-  | "remote";
+  "indexeddb" | "fs-folder" | "snapshot-folder" | "local-files" | "remote";
 
 export interface RepositoryCapabilities {
   readonly write: boolean;

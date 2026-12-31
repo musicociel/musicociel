@@ -22,15 +22,11 @@ export {
 } from "./path.js";
 export { IndexedDbRepository } from "./indexeddb.js";
 export {
-  createBrowserRepository,
-  defaultOpfsDirectoryProvider,
-  isOpfsDisabledByTestHook,
-  OpfsRepository,
-  resetOpfsSupportCache,
-  setOpfsDisabledForTesting,
-  supportsOpfs,
-  type OpfsDirectoryProvider,
-} from "./opfs.js";
+  INDEXEDDB_BLOB_THRESHOLD_BYTES,
+  readStoredBinaryValue,
+  storeBinaryValue,
+  type StoredBinaryValue,
+} from "./binary.js";
 export {
   DirectoryHandleStore,
   ensureHandlePermission,

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ensureGitattributesLfs,
   formatLfsPointer,
@@ -520,14 +520,33 @@ describe("@musicociel/git-lfs/server store and HTTP handler", () => {
 
 describe("@musicociel/git-lfs/client LfsBlobCache", () => {
   it("stores, retrieves, checks, and deletes blobs by oid", async () => {
-    const cache = new LfsBlobCache(`test-lfs-${Date.now()}`);
+    const databaseName = `test-lfs-${Date.now()}`;
+    const cache = new LfsBlobCache(databaseName);
     const data = new Uint8Array([10, 20, 30, 40]);
     const oid = sha256Hex(Buffer.from(data));
     try {
       expect(await cache.has(oid)).toBe(false);
       expect(await cache.get(oid)).toBeUndefined();
 
-      await cache.put(oid, new Blob([data], { type: "audio/ogg" }));
+      const input = new Blob([data], { type: "audio/ogg" });
+      const arrayBufferSpy = vi.spyOn(input, "arrayBuffer");
+      await cache.put(oid, input);
+      expect(arrayBufferSpy).not.toHaveBeenCalled();
+
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(databaseName, 2);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const stored = await new Promise<unknown>((resolve, reject) => {
+        const transaction = database.transaction("objects", "readonly");
+        const request = transaction.objectStore("objects").get(oid);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      database.close();
+      expect((stored as { blob?: unknown }).blob).toBeInstanceOf(Blob);
+
       expect(await cache.has(oid)).toBe(true);
       const loaded = await cache.get(oid);
       expect(loaded).toBeDefined();

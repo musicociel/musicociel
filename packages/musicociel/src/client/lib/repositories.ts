@@ -4,7 +4,6 @@ import {
   RepositoryConflictError,
   toBytes,
   toText,
-  type OpfsDirectoryProvider,
   type RepositoryAccess,
   type RepositoryBackend,
   type RepositoryCapabilities,
@@ -35,8 +34,6 @@ export interface RemoteRepositoryOptions {
   readonly fetcher?: typeof fetch;
   readonly origin?: string;
   readonly pageUrl?: string;
-  readonly preferOpfs?: boolean;
-  readonly getDirectory?: OpfsDirectoryProvider;
   readonly store?: ClientPublicationStore;
 }
 
@@ -103,8 +100,6 @@ export class RemoteRepository implements RepositoryBackend {
   private readonly fetcher: typeof fetch;
   private readonly origin?: string;
   private readonly pageUrl?: string;
-  private readonly preferOpfs?: boolean;
-  private readonly getDirectory?: OpfsDirectoryProvider;
   private readonly providedStore?: ClientPublicationStore;
 
   constructor(
@@ -125,9 +120,6 @@ export class RemoteRepository implements RepositoryBackend {
     this.fetcher = (input, init) => fetcher(input, init);
     if (options?.origin !== undefined) this.origin = options.origin;
     if (options?.pageUrl !== undefined) this.pageUrl = options.pageUrl;
-    if (options?.preferOpfs !== undefined) this.preferOpfs = options.preferOpfs;
-    if (options?.getDirectory !== undefined)
-      this.getDirectory = options.getDirectory;
     if (options?.store !== undefined) this.providedStore = options.store;
   }
 
@@ -138,12 +130,7 @@ export class RemoteRepository implements RepositoryBackend {
     if (this.providedStore) {
       return { store: this.providedStore, owned: false };
     }
-    const store = await createPublicationStore(this.id, {
-      ...(this.preferOpfs !== undefined ? { preferOpfs: this.preferOpfs } : {}),
-      ...(this.getDirectory !== undefined
-        ? { getDirectory: this.getDirectory }
-        : {}),
-    });
+    const store = await createPublicationStore(this.id);
     return { store, owned: true };
   }
 

@@ -186,8 +186,7 @@
   });
 
   function localLibraryBadge(descriptor: LocalLibraryDescriptor): string {
-    if (descriptor.kind === "indexeddb" || descriptor.kind === "opfs")
-      return m.browserLibraryBadge();
+    if (descriptor.kind === "indexeddb") return m.browserLibraryBadge();
     if (descriptor.kind === "fs-folder") return m.localFolderBadge();
     if (descriptor.kind === "snapshot-folder") return m.readOnlyFolderBadge();
     return m.openedFilesBadge();

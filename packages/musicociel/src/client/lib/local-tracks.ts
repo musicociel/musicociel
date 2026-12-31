@@ -27,8 +27,7 @@ interface StoredTrackBlob {
   key: string;
   songKey: string;
   trackId: string;
-  bytes: ArrayBuffer;
-  mimeType: string;
+  blob: Blob;
 }
 
 export interface LoadedTrackRecord {
@@ -123,15 +122,17 @@ export class LocalTrackStore {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(databaseName, 1);
+      const request = indexedDB.open(databaseName, 2);
       request.onupgradeneeded = () => {
         const database = request.result;
-        if (!database.objectStoreNames.contains("songs")) {
-          database.createObjectStore("songs", { keyPath: "key" });
+        // Pre-release schema changes discard incompatible browser data.
+        for (const name of ["songs", "blobs"]) {
+          if (database.objectStoreNames.contains(name)) {
+            database.deleteObjectStore(name);
+          }
         }
-        if (!database.objectStoreNames.contains("blobs")) {
-          database.createObjectStore("blobs", { keyPath: "key" });
-        }
+        database.createObjectStore("songs", { keyPath: "key" });
+        database.createObjectStore("blobs", { keyPath: "key" });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () =>
@@ -165,10 +166,10 @@ export class LocalTrackStore {
         blobTx.objectStore("blobs").get(blobKey(library, path, track.id)),
       )) as StoredTrackBlob | undefined;
       if (!storedBlob) continue;
-      const mimeType = storedBlob.mimeType || "audio/webm";
+      const mimeType = storedBlob.blob.type || "audio/webm";
       tracks.push({
         config: normalizeTrackConfig(track),
-        blob: new Blob([storedBlob.bytes], { type: mimeType }),
+        blob: storedBlob.blob,
         mimeType,
       });
     }
@@ -191,7 +192,6 @@ export class LocalTrackStore {
     config: TrackConfig,
     blob: Blob,
   ): Promise<void> {
-    const bytes = await blob.arrayBuffer();
     const database = await this.databasePromise;
     const key = songKey(library, path);
     const normalized = normalizeTrackConfig(config);
@@ -209,8 +209,7 @@ export class LocalTrackStore {
       key: blobKey(library, path, normalized.id),
       songKey: key,
       trackId: normalized.id,
-      bytes,
-      mimeType: blob.type || "audio/webm",
+      blob: blob.type ? blob : new Blob([blob], { type: "audio/webm" }),
     };
 
     const tx = database.transaction(["songs", "blobs"], "readwrite");

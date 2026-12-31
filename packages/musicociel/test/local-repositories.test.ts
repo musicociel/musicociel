@@ -1,11 +1,9 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import {
+  INDEXEDDB_BLOB_THRESHOLD_BYTES,
   RepositoryAccessError,
   RepositoryConflictError,
-  setOpfsDisabledForTesting,
-  type FsDirectoryHandle,
-  type FsFileHandle,
 } from "@musicociel/repository";
 import {
   BROWSER_LOCAL_LIBRARY_ID,
@@ -18,10 +16,7 @@ import {
   RemoteRepository,
   RepositoryRegistry,
 } from "../src/client/lib/repositories.js";
-import {
-  OpfsPublicationStore,
-  createPublicationStore,
-} from "../src/client/lib/storage.js";
+import { createPublicationStore } from "../src/client/lib/storage.js";
 import {
   fetchSharedTrackBlob,
   loadSharedArrangement,
@@ -29,88 +24,30 @@ import {
 } from "../src/client/lib/shared-tracks.js";
 import { localRepositories } from "../src/client/lib/local-repositories.js";
 
-function createMockOpfsRoot(): FsDirectoryHandle {
-  const createFile = (name: string): FsFileHandle => {
-    let bytes = new Uint8Array();
-    const handle: FsFileHandle = {
-      kind: "file",
-      name,
-      async getFile() {
-        return {
-          name,
-          size: bytes.byteLength,
-          lastModified: Date.now(),
-          async arrayBuffer() {
-            return bytes.slice().buffer;
-          },
-        };
-      },
-      async createWritable() {
-        const chunks: Uint8Array[] = [];
-        return {
-          async write(data) {
-            if (typeof data === "string")
-              chunks.push(new TextEncoder().encode(data));
-            else if (data instanceof Uint8Array)
-              chunks.push(new Uint8Array(data));
-            else chunks.push(new Uint8Array(await data.arrayBuffer()));
-          },
-          async close() {
-            const total = chunks.reduce((s, c) => s + c.byteLength, 0);
-            const merged = new Uint8Array(total);
-            let off = 0;
-            for (const c of chunks) {
-              merged.set(c, off);
-              off += c.byteLength;
-            }
-            bytes = merged;
-          },
-        };
-      },
-    };
-    return handle;
-  };
-  const createDir = (name: string): FsDirectoryHandle => {
-    const children = new Map<string, FsFileHandle | FsDirectoryHandle>();
-    return {
-      kind: "directory",
-      name,
-      async *entries() {
-        for (const entry of children.entries()) yield entry;
-      },
-      async getFileHandle(childName, opts) {
-        const existing = children.get(childName);
-        if (existing) {
-          if (existing.kind !== "file") throw new Error("Not a file");
-          return existing;
-        }
-        if (!opts?.create) throw new Error(`Not found: ${childName}`);
-        const created = createFile(childName);
-        children.set(childName, created);
-        return created;
-      },
-      async getDirectoryHandle(childName, opts) {
-        const existing = children.get(childName);
-        if (existing) {
-          if (existing.kind !== "directory") throw new Error("Not a directory");
-          return existing;
-        }
-        if (!opts?.create) throw new Error(`Not found: ${childName}`);
-        const created = createDir(childName);
-        children.set(childName, created);
-        return created;
-      },
-      async removeEntry(childName) {
-        if (!children.delete(childName))
-          throw new Error(`Not found: ${childName}`);
-      },
-    };
-  };
-  return createDir("opfs-root");
-}
-
 function uniqueDb(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function readIndexedDbRecord(
+  databaseName: string,
+  storeName: string,
+  key: string,
+): Promise<unknown> {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(databaseName, 3);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    return await new Promise<unknown>((resolve, reject) => {
+      const transaction = database.transaction(storeName, "readonly");
+      const request = transaction.objectStore(storeName).get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
 }
 
 describe("LocalRepositoryManager", () => {
@@ -195,31 +132,28 @@ describe("LocalRepositoryManager", () => {
     expect(manager.get(descriptor!.id)).toBeUndefined();
   });
 
-  it("uses OPFS for the browser-local library when available", async () => {
-    const root = createMockOpfsRoot();
+  it("uses IndexedDB for the browser-local library", async () => {
     const manager = new LocalRepositoryManager({
       dbName: uniqueDb("local-lib"),
       handleDbName: uniqueDb("local-handles"),
-      getDirectory: async () => root,
     });
     await manager.init();
-    expect(manager.getBrowserLibrary().kind).toBe("opfs");
+    expect(manager.getBrowserLibrary().kind).toBe("indexeddb");
     await manager
       .getBrowserLibrary()
-      .write([{ path: "song.cho", content: "{title: OPFS Song}\n" }]);
+      .write([{ path: "song.cho", content: "{title: Browser Song}\n" }]);
     expect(await manager.getBrowserLibrary().readText("song.cho")).toBe(
-      "{title: OPFS Song}\n",
+      "{title: Browser Song}\n",
     );
   });
 });
 
-describe("OpfsPublicationStore and RemoteRepository", () => {
-  it("stores files, metadata, and commit snapshots in OPFS and falls back to IndexedDB when disabled", async () => {
-    const root = createMockOpfsRoot();
+describe("IndexedDbPublicationStore and RemoteRepository", () => {
+  it("stores files, metadata, and commit snapshots in IndexedDB", async () => {
+    const databaseName = uniqueDb("publications");
     const store = await createPublicationStore("songs", {
-      getDirectory: async () => root,
+      databaseName,
     });
-    expect(store).toBeInstanceOf(OpfsPublicationStore);
 
     await store.put(
       "amazing.cho",
@@ -227,6 +161,23 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
       "sha1",
       "v1",
     );
+    const stored = (await readIndexedDbRecord(
+      databaseName,
+      "files",
+      "songs\0amazing.cho",
+    )) as { content?: unknown };
+    expect(stored.content).toBeInstanceOf(ArrayBuffer);
+    const largeBytes = new Uint8Array(INDEXEDDB_BLOB_THRESHOLD_BYTES);
+    largeBytes.set([1, 2, 3, 250, 251]);
+    await store.put("large.bin", largeBytes, "sha-large");
+    const storedLarge = (await readIndexedDbRecord(
+      databaseName,
+      "files",
+      "songs\0large.bin",
+    )) as { content?: unknown };
+    expect(storedLarge.content).toBeInstanceOf(Blob);
+    expect((storedLarge.content as Blob).size).toBe(largeBytes.byteLength);
+    await store.delete("large.bin");
     await store.putMeta("head", "abc123");
     await store.putSnapshot(
       "abc123",
@@ -276,24 +227,11 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
 
     await store.delete("amazing.cho");
     expect(await store.list()).toEqual([]);
-
-    setOpfsDisabledForTesting(true);
-    try {
-      const fallback = await createPublicationStore("songs", {
-        getDirectory: async () => root,
-        databaseName: uniqueDb("pub-fallback"),
-      });
-      expect(fallback).not.toBeInstanceOf(OpfsPublicationStore);
-      await fallback.close();
-    } finally {
-      setOpfsDisabledForTesting(false);
-    }
   });
 
   it("reads, writes, deletes, and enforces 401/403/409 via RemoteRepository and RepositoryRegistry", async () => {
-    const root = createMockOpfsRoot();
-    const store = new OpfsPublicationStore("remote-lib", {
-      getDirectory: async () => root,
+    const store = await createPublicationStore("remote-lib", {
+      databaseName: uniqueDb("remote-publications"),
     });
     await store.put(
       "cached.cho",
@@ -305,12 +243,11 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
       new LocalRepositoryManager({
         dbName: uniqueDb("reg-local"),
         handleDbName: uniqueDb("reg-handles"),
-        getDirectory: async () => root,
       }),
     );
 
     const localRepo = await registry.get(BROWSER_LOCAL_LIBRARY_ID);
-    expect(localRepo?.kind).toBe("opfs");
+    expect(localRepo?.kind).toBe("indexeddb");
 
     // 403 must throw RepositoryAccessError without falling back to cached bytes
     const deniedRepo = new RemoteRepository("remote-lib", "remote-lib", {
@@ -322,7 +259,7 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
       RepositoryAccessError,
     );
 
-    // Network failure falls back to OPFS cache
+    // Network failure falls back to the publication cache
     const offlineRepo = new RemoteRepository("remote-lib", "remote-lib", {
       store,
       fetcher: (async () => {
@@ -362,7 +299,7 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
       }),
     ).rejects.toBeInstanceOf(RepositoryConflictError);
 
-    // Successful delete evicts from OPFS cache
+    // Successful delete evicts from the publication cache
     const nextVersion = "b".repeat(40);
     const deleteRepo = new RemoteRepository("remote-lib", "remote-lib", {
       access: "write",
@@ -380,9 +317,8 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
   });
 
   it("batches multiple remote writes into one atomic commit request", async () => {
-    const root = createMockOpfsRoot();
-    const store = new OpfsPublicationStore("remote-lib", {
-      getDirectory: async () => root,
+    const store = await createPublicationStore("remote-lib", {
+      databaseName: uniqueDb("remote-publications"),
     });
     const calls: Array<{
       url: string;
@@ -445,9 +381,8 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
   });
 
   it("invokes a passed fetcher without a repository receiver", async () => {
-    const root = createMockOpfsRoot();
-    const store = new OpfsPublicationStore("remote-lib", {
-      getDirectory: async () => root,
+    const store = await createPublicationStore("remote-lib", {
+      databaseName: uniqueDb("remote-publications"),
     });
     const strictFetcher = function (this: unknown) {
       if (this !== undefined) throw new TypeError("Illegal invocation");

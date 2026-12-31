@@ -31,6 +31,22 @@ describe("soundfont cache", () => {
     await first.loadSoundfontBytes("/fonts/test.sf2");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("musicociel-soundfonts", 2);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const stored = await new Promise<unknown>((resolve, reject) => {
+      const transaction = database.transaction("soundfonts", "readonly");
+      const request = transaction
+        .objectStore("soundfonts")
+        .get("/fonts/test.sf2");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    database.close();
+    expect((stored as { blob?: unknown }).blob).toBeInstanceOf(Blob);
+
     const second = await importCache();
     await second.loadSoundfontBytes("/fonts/test.sf2");
     expect(fetchMock).toHaveBeenCalledTimes(1);

@@ -740,26 +740,8 @@ test("projector retries a pinned song after a transient download failure", async
 
   await page.evaluate(async ({ library, commit, path }) => {
     try {
-      const opfsRoot = await navigator.storage?.getDirectory?.();
-      if (opfsRoot) {
-        let dir = await opfsRoot.getDirectoryHandle("musicociel");
-        dir = await dir.getDirectoryHandle("publications");
-        dir = await dir.getDirectoryHandle(encodeURIComponent(library));
-        dir = await dir.getDirectoryHandle("snapshots");
-        dir = await dir.getDirectoryHandle(commit);
-        const parts = path.split("/").filter(Boolean);
-        for (const segment of parts.slice(0, -1)) {
-          dir = await dir.getDirectoryHandle(segment);
-        }
-        const fileName = parts.at(-1);
-        if (fileName) await dir.removeEntry(fileName);
-      }
-    } catch {
-      // Snapshot not present in OPFS.
-    }
-    try {
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("musicociel-publications", 1);
+        const request = indexedDB.open("musicociel-publications", 3);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });

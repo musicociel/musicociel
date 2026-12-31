@@ -13,8 +13,7 @@ export {
 
 interface StoredLfsBlob {
   oid: string;
-  bytes: ArrayBuffer;
-  mimeType: string;
+  blob: Blob;
   cachedAt: number;
 }
 
@@ -23,6 +22,18 @@ function requestPromise<T>(request: IDBRequest<T>): Promise<T> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () =>
       reject(request.error ?? new Error("IndexedDB request failed"));
+  });
+}
+
+function transactionComplete(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.addEventListener("complete", () => resolve(), { once: true });
+    transaction.addEventListener(
+      "abort",
+      () =>
+        reject(transaction.error ?? new Error("IndexedDB transaction aborted")),
+      { once: true },
+    );
   });
 }
 
@@ -35,12 +46,13 @@ export class LfsBlobCache {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(databaseName, 1);
+      const request = indexedDB.open(databaseName, 2);
       request.onupgradeneeded = () => {
         const database = request.result;
-        if (!database.objectStoreNames.contains("objects")) {
-          database.createObjectStore("objects", { keyPath: "oid" });
+        if (database.objectStoreNames.contains("objects")) {
+          database.deleteObjectStore("objects");
         }
+        database.createObjectStore("objects", { keyPath: "oid" });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () =>
@@ -55,10 +67,7 @@ export class LfsBlobCache {
     const record = (await requestPromise(
       tx.objectStore("objects").get(oid),
     )) as StoredLfsBlob | undefined;
-    if (!record) return undefined;
-    return new Blob([record.bytes], {
-      type: record.mimeType || "application/octet-stream",
-    });
+    return record?.blob;
   }
 
   async has(oid: string): Promise<boolean> {
@@ -73,23 +82,25 @@ export class LfsBlobCache {
     if (!isLfsOid(oid)) {
       throw new Error("Invalid LFS object id");
     }
-    const bytes = await blob.arrayBuffer();
     const database = await this.databasePromise;
     const tx = database.transaction("objects", "readwrite");
     const record: StoredLfsBlob = {
       oid,
-      bytes,
-      mimeType: blob.type || "application/octet-stream",
+      blob: blob.type
+        ? blob
+        : new Blob([blob], { type: "application/octet-stream" }),
       cachedAt: Date.now(),
     };
-    await requestPromise(tx.objectStore("objects").put(record));
+    tx.objectStore("objects").put(record);
+    await transactionComplete(tx);
   }
 
   async delete(oid: string): Promise<void> {
     if (!isLfsOid(oid)) return;
     const database = await this.databasePromise;
     const tx = database.transaction("objects", "readwrite");
-    await requestPromise(tx.objectStore("objects").delete(oid));
+    tx.objectStore("objects").delete(oid);
+    await transactionComplete(tx);
   }
 
   async close(): Promise<void> {

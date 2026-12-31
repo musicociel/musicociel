@@ -3,7 +3,7 @@ const storeName = "soundfonts";
 
 interface StoredSoundfont {
   key: string;
-  bytes: ArrayBuffer;
+  blob: Blob;
   storedAt: number;
 }
 
@@ -36,8 +36,11 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error("IndexedDB is unavailable"));
       return;
     }
-    const request = indexedDB.open(databaseName, 1);
+    const request = indexedDB.open(databaseName, 2);
     request.onupgradeneeded = () => {
+      if (request.result.objectStoreNames.contains(storeName)) {
+        request.result.deleteObjectStore(storeName);
+      }
       request.result.createObjectStore(storeName, { keyPath: "key" });
     };
     request.onsuccess = () => resolve(request.result);
@@ -54,7 +57,7 @@ async function readCached(key: string): Promise<ArrayBuffer | undefined> {
       transaction.objectStore(storeName).get(key),
     )) as StoredSoundfont | undefined;
     database.close();
-    return stored?.bytes;
+    return stored ? await stored.blob.arrayBuffer() : undefined;
   } catch {
     return undefined;
   }
@@ -71,7 +74,7 @@ async function writeCached(key: string, bytes: ArrayBuffer): Promise<void> {
     }
     store.put({
       key,
-      bytes,
+      blob: new Blob([bytes]),
       storedAt: Date.now(),
     } satisfies StoredSoundfont);
     await transactionComplete(transaction);

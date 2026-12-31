@@ -1,17 +1,14 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it, vi } from "vitest";
 import {
-  createBrowserRepository,
   DirectoryHandleStore,
   disambiguateFileName,
   FileSystemFolderRepository,
+  INDEXEDDB_BLOB_THRESHOLD_BYTES,
   IndexedDbRepository,
   LocalFilesRepository,
   normalizeRepositoryPath,
-  OpfsRepository,
-  setOpfsDisabledForTesting,
   SnapshotFolderRepository,
-  supportsOpfs,
   type FsDirectoryHandle,
   type FsFileHandle,
 } from "../src/index.js";
@@ -202,11 +199,49 @@ describe("IndexedDbRepository", () => {
     await repoB.close();
   });
 
-  it("opens legacy databases and backfills file metadata", async () => {
-    const dbName = `test-idb-legacy-${Date.now()}-${Math.random()}`;
-    const bytes = new TextEncoder().encode("{title: Legacy}\n");
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
+  it("stores large binary content in Blob-backed records", async () => {
+    const dbName = `test-idb-blob-${Date.now()}-${Math.random()}`;
+    const repo = new IndexedDbRepository("local", "Local", dbName);
+    const bytes = new Uint8Array(INDEXEDDB_BLOB_THRESHOLD_BYTES);
+    bytes.set([0, 1, 2, 250, 251, 252]);
+    await repo.write([
+      { path: "audio/take.webm", content: bytes },
+      { path: "songs/small.cho", content: "{title: Small}\n" },
+    ]);
+
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(dbName, 3);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const stored = await new Promise<unknown>((resolve, reject) => {
+      const tx = database.transaction("files", "readonly");
+      const request = tx.objectStore("files").get("local\0audio/take.webm");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    expect((stored as { content?: unknown }).content).toBeInstanceOf(Blob);
+    expect((stored as { content: Blob }).content.size).toBe(bytes.byteLength);
+    const smallStored = await new Promise<unknown>((resolve, reject) => {
+      const tx = database.transaction("files", "readonly");
+      const request = tx.objectStore("files").get("local\0songs/small.cho");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    expect((smallStored as { content?: unknown }).content).toBeInstanceOf(
+      ArrayBuffer,
+    );
+    database.close();
+
+    await repo.close();
+    const reopened = new IndexedDbRepository("local", "Local", dbName);
+    expect(await reopened.read("audio/take.webm")).toEqual(bytes);
+    expect((await reopened.list())[0]?.size).toBe(bytes.byteLength);
+    await reopened.close();
+  });
+
+  it("replaces pre-release records instead of migrating them", async () => {
+    const dbName = `test-idb-reset-${Date.now()}-${Math.random()}`;
     const legacyDb = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(dbName, 1);
       request.onupgradeneeded = () => {
@@ -221,7 +256,7 @@ describe("IndexedDbRepository", () => {
         key: "local\0legacy.cho",
         repoId: "local",
         path: "legacy.cho",
-        bytes: copy.buffer,
+        bytes: new TextEncoder().encode("{title: Legacy}\n").buffer,
         updatedAt: 123,
       });
       tx.oncomplete = () => resolve();
@@ -230,10 +265,9 @@ describe("IndexedDbRepository", () => {
     legacyDb.close();
 
     const repo = new IndexedDbRepository("local", "Local", dbName);
-    expect(await repo.list()).toEqual([
-      { path: "legacy.cho", size: bytes.byteLength, lastModified: 123 },
-    ]);
-    expect(await repo.readText("legacy.cho")).toBe("{title: Legacy}\n");
+    expect(await repo.list()).toEqual([]);
+    await repo.write([{ path: "new.cho", content: "{title: New}\n" }]);
+    expect(await repo.readText("new.cho")).toBe("{title: New}\n");
     await repo.close();
   });
 });
@@ -344,85 +378,5 @@ describe("DirectoryHandleStore", () => {
     await store.remove("folder:1");
     expect(await store.list()).toEqual([]);
     await store.close();
-  });
-});
-
-describe("OpfsRepository and createBrowserRepository", () => {
-  it("lists, reads, writes, deletes, and clears files in OPFS", async () => {
-    const root = createMockDirHandle("opfs-root");
-    const repo = new OpfsRepository("local:browser", "Local", {
-      getDirectory: async () => root,
-    });
-    expect(repo.kind).toBe("opfs");
-    expect(await repo.list()).toEqual([]);
-
-    await repo.write([
-      { path: "songs/grace.cho", content: "{title: Grace}\n" },
-      { path: "setlists/sunday.musicociel", content: "type: setlist\n" },
-    ]);
-    expect((await repo.list()).map((e) => e.path)).toEqual([
-      "setlists/sunday.musicociel",
-      "songs/grace.cho",
-    ]);
-    expect(await repo.readText("songs/grace.cho")).toBe("{title: Grace}\n");
-    expect(await repo.exists("songs/grace.cho")).toBe(true);
-
-    await repo.delete("songs/grace.cho");
-    expect(await repo.exists("songs/grace.cho")).toBe(false);
-
-    await repo.clear();
-    expect(await repo.list()).toEqual([]);
-  });
-
-  it("selects OPFS when supported and falls back to IndexedDB when unavailable or disabled", async () => {
-    const root = createMockDirHandle("opfs-root");
-    expect(await supportsOpfs({ getDirectory: async () => root })).toBe(true);
-
-    const opfsRepo = await createBrowserRepository("local:browser", "Local", {
-      getDirectory: async () => root,
-    });
-    expect(opfsRepo.kind).toBe("opfs");
-
-    setOpfsDisabledForTesting(true);
-    try {
-      expect(await supportsOpfs({ getDirectory: async () => root })).toBe(
-        false,
-      );
-      const fallback = await createBrowserRepository("local:browser", "Local", {
-        getDirectory: async () => root,
-        indexedDbName: `test-opfs-fallback-${Date.now()}`,
-      });
-      expect(fallback.kind).toBe("indexeddb");
-    } finally {
-      setOpfsDisabledForTesting(false);
-    }
-
-    // Browser where OPFS exists but createWritable is missing (older Safari)
-    const noWritableRoot = createMockDirHandle("no-writable");
-    const origGetFile = noWritableRoot.getFileHandle.bind(noWritableRoot);
-    noWritableRoot.getFileHandle = async (name, opts) => {
-      const h = await origGetFile(name, opts);
-      return {
-        ...h,
-        createWritable: undefined as unknown as FsFileHandle["createWritable"],
-      };
-    };
-    const origGetDir = noWritableRoot.getDirectoryHandle.bind(noWritableRoot);
-    noWritableRoot.getDirectoryHandle = async (name, opts) => {
-      const d = await origGetDir(name, opts);
-      const innerGetFile = d.getFileHandle.bind(d);
-      d.getFileHandle = async (fn, fo) => {
-        const h = await innerGetFile(fn, fo);
-        return {
-          ...h,
-          createWritable:
-            undefined as unknown as FsFileHandle["createWritable"],
-        };
-      };
-      return d;
-    };
-    expect(
-      await supportsOpfs({ getDirectory: async () => noWritableRoot }),
-    ).toBe(false);
   });
 });

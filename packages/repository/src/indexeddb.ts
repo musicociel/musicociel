@@ -1,3 +1,8 @@
+import {
+  readStoredBinaryValue,
+  storeBinaryValue,
+  type StoredBinaryValue,
+} from "./binary.js";
 import { normalizeRepositoryPath } from "./path.js";
 import {
   toBytes,
@@ -12,7 +17,7 @@ interface StoredRepoFile {
   key: string;
   repoId: string;
   path: string;
-  bytes: ArrayBuffer;
+  content: StoredBinaryValue;
   updatedAt: number;
 }
 
@@ -55,12 +60,6 @@ async function runTx<T>(
   return result;
 }
 
-function copyBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy.buffer;
-}
-
 export class IndexedDbRepository implements RepositoryBackend {
   readonly kind = "indexeddb" as const;
   readonly access = "write" as const;
@@ -84,15 +83,15 @@ export class IndexedDbRepository implements RepositoryBackend {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(databaseName, 2);
+      const request = indexedDB.open(databaseName, 3);
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains("files")) {
-          db.createObjectStore("files", { keyPath: "key" });
+        // Pre-release schema changes discard incompatible browser data.
+        for (const name of ["files", "fileMetadata"]) {
+          if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
         }
-        if (!db.objectStoreNames.contains("fileMetadata")) {
-          db.createObjectStore("fileMetadata", { keyPath: "key" });
-        }
+        db.createObjectStore("files", { keyPath: "key" });
+        db.createObjectStore("fileMetadata", { keyPath: "key" });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () =>
@@ -108,47 +107,13 @@ export class IndexedDbRepository implements RepositoryBackend {
 
   async list(): Promise<RepositoryEntry[]> {
     const db = await this.databasePromise;
-    const prefix = `${this.id}\0`;
-    const metadataTx = db.transaction(["files", "fileMetadata"], "readonly");
-    const fileKeysRequest = metadataTx.objectStore("files").getAllKeys();
-    const metadataRequest = metadataTx.objectStore("fileMetadata").getAll();
-    const [fileKeys, stored] = await Promise.all([
-      requestResult(fileKeysRequest),
-      requestResult(metadataRequest),
-      transactionComplete(metadataTx),
-    ]);
-    const metadata = new Map(
-      (stored as StoredRepoFileMetadata[])
-        .filter((record) => record.repoId === this.id)
-        .map((record) => [record.key, record] as const),
-    );
-    const legacyKeys = fileKeys.filter(
-      (key): key is string =>
-        typeof key === "string" && key.startsWith(prefix) && !metadata.has(key),
-    );
-    if (legacyKeys.length) {
-      const backfillTx = db.transaction(["files", "fileMetadata"], "readwrite");
-      const fileStore = backfillTx.objectStore("files");
-      const metadataStore = backfillTx.objectStore("fileMetadata");
-      for (const key of legacyKeys) {
-        const request = fileStore.get(key);
-        request.onsuccess = () => {
-          const file = request.result as StoredRepoFile | undefined;
-          if (!file) return;
-          const record = {
-            key,
-            repoId: file.repoId,
-            path: file.path,
-            size: file.bytes.byteLength,
-            updatedAt: file.updatedAt,
-          } satisfies StoredRepoFileMetadata;
-          metadata.set(key, record);
-          metadataStore.put(record);
-        };
-      }
-      await transactionComplete(backfillTx);
-    }
-    return [...metadata.values()]
+    const metadataTx = db.transaction("fileMetadata", "readonly");
+    const stored = (await runTx(
+      metadataTx,
+      metadataTx.objectStore("fileMetadata").getAll(),
+    )) as StoredRepoFileMetadata[];
+    return stored
+      .filter((record) => record.repoId === this.id)
       .map((record) => ({
         path: record.path,
         size: record.size,
@@ -166,7 +131,7 @@ export class IndexedDbRepository implements RepositoryBackend {
       tx.objectStore("files").get(this.fileKey(path)),
     )) as StoredRepoFile | undefined;
     if (!record) throw new Error(`File not found: ${path}`);
-    return new Uint8Array(record.bytes);
+    return readStoredBinaryValue(record.content);
   }
 
   async readText(path: string): Promise<string> {
@@ -191,7 +156,7 @@ export class IndexedDbRepository implements RepositoryBackend {
         ? { path: normalizeRepositoryPath(change.path), delete: true as const }
         : {
             path: normalizeRepositoryPath(change.path),
-            bytes: copyBuffer(toBytes(change.content)),
+            bytes: toBytes(change.content),
           },
     );
     const db = await this.databasePromise;
@@ -209,7 +174,7 @@ export class IndexedDbRepository implements RepositoryBackend {
           key,
           repoId: this.id,
           path: change.path,
-          bytes: change.bytes,
+          content: storeBinaryValue(change.bytes),
           updatedAt: now,
         } satisfies StoredRepoFile);
         metadataStore.put({

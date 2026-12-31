@@ -1,10 +1,8 @@
 import {
-  createBrowserRepository,
   DirectoryHandleStore,
   FileSystemFolderRepository,
   IndexedDbRepository,
   LocalFilesRepository,
-  OpfsRepository,
   SnapshotFolderRepository,
   ensureHandlePermission,
   pickLocalDirectory,
@@ -12,7 +10,6 @@ import {
   supportsDirectoryPicker,
   supportsOpenFilePicker,
   type FsFileHandle,
-  type OpfsDirectoryProvider,
   type RepositoryBackend,
   type RepositoryKind,
 } from "@musicociel/repository";
@@ -64,7 +61,7 @@ function makeFolderId(name: string): string {
 }
 
 export class LocalRepositoryManager {
-  private browserLibrary: OpfsRepository | IndexedDbRepository;
+  private readonly browserLibrary: IndexedDbRepository;
   private readonly openedFiles: LocalFilesRepository;
   private readonly folders = new Map<
     string,
@@ -75,29 +72,10 @@ export class LocalRepositoryManager {
   >();
   private readonly handleStore: DirectoryHandleStore;
   private readonly listeners = new Set<() => void>();
-  private readonly browserOptions: {
-    dbName?: string;
-    preferOpfs?: boolean;
-    getDirectory?: OpfsDirectoryProvider;
-  };
   private initialized = false;
   private initPromise?: Promise<void>;
 
-  constructor(options?: {
-    dbName?: string;
-    handleDbName?: string;
-    preferOpfs?: boolean;
-    getDirectory?: OpfsDirectoryProvider;
-  }) {
-    this.browserOptions = {
-      ...(options?.dbName !== undefined ? { dbName: options.dbName } : {}),
-      ...(options?.preferOpfs !== undefined
-        ? { preferOpfs: options.preferOpfs }
-        : {}),
-      ...(options?.getDirectory !== undefined
-        ? { getDirectory: options.getDirectory }
-        : {}),
-    };
+  constructor(options?: { dbName?: string; handleDbName?: string }) {
     this.browserLibrary = new IndexedDbRepository(
       BROWSER_LOCAL_LIBRARY_ID,
       "Local",
@@ -132,25 +110,6 @@ export class LocalRepositoryManager {
   }
 
   private async initializeAll(): Promise<void> {
-    try {
-      this.browserLibrary = await createBrowserRepository(
-        BROWSER_LOCAL_LIBRARY_ID,
-        "Local",
-        {
-          ...(this.browserOptions.dbName !== undefined
-            ? { indexedDbName: this.browserOptions.dbName }
-            : {}),
-          ...(this.browserOptions.preferOpfs !== undefined
-            ? { preferOpfs: this.browserOptions.preferOpfs }
-            : {}),
-          ...(this.browserOptions.getDirectory !== undefined
-            ? { getDirectory: this.browserOptions.getDirectory }
-            : {}),
-        },
-      );
-    } catch {
-      // Keep the default IndexedDB repository fallback.
-    }
     await this.loadPersistedFolders();
   }
 
@@ -193,7 +152,7 @@ export class LocalRepositoryManager {
     return this.folders.get(id)?.backend;
   }
 
-  getBrowserLibrary(): OpfsRepository | IndexedDbRepository {
+  getBrowserLibrary(): IndexedDbRepository {
     return this.browserLibrary;
   }
 
