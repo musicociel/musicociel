@@ -612,7 +612,7 @@
                           {formatSongKey(entry.song.key)}
                         </span>
                       {/if}
-                      <span class="min-w-0 flex-1 truncate">
+                      <span class="min-w-0 truncate">
                         {#if usefulSongTitle(entry.path, entry.song.title)}
                           <span
                             class="font-medium text-neutral-600 dark:text-neutral-300"
@@ -631,7 +631,7 @@
                         hasLyrics={entry.song.hasLyrics}
                         hasChords={entry.song.hasChords}
                         hasScore={entry.song.hasScore}
-                        size={12}
+                        size={14}
                       />
                     {:else if entry.kind === "arrangement"}
                       <span class="shrink-0 font-medium">

@@ -130,6 +130,18 @@ test("library browsing uses indexed metadata and arrangement classification", as
   await expect(scoreRow.getByText("E2E Ensemble")).toBeVisible();
   await expect(scoreRow.getByTitle("Has a score")).toBeVisible();
   await expect(scoreRow.getByTitle("Has lyrics")).toHaveCount(0);
+  const browseMetadataBox = await scoreRow
+    .locator(".min-w-0.truncate")
+    .first()
+    .boundingBox();
+  const browseIconBox = await scoreRow
+    .getByTitle("Has guitar chords")
+    .boundingBox();
+  const browseIconGap =
+    browseIconBox!.x - (browseMetadataBox!.x + browseMetadataBox!.width);
+  expect(browseIconGap).toBeGreaterThanOrEqual(0);
+  expect(browseIconGap).toBeLessThan(24);
+  expect(browseIconBox!.width).toBeGreaterThanOrEqual(13.5);
 
   const openSongRow = row(page, "opensong.xml");
   await expect(openSongRow).toContainText("Lantern Way");

@@ -14,30 +14,30 @@
     hasLyrics = false,
     hasChords = false,
     hasScore = false,
-    size = 13,
+    size = 15,
     class: className = "",
   }: Props = $props();
 </script>
 
 {#if hasLyrics || hasChords || hasScore}
   <span
-    class={`inline-flex shrink-0 items-center gap-1 text-neutral-500 dark:text-neutral-400 ${className}`}
+    class={`inline-flex shrink-0 items-center gap-1 text-neutral-600 dark:text-neutral-300 ${className}`}
   >
     {#if hasLyrics}
       <span class="inline-flex" title={m.songHasLyrics()}>
-        <MicVocal {size} aria-hidden="true" />
+        <MicVocal {size} strokeWidth={2.2} aria-hidden="true" />
         <span class="sr-only">{m.songHasLyrics()}</span>
       </span>
     {/if}
     {#if hasChords}
       <span class="inline-flex" title={m.songHasChords()}>
-        <Guitar {size} aria-hidden="true" />
+        <Guitar {size} strokeWidth={2.2} aria-hidden="true" />
         <span class="sr-only">{m.songHasChords()}</span>
       </span>
     {/if}
     {#if hasScore}
       <span class="inline-flex" title={m.songHasScore()}>
-        <FileMusic {size} aria-hidden="true" />
+        <FileMusic {size} strokeWidth={2.2} aria-hidden="true" />
         <span class="sr-only">{m.songHasScore()}</span>
       </span>
     {/if}

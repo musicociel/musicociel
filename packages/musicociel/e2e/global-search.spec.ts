@@ -50,8 +50,18 @@ test("home shows proactive preparation progress and search results expose song m
     await expect(scoreRow.getByText(/Key\s+C/u)).toBeVisible();
     await expect(scoreRow.getByText("E2E Ensemble")).toBeVisible();
     await expect(scoreRow.getByTitle("Has a score")).toBeVisible();
-    await expect(scoreRow.getByTitle("Has guitar chords")).toBeVisible();
+    const chordsIcon = scoreRow.getByTitle("Has guitar chords");
+    await expect(chordsIcon).toBeVisible();
     await expect(scoreRow.getByTitle("Has lyrics")).toHaveCount(0);
+    const searchTitleBox = await scoreRow
+      .getByText("Instrumental Chords", { exact: true })
+      .boundingBox();
+    const searchIconBox = await chordsIcon.boundingBox();
+    const searchIconGap =
+      searchIconBox!.x - (searchTitleBox!.x + searchTitleBox!.width);
+    expect(searchIconGap).toBeGreaterThanOrEqual(0);
+    expect(searchIconGap).toBeLessThan(24);
+    expect(searchIconBox!.width).toBeGreaterThanOrEqual(14);
   } finally {
     releaseDownloads();
     await page.unroute("**/api/libraries/e2e/at/**");
