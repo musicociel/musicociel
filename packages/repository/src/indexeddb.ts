@@ -16,6 +16,14 @@ interface StoredRepoFile {
   updatedAt: number;
 }
 
+interface StoredRepoFileMetadata {
+  key: string;
+  repoId: string;
+  path: string;
+  size: number;
+  updatedAt: number;
+}
+
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -76,11 +84,14 @@ export class IndexedDbRepository implements RepositoryBackend {
         reject(new Error("IndexedDB is unavailable"));
         return;
       }
-      const request = indexedDB.open(databaseName, 1);
+      const request = indexedDB.open(databaseName, 2);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("files")) {
           db.createObjectStore("files", { keyPath: "key" });
+        }
+        if (!db.objectStoreNames.contains("fileMetadata")) {
+          db.createObjectStore("fileMetadata", { keyPath: "key" });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -97,16 +108,50 @@ export class IndexedDbRepository implements RepositoryBackend {
 
   async list(): Promise<RepositoryEntry[]> {
     const db = await this.databasePromise;
-    const tx = db.transaction("files", "readonly");
-    const records = (await runTx(
-      tx,
-      tx.objectStore("files").getAll(),
-    )) as StoredRepoFile[];
-    return records
-      .filter((record) => record.repoId === this.id)
+    const prefix = `${this.id}\0`;
+    const metadataTx = db.transaction(["files", "fileMetadata"], "readonly");
+    const fileKeysRequest = metadataTx.objectStore("files").getAllKeys();
+    const metadataRequest = metadataTx.objectStore("fileMetadata").getAll();
+    const [fileKeys, stored] = await Promise.all([
+      requestResult(fileKeysRequest),
+      requestResult(metadataRequest),
+      transactionComplete(metadataTx),
+    ]);
+    const metadata = new Map(
+      (stored as StoredRepoFileMetadata[])
+        .filter((record) => record.repoId === this.id)
+        .map((record) => [record.key, record] as const),
+    );
+    const legacyKeys = fileKeys.filter(
+      (key): key is string =>
+        typeof key === "string" && key.startsWith(prefix) && !metadata.has(key),
+    );
+    if (legacyKeys.length) {
+      const backfillTx = db.transaction(["files", "fileMetadata"], "readwrite");
+      const fileStore = backfillTx.objectStore("files");
+      const metadataStore = backfillTx.objectStore("fileMetadata");
+      for (const key of legacyKeys) {
+        const request = fileStore.get(key);
+        request.onsuccess = () => {
+          const file = request.result as StoredRepoFile | undefined;
+          if (!file) return;
+          const record = {
+            key,
+            repoId: file.repoId,
+            path: file.path,
+            size: file.bytes.byteLength,
+            updatedAt: file.updatedAt,
+          } satisfies StoredRepoFileMetadata;
+          metadata.set(key, record);
+          metadataStore.put(record);
+        };
+      }
+      await transactionComplete(backfillTx);
+    }
+    return [...metadata.values()]
       .map((record) => ({
         path: record.path,
-        size: record.bytes.byteLength,
+        size: record.size,
         lastModified: record.updatedAt,
       }))
       .sort((a, b) => a.path.localeCompare(b.path));
@@ -150,20 +195,30 @@ export class IndexedDbRepository implements RepositoryBackend {
           },
     );
     const db = await this.databasePromise;
-    const tx = db.transaction("files", "readwrite");
+    const tx = db.transaction(["files", "fileMetadata"], "readwrite");
     const store = tx.objectStore("files");
+    const metadataStore = tx.objectStore("fileMetadata");
     const now = Date.now();
     for (const change of normalized) {
+      const key = this.fileKey(change.path);
       if ("delete" in change) {
-        store.delete(this.fileKey(change.path));
+        store.delete(key);
+        metadataStore.delete(key);
       } else {
         store.put({
-          key: this.fileKey(change.path),
+          key,
           repoId: this.id,
           path: change.path,
           bytes: change.bytes,
           updatedAt: now,
         } satisfies StoredRepoFile);
+        metadataStore.put({
+          key,
+          repoId: this.id,
+          path: change.path,
+          size: change.bytes.byteLength,
+          updatedAt: now,
+        } satisfies StoredRepoFileMetadata);
       }
     }
     await transactionComplete(tx);

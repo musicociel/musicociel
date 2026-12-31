@@ -1783,24 +1783,28 @@ describe("client helpers", () => {
       "choir",
       "title.cho",
       "a".repeat(40),
+      "hash",
       "{title: Église du matin}\n{artist: Choir}\n{key: G}\nAmazing grace",
     );
     const artistMatch = extractGlobalSearchSong(
       "choir",
       "artist.cho",
       "b".repeat(40),
+      "hash",
       "{title: Morning song}\n{artist: Église}\nMorning song lyrics",
     );
     const filenameMatch = extractGlobalSearchSong(
       "choir",
       "Eglise-song.cho",
       "c".repeat(40),
+      "hash",
       "{title: Other hymn}\nOther hymn lyrics",
     );
     const lyricMatch = extractGlobalSearchSong(
       "choir",
       "lyrics.cho",
       "d".repeat(40),
+      "hash",
       "{title: Other song}\nÉglise in the lyrics",
     );
 
@@ -1825,13 +1829,14 @@ describe("client helpers", () => {
       "choir",
       "songs/broken_song.opensong",
       "e".repeat(40),
+      "hash",
       "<song><lyrics>unfinished",
     );
 
     expect(malformed).toMatchObject({
       title: "broken song",
       firstLyricLine: "",
-      lyrics: "",
+      searchLyrics: "",
     });
     expect(searchGlobalSongs([malformed], "broken song")).toEqual([malformed]);
   });
@@ -1841,11 +1846,12 @@ describe("client helpers", () => {
       "choir",
       "literal-brackets.cho",
       "f".repeat(40),
+      "hash",
       "Say \\[softly\\] now",
     );
 
     expect(song.firstLyricLine).toBe("Say [softly] now");
-    expect(song.lyrics).toBe("Say [softly] now");
+    expect(song.searchLyrics).toBe("say [softly] now");
   });
 
   it("excludes grid and tab content from global lyric search", () => {
@@ -1853,6 +1859,7 @@ describe("client helpers", () => {
       "choir",
       "sections.cho",
       "e".repeat(40),
+      "hash",
       [
         "{title: Section scan}",
         "{start_of_grid}",
@@ -1869,7 +1876,7 @@ describe("client helpers", () => {
     );
 
     expect(song.firstLyricLine).toBe("First sung line");
-    expect(song.lyrics).toBe("First sung line Second sung line");
+    expect(song.searchLyrics).toBe("first sung line second sung line");
     expect(searchGlobalSongs([song], "gridonlytoken")).toEqual([]);
     expect(searchGlobalSongs([song], "tabonlytoken")).toEqual([]);
   });

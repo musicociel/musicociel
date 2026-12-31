@@ -179,7 +179,10 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
   await page.getByRole("button", { name: "Add song", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
   await search.getByRole("searchbox").fill("Remote Choice");
-  const addToPlan = search.getByRole("button", { name: "Add to plan" });
+  const addToPlan = search
+    .locator("li")
+    .filter({ hasText: "Remote Choice Song" })
+    .getByRole("button", { name: "Add to plan" });
   await expect(addToPlan).toBeVisible();
   await addToPlan.click();
   await expect(search).toHaveCount(0);

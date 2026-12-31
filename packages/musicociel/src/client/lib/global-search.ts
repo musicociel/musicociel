@@ -21,13 +21,15 @@ export interface GlobalSearchSong {
   library: string;
   path: string;
   commit: string;
-  bytes: Uint8Array;
-  source: string;
+  contentHash: string;
   title: string;
   artist?: string;
   key?: string;
   firstLyricLine: string;
-  lyrics: string;
+  searchTitle: string;
+  searchArtist: string;
+  searchPath: string;
+  searchLyrics: string;
 }
 
 export function globalSearchResultPage<T>(
@@ -41,12 +43,16 @@ export function nextGlobalSearchResultLimit(current: number): number {
   return current + GLOBAL_SEARCH_PAGE_SIZE;
 }
 
+function normalizePathForSearch(path: string): string {
+  return normalizeSearch(`${path} ${path.split("/").at(-1) ?? ""}`);
+}
+
 export function extractGlobalSearchSong(
   library: string,
   path: string,
   commit: string,
+  contentHash: string,
   text: string,
-  bytes = new TextEncoder().encode(text),
 ): GlobalSearchSong {
   let details: ReturnType<typeof metadata> = {};
   let lyricLines: string[] = [];
@@ -77,17 +83,21 @@ export function extractGlobalSearchSong(
     details = {};
     lyricLines = [];
   }
+  const title = details.title?.trim() || songTitleFromPath(path);
+  const artist = details.artist?.trim();
   return {
     library,
     path,
     commit,
-    bytes: new Uint8Array(bytes),
-    source: text,
-    title: details.title?.trim() || songTitleFromPath(path),
-    ...(details.artist?.trim() ? { artist: details.artist.trim() } : {}),
+    contentHash,
+    title,
+    ...(artist ? { artist } : {}),
     ...(details.key?.trim() ? { key: details.key.trim() } : {}),
     firstLyricLine: lyricLines[0] ?? "",
-    lyrics: lyricLines.join(" "),
+    searchTitle: normalizeSearch(title),
+    searchArtist: normalizeSearch(artist ?? ""),
+    searchPath: normalizePathForSearch(path),
+    searchLyrics: normalizeSearch(lyricLines.join(" ")),
   };
 }
 
@@ -95,11 +105,17 @@ export function globalSearchQueryMatchesLyrics(
   song: GlobalSearchSong,
   query: string,
 ): boolean {
-  const lyrics = normalizeSearch(song.lyrics);
   return normalizeSearch(query)
     .split(/\s+/u)
     .filter(Boolean)
-    .some((term) => lyrics.includes(term));
+    .some((term) => song.searchLyrics.includes(term));
+}
+
+function globalSearchTermRank(song: GlobalSearchSong, term: string): number {
+  if (song.searchTitle.includes(term)) return 0;
+  if (song.searchArtist.includes(term)) return 1;
+  if (song.searchPath.includes(term)) return 2;
+  return song.searchLyrics.includes(term) ? 3 : 4;
 }
 
 export function searchGlobalSongs(
@@ -108,23 +124,25 @@ export function searchGlobalSongs(
 ): GlobalSearchSong[] {
   const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
   if (!terms.length) return songs;
-  const ranked = songs.flatMap((song, index) => {
-    const fields = [
-      normalizeSearch(song.title),
-      normalizeSearch(song.artist ?? ""),
-      normalizeSearch(`${song.path} ${song.path.split("/").at(-1) ?? ""}`),
-      normalizeSearch(song.lyrics),
-    ];
-    if (!terms.every((term) => fields.some((field) => field.includes(term))))
-      return [];
-    const score = Math.max(
-      ...terms.map((term) => {
-        const rank = fields.findIndex((field) => field.includes(term));
-        return rank < 0 ? fields.length : rank;
-      }),
-    );
-    return [{ song, index, score }];
-  });
+  const ranked: Array<{
+    song: GlobalSearchSong;
+    index: number;
+    score: number;
+  }> = [];
+  for (let index = 0; index < songs.length; index += 1) {
+    const song = songs[index]!;
+    let score = 0;
+    let matches = true;
+    for (const term of terms) {
+      const rank = globalSearchTermRank(song, term);
+      if (rank === 4) {
+        matches = false;
+        break;
+      }
+      score = Math.max(score, rank);
+    }
+    if (matches) ranked.push({ song, index, score });
+  }
   return ranked
     .sort((left, right) => left.score - right.score || left.index - right.index)
     .map(({ song }) => song);
@@ -134,6 +152,20 @@ export interface GlobalSearchSetlist {
   library: string;
   path: string;
   title: string;
+  searchText: string;
+}
+
+export function makeGlobalSearchSetlist(
+  library: string,
+  path: string,
+  title: string,
+): GlobalSearchSetlist {
+  return {
+    library,
+    path,
+    title,
+    searchText: normalizeSearch(`${title} ${path}`),
+  };
 }
 
 export function searchGlobalSetlists(
@@ -141,8 +173,7 @@ export function searchGlobalSetlists(
   query: string,
 ): GlobalSearchSetlist[] {
   const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
-  return setlists.filter((setlist) => {
-    const haystack = normalizeSearch(`${setlist.title} ${setlist.path}`);
-    return terms.every((term) => haystack.includes(term));
-  });
+  return setlists.filter((setlist) =>
+    terms.every((term) => setlist.searchText.includes(term)),
+  );
 }

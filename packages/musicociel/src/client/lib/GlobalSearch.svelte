@@ -110,13 +110,13 @@
   let currentSessionLiveEntryId = $state<string | undefined>();
   let currentSessionPlanLoaded = $state(false);
   const songs = $derived(globalSearchIndex.songs);
-  let debouncedQuery = $state($globalSearchQuery);
+  const searchQuery = $derived($globalSearchQuery);
   let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
   let sessionPlanGeneration = 0;
-  const results = $derived(searchGlobalSongs(songs, debouncedQuery));
+  const results = $derived(searchGlobalSongs(songs, searchQuery));
   const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
   const setlistResults = $derived(
-    searchGlobalSetlists(globalSearchIndex.setlists, debouncedQuery),
+    searchGlobalSetlists(globalSearchIndex.setlists, searchQuery),
   );
   const visibleSetlists = $derived(
     globalSearchResultPage(setlistResults, resultLimit),
@@ -193,12 +193,8 @@
   }
 
   $effect(() => {
-    const currentQuery = $globalSearchQuery;
+    void $globalSearchQuery;
     resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
-    const timeout = setTimeout(() => {
-      debouncedQuery = currentQuery;
-    }, 100);
-    return () => clearTimeout(timeout);
   });
 
   $effect(() => {
@@ -533,7 +529,7 @@
                     song.artist,
                     song.key ? formatSongKey(song.key) : "",
                     `${song.library} · ${song.path}`,
-                    globalSearchQueryMatchesLyrics(song, debouncedQuery)
+                    globalSearchQueryMatchesLyrics(song, searchQuery)
                       ? song.firstLyricLine
                       : "",
                   ]

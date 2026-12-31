@@ -1,6 +1,9 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { searchGlobalSetlists } from "../src/client/lib/global-search.js";
+import {
+  makeGlobalSearchSetlist,
+  searchGlobalSetlists,
+} from "../src/client/lib/global-search.js";
 import {
   fileKind,
   filesAt,
@@ -67,8 +70,8 @@ describe("library files", () => {
 
 describe("setlist search", () => {
   const setlists = [
-    { library: "band", path: "setlists/a.musicociel", title: "Été show" },
-    { library: "band", path: "setlists/b.musicociel", title: "Rehearsal" },
+    makeGlobalSearchSetlist("band", "setlists/a.musicociel", "Été show"),
+    makeGlobalSearchSetlist("band", "setlists/b.musicociel", "Rehearsal"),
   ];
 
   it("matches every term against title and path without accents", () => {

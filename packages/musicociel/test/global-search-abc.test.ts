@@ -7,6 +7,7 @@ describe("extractGlobalSearchSong with ABC", () => {
       "e2e",
       "tune.abc",
       "commit",
+      "hash",
       "X:1\nT:ABC Title\nC:ABC Composer\nK:G\nG4 |\nw:Al-le-lu-ia\n",
     );
 
@@ -15,7 +16,7 @@ describe("extractGlobalSearchSong with ABC", () => {
       artist: "ABC Composer",
       key: "G",
       firstLyricLine: "Alleluia",
-      lyrics: "Alleluia",
+      searchLyrics: "alleluia",
     });
   });
 });
@@ -26,6 +27,7 @@ describe("extractGlobalSearchSong with NWCTXT", () => {
       "e2e",
       "tune.nwctxt",
       "commit",
+      "hash",
       `!NoteWorthyComposer(2.751)
 |SongInfo|Title:"NWCTXT Title"|Author:"NWCTXT Composer"
 |AddStaff
@@ -46,7 +48,7 @@ describe("extractGlobalSearchSong with NWCTXT", () => {
       artist: "NWCTXT Composer",
       key: "G",
       firstLyricLine: "Alleluia",
-      lyrics: "Alleluia",
+      searchLyrics: "alleluia",
     });
   });
 });

@@ -6,29 +6,25 @@ import {
   type LibraryHead,
 } from "#lib/api";
 import { connectivityState } from "#lib/connectivity.svelte";
+import type { GlobalSearchSetlist, GlobalSearchSong } from "#lib/global-search";
 import {
-  extractGlobalSearchSong,
-  type GlobalSearchSetlist,
-  type GlobalSearchSong,
-} from "#lib/global-search";
-import {
-  readLibraryCache,
-  scanRepository,
-  syncLibraryPublication,
-} from "#lib/library";
+  emptySearchIndexLibrary,
+  updateSearchIndexFiles,
+  type SearchIndexInputFile,
+  type SearchIndexLibraryData,
+} from "#lib/global-search-indexer";
+import { GlobalSearchIndexStore } from "#lib/global-search-store";
+import { syncLibraryPublication } from "#lib/library";
 import {
   localRepositories,
   type LocalLibraryDescriptor,
 } from "#lib/local-repositories";
+import { LOCAL_SONG_COMMIT } from "#lib/local-sessions";
 import { isLibraryEnabled } from "#lib/library-availability.svelte";
 import { BrowserPublicationStore } from "#lib/storage";
+import { sha256 } from "@musicociel/publication/client";
 
-interface IndexedLibrary {
-  syncedHead?: string;
-  songs: GlobalSearchSong[];
-  setlists: GlobalSearchSetlist[];
-  complete: boolean;
-}
+type IndexedLibrary = SearchIndexLibraryData;
 
 let libraries: Record<string, IndexedLibrary> = {};
 let indexedSongs = $state.raw<GlobalSearchSong[]>([]);
@@ -44,6 +40,8 @@ let loading = $state(false);
 let cacheUnavailable = $state(false);
 let refreshing: Promise<void> | undefined;
 let refreshAgain = false;
+
+const persistentIndex = new GlobalSearchIndexStore();
 
 export const globalSearchIndex = {
   get songs() {
@@ -63,8 +61,21 @@ export const globalSearchIndex = {
   },
 };
 
-function songKey(path: string, commit: string) {
-  return `${path}\n${commit}`;
+async function existingIndex(
+  library: string,
+): Promise<IndexedLibrary | undefined> {
+  if (Object.hasOwn(libraries, library)) return libraries[library];
+  return await persistentIndex.load(library).catch(() => undefined);
+}
+
+async function saveIndex(
+  library: string,
+  previous: IndexedLibrary | undefined,
+  next: IndexedLibrary,
+): Promise<void> {
+  await persistentIndex
+    .save(library, previous ?? emptySearchIndexLibrary(), next)
+    .catch(() => {});
 }
 
 async function indexLibrary(
@@ -72,114 +83,127 @@ async function indexLibrary(
   sync: boolean,
   headIsCurrent: boolean,
 ): Promise<IndexedLibrary> {
-  const previous = Object.hasOwn(libraries, library.name)
-    ? libraries[library.name]
-    : undefined;
+  const previous = await existingIndex(library.name);
+  if (!sync && previous?.complete) return previous;
   if (
     headIsCurrent &&
     previous?.complete &&
     previous.syncedHead === library.head
   )
     return previous;
-  const parsed = new Map(
-    previous?.songs.map((song) => [songKey(song.path, song.commit), song]),
-  );
+
   const store = new BrowserPublicationStore(library.name);
   try {
-    const synced =
-      sync &&
-      (await syncLibraryPublication(
-        library,
-        store,
-        location.origin,
-        browserFetch,
-      ).then(
-        () => true,
-        () => false,
-      ));
-    const cached = await readLibraryCache(store);
-    let complete = true;
-    const extracted = await Promise.all(
-      cached.songs.map(async (item) => {
-        const file = await store.get(item.path);
-        if (!file?.version) {
-          complete = false;
-          return [];
-        }
-        const reused = parsed.get(songKey(item.path, file.version));
-        if (reused) return [reused];
-        try {
-          return [
-            extractGlobalSearchSong(
-              library.name,
-              item.path,
-              file.version,
-              new TextDecoder().decode(file.bytes),
-              file.bytes,
-            ),
-          ];
-        } catch {
-          return [];
-        }
-      }),
-    );
-    return {
-      ...(synced ? { syncedHead: library.head } : {}),
-      songs: extracted.flat(),
-      setlists: cached.setlists.map((setlist) => ({
-        library: library.name,
-        ...setlist,
-      })),
-      complete,
-    };
+    let synced = false;
+    if (sync) {
+      try {
+        await syncLibraryPublication(
+          library,
+          store,
+          location.origin,
+          browserFetch,
+        );
+        synced = true;
+      } catch {
+        if (previous) return previous;
+      }
+    }
+    const metadata = await store.listMetadata();
+    const files: SearchIndexInputFile[] = metadata.map((file) => ({
+      path: file.path,
+      fingerprint: `sha256:${file.sha256 || library.head}`,
+      ...(file.sha256 ? { contentHash: file.sha256 } : {}),
+      ...(file.version ? { commit: file.version } : {}),
+    }));
+    const updated = await updateSearchIndexFiles({
+      library: library.name,
+      commit: library.head,
+      files,
+      existing: previous ?? emptySearchIndexLibrary(),
+      readMany: async (paths) => {
+        const contents = await store.getMany(paths);
+        return new Map(
+          [...contents].map(([path, file]) => [path, file.bytes] as const),
+        );
+      },
+    });
+    const next: IndexedLibrary = { ...updated.data };
+    if (synced) next.syncedHead = library.head;
+    if (sync && !synced && !previous) next.complete = false;
+    await saveIndex(library.name, previous, next);
+    return next;
   } catch {
-    return {
-      songs: previous?.songs ?? [],
-      setlists: previous?.setlists ?? [],
-      complete: false,
-    };
+    return previous ?? emptySearchIndexLibrary();
   } finally {
     await store.close().catch(() => {});
   }
+}
+
+async function localInputFiles(
+  descriptor: LocalLibraryDescriptor,
+): Promise<SearchIndexInputFile[]> {
+  const entries = await descriptor.backend.list();
+  const result: Array<SearchIndexInputFile | undefined> = entries.map(
+    (entry) =>
+      entry.size !== undefined && entry.lastModified !== undefined
+        ? {
+            path: entry.path,
+            fingerprint: `meta:${entry.size}:${entry.lastModified}`,
+          }
+        : undefined,
+  );
+  let next = 0;
+  const unreadableFingerprint = `unreadable:${Date.now()}`;
+  const missing = entries
+    .map((entry, index) => ({ entry, index }))
+    .filter((_, index) => result[index] === undefined);
+  async function worker(): Promise<void> {
+    while (next < missing.length) {
+      const item = missing[next]!;
+      next += 1;
+      try {
+        const bytes = await descriptor.backend.read(item.entry.path);
+        const contentHash = sha256(bytes);
+        result[item.index] = {
+          path: item.entry.path,
+          fingerprint: `sha256:${contentHash}`,
+          contentHash,
+        };
+      } catch {
+        result[item.index] = {
+          path: item.entry.path,
+          fingerprint: `${unreadableFingerprint}:${item.entry.path}`,
+        };
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(6, missing.length) }, () => worker()),
+  );
+  return result.flatMap((file, index) =>
+    file ? [file] : [{ path: entries[index]!.path, fingerprint: "unknown" }],
+  );
 }
 
 async function indexLocalLibrary(
   descriptor: LocalLibraryDescriptor,
 ): Promise<IndexedLibrary> {
   if (descriptor.permissionNeeded)
-    return { songs: [], setlists: [], complete: true };
+    return { ...emptySearchIndexLibrary(), complete: true };
+  const previous = await existingIndex(descriptor.id);
   try {
-    const scanned = await scanRepository(descriptor.backend);
-    const extracted = await Promise.all(
-      scanned.songs.map(async (item) => {
-        try {
-          const rawBytes = await descriptor.backend.read(item.path);
-          const bytes = new Uint8Array(rawBytes.byteLength);
-          bytes.set(rawBytes);
-          return [
-            extractGlobalSearchSong(
-              descriptor.id,
-              item.path,
-              "local",
-              new TextDecoder().decode(bytes),
-              bytes,
-            ),
-          ];
-        } catch {
-          return [];
-        }
-      }),
-    );
-    return {
-      songs: extracted.flat(),
-      setlists: scanned.setlists.map((setlist) => ({
-        library: descriptor.id,
-        ...setlist,
-      })),
-      complete: true,
-    };
+    const files = await localInputFiles(descriptor);
+    const updated = await updateSearchIndexFiles({
+      library: descriptor.id,
+      commit: LOCAL_SONG_COMMIT,
+      files,
+      existing: previous ?? emptySearchIndexLibrary(),
+      read: (path) => descriptor.backend.read(path),
+    });
+    await saveIndex(descriptor.id, previous, updated.data);
+    return updated.data;
   } catch {
-    return { songs: [], setlists: [], complete: false };
+    return previous ?? emptySearchIndexLibrary();
   }
 }
 
@@ -235,11 +259,10 @@ async function indexLibraries(
 async function refresh() {
   loading = true;
   try {
-    if (!Object.keys(libraries).length) {
-      const local = cachedLibraries().libraries;
-      if (local.length) await indexLibraries(local, false);
-    }
-    const result = await loadLibraries(browserFetch);
+    const librariesPromise = loadLibraries(browserFetch);
+    if (!Object.keys(libraries).length)
+      await indexLibraries(cachedLibraries().libraries, false);
+    const result = await librariesPromise;
     if (result.reachable) connectivityState.server = "online";
     await indexLibraries(result.libraries, true, result.reachable);
     if (result.error && !result.libraries.length) {

@@ -201,6 +201,41 @@ describe("IndexedDbRepository", () => {
     await repoA.close();
     await repoB.close();
   });
+
+  it("opens legacy databases and backfills file metadata", async () => {
+    const dbName = `test-idb-legacy-${Date.now()}-${Math.random()}`;
+    const bytes = new TextEncoder().encode("{title: Legacy}\n");
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const legacyDb = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(dbName, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("files", { keyPath: "key" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = legacyDb.transaction("files", "readwrite");
+      tx.objectStore("files").put({
+        key: "local\0legacy.cho",
+        repoId: "local",
+        path: "legacy.cho",
+        bytes: copy.buffer,
+        updatedAt: 123,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    legacyDb.close();
+
+    const repo = new IndexedDbRepository("local", "Local", dbName);
+    expect(await repo.list()).toEqual([
+      { path: "legacy.cho", size: bytes.byteLength, lastModified: 123 },
+    ]);
+    expect(await repo.readText("legacy.cho")).toBe("{title: Legacy}\n");
+    await repo.close();
+  });
 });
 
 describe("FileSystemFolderRepository", () => {

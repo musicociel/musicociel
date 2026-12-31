@@ -152,6 +152,7 @@
     viewedEntryAfterLiveChange,
   } from "#lib/session-state";
   import type { GlobalSearchSong } from "#lib/global-search";
+  import { readGlobalSearchSongBytes } from "#lib/global-search-content";
   import type {
     PendingSessionPlanEdit,
     SessionEntryViewSettings,
@@ -1489,33 +1490,34 @@
     );
     if (!actions.addToPlan || (makeCurrentNow && !actions.addAndMakeCurrent))
       return;
-    localSongTexts[songTextKey(song.library, song.path)] =
-      new TextDecoder().decode(song.bytes);
+    const bytes = await readGlobalSearchSongBytes(song);
+    const source = new TextDecoder().decode(bytes);
     if (!isLocalLibraryId(song.library)) {
       try {
         await cachePinnedSongSource(
           song.path,
           song.commit,
-          song.bytes,
+          bytes,
           storeFor(song.library),
         );
       } catch (cause) {
         console.warn("Could not cache added session song", cause);
       }
     }
+    localSongTexts[songTextKey(song.library, song.path)] = source;
     const id =
       globalThis.crypto?.randomUUID?.() ??
       `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let entry: SessionPlanEntry;
     if (!isLocalSession && isLocalLibraryId(song.library)) {
-      const detectedFormat = songFormat(song.path, song.source);
+      const detectedFormat = songFormat(song.path, source);
       const type = inlineLeadsheetTypeForSongFormat(detectedFormat);
       const parsedMeta = metadata(
-        parseSongOrEmpty(song.path, song.source, type).song,
+        parseSongOrEmpty(song.path, source, type).song,
       );
       entry = {
         id,
-        leadsheet: { type, content: song.source },
+        leadsheet: { type, content: source },
         ...(song.title || parsedMeta.title
           ? { title: song.title || parsedMeta.title }
           : {}),
@@ -1532,7 +1534,7 @@
           path: song.path,
           commit: song.commit,
         },
-        song.source,
+        source,
       );
     }
     if (makeCurrentNow) makeCurrentAfterPlanEditEntryId = entry.id;

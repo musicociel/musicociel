@@ -209,6 +209,8 @@ export class RemoteRepository implements RepositoryBackend {
   async readAt(version: string, rawPath: string): Promise<Uint8Array> {
     const path = normalizeRepositoryPath(rawPath);
     return this.withStore(async (store) => {
+      const current = await store.get(path);
+      if (current?.version === version) return new Uint8Array(current.bytes);
       const cached = await store.getSnapshot(version, path);
       if (cached) return new Uint8Array(cached);
       const response = await this.fetcher(

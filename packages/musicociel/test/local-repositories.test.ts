@@ -345,6 +345,9 @@ describe("OpfsPublicationStore and RemoteRepository", () => {
     });
     expect(await onlineRepo.readText("versioned.cho")).toBe("versioned song");
     expect((await store.get("versioned.cho"))?.version).toBe(version);
+    expect(await offlineRepo.readAt(version, "versioned.cho")).toEqual(
+      new TextEncoder().encode("versioned song"),
+    );
 
     // 409 throws RepositoryConflictError
     const conflictRepo = new RemoteRepository("remote-lib", "remote-lib", {

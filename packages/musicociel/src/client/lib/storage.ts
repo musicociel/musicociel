@@ -132,6 +132,46 @@ export class IndexedDbPublicationStore implements PublicationStore {
       : undefined;
   }
 
+  async getMany(
+    paths: readonly string[],
+  ): Promise<Map<string, ClientPublicationFile>> {
+    const database = await this.databasePromise;
+    const transaction = database.transaction(
+      ["files", "fileMetadata"],
+      "readonly",
+    );
+    const files = new Map<string, StoredFile>();
+    const metadata = new Map<string, StoredFileMetadata>();
+    for (const path of paths) {
+      const fileRequest = transaction
+        .objectStore("files")
+        .get(this.fileKey(path));
+      fileRequest.onsuccess = () => {
+        const file = fileRequest.result as StoredFile | undefined;
+        if (file) files.set(path, file);
+      };
+      const metadataRequest = transaction
+        .objectStore("fileMetadata")
+        .get(this.fileKey(path));
+      metadataRequest.onsuccess = () => {
+        const record = metadataRequest.result as StoredFileMetadata | undefined;
+        if (record) metadata.set(path, record);
+      };
+    }
+    await transactionComplete(transaction);
+    const result = new Map<string, ClientPublicationFile>();
+    for (const [path, file] of files) {
+      const info = metadata.get(path);
+      if (!info) continue;
+      result.set(path, {
+        bytes: new Uint8Array(file.bytes),
+        sha256: info.sha256,
+        ...(info.version ? { version: info.version } : {}),
+      });
+    }
+    return result;
+  }
+
   async put(
     path: string,
     bytes: Uint8Array,
@@ -340,15 +380,17 @@ interface OpfsPublicationIndex {
   meta: Record<string, string>;
 }
 
+export interface ClientPublicationFile {
+  bytes: Uint8Array<ArrayBuffer>;
+  sha256: string;
+  version?: string;
+}
+
 export interface ClientPublicationStore extends PublicationStore {
-  get(path: string): Promise<
-    | {
-        bytes: Uint8Array<ArrayBuffer>;
-        sha256: string;
-        version?: string;
-      }
-    | undefined
-  >;
+  get(path: string): Promise<ClientPublicationFile | undefined>;
+  getMany?(
+    paths: readonly string[],
+  ): Promise<Map<string, ClientPublicationFile>>;
   getSnapshot(commit: string, path: string): Promise<Uint8Array | undefined>;
   putSnapshot(commit: string, path: string, bytes: Uint8Array): Promise<void>;
   close(): Promise<void>;
@@ -425,6 +467,40 @@ export class OpfsPublicationStore implements ClientPublicationStore {
       } catch {
         return undefined;
       }
+    });
+  }
+
+  async getMany(
+    paths: readonly string[],
+  ): Promise<Map<string, ClientPublicationFile>> {
+    return this.enqueue(async () => {
+      const index = await this.readIndex();
+      const result = new Map<string, ClientPublicationFile>();
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        while (next < paths.length) {
+          const path = paths[next]!;
+          next += 1;
+          const info = index.files[path];
+          if (!info) continue;
+          try {
+            const raw = await this.repo.read(this.filePath(path));
+            const bytes = new Uint8Array(raw.byteLength);
+            bytes.set(raw);
+            result.set(path, {
+              bytes,
+              sha256: info.sha256,
+              ...(info.version ? { version: info.version } : {}),
+            });
+          } catch {
+            // Missing files are omitted from the result.
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(6, paths.length) }, () => worker()),
+      );
+      return result;
     });
   }
 
@@ -608,6 +684,21 @@ export class BrowserPublicationStore implements ClientPublicationStore {
 
   async get(path: string) {
     return (await this.delegatePromise).get(path);
+  }
+
+  async getMany(
+    paths: readonly string[],
+  ): Promise<Map<string, ClientPublicationFile>> {
+    const delegate = await this.delegatePromise;
+    if (delegate.getMany) return delegate.getMany(paths);
+    const result = new Map<string, ClientPublicationFile>();
+    await Promise.all(
+      paths.map(async (path) => {
+        const file = await delegate.get(path);
+        if (file) result.set(path, file);
+      }),
+    );
+    return result;
   }
 
   async put(

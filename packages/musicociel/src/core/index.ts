@@ -5,11 +5,9 @@ import {
   metadata as chordProMetadata,
 } from "@musicociel/chordpro";
 import {
-  isSetlist,
   parseArrangement,
   parseSetlist,
   resolveReference,
-  type Arrangement,
 } from "@musicociel/format";
 import { parse as parseOpenSong, toChordPro } from "@musicociel/opensong";
 import { parse as parseNwctxtSong } from "nwctxt/parser";
@@ -326,57 +324,89 @@ function splitDirAndStem(path: string): { dir: string; stem: string } {
   return { dir, stem };
 }
 
+export type LibraryArrangementInspection = {
+  leadsheet?: string;
+  tracks?: unknown[];
+};
+
+export type LibraryFileInspection =
+  | { type: "song" }
+  | { type: "setlist"; title: string }
+  | { type: "arrangement"; arrangement: LibraryArrangementInspection }
+  | { type: "other" };
+
+export function isIndexableLibraryPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
+  return (
+    extension === setlistExtension ||
+    songFormat(path) !== undefined ||
+    extension === xmlExtension ||
+    isExtensionless(path)
+  );
+}
+
+export function inspectLibraryFile(
+  path: string,
+  text: string,
+): LibraryFileInspection {
+  const lower = path.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
+  if (extension === setlistExtension) {
+    try {
+      const setlist = parseSetlist(text);
+      return { type: "setlist", title: setlist.title };
+    } catch {
+      // Not a setlist: arrangements use the same extension.
+    }
+    try {
+      return { type: "arrangement", arrangement: parseArrangement(text) };
+    } catch {
+      return { type: "other" };
+    }
+  }
+  return isIndexableLibraryPath(path) && songFormat(path, text)
+    ? { type: "song" }
+    : { type: "other" };
+}
+
 export async function scanLibrary(
   library: LibraryScanSource,
 ): Promise<LibraryScan> {
   const songs: SongSummary[] = [];
   const songsByPath = new Map<string, SongSummary>();
   const setlists: string[] = [];
-  const arrangements: Array<{ path: string; arrangement: Arrangement }> = [];
+  const arrangements: Array<{
+    path: string;
+    arrangement: LibraryArrangementInspection;
+  }> = [];
 
   for (const file of library.files) {
-    const lower = file.path.toLowerCase();
-    const dot = lower.lastIndexOf(".");
-    const extension = dot > lower.lastIndexOf("/") ? lower.slice(dot) : "";
-    if (extension === setlistExtension) {
-      let text: string;
+    if (!isIndexableLibraryPath(file.path)) continue;
+    let text: string;
+    try {
+      text = await library.read(file.path);
+    } catch {
+      continue;
+    }
+    const inspected = inspectLibraryFile(file.path, text);
+    if (inspected.type === "setlist") {
+      setlists.push(file.path);
+    } else if (inspected.type === "arrangement") {
+      arrangements.push({
+        path: file.path,
+        arrangement: inspected.arrangement,
+      });
+    } else if (inspected.type === "song") {
       try {
-        text = await library.read(file.path);
+        const summary = extractSongMetadata(file.path, text);
+        songs.push(summary);
+        songsByPath.set(file.path, summary);
       } catch {
         continue;
       }
-      if (isSetlist(text)) {
-        try {
-          parseSetlist(text);
-          setlists.push(file.path);
-        } catch {
-          continue;
-        }
-      } else {
-        try {
-          arrangements.push({
-            path: file.path,
-            arrangement: parseArrangement(text),
-          });
-        } catch {
-          continue;
-        }
-      }
-      continue;
-    }
-    const potentialSong =
-      songFormat(file.path) !== undefined ||
-      extension === xmlExtension ||
-      isExtensionless(file.path);
-    if (!potentialSong) continue;
-    const text = await library.read(file.path);
-    if (!songFormat(file.path, text)) continue;
-    try {
-      const summary = extractSongMetadata(file.path, text);
-      songs.push(summary);
-      songsByPath.set(file.path, summary);
-    } catch {
-      continue;
     }
   }
 
