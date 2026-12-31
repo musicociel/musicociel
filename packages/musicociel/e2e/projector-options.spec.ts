@@ -121,7 +121,7 @@ test("projector options and paired displays follow live sessions", async ({
       display,
       `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
-    const continueLink = display.getByRole("button", {
+    const continueLink = display.getByRole("link", {
       name: "Continue",
       exact: true,
     });

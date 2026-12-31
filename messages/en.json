@@ -11,7 +11,6 @@
   "online": "Online",
   "sync": "Sync libraries",
   "syncing": "Syncing",
-  "syncThisLibrary": "Sync this library",
   "preparingSearch": "Preparing search",
   "preparingSearchProgress": "Preparing search — {done}/{total} files",
   "indexing": "Indexing",
@@ -572,5 +571,11 @@
   "spessasynthCore": "spessasynth_core",
   "generatedScoreEditHint": "The generated score cannot be clipped or deleted; use mute or the mixer controls instead.",
   "generatedScoreRenderError": "Could not generate the score audio",
-  "seekScorePlaybackPosition": "Seek to this position in the score"
+  "seekScorePlaybackPosition": "Seek to this position in the score",
+  "syncLibrary": "Sync",
+  "copyGitUrl": "Copy git URL",
+  "gitUrl": "Git URL",
+  "song": "Song",
+  "newSongInLibrary": "New song in {name}",
+  "newSetlistInLibrary": "New setlist in {name}"
 }

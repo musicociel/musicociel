@@ -13,32 +13,19 @@
   let { value = $bindable("ordinary"), disabled = false, t }: Props = $props();
 </script>
 
-<div class="grid gap-1.5">
-  <span class="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-    {t("level")}
+<label
+  class={`flex cursor-pointer items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100 ${disabled ? "opacity-60" : ""}`}
+>
+  <input
+    class="mt-1 h-4 w-4 accent-amber-600"
+    type="checkbox"
+    checked={value === "admin"}
+    {disabled}
+    onchange={(event) =>
+      (value = event.currentTarget.checked ? "admin" : "ordinary")}
+  />
+  <span class="grid gap-1">
+    <span class="font-semibold">{t("adminLevel")}</span>
+    <span class="text-xs leading-5">{t("adminLevelBypassesLocks")}</span>
   </span>
-  <div
-    class="flex flex-wrap rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800"
-    role="radiogroup"
-  >
-    {#each ["ordinary", "admin"] as level (level)}
-      <label
-        class={`flex-1 cursor-pointer rounded-md px-3 py-1.5 text-center text-xs font-medium ${
-          value === level
-            ? "bg-white text-neutral-950 shadow-sm dark:bg-neutral-950 dark:text-white"
-            : "text-neutral-600 dark:text-neutral-300"
-        } ${disabled ? "opacity-60" : ""}`}
-      >
-        <input
-          class="sr-only"
-          type="radio"
-          name="grant-level"
-          checked={value === level}
-          {disabled}
-          onchange={() => (value = level as "ordinary" | "admin")}
-        />
-        {level === "admin" ? t("adminLevel") : t("ordinary")}
-      </label>
-    {/each}
-  </div>
-</div>
+</label>

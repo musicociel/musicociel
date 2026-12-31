@@ -74,7 +74,7 @@ test("first-admin signup updates the persistent menu after Continue", async ({
   ).toBeVisible();
 
   const loadsBeforeContinue = documentLoads;
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("link", { name: "Continue", exact: true }).click();
   await expectAppUrl(page, appUrl(appOrigin, "/"));
   const moreButton = page.getByRole("button", { name: "More", exact: true });
   await moreButton.click();

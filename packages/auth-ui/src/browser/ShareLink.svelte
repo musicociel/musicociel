@@ -2,6 +2,7 @@
   import QRCode from "qrcode";
   import Button from "@musicociel/ui/Button.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
+  import { copyText, copyTextAvailable } from "@musicociel/ui/copy-text.js";
   import type { AuthUiMessages } from "./messages";
 
   interface Props {
@@ -17,42 +18,11 @@
   let { value, t, onCopied, onCopyFailed }: Props = $props();
   let qrDataUrl = $state("");
 
-  function legacyCopyAvailable(): boolean {
-    try {
-      return (
-        typeof document.execCommand === "function" &&
-        typeof document.queryCommandSupported === "function" &&
-        document.queryCommandSupported("copy")
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  let canCopy = $state(
-    typeof navigator !== "undefined" &&
-      typeof navigator.clipboard?.writeText === "function"
-      ? true
-      : typeof document !== "undefined" && legacyCopyAvailable(),
-  );
+  let canCopy = $state(copyTextAvailable());
 
   async function copy() {
     try {
-      if (typeof navigator.clipboard?.writeText === "function") {
-        await navigator.clipboard.writeText(value);
-      } else if (legacyCopyAvailable()) {
-        const textarea = document.createElement("textarea");
-        textarea.value = value;
-        textarea.style.position = "fixed";
-        textarea.style.opacity = "0";
-        document.body.append(textarea);
-        textarea.select();
-        const copied = document.execCommand("copy");
-        textarea.remove();
-        if (!copied) throw new Error("copy_failed");
-      } else {
-        throw new Error("copy_unavailable");
-      }
+      await copyText(value);
       onCopied?.();
     } catch {
       canCopy = false;

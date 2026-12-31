@@ -498,6 +498,8 @@ test("live song and slide controls update followers", async ({
     }
     await slideController.setViewportSize(desktopViewport);
 
+    await openSessionPanel(leader);
+    await expect(leader.locator(".plan-row").first()).toBeVisible();
     const originalPlanCount = await leader.locator(".plan-row").count();
     await addSongToSessionPlan(leader, "Swing Low");
     await expect(leader.locator(".plan-row")).toHaveCount(
@@ -1021,7 +1023,7 @@ test("the session header sync button follows the live song after browsing", asyn
   await page.keyboard.press("ArrowDown");
   await expect(syncButton).toHaveAttribute("aria-pressed", "false");
   await gotoApp(page, server.localUrl);
-  const returnButton = page.getByRole("button", {
+  const returnButton = page.getByRole("link", {
     name: /^Back to session:/u,
   });
   await expect(returnButton).toBeVisible();
@@ -1617,7 +1619,7 @@ test("global search does not send slide shortcuts to the session", async ({
     .getByRole("link")
     .click();
   await expectAppUrl(page, /\/be-thou-my-vision\.cho$/u);
-  await page.getByRole("button", { name: /^Back to session:/u }).click();
+  await page.getByRole("link", { name: /^Back to session:/u }).click();
   await expect(
     page.getByRole("button", {
       name: "Following",
@@ -1632,7 +1634,7 @@ test("the current session button returns to the room and clears when it ends", a
 }) => {
   const room = await startSession(page, server, "Current session return");
   await gotoApp(page, server.localUrl);
-  const returnButton = page.getByRole("button", {
+  const returnButton = page.getByRole("link", {
     name: /^Back to session:/u,
   });
   await expect(returnButton).toBeVisible();
@@ -1654,7 +1656,7 @@ test("the current session button returns to the room and clears when it ends", a
 
   await gotoApp(page, server.localUrl);
   await expect(
-    page.getByRole("button", { name: /^Back to session:/u }),
+    page.getByRole("link", { name: /^Back to session:/u }),
   ).toHaveCount(0);
 });
 

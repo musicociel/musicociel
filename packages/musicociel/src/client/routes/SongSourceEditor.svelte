@@ -19,6 +19,7 @@
   import SongText from "#lib/SongText.svelte";
   import Alert from "@musicociel/ui/Alert.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import { navigationClick } from "@musicociel/ui/navigation-click.js";
   import ConversionWarnings from "#lib/ui/ConversionWarnings.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHeader from "#lib/ui/PageHeader.svelte";
@@ -156,8 +157,7 @@
         title={m.closeEditor()}
         onclick={(event) => {
           if (!onClose) return;
-          event.preventDefault();
-          onClose();
+          navigationClick(event, onClose);
         }}
       >
         <X size={18} aria-hidden="true" />

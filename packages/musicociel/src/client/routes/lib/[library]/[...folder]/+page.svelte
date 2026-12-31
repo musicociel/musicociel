@@ -14,7 +14,6 @@
     Trash2,
     Upload,
   } from "@lucide/svelte";
-  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { getContext, onMount } from "svelte";
@@ -59,6 +58,7 @@
     menuItemClass,
   } from "@musicociel/ui/menu-classes.js";
   import Modal from "@musicociel/ui/Modal.svelte";
+  import LinkButton from "@musicociel/ui/LinkButton.svelte";
   import {
     libraryFolderHref,
     librarySetlistHref,
@@ -199,17 +199,12 @@
   function newFileHref(kind: "song" | "setlist"): string {
     const href =
       kind === "song"
-        ? resolve("/lib/[library]/edit/[...path]", { library, path: "new" })
+        ? resolve("/lib/[library]/edit/[...path]", { library, path: "" })
         : resolve("/lib/[library]/setlist/[...path]", {
             library,
-            path: "new",
+            path: "",
           });
     return `${href}#${new URLSearchParams({ folder })}`;
-  }
-
-  function openNew(kind: "song" | "setlist") {
-    // eslint-disable-next-line svelte/no-navigation-without-resolve
-    void goto(newFileHref(kind));
   }
 
   async function load(id: string) {
@@ -522,17 +517,17 @@
 
   {#if canWrite}
     <div class="flex flex-wrap gap-2">
-      <Button size="sm" icon={FilePlus} onclick={() => openNew("song")}>
+      <LinkButton size="sm" icon={FilePlus} href={newFileHref("song")}>
         {m.newSong()}
-      </Button>
-      <Button
+      </LinkButton>
+      <LinkButton
         size="sm"
         variant="secondary"
         icon={ListPlus}
-        onclick={() => openNew("setlist")}
+        href={newFileHref("setlist")}
       >
         {m.newSetlist()}
-      </Button>
+      </LinkButton>
       <Button
         size="sm"
         variant="secondary"

@@ -6,12 +6,14 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
-  import { ChevronLeft, Clock3, Plus } from "@lucide/svelte";
+  import { autofocus } from "@musicociel/ui/autofocus.js";
+  import { Clock3, Plus } from "@lucide/svelte";
   import type { ManagedPassInfo } from "@musicociel/auth/client";
   import { authClient, formatAuthUiDateTime, type UiConfig } from "./api";
   import ExpirationInput from "./ExpirationInput.svelte";
   import GrantEditor from "./GrantEditor.svelte";
   import GrantLevelPicker from "./GrantLevelPicker.svelte";
+  import DetailHeader from "./DetailHeader.svelte";
   import ShareLink from "./ShareLink.svelte";
   import { authUiErrorText, isExpired, type Translate } from "./page-utils";
 
@@ -187,39 +189,25 @@
 
 <div class="grid gap-4">
   {#if id}
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={ChevronLeft}
-          ariaLabel={t("backToList")}
-          onclick={() => (window.location.href = "/auth/temporary-access")}
-        >
-          <span class="hidden sm:inline">{t("backToList")}</span>
-        </Button>
-        <div class="min-w-0">
-          <h1 class="truncate text-2xl font-bold tracking-tight">
-            {pass?.label ?? t("temporaryAccess")}
-          </h1>
-          {#if pass}
-            <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
-              {t("expiresAt", {
-                date: formatAuthUiDateTime(pass.expires, locale),
-              })}
-            </p>
-          {/if}
-        </div>
-      </div>
-      {#if pass}
-        <div class="flex gap-1.5">
+    <DetailHeader
+      backHref="/auth/temporary-access"
+      backLabel={t("backToList")}
+      title={pass?.label ?? t("temporaryAccess")}
+      subtitle={pass
+        ? t("expiresAt", {
+            date: formatAuthUiDateTime(pass.expires, locale),
+          })
+        : undefined}
+    >
+      {#snippet actions()}
+        {#if pass}
           {#if pass.disabled}<Badge variant="danger">{t("paused")}</Badge>{/if}
           {#if isExpired(pass.expires)}<Badge variant="danger">
               {t("expired")}
             </Badge>{/if}
-        </div>
-      {/if}
-    </div>
+        {/if}
+      {/snippet}
+    </DetailHeader>
   {:else}
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -232,10 +220,18 @@
           <h1 class="text-2xl font-bold tracking-tight">
             {t("temporaryAccess")}
           </h1>
-          <p class="text-sm text-neutral-500 dark:text-neutral-400">{total}</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            {total === 1
+              ? t("passCountOne")
+              : t("passCountMany", { count: total })}
+          </p>
         </div>
       </div>
-      <Button icon={Plus} onclick={() => (showCreate = !showCreate)}>
+      <Button
+        icon={Plus}
+        ariaPressed={showCreate}
+        onclick={() => (showCreate = !showCreate)}
+      >
         {t("createTemporaryAccess")}
       </Button>
     </div>
@@ -257,6 +253,15 @@
       <Card>
         <form class="grid gap-4" onsubmit={createPass}>
           <h2 class="font-semibold">{t("createTemporaryAccess")}</h2>
+          <Field label={t("passLabel")}>
+            <input
+              class={inputClass}
+              bind:value={newLabel}
+              required
+              {@attach autofocus}
+            />
+          </Field>
+          <ExpirationInput bind:value={newExpiry} {locale} {t} />
           <div class="grid gap-3">
             <h3 class="text-sm font-medium">{t("temporaryAccessGrants")}</h3>
             {#if config.isAdmin}<GrantLevelPicker
@@ -265,10 +270,6 @@
               />{/if}
             <GrantEditor {config} mode="pass" bind:grants={newGrants} {t} />
           </div>
-          <ExpirationInput bind:value={newExpiry} {locale} {t} />
-          <Field label={t("passLabel")}>
-            <input class={inputClass} bind:value={newLabel} required />
-          </Field>
           <div>
             <Button
               type="submit"
@@ -346,9 +347,7 @@
       </div>
     {/if}
   {:else if pass}
-    <div
-      class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.75fr)]"
-    >
+    <div class="grid min-w-0 gap-4">
       <div class="grid min-w-0 content-start gap-4">
         {#if passLink(pass)}
           <ShareLink

@@ -172,6 +172,7 @@
   import {
     closeSongMetadataDrawer,
     openSongMetadataDrawer,
+    songMetadataDrawerHref,
     songMetadataDrawerOpen,
   } from "../../song-metadata-drawer.js";
   import IconButton from "@musicociel/ui/IconButton.svelte";
@@ -232,6 +233,12 @@
   let preloadGeneration = 0;
   let settingsOpen = $state(false);
   const metadataOpen = $derived(songMetadataDrawerOpen(page.url.hash));
+  const metadataOpenHref = $derived(
+    songMetadataDrawerHref(page.url.hash, true),
+  );
+  const metadataCloseHref = $derived(
+    songMetadataDrawerHref(page.url.hash, false),
+  );
   let sessionPanelOpen = $state(false);
   let globalSearchOpen = $state(false);
   let keyCapoEntry: SessionPlanEntry | undefined = $state();
@@ -395,13 +402,21 @@
           )),
     ),
   );
-  const canEditActiveSong = $derived(
-    Boolean(
-      activeEntry &&
-      ((isInlinePlanEntry(activeEntry) && canEditPlan && !sessionEnded) ||
-        (isLibraryPlanEntry(activeEntry) && canEditSong)),
-    ),
-  );
+  const activeEditHref = $derived.by(() => {
+    if (!activeEntry) return undefined;
+    if (isInlinePlanEntry(activeEntry)) {
+      if (!canEditPlan || sessionEnded) return undefined;
+      return resolve("/session/[room]/edit/[entry]", {
+        room: routeRoom,
+        entry: activeEntry.id,
+      });
+    }
+    if (!isLibraryPlanEntry(activeEntry) || !canEditSong) return undefined;
+    return resolve("/lib/[library]/edit/[...path]", {
+      library: activeEntry.library,
+      path: activeEntry.path,
+    });
+  });
   const canCreateSession = $derived(
     Boolean(
       apiConfig?.superuser ||
@@ -1584,21 +1599,6 @@
     );
   }
 
-  function editActiveSong() {
-    if (!activeEntry) return;
-    if (isInlinePlanEntry(activeEntry)) {
-      if (canEditPlan && !sessionEnded) editInlineEntry(activeEntry.id);
-      return;
-    }
-    if (!isLibraryPlanEntry(activeEntry) || !canEditSong) return;
-    void goto(
-      resolve("/lib/[library]/edit/[...path]", {
-        library: activeEntry.library,
-        path: activeEntry.path,
-      }),
-    );
-  }
-
   function saveInlinePlanEntry(
     targetId: string,
     values: { title: string | undefined; leadsheet: InlineLeadsheet },
@@ -2105,6 +2105,7 @@
         songKey={displayedSongKey}
         {capo}
         inlineSong={Boolean(activeEntry && isInlinePlanEntry(activeEntry))}
+        metadataHref={metadataOpenHref}
         onOpenMetadata={openSongMetadataDrawer}
       />
       <div
@@ -2130,7 +2131,7 @@
         onclick={toggleSettings}
       />
       <MoreMenu
-        onEdit={canEditActiveSong ? editActiveSong : undefined}
+        editHref={activeEditHref}
         onDisplaySettings={toggleSettings}
         displaySettingsOpen={settingsOpen}
       />
@@ -2388,9 +2389,8 @@
       onSaveAsSetlist={snapshot.plan.length > 0
         ? () => void saveAsSetlist?.open()
         : undefined}
-      onManage={canOpenSessionActivity && !sessionEnded
-        ? () =>
-            void goto(resolve("/session/[room]/manage", { room: routeRoom }))
+      manageHref={canOpenSessionActivity && !sessionEnded
+        ? resolve("/session/[room]/manage", { room: routeRoom })
         : undefined}
       accessHref={canManageSession && !sessionEnded && sessionScope
         ? `/auth/access/${encodeURIComponent(sessionScope)}`
@@ -2405,6 +2405,7 @@
       library={activeSongLibrary}
       format={activeInlineLeadsheet?.type}
       inlineSong={Boolean(activeInlineLeadsheet)}
+      closeHref={metadataCloseHref}
       onClose={closeSongMetadataDrawer}
     />
     <EntryOptionsDrawer

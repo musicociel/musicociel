@@ -318,6 +318,9 @@ export interface LibraryHead {
     viewer: boolean;
     editor: boolean;
     owner: boolean;
+    git_pull?: boolean;
+    git_push?: boolean;
+    git_push_force?: boolean;
   };
 }
 

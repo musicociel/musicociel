@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onMount } from "svelte";
@@ -13,6 +12,7 @@
   import { validateCurrentSession } from "./current-session.js";
   import * as m from "./paraglide/messages.js";
   import IconButton from "@musicociel/ui/IconButton.svelte";
+  import IconLink from "@musicociel/ui/IconLink.svelte";
 
   interface Props {
     sessionPage?: boolean;
@@ -103,36 +103,42 @@
     };
   });
 
-  function returnToList() {
-    if (sessionPage) {
-      onSync?.();
-      return;
-    }
-    if (!current) return;
-    if (current.kind === "session") {
-      void goto(resolve("/session/[room]#follow=1", { room: current.room }));
-    } else {
-      void goto(
-        resolve("/lib/[library]/setlist/[...path]", {
+  const currentHref = $derived.by(() => {
+    if (!current) return undefined;
+    return current.kind === "session"
+      ? resolve("/session/[room]#follow=1", { room: current.room })
+      : resolve("/lib/[library]/setlist/[...path]", {
           library: current.library,
           path: current.path,
-        }),
-      );
-    }
+        });
+  });
+
+  function returnToList() {
+    if (sessionPage) onSync?.();
   }
 </script>
 
 {#if current && (sessionPage || !onCurrentPage)}
   <span class="relative inline-flex">
-    <IconButton
-      {icon}
-      {label}
-      title={label}
-      class={buttonClass}
-      pressed={sessionPage ? following : undefined}
-      disabled={sessionPage && ended}
-      onclick={returnToList}
-    />
+    {#if sessionPage}
+      <IconButton
+        {icon}
+        {label}
+        title={label}
+        class={buttonClass}
+        pressed={following}
+        disabled={ended}
+        onclick={returnToList}
+      />
+    {:else if currentHref}
+      <IconLink
+        {icon}
+        {label}
+        title={label}
+        class={buttonClass}
+        href={currentHref}
+      />
+    {/if}
     {#if hasUnsavedDraft && !sessionPage}
       <span
         class="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-brand-600 ring-2 ring-white dark:ring-neutral-900"

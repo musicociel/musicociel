@@ -64,7 +64,7 @@ test.describe("local multitrack rehearsal", () => {
     await expect(page.locator("[data-rehearsal-bar]")).toBeVisible();
 
     await page
-      .getByRole("button", { name: "Mixer & tracks", exact: true })
+      .getByRole("link", { name: "Mixer & tracks", exact: true })
       .click();
     await expectAppUrl(page, /\/lib\/e2e\/daw\/amazing-grace\.cho$/);
     const drawer = page.locator("#rehearsal-drawer");
@@ -209,7 +209,7 @@ test.describe("local multitrack rehearsal", () => {
       .click();
 
     await drawer
-      .getByRole("button", { name: "Close Mixer & tracks", exact: true })
+      .getByRole("link", { name: "Close Mixer & tracks", exact: true })
       .click();
     await expectAppUrl(page, /\/lib\/e2e\/song\/amazing-grace\.cho$/);
     await expect(drawer).toBeHidden();
@@ -242,7 +242,7 @@ test.describe("local multitrack rehearsal", () => {
     await page.reload();
     await expect(page.locator("[data-rehearsal-bar]")).toBeVisible();
     await page
-      .getByRole("button", { name: "Mixer & tracks", exact: true })
+      .getByRole("link", { name: "Mixer & tracks", exact: true })
       .click();
     await expect(drawer.locator("[data-track-row]")).toHaveCount(2);
     await expect(
@@ -296,7 +296,7 @@ test.describe("local multitrack rehearsal", () => {
     ).toHaveCount(0);
 
     await page
-      .getByRole("button", { name: "Mixer & tracks", exact: true })
+      .getByRole("link", { name: "Mixer & tracks", exact: true })
       .click();
     const drawer = page.locator("#rehearsal-drawer");
     await expect(drawer.locator("[data-track-row]")).toHaveCount(1);
@@ -339,7 +339,7 @@ test.describe("local multitrack rehearsal", () => {
     expect(barOverflow).toBe(false);
 
     await page
-      .getByRole("button", { name: "Mixer & tracks", exact: true })
+      .getByRole("link", { name: "Mixer & tracks", exact: true })
       .click();
     const drawer = page.locator("#rehearsal-drawer");
     await expect(drawer).toBeVisible();
@@ -432,7 +432,7 @@ test.describe("local multitrack rehearsal", () => {
       await expect(viewerPage.locator("[data-rehearsal-bar]")).toBeVisible();
 
       await viewerPage
-        .getByRole("button", { name: "Mixer & tracks", exact: true })
+        .getByRole("link", { name: "Mixer & tracks", exact: true })
         .click();
       const viewerDrawer = viewerPage.locator("#rehearsal-drawer");
       await expect(viewerDrawer.locator("[data-track-row]")).toHaveCount(2);

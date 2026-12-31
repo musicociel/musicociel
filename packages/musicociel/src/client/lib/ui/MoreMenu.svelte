@@ -31,6 +31,7 @@
     type ThemePreference,
   } from "../theme.js";
   import Alert from "@musicociel/ui/Alert.svelte";
+  import AuthLink from "./AuthLink.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import { dismissDialogOnEscape } from "@musicociel/ui/dialog-escape.js";
   import Menu from "@musicociel/ui/Menu.svelte";
@@ -42,7 +43,7 @@
   interface Props {
     fileActionLabel?: string;
     onFileAction?: () => void;
-    onEdit?: () => void;
+    editHref?: string;
     onDownload?: () => void;
     onCopyToLibrary?: () => void;
     onDisplaySettings?: () => void;
@@ -54,7 +55,7 @@
   let {
     fileActionLabel,
     onFileAction,
-    onEdit,
+    editHref,
     onDownload,
     onCopyToLibrary,
     onDisplaySettings,
@@ -73,7 +74,7 @@
   let theme = $state<ThemePreference>("system");
   const hasDocumentActions = $derived(
     Boolean(
-      onEdit ||
+      editHref ||
       onRehearsal ||
       onDisplaySettings ||
       onCopyToLibrary ||
@@ -177,7 +178,7 @@
     <div
       class={[
         "flex flex-col gap-0.5 border-b border-neutral-200 pb-1 last:border-b-0 dark:border-neutral-700",
-        !onEdit &&
+        !editHref &&
           !onCopyToLibrary &&
           !onDownload &&
           "more-menu-display-settings",
@@ -190,11 +191,11 @@
       >
         {m.menuSongOrList()}
       </p>
-      {#if onEdit}
-        <button type="button" class={menuItemClass} onclick={() => onEdit?.()}>
+      {#if editHref}
+        <a class={menuItemClass} href={editHref}>
           <Pencil size={16} aria-hidden="true" />
           {m.editSong()}
-        </button>
+        </a>
       {/if}
       {#if onRehearsal}
         <button
@@ -324,22 +325,25 @@
         </button>
       {/if}
       {#if apiConfig.user}
-        <a href="/auth/account" class={`justify-between ${menuItemClass}`}>
+        <AuthLink
+          href="/auth/account"
+          class={`justify-between ${menuItemClass}`}
+        >
           <span>{m.account()}</span>
           <span class="max-w-28 truncate text-xs text-neutral-500">
             {apiConfig.user.name}
           </span>
-        </a>
+        </AuthLink>
         <button type="button" class={menuItemClass} onclick={handleSignOut}>
           {m.signOut()}
         </button>
       {:else}
-        <a
+        <AuthLink
           href={`/auth/login?returnTo=${encodeURIComponent(page.url.pathname + page.url.search + page.url.hash)}`}
           class={menuItemClass}
         >
           {m.signIn()}
-        </a>
+        </AuthLink>
       {/if}
       {#if apiConfig.device}
         <div
@@ -374,7 +378,9 @@
       >
         {m.menuAdmin()}
       </p>
-      <a href="/auth/access" class={menuItemClass}>{m.access()}</a>
+      <AuthLink href="/auth/access" class={menuItemClass}>
+        {m.access()}
+      </AuthLink>
       {#if apiConfig.superuser}
         <a href="/#/display-groups" class={menuItemClass}>
           {m.displayGroupsTitle()}

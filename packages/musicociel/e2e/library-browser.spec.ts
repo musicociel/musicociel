@@ -86,7 +86,7 @@ async function exerciseBrowser(page: Page, rootUrl: string, library: string) {
   await rename.getByLabel("New name").fill("songs kept");
   await rename.getByRole("button", { name: "Rename" }).click();
   await main.getByRole("link", { name: "songs kept" }).click();
-  await main.getByRole("button", { name: "New song" }).click();
+  await main.getByRole("link", { name: "New song" }).click();
   await expect(page.getByLabel("File path")).toHaveValue("songs kept/");
   await page.getByLabel("File path").fill("songs kept/new-one");
   await page
@@ -95,7 +95,7 @@ async function exerciseBrowser(page: Page, rootUrl: string, library: string) {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/song\/songs%20kept\/new-one\.cho$/u);
   await expect(page.getByText("Made here").first()).toBeVisible();
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("link", { name: "Back", exact: true }).click();
   await expect
     .poll(() => decodeURIComponent(appPath(page.url())))
     .toBe(`/lib/${library}/songs kept`);
@@ -181,9 +181,16 @@ test("home lists libraries and buttons without a song table", async ({
     libraries.getByRole("link", { name: "e2e", exact: true }),
   ).toBeVisible();
   await expect(main.getByRole("table")).toHaveCount(0);
-  await expect(main.getByRole("textbox")).toHaveCount(0);
-  for (const name of ["New song", "New setlist", "New session"])
-    await expect(main.getByText(name, { exact: true })).toBeVisible();
+  await expect(
+    libraries.getByRole("link", { name: "New song in e2e", exact: true }),
+  ).toBeVisible();
+  await expect(
+    libraries.getByRole("link", { name: "New setlist in e2e", exact: true }),
+  ).toBeVisible();
+  await expect(libraries.getByLabel("Git URL", { exact: true })).toHaveValue(
+    /\/git\/e2e$/u,
+  );
+  await expect(main.getByText("New session", { exact: true })).toBeVisible();
   await main.getByRole("button", { name: "New session", exact: true }).click();
   const newSession = page.getByRole("dialog", { name: "New session" });
   await expect(newSession.getByLabel("Session name")).toBeVisible();
@@ -219,7 +226,7 @@ test("library availability excludes search and automatic sync, and a library can
       .getByRole("button", { name: "Actions for e2e", exact: true })
       .click();
     return card.getByRole("menuitem", {
-      name: "Sync this library",
+      name: "Sync",
       exact: true,
     });
   };
@@ -375,7 +382,7 @@ test("library browser back button uses structural parents on direct entry", asyn
   await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/nested"));
   const backButton = page
     .locator("header")
-    .getByRole("button", { name: "Back", exact: true });
+    .getByRole("link", { name: "Back", exact: true });
   await expect(backButton).toBeVisible();
   await backButton.click();
   await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
@@ -395,7 +402,7 @@ test("song and setlist pages return to library browsing", async ({
 
   await main.getByRole("link", { name: "amazing-grace.cho" }).click();
   await expect(page).toHaveURL(/\/lib\/e2e\/song\/amazing-grace\.cho$/u);
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("link", { name: "Back", exact: true }).click();
   await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
   await expect(
     main.getByRole("link", { name: "amazing-grace.cho" }),
@@ -405,7 +412,7 @@ test("song and setlist pages return to library browsing", async ({
   await expect(page).toHaveURL(
     /\/lib\/e2e\/setlist\/e2e\.setlist\.musicociel$/u,
   );
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("link", { name: "Back", exact: true }).click();
   await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
   await expect(
     main.getByRole("link", { name: "e2e.setlist.musicociel" }),

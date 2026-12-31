@@ -18,6 +18,7 @@
     library?: string | undefined;
     format?: SongFormat | undefined;
     inlineSong?: boolean;
+    closeHref?: string;
     onClose: () => void;
   }
 
@@ -29,6 +30,7 @@
     library,
     format,
     inlineSong = false,
+    closeHref,
     onClose,
   }: Props = $props();
 
@@ -110,6 +112,7 @@
   closeLabel={m.close()}
   {open}
   title={`${m.songMetadata()} — ${title}`}
+  {closeHref}
   {onClose}
 >
   <div class="grid gap-6">

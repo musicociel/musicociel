@@ -77,9 +77,7 @@ test("plays a generated ABC score track with score cursor and click-to-seek", as
   const duration = Number(await seek.getAttribute("max"));
   expect(duration).toBeGreaterThan(5);
 
-  await page
-    .getByRole("button", { name: "Mixer & tracks", exact: true })
-    .click();
+  await page.getByRole("link", { name: "Mixer & tracks", exact: true }).click();
   await expectAppUrl(page, /\/lib\/e2e\/daw\/multi-tune\.abc$/u);
   const scoreTrack = await waitForGeneratedScoreTrack(page);
   await expect(scoreTrack.getByLabel("Track name")).toHaveValue("Score");
@@ -101,7 +99,7 @@ test("plays a generated ABC score track with score cursor and click-to-seek", as
   ).toBeVisible();
 
   await page
-    .getByRole("button", { name: "Close Mixer & tracks", exact: true })
+    .getByRole("link", { name: "Close Mixer & tracks", exact: true })
     .click();
   await expectAppUrl(page, /\/lib\/e2e\/song\/multi-tune\.abc$/u);
   await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
@@ -254,10 +252,8 @@ test("keeps generated score playback controls usable on a phone", async ({
   await expect(
     bar.getByRole("slider", { name: "Seek playback" }),
   ).toBeEnabled();
-  await expect(
-    bar.getByRole("button", { name: "Mixer & tracks" }),
-  ).toBeVisible();
-  await bar.getByRole("button", { name: "Mixer & tracks" }).click();
+  await expect(bar.getByRole("link", { name: "Mixer & tracks" })).toBeVisible();
+  await bar.getByRole("link", { name: "Mixer & tracks" }).click();
   await waitForGeneratedScoreTrack(page);
   await expect
     .poll(() =>

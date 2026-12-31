@@ -85,7 +85,7 @@ test("projector fits, captions comment-only sections, and exits cleanly", async 
       projector.locator(".projector-screen .projector-comment"),
     ).toHaveText("Hold for the response");
 
-    const exit = projector.getByRole("button", { name: "Exit projector" });
+    const exit = projector.getByRole("link", { name: "Exit projector" });
     await expect(exit).toHaveCount(0);
     await projector.mouse.move(12, 12);
     await expect(exit).toBeVisible();

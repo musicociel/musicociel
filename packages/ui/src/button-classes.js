@@ -20,5 +20,5 @@ export const buttonSizeClasses = {
  * @param {string} className
  */
 export function buttonClass(variant = "primary", size = "md", className = "") {
-  return `inline-flex min-w-10 items-center justify-center gap-2 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 ${buttonVariantClasses[variant]} ${buttonSizeClasses[size]} ${className}`;
+  return `inline-flex min-w-10 items-center justify-center gap-2 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 aria-pressed:shadow-inner aria-pressed:brightness-95 aria-pressed:ring-2 aria-pressed:ring-inset aria-pressed:ring-brand-500 ${buttonVariantClasses[variant]} ${buttonSizeClasses[size]} ${className}`;
 }

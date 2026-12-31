@@ -4,6 +4,8 @@
   import * as m from "#lib/paraglide/messages.js";
   import SongListEditor from "#lib/SongListEditor.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import LinkButton from "@musicociel/ui/LinkButton.svelte";
+  import AuthLink from "#lib/ui/AuthLink.svelte";
   import Drawer from "@musicociel/ui/Drawer.svelte";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
 
@@ -30,7 +32,7 @@
     ended: boolean;
     onOpenProjector: () => void;
     onSaveAsSetlist?: () => void;
-    onManage?: () => void;
+    manageHref?: string;
     accessHref?: string;
     onEndSession?: () => void;
   }
@@ -42,7 +44,7 @@
     ended,
     onOpenProjector,
     onSaveAsSetlist,
-    onManage,
+    manageHref,
     accessHref,
     onEndSession,
     canEdit,
@@ -84,21 +86,23 @@
         {m.actions()}
       </h2>
       {#if accessHref}
-        <!-- Canonical /auth pages are server routes outside the SvelteKit router. -->
-        <!-- eslint-disable svelte/no-navigation-without-resolve -->
-        <a
+        <AuthLink
           class="inline-flex min-h-11 min-w-10 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-800 shadow-sm transition-colors hover:border-brand-300 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
           href={accessHref}
         >
           <KeyRound size={18} strokeWidth={2} aria-hidden="true" />
           {m.manageAccess()}
-        </a>
-        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        </AuthLink>
       {/if}
-      {#if onManage}
-        <Button variant="secondary" icon={Users} onclick={onManage}>
+      {#if manageHref}
+        <LinkButton
+          variant="secondary"
+          icon={Users}
+          href={manageHref}
+          onclick={() => onClose()}
+        >
           {m.sessionManage()}
-        </Button>
+        </LinkButton>
       {/if}
       <Button
         variant="secondary"

@@ -1,6 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { dismissDialogOnEscape } from "./dialog-escape.js";
+  import {
+    dialogFocusableSelector,
+    dialogFocusTarget,
+  } from "./dialog-focus.js";
 
   interface Props {
     title: string;
@@ -9,8 +13,7 @@
   }
 
   let { title, onClose, children }: Props = $props();
-  const focusable =
-    "input:not([disabled]), select:not([disabled]), button:not([disabled])";
+  const focusable = dialogFocusableSelector;
 
   function portal(node: HTMLElement) {
     document.body.append(node);
@@ -21,7 +24,7 @@
 
   function trapFocus(node: HTMLElement) {
     const previous = document.activeElement;
-    node.querySelector<HTMLElement>(focusable)?.focus();
+    requestAnimationFrame(() => dialogFocusTarget(node).focus());
     const handleKeydown = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const elements = [...node.querySelectorAll<HTMLElement>(focusable)];
@@ -51,6 +54,8 @@
     {@attach trapFocus}
   >
     <h2 class="text-base font-semibold">{title}</h2>
-    {@render children()}
+    <div data-dialog-body class="grid gap-4">
+      {@render children()}
+    </div>
   </div>
 </div>

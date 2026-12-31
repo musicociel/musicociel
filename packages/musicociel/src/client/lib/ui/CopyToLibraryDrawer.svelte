@@ -13,9 +13,11 @@
     convertedPath,
     convertSong,
   } from "../song-convert.js";
+  import Alert from "@musicociel/ui/Alert.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import ConversionWarnings from "./ConversionWarnings.svelte";
   import Drawer from "@musicociel/ui/Drawer.svelte";
+  import LibrarySearchPicker from "./LibrarySearchPicker.svelte";
   import SongFormatSelect from "./SongFormatSelect.svelte";
 
   interface Props {
@@ -165,15 +167,11 @@
     <form class="grid gap-4" onsubmit={(event) => void submit(event)}>
       <label class="grid gap-1 text-sm">
         <span class="font-medium">{m.targetLibrary()}</span>
-        <select
+        <LibrarySearchPicker
+          label={m.targetLibrary()}
+          libraries={targets}
           bind:value={targetLibrary}
-          aria-label={m.targetLibrary()}
-          class="min-h-10 rounded-lg border border-neutral-300 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-900"
-        >
-          {#each targets as target (target.id)}
-            <option value={target.id}>{target.label}</option>
-          {/each}
-        </select>
+        />
       </label>
 
       <label class="grid gap-1 text-sm">
@@ -190,9 +188,7 @@
         <SongFormatSelect value={format} onChange={chooseFormat} />
         <ConversionWarnings warnings={conversion?.warnings ?? []} />
         {#if conversion === null}
-          <p role="alert" class="text-sm text-red-700 dark:text-red-300">
-            {m.conversionFailed()}
-          </p>
+          <Alert variant="error">{m.conversionFailed()}</Alert>
         {/if}
       {/if}
 
@@ -209,9 +205,7 @@
       </label>
 
       {#if error}
-        <p role="alert" class="text-sm text-red-700 dark:text-red-300">
-          {error}
-        </p>
+        <Alert variant="error">{error}</Alert>
       {/if}
 
       <div class="flex justify-end gap-2">

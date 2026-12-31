@@ -230,7 +230,10 @@
   >
     <PageHeader
       class="sm:gap-2 sm:px-3"
-      start={{ onBack: showBack ? goBack : undefined }}
+      start={{
+        onBack: showBack ? goBack : undefined,
+        backHref: backFallback ?? resolve("/"),
+      }}
     >
       <h1
         class="min-w-0 flex-1 truncate text-base font-semibold tracking-tight"

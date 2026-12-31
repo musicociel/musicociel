@@ -3,10 +3,12 @@
   import Button from "@musicociel/ui/Button.svelte";
   import Card from "@musicociel/ui/Card.svelte";
   import Field from "@musicociel/ui/Field.svelte";
-  import { inputClass } from "@musicociel/ui/field-classes.js";
   import { Lock } from "@lucide/svelte";
   import { authClient, subjectDisplayName, type UiConfig } from "./api";
   import SubjectPicker from "./SubjectPicker.svelte";
+  import SearchCombobox, {
+    type SearchComboboxItem,
+  } from "@musicociel/ui/SearchCombobox.svelte";
   import type { AuthUiMessages } from "./messages";
 
   interface Props {
@@ -33,6 +35,8 @@
   let lockScope = $state("");
   let lockRole = $state("");
   let lockSubject = $state("");
+  let lockScopeQuery = $state("");
+  let lockRoleQuery = $state("");
   let lockConfirming = $state(false);
   let error = $state("");
 
@@ -82,6 +86,7 @@
   $effect(() => {
     if (lockRole && !lockRoleOptions.some((role) => role.value === lockRole)) {
       lockRole = "";
+      lockRoleQuery = "";
     }
   });
 
@@ -104,6 +109,32 @@
     return (
       lockRoleOptions.find((option) => option.value === role)?.label ?? role
     );
+  }
+
+  function optionMatches(label: string, query: string): boolean {
+    return label.toLowerCase().includes(query.trim().toLowerCase());
+  }
+
+  function scopeItems(text: string): Promise<SearchComboboxItem[]> {
+    const items = [
+      { key: "", label: t("anyScope") },
+      ...lockScopeOptions.map((option) => ({
+        key: option.value,
+        label: option.label,
+      })),
+    ].filter((option) => optionMatches(option.label, text));
+    return Promise.resolve(items.slice(0, 8));
+  }
+
+  function roleItems(text: string): Promise<SearchComboboxItem[]> {
+    const items = [
+      { key: "", label: t("anyRole") },
+      ...lockRoleOptions.map((option) => ({
+        key: option.value,
+        label: option.label,
+      })),
+    ].filter((option) => optionMatches(option.label, text));
+    return Promise.resolve(items.slice(0, 8));
   }
 
   function errorText(cause: unknown): string {
@@ -155,6 +186,8 @@
       lockScope = "";
       lockRole = "";
       lockSubject = "";
+      lockScopeQuery = "";
+      lockRoleQuery = "";
       lockConfirming = false;
       await loadLocks();
     } catch (cause) {
@@ -185,8 +218,9 @@
     <div>
       <h1 class="text-2xl font-bold tracking-tight">{t("locks")}</h1>
       <p class="text-sm text-neutral-500 dark:text-neutral-400">
-        {locks.length}
-        {t("locks").toLowerCase()}
+        {locks.length === 1
+          ? t("lockCountOne")
+          : t("lockCountMany", { count: locks.length })}
       </p>
     </div>
   </div>
@@ -232,20 +266,26 @@
         <h2 class="font-medium">{t("addLock")}</h2>
         <div class="grid gap-3 md:grid-cols-3">
           <Field label={`${t("scope")} (${t("optional")})`}>
-            <select class={inputClass} bind:value={lockScope}>
-              <option value="">{t("anyScope")}</option>
-              {#each lockScopeOptions as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
+            <SearchCombobox
+              label={t("anyScope")}
+              loadingLabel={t("loading")}
+              noResultsLabel={t("noResults")}
+              search={scopeItems}
+              bind:query={lockScopeQuery}
+              onPick={(item) => (lockScope = item.key)}
+              onQueryChange={() => (lockScope = "")}
+            />
           </Field>
           <Field label={`${t("role")} (${t("optional")})`}>
-            <select class={inputClass} bind:value={lockRole}>
-              <option value="">{t("anyRole")}</option>
-              {#each lockRoleOptions as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
+            <SearchCombobox
+              label={t("anyRole")}
+              loadingLabel={t("loading")}
+              noResultsLabel={t("noResults")}
+              search={roleItems}
+              bind:query={lockRoleQuery}
+              onPick={(item) => (lockRole = item.key)}
+              onQueryChange={() => (lockRole = "")}
+            />
           </Field>
           <Field label={`${t("subject")} (${t("optional")})`}>
             <SubjectPicker

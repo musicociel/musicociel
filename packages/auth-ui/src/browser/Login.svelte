@@ -1,6 +1,7 @@
 <script lang="ts">
   import Alert from "@musicociel/ui/Alert.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import LinkButton from "@musicociel/ui/LinkButton.svelte";
   import Card from "@musicociel/ui/Card.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
@@ -204,18 +205,12 @@
       <div class="grid gap-3">
         <p>{t("signedInAs", { name: config.user.name })}</p>
         <div class="flex flex-wrap gap-2">
-          <Button
-            variant="primary"
-            onclick={() => window.location.assign(returnTo)}
-          >
+          <LinkButton variant="primary" href={returnTo}>
             {t("continue")}
-          </Button>
-          <Button
-            variant="secondary"
-            onclick={() => window.location.assign("/auth/account")}
-          >
+          </LinkButton>
+          <LinkButton variant="secondary" href="/auth/account">
             {t("accountTitle")}
-          </Button>
+          </LinkButton>
         </div>
       </div>
     </Card>

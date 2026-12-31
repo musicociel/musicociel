@@ -205,12 +205,9 @@ function scopeConfig(
     deviceAllowed:
       !isAuthMethodScope(scope) && !isAdminGrant(policy, scope, role),
     effective: options.auth.can(principal, scope, role),
-    implies: [...expandScopeRoles(policy, scope, new Set([role]), false)]
-      .filter((candidate) => candidate !== role)
-      .map(
-        (candidate) =>
-          options.formatRole?.(scope, candidate, locale) ?? candidate,
-      ),
+    implies: [
+      ...expandScopeRoles(policy, scope, new Set([role]), false),
+    ].filter((candidate) => candidate !== role),
   }));
   const manageRole = manageRoleForScope(policy, scope);
   const spec = specForScope(policy, scope);

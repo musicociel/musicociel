@@ -12,6 +12,7 @@ import {
   openSessionActivity,
   closeSessionPanel,
   createGuestPassFromUi,
+  clickPopup,
 } from "./helpers.js";
 
 test("phone home and Guest QR fit a 390px viewport", async ({
@@ -77,12 +78,12 @@ test("small-phone routes fit at 320px and 360px", async ({
   await page.addInitScript(() =>
     localStorage.setItem("musicociel.theme", "light"),
   );
-  const capture = async (name: string) => {
+  const capture = async (name: string, target = page) => {
     for (const size of sizes) {
-      await page.setViewportSize(size);
-      await expectPageFits(page);
+      await target.setViewportSize(size);
+      await expectPageFits(target);
       if (screenshots)
-        await page.screenshot({
+        await target.screenshot({
           path: join(screenshots, `${name}-${size.width}x${size.height}.png`),
         });
     }
@@ -170,6 +171,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   ).toHaveCount(0);
   await capture("home-libraries");
   await page.getByRole("button", { name: "Add a library" }).click();
+  await expect(page.getByLabel("Library name", { exact: true })).toBeFocused();
   await capture("library-add");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add a library" }).click();
@@ -208,16 +210,19 @@ test("small-phone routes fit at 320px and 360px", async ({
   await libraryCard
     .getByRole("button", { name: "Actions for small-phone" })
     .click();
-  await libraryCard.getByRole("menuitem", { name: "Access" }).click();
+  const accessPage = await clickPopup(
+    page,
+    libraryCard.getByRole("menuitem", { name: "Manage access" }),
+  );
   await expect(
-    page.getByRole("heading", { name: "Add access", exact: true }),
+    accessPage.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
-  await capture("library-access");
-  await page.goBack();
+  await capture("library-access", accessPage);
+  await accessPage.close();
   await libraryCard
     .getByRole("button", { name: "Actions for small-phone" })
     .click();
-  await libraryCard.getByRole("menuitem", { name: "Remove library" }).click();
+  await libraryCard.getByRole("menuitem", { name: "Remove" }).click();
   await expect(
     page.getByRole("dialog", { name: "Remove library" }),
   ).toBeVisible();
@@ -312,7 +317,7 @@ test("small-phone routes fit at 320px and 360px", async ({
   await capture("session");
   await gotoApp(page, server.localUrl);
   await expect(
-    page.getByRole("button", { name: /^Back to session:/u }),
+    page.getByRole("link", { name: /^Back to session:/u }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const homeSearch = page.getByRole("dialog", { name: "Search" });
@@ -542,7 +547,7 @@ test("shared headers keep their order and settings close buttons stay on the fir
   ) => {
     await gotoApp(page, url);
     const header = page.locator(selector).first();
-    const back = header.getByRole("button", { name: "Back", exact: true });
+    const back = header.getByRole("link", { name: "Back", exact: true });
     const brand = header.locator('a[aria-label="Musicociel"]');
     const search = header.getByRole("button", {
       name: "Search",
@@ -550,7 +555,7 @@ test("shared headers keep their order and settings close buttons stay on the fir
     });
     const current = sessionPage
       ? header.locator("button[aria-pressed]")
-      : header.getByRole("button", { name: /^Back to session:/u });
+      : header.getByRole("link", { name: /^Back to session:/u });
     const title = header.locator("h1").first();
     const more = header.getByRole("button", { name: "More", exact: true });
 

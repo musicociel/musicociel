@@ -68,12 +68,11 @@
         {/if}
       </button>
     {/if}
-    <button
-      type="button"
+    <a
+      href={resolve("/")}
       class="rounded-md border border-white/10 bg-black/40 px-3 py-2 text-xs text-white/55 shadow-sm backdrop-blur transition-colors hover:bg-black/65 hover:text-white/90 focus-visible:outline-2 focus-visible:outline-brand-400"
-      onclick={() => void goto(resolve("/"))}
     >
       {m.exitProjector()}
-    </button>
+    </a>
   </div>
 {/if}

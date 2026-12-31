@@ -6,7 +6,8 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
-  import { ChevronLeft, Plus, UserRound } from "@lucide/svelte";
+  import { autofocus } from "@musicociel/ui/autofocus.js";
+  import { Plus, UserRound } from "@lucide/svelte";
   import type { AdminUserInfo, GroupInfo } from "@musicociel/auth/client";
   import { authClient, authUiFetch, type UiConfig } from "./api";
   import GrantEditor from "./GrantEditor.svelte";
@@ -14,6 +15,7 @@
   import PasswordFields from "./PasswordFields.svelte";
   import type { PasswordPolicyInput } from "./password-policy";
   import ShareLink from "./ShareLink.svelte";
+  import DetailHeader from "./DetailHeader.svelte";
   import {
     authUiErrorText,
     entityInitials,
@@ -287,34 +289,22 @@
 
 <div class="grid gap-4">
   {#if id}
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={ChevronLeft}
-          ariaLabel={t("backToList")}
-          onclick={() => (window.location.href = "/auth/users")}
-        >
-          <span class="hidden sm:inline">{t("backToList")}</span>
-        </Button>
-        <div class="min-w-0">
-          <h1 class="truncate text-2xl font-bold tracking-tight">
-            {user?.name ?? t("users")}
-          </h1>
-          {#if user}
-            <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
-              {user.localUsername ?? user.email ?? user.id}
-            </p>
-          {/if}
-        </div>
-      </div>
-      {#if user}
-        <Badge variant={user.disabled ? "danger" : "success"}>
-          {user.disabled ? t("disabled") : t("enabled")}
-        </Badge>
-      {/if}
-    </div>
+    <DetailHeader
+      backHref="/auth/users"
+      backLabel={t("backToList")}
+      title={user?.name ?? t("users")}
+      subtitle={user
+        ? (user.localUsername ?? user.email ?? user.id)
+        : undefined}
+    >
+      {#snippet actions()}
+        {#if user}
+          <Badge variant={user.disabled ? "danger" : "success"}>
+            {user.disabled ? t("disabled") : t("enabled")}
+          </Badge>
+        {/if}
+      {/snippet}
+    </DetailHeader>
   {:else}
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -326,12 +316,17 @@
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("users")}</h1>
           <p class="text-sm text-neutral-500 dark:text-neutral-400">
-            {total}
-            {t("users").toLowerCase()}
+            {total === 1
+              ? t("userCountOne")
+              : t("userCountMany", { count: total })}
           </p>
         </div>
       </div>
-      <Button icon={Plus} onclick={() => (showCreate = !showCreate)}>
+      <Button
+        icon={Plus}
+        ariaPressed={showCreate}
+        onclick={() => (showCreate = !showCreate)}
+      >
         {t("createUser")}
       </Button>
     </div>
@@ -355,7 +350,12 @@
           <h2 class="font-semibold">{t("createUser")}</h2>
           <div class="grid gap-3 md:grid-cols-2">
             <Field label={t("username")}>
-              <input class={inputClass} bind:value={newUsername} required />
+              <input
+                class={inputClass}
+                bind:value={newUsername}
+                required
+                {@attach autofocus}
+              />
             </Field>
             <Field label={t("displayName")}>
               <input class={inputClass} bind:value={newName} />
@@ -490,9 +490,7 @@
       </details>
     </Card>
   {:else if user}
-    <div
-      class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.75fr)]"
-    >
+    <div class="grid min-w-0 gap-4">
       <div class="grid min-w-0 content-start gap-4">
         <Card>
           <form class="grid gap-3" onsubmit={saveProfile}>

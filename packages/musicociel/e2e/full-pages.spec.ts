@@ -79,7 +79,7 @@ test("session song list, manage page and inline conversion", async ({
 
   const referencedMenu = await openMoreMenu(page);
   await referencedMenu
-    .getByRole("button", { name: "Edit song", exact: true })
+    .getByRole("link", { name: "Edit song", exact: true })
     .click();
   await expect(page).toHaveURL(/\/lib\/e2e\/edit\/be-thou-my-vision\.cho$/u);
   await gotoApp(page, appUrl(server.localUrl, `/session/${room}`));
@@ -99,7 +99,7 @@ test("session song list, manage page and inline conversion", async ({
   await expect(panel).toHaveCount(0);
   const inlineMenu = await openMoreMenu(page);
   await inlineMenu
-    .getByRole("button", { name: "Edit song", exact: true })
+    .getByRole("link", { name: "Edit song", exact: true })
     .click();
   await expect(page).toHaveURL(
     new RegExp(`/session/${room}/edit/amazing$`, "u"),
@@ -108,7 +108,7 @@ test("session song list, manage page and inline conversion", async ({
     page.getByRole("textbox", { name: "Source", exact: true }),
   ).toBeVisible();
 
-  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit"));
   await page.getByLabel("File path", { exact: true }).fill("private.cho");
   await page.locator("textarea").fill("{title: Private Song}\n[C]Only here");
   await page.getByRole("button", { name: "Save", exact: true }).click();

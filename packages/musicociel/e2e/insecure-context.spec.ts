@@ -4,6 +4,7 @@ import {
   openAccessPage,
   openLibraryActions,
   gotoApp,
+  clickPopup,
 } from "./helpers.js";
 
 test("access pickers work without secure-context-only browser APIs", async ({
@@ -33,7 +34,7 @@ test("access pickers work without secure-context-only browser APIs", async ({
   const groupName = "Insecure Context Group";
   await openAccessPage(page, server);
   await gotoApp(page, `${server.localUrl}/auth/groups`);
-  await page.getByRole("button", { name: "New group", exact: true }).click();
+  await page.getByRole("button", { name: "Create group", exact: true }).click();
   await page.getByPlaceholder("Group name", { exact: true }).fill(groupName);
   await page
     .locator("form")
@@ -100,17 +101,25 @@ test("access pickers work without secure-context-only browser APIs", async ({
 
   await gotoApp(page, server.localUrl);
   await openLibraryActions(page, "e2e");
-  await page.getByRole("menuitem", { name: "Access", exact: true }).click();
+  const accessPage = await clickPopup(
+    page,
+    page.getByRole("menuitem", { name: "Manage access", exact: true }),
+  );
   await expect(
-    page.getByRole("heading", { name: "Add access", exact: true }),
+    accessPage.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
-  const picker = page.getByPlaceholder("Search users, groups or devices", {
-    exact: true,
-  });
+  const picker = accessPage.getByPlaceholder(
+    "Search users, groups or devices",
+    {
+      exact: true,
+    },
+  );
   await picker.fill(groupName);
-  await page.getByRole("option", { name: new RegExp(groupName, "u") }).click();
+  await accessPage
+    .getByRole("option", { name: new RegExp(groupName, "u") })
+    .click();
   await expect(
-    page.getByRole("radio", { name: "Viewer", exact: true }),
+    accessPage.getByRole("radio", { name: "Viewer", exact: true }),
   ).toBeVisible();
   await expectNoPageErrors();
 });

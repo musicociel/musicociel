@@ -2,12 +2,19 @@
   import type { Snippet } from "svelte";
   import { X } from "@lucide/svelte";
   import IconButton from "./IconButton.svelte";
+  import IconLink from "./IconLink.svelte";
+  import { navigationClick } from "./navigation-click.js";
+  import {
+    dialogFocusableSelector,
+    dialogFocusTarget,
+  } from "./dialog-focus.js";
 
   interface Props {
     open: boolean;
     title: string;
     closeLabel: string;
     onClose: () => void;
+    closeHref?: string;
     fullScreen?: boolean;
     id?: string;
     children: Snippet;
@@ -18,6 +25,7 @@
     title,
     closeLabel,
     onClose,
+    closeHref,
     fullScreen = false,
     id,
     children,
@@ -30,10 +38,8 @@
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : undefined;
-    const focusable = panel.querySelector<HTMLElement>(
-      'button:not([disabled]), summary, a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    requestAnimationFrame(() => (focusable ?? panel)?.focus());
+    const target = dialogFocusTarget(panel);
+    requestAnimationFrame(() => target.focus());
 
     function handleKeydown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -47,9 +53,7 @@
       }
       if (event.key !== "Tab" || !panel) return;
       const elements = Array.from(
-        panel.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), summary, a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
+        panel.querySelectorAll<HTMLElement>(dialogFocusableSelector),
       ).filter((element) => element.getClientRects().length > 0);
       if (!elements.length) {
         event.preventDefault();
@@ -103,9 +107,18 @@
         <h2 class="text-base font-semibold text-neutral-900 dark:text-white">
           {title}
         </h2>
-        <IconButton icon={X} label={closeLabel} onclick={onClose} />
+        {#if closeHref}
+          <IconLink
+            icon={X}
+            label={closeLabel}
+            href={closeHref}
+            onclick={(event) => navigationClick(event, onClose)}
+          />
+        {:else}
+          <IconButton icon={X} label={closeLabel} onclick={onClose} />
+        {/if}
       </header>
-      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+      <div class="min-h-0 flex-1 overflow-y-auto p-4" data-dialog-body>
         {@render children()}
       </div>
     </div>

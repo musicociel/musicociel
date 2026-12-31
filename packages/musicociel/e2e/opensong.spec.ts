@@ -106,6 +106,6 @@ test("OpenSong library, song, editor, session, and projector use the shared read
       .click();
   await expect(settings).toBeVisible();
   const menu = await openMoreMenu(page);
-  await menu.getByRole("button", { name: "Edit song", exact: true }).click();
+  await menu.getByRole("link", { name: "Edit song", exact: true }).click();
   await expectAppUrl(page, /\/lib\/e2e\/edit\/opensong\.xml$/u);
 });

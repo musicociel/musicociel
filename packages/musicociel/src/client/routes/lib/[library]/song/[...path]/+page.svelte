@@ -42,6 +42,7 @@
   import {
     closeSongMetadataDrawer,
     openSongMetadataDrawer,
+    songMetadataDrawerHref,
     songMetadataDrawerOpen,
   } from "../../../../song-metadata-drawer.js";
   import {
@@ -77,6 +78,12 @@
   let sourceText = $state("");
   let songMetadata = $state<SongMetadata>({});
   const metadataOpen = $derived(songMetadataDrawerOpen(page.url.hash));
+  const metadataOpenHref = $derived(
+    songMetadataDrawerHref(page.url.hash, true),
+  );
+  const metadataCloseHref = $derived(
+    songMetadataDrawerHref(page.url.hash, false),
+  );
   let loading = $state(true);
   let error = $state("");
   let canEdit = $state(false);
@@ -98,6 +105,12 @@
   let sectionFirstPages = $state<number[]>([]);
   const library = $derived(page.params.library ?? "");
   const path = $derived(page.params.path ?? "");
+  const mixerHref = $derived(
+    resolve("/lib/[library]/daw/[...path]", { library, path }),
+  );
+  const editHref = $derived(
+    resolve("/lib/[library]/edit/[...path]", { library, path }),
+  );
   let settingsOpen = $state(false);
   let globalSearchOpen = $state(false);
   const audioTransposition = $derived(
@@ -125,7 +138,7 @@
     () => libraryFileParentHref(library, path),
     (source) =>
       source.routeId === "/lib/[library]/edit/[...path]" &&
-      source.params?.path === "new",
+      !source.params?.path,
   );
 
   let loadGeneration = 0;
@@ -340,15 +353,6 @@
     localStorage.setItem("musicociel.scoreZoom", String(scoreZoom));
   }
 
-  function openEditor() {
-    void goto(
-      resolve("/lib/[library]/edit/[...path]", {
-        library,
-        path,
-      }),
-    );
-  }
-
   function requestDeleteSong() {
     if (!canEdit) return;
     if (!isLocalLibraryId(library) && !baseCommit) {
@@ -442,7 +446,10 @@
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
   <PageHeader
     class="song-topbar sm:gap-2 sm:px-3"
-    start={{ onBack: returnToLibrary }}
+    start={{
+      onBack: returnToLibrary,
+      backHref: libraryFileParentHref(library, path),
+    }}
   >
     <SongHeaderIdentity
       title={songMetadata.title ?? path.split("/").at(-1) ?? path}
@@ -450,6 +457,7 @@
       artist={songMetadata.artist}
       songKey={currentKey}
       {capo}
+      metadataHref={metadataOpenHref}
       onOpenMetadata={openSongMetadataDrawer}
     />
     <span
@@ -501,7 +509,7 @@
       onclick={toggleSettings}
     />
     <MoreMenu
-      onEdit={canEdit ? openEditor : undefined}
+      editHref={canEdit ? editHref : undefined}
       fileActionLabel={canEdit ? m.delete() : undefined}
       onFileAction={canEdit ? requestDeleteSong : undefined}
       onDownload={() => (downloadOpen = true)}
@@ -626,8 +634,7 @@
       onRecordCancel={rehearsal.recordCancel}
       onLoopClick={rehearsal.loopClick}
       onToggleFollow={rehearsal.toggleFollow}
-      onOpenMixer={() =>
-        void goto(resolve("/lib/[library]/daw/[...path]", { library, path }))}
+      {mixerHref}
       onMarkNextSection={rehearsal.markNextSection}
       onToggleMarkMode={rehearsal.toggleMarkMode}
       onClose={rehearsal.toggle}
@@ -639,6 +646,7 @@
     text={sourceText}
     {library}
     {path}
+    closeHref={metadataCloseHref}
     onClose={closeSongMetadataDrawer}
   />
 </div>

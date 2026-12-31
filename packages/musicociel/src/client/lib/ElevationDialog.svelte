@@ -94,7 +94,7 @@
 
 {#if pending}
   <div
-    class="fixed inset-0 z-[80] grid place-items-center bg-neutral-950/40 p-4"
+    class="fixed inset-0 z-[130] grid place-items-center bg-neutral-950/40 p-4"
     role="presentation"
   >
     <div

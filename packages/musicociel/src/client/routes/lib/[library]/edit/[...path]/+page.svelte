@@ -31,8 +31,8 @@
   import SongSourceEditor from "../../../../SongSourceEditor.svelte";
 
   const library = $derived(page.params.library ?? "");
-  const routePath = $derived(page.params.path ?? "new");
-  const creating = $derived(routePath === "new");
+  const routePath = $derived(page.params.path ?? "");
+  const creating = $derived(!routePath);
   const startFolder = appLinkParams(page.url.hash).get("folder");
   let path = $state(startFolder ? `${startFolder}/` : "");
   const initialSource = songTemplate("chordpro");

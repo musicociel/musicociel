@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.js";
-import { appUrl, gotoApp } from "./helpers.js";
+import { appUrl, chooseComboboxOption, gotoApp } from "./helpers.js";
 
 test("copies a song from server library to browser-local library and downloads it", async ({
   page,
@@ -29,7 +29,7 @@ test("copies a song from server library to browser-local library and downloads i
 
   const dialog = page.getByRole("dialog", { name: "Copy to library" });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Target library").selectOption({ label: "Local" });
+  await chooseComboboxOption(dialog, "Target library", "Local");
   await dialog.getByLabel("File path").fill("copied-song.cho");
   await dialog.getByRole("button", { name: "Copy", exact: true }).click();
 

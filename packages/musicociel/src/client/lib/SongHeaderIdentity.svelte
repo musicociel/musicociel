@@ -4,6 +4,7 @@
   import * as m from "./paraglide/messages.js";
   import SongHeaderSubline from "./SongHeaderSubline.svelte";
   import Badge from "@musicociel/ui/Badge.svelte";
+  import { navigationClick } from "@musicociel/ui/navigation-click.js";
 
   interface Props {
     title: string;
@@ -12,6 +13,7 @@
     songKey?: string | undefined;
     capo?: number;
     inlineSong?: boolean;
+    metadataHref?: string;
     onOpenMetadata?: (() => void) | undefined;
   }
 
@@ -22,6 +24,7 @@
     songKey,
     capo = 0,
     inlineSong = false,
+    metadataHref,
     onOpenMetadata,
   }: Props = $props();
 
@@ -58,13 +61,25 @@
     >
       {@render heading()}
       <SongHeaderSubline {song} {artist} {songKey} {capo} />
-      <button
-        type="button"
-        class="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-brand-500"
-        aria-label={metadataLabel}
-        title={metadataLabel}
-        onclick={onOpenMetadata}
-      ></button>
+      {#if metadataHref}
+        <!-- eslint-disable svelte/no-navigation-without-resolve -- hash-only drawer state link -->
+        <a
+          href={metadataHref}
+          class="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-brand-500"
+          aria-label={metadataLabel}
+          title={metadataLabel}
+          onclick={(event) => navigationClick(event, onOpenMetadata)}
+        ></a>
+        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+      {:else}
+        <button
+          type="button"
+          class="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-brand-500"
+          aria-label={metadataLabel}
+          title={metadataLabel}
+          onclick={onOpenMetadata}
+        ></button>
+      {/if}
     </div>
   {:else}
     {@render heading()}

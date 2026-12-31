@@ -6,11 +6,13 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
-  import { ChevronLeft, Plus, UsersRound } from "@lucide/svelte";
+  import { autofocus } from "@musicociel/ui/autofocus.js";
+  import { Plus, UsersRound } from "@lucide/svelte";
   import type { ListedGroupInfo } from "@musicociel/auth/client";
   import { authClient, type UiConfig } from "./api";
   import GrantEditor from "./GrantEditor.svelte";
   import SubjectPicker from "./SubjectPicker.svelte";
+  import DetailHeader from "./DetailHeader.svelte";
   import {
     authUiErrorText,
     entityInitials,
@@ -47,6 +49,10 @@
   >([]);
   let editedGrants = $state<Array<{ scope: string; roles: string[] }>>([]);
   let pendingDelete = $state(false);
+
+  function memberCountText(count: number): string {
+    return count === 1 ? t("memberCountOne") : t("memberCountMany", { count });
+  }
 
   function fail(cause: unknown) {
     error = authUiErrorText(t, cause);
@@ -202,30 +208,12 @@
 
 <div class="grid gap-4">
   {#if id}
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={ChevronLeft}
-          ariaLabel={t("backToList")}
-          onclick={() => (window.location.href = "/auth/groups")}
-        >
-          <span class="hidden sm:inline">{t("backToList")}</span>
-        </Button>
-        <div class="min-w-0">
-          <h1 class="truncate text-2xl font-bold tracking-tight">
-            {group?.name ?? t("groups")}
-          </h1>
-          {#if group}
-            <p class="text-sm text-neutral-500 dark:text-neutral-400">
-              {group.members.length}
-              {t("members").toLowerCase()}
-            </p>
-          {/if}
-        </div>
-      </div>
-    </div>
+    <DetailHeader
+      backHref="/auth/groups"
+      backLabel={t("backToList")}
+      title={group?.name ?? t("groups")}
+      subtitle={group ? memberCountText(group.members.length) : undefined}
+    ></DetailHeader>
   {:else}
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -237,12 +225,17 @@
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("groups")}</h1>
           <p class="text-sm text-neutral-500 dark:text-neutral-400">
-            {total}
-            {t("groups").toLowerCase()}
+            {total === 1
+              ? t("groupCountOne")
+              : t("groupCountMany", { count: total })}
           </p>
         </div>
       </div>
-      <Button icon={Plus} onclick={() => (showCreate = !showCreate)}>
+      <Button
+        icon={Plus}
+        ariaPressed={showCreate}
+        onclick={() => (showCreate = !showCreate)}
+      >
         {t("newGroup")}
       </Button>
     </div>
@@ -268,6 +261,7 @@
             placeholder={t("groupName")}
             bind:value={newName}
             required
+            {@attach autofocus}
           />
           <Button type="submit" disabled={busy}>{t("create")}</Button>
         </form>
@@ -304,8 +298,7 @@
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{item.name}</p>
               <p class="text-sm text-neutral-500 dark:text-neutral-400">
-                {item.members.length}
-                {t("members").toLowerCase()}
+                {memberCountText(item.members.length)}
               </p>
             </div>
           </a>
@@ -327,9 +320,7 @@
       </div>
     {/if}
   {:else if group}
-    <div
-      class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.75fr)]"
-    >
+    <div class="grid min-w-0 gap-4">
       <div class="grid min-w-0 content-start gap-4">
         <Card>
           <form class="grid gap-3" onsubmit={saveGroup}>

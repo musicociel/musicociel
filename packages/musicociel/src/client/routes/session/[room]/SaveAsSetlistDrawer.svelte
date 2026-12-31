@@ -16,6 +16,7 @@
   import { newSetlistPath, setlistFromSessionPlan } from "#lib/setlist";
   import Button from "@musicociel/ui/Button.svelte";
   import Drawer from "@musicociel/ui/Drawer.svelte";
+  import LibrarySearchPicker from "#lib/ui/LibrarySearchPicker.svelte";
   import {
     isLibraryPlanEntry,
     type InlineLeadsheet,
@@ -155,14 +156,11 @@
         >
           {m.targetLibrary()}
         </span>
-        <select
+        <LibrarySearchPicker
+          label={m.targetLibrary()}
+          libraries={writableLibraries}
           bind:value={library}
-          class="min-h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-        >
-          {#each writableLibraries as lib (lib.id)}
-            <option value={lib.id}>{lib.label}</option>
-          {/each}
-        </select>
+        />
       </label>
       <label class="grid gap-1">
         <span

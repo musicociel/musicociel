@@ -101,12 +101,10 @@ test("drives a local projector over BroadcastChannel, persists across operator c
   await expect(
     reopened.getByRole("button", { name: "Search", exact: true }),
   ).toBeVisible();
-  await expect(
-    reopened.getByRole("button", { name: /Back to /u }),
-  ).toBeVisible();
+  await expect(reopened.getByRole("link", { name: /Back to /u })).toBeVisible();
 
   // Verify a song page in the browser-local library can be added to the active local session.
-  await gotoApp(reopened, `${server.localUrl}/#/lib/local:library/edit/new`);
+  await gotoApp(reopened, `${server.localUrl}/#/lib/local:library/edit`);
   await reopened
     .getByLabel("File path", { exact: true })
     .fill("local-song.cho");
@@ -157,7 +155,7 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
 }) => {
   await authenticateAsAdmin(page, server);
 
-  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/edit"));
   await page
     .getByRole("textbox", { name: "File path" })
     .fill("remote-choice-song.cho");
@@ -169,10 +167,7 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
     page.getByRole("heading", { name: "Remote Choice Song" }),
   ).toBeVisible();
 
-  await gotoApp(
-    page,
-    appUrl(server.localUrl, "/lib/local:library/setlist/new"),
-  );
+  await gotoApp(page, appUrl(server.localUrl, "/lib/local:library/setlist"));
   await page
     .getByRole("textbox", { name: "File path" })
     .fill("remote-choice.musicociel");
@@ -200,9 +195,7 @@ test("offers remote sessions from a local setlist and copies its songs inline", 
   await localDialog.getByRole("button", { name: "Create session" }).click();
   await expect(page).toHaveURL(/\/session\/local(:|%3A)[0-9a-f]+/u);
   const localMenu = await openMoreMenu(page);
-  await localMenu
-    .getByRole("button", { name: "Edit song", exact: true })
-    .click();
+  await localMenu.getByRole("link", { name: "Edit song", exact: true }).click();
   await expect(page).toHaveURL(
     /\/lib\/local:library\/edit\/remote-choice-song\.cho$/u,
   );

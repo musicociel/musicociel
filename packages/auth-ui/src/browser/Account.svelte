@@ -15,6 +15,7 @@
   import DeviceCard from "./DeviceCard.svelte";
   import ExpirationInput from "./ExpirationInput.svelte";
   import PasswordFields from "./PasswordFields.svelte";
+  import ScopeRolesEditor from "./ScopeRolesEditor.svelte";
   import PatScopes from "./PatScopes.svelte";
   import PassList from "./PassList.svelte";
   import type { PatInfo } from "@musicociel/auth/client";
@@ -45,10 +46,11 @@
   let tokenLabel = $state("");
   let tokenLabelInput = $state<HTMLInputElement | undefined>();
   let tokenExpiry = $state<string | null>(
-    new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString(),
+    new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString(),
   );
   let unrestricted = $state(true);
-  let selectedRights = $state<Record<string, boolean>>({});
+  let selectedScopeRoles = $state<Record<string, string[]>>({});
+  let showTokenForm = $state(false);
   let createdToken = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -145,9 +147,7 @@
     if (unrestricted) return [];
     const scopes: Array<{ scope: string; rights: string[] }> = [];
     for (const scope of config.patScopes) {
-      const rights = scope.roles
-        .filter((role) => selectedRights[`${scope.scope}\0${role.role}`])
-        .map((role) => role.role);
+      const rights = selectedScopeRoles[scope.scope] ?? [];
       if (rights.length) scopes.push({ scope: scope.scope, rights });
     }
     return scopes;
@@ -209,17 +209,32 @@
     }
     error = "";
     tokenLabel = token.label;
-    tokenExpiry = new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString();
+    tokenExpiry = new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString();
     unrestricted = entries.length === 0;
-    selectedRights = {};
+    selectedScopeRoles = {};
     for (const entry of entries) {
-      for (const right of entry.rights) {
-        selectedRights[`${entry.scope}\0${right}`] = true;
-      }
+      selectedScopeRoles[entry.scope] = [...entry.rights];
     }
+    showTokenForm = true;
     createdToken = "";
     notice = t("tokenFormPrefilled");
     void tick().then(() => tokenLabelInput?.focus());
+  }
+
+  function toggleTokenForm() {
+    showTokenForm = !showTokenForm;
+    if (showTokenForm) void tick().then(() => tokenLabelInput?.focus());
+  }
+
+  function patEditorScope(scope: UiConfig["patScopes"][number]) {
+    return {
+      scope: scope.scope,
+      label: scope.label,
+      roles: scope.roles,
+      orderedRoles: [],
+      flatRoles: scope.roles.map((role) => role.role),
+      canManage: true,
+    };
   }
 
   function linkUrl(provider: string): string {
@@ -455,11 +470,16 @@
               </div>
             </Alert>
           {/if}
-          <form
-            class="grid gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
-            onsubmit={createToken}
-          >
-            <div class="grid items-start gap-3 sm:grid-cols-2">
+          <div>
+            <Button ariaPressed={showTokenForm} onclick={toggleTokenForm}>
+              {t("createToken")}
+            </Button>
+          </div>
+          {#if showTokenForm}
+            <form
+              class="grid gap-4 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+              onsubmit={createToken}
+            >
               <Field label={t("tokenLabel")}>
                 <input
                   class={inputClass}
@@ -474,41 +494,43 @@
                 {locale}
                 {t}
               />
-            </div>
-            <label class="flex items-center gap-2 text-sm">
-              <input type="checkbox" bind:checked={unrestricted} />
-              {t("allPatEligibleRights")}
-            </label>
-            {#if !unrestricted}
-              <div class="grid gap-3">
-                {#each config.patScopes as scope (scope.scope)}
-                  <fieldset
-                    class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
-                  >
-                    <legend class="px-1 text-sm font-medium">
-                      {scope.label}
-                    </legend>
-                    {#each scope.roles as role (role.role)}
-                      <label class="flex items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          bind:checked={
-                            selectedRights[`${scope.scope}\0${role.role}`]
-                          }
-                        />
-                        {role.label}
-                      </label>
-                    {/each}
-                  </fieldset>
-                {/each}
+              <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" bind:checked={unrestricted} />
+                {t("allPatEligibleRights")}
+              </label>
+              {#if !unrestricted}
+                <div class="grid gap-3">
+                  {#each config.patScopes as scope (scope.scope)}
+                    <fieldset
+                      class="grid gap-2 rounded-lg border border-neutral-200 p-3 dark:border-neutral-700"
+                    >
+                      <legend class="px-1 text-sm font-medium">
+                        {scope.label}
+                      </legend>
+                      <ScopeRolesEditor
+                        scope={patEditorScope(scope)}
+                        roles={selectedScopeRoles[scope.scope] ?? []}
+                        mode="pat"
+                        idPrefix={`pat-${scope.scope}`}
+                        onRolesChange={(next) => {
+                          selectedScopeRoles = {
+                            ...selectedScopeRoles,
+                            [scope.scope]: next,
+                          };
+                        }}
+                        {t}
+                      />
+                    </fieldset>
+                  {/each}
+                </div>
+              {/if}
+              <div>
+                <Button variant="primary" type="submit" disabled={busy}>
+                  {t("create")}
+                </Button>
               </div>
-            {/if}
-            <div>
-              <Button variant="primary" type="submit" disabled={busy}>
-                {t("createToken")}
-              </Button>
-            </div>
-          </form>
+            </form>
+          {/if}
           {#if tokens.length === 0}
             <p class="text-sm text-neutral-500 dark:text-neutral-400">
               {t("noTokens")}

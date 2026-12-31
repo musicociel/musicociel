@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { appUrl, gotoApp } from "./helpers.js";
+import { appUrl, chooseComboboxOption, gotoApp } from "./helpers.js";
 
 async function menu(page: Page, item: string) {
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -105,7 +105,7 @@ test("warns about lossy conversion and converts while copying", async ({
   page,
   server,
 }) => {
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
   await page
     .getByRole("textbox", { name: "Source" })
     .fill("{title: Lossy}\n{start_of_tab}\ne|---|\n{end_of_tab}\n");
@@ -119,7 +119,7 @@ test("warns about lossy conversion and converts while copying", async ({
 
   await menu(page, "Copy to library");
   const dialog = page.getByRole("dialog", { name: "Copy to library" });
-  await dialog.getByLabel("Target library").selectOption({ label: "Local" });
+  await chooseComboboxOption(dialog, "Target library", "Local");
   await dialog
     .getByRole("combobox", { name: "Format" })
     .selectOption("chordpro");

@@ -3,7 +3,6 @@
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import Card from "@musicociel/ui/Card.svelte";
-  import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { KeyRound } from "@lucide/svelte";
   import {
@@ -14,6 +13,10 @@
     type UiScope,
   } from "./api";
   import SubjectPicker from "./SubjectPicker.svelte";
+  import ScopeRolesEditor from "./ScopeRolesEditor.svelte";
+  import GrantLevelPicker from "./GrantLevelPicker.svelte";
+  import DetailHeader from "./DetailHeader.svelte";
+  import LinkButton from "@musicociel/ui/LinkButton.svelte";
   import type { AuthUiMessages } from "./messages";
 
   interface Props {
@@ -59,8 +62,7 @@
 
   let grantSubject = $state("");
   let selectedSubject = $state<DirectoryItem | undefined>();
-  let selectedTier = $state("");
-  let selectedFlat = $state<Record<string, boolean>>({});
+  let selectedRoles = $state<string[]>([]);
   let selectedLevel = $state<"ordinary" | "admin">("ordinary");
 
   interface PassRow {
@@ -150,25 +152,25 @@
     );
   }
 
-  function defaultTier(scope: UiScope): string {
-    return scope.orderedRoles[0] ?? scope.roles[0]?.role ?? "";
+  function subjectMode(subject: string | undefined): "user" | "device" {
+    return subject === "device" || subject?.startsWith("device:")
+      ? "device"
+      : "user";
   }
 
-  $effect(() => {
-    if (!currentScope) return;
-    if (!selectedTier || !currentScope.orderedRoles.includes(selectedTier)) {
-      selectedTier = defaultTier(currentScope);
-    }
-  });
+  function defaultRoles(scope: UiScope, subject?: string): string[] {
+    const role =
+      orderedRolesForSubject(scope, subject)[0] ??
+      flatRolesForSubject(scope, subject)[0] ??
+      "";
+    return role ? [role] : [];
+  }
 
-  $effect(() => {
-    if (!currentScope || !selectedSubject) return;
-    const allowed = orderedRolesForSubject(
-      currentScope,
-      selectedSubject?.subject,
-    );
-    if (!allowed.includes(selectedTier)) selectedTier = allowed[0] ?? "";
-  });
+  function chooseSubject(item: DirectoryItem | undefined) {
+    selectedSubject = item;
+    selectedRoles =
+      item && currentScope ? defaultRoles(currentScope, item.subject) : [];
+  }
 
   async function resolveNames(rows: GrantRow[]) {
     const missing = rows
@@ -210,40 +212,6 @@
     }
   }
 
-  function orderedRoleFor(key: string): string {
-    if (!currentScope) return "";
-    const roles = roleEdits[key] ?? [];
-    return (
-      [...currentScope.orderedRoles]
-        .reverse()
-        .find((role) => roles.includes(role)) ?? ""
-    );
-  }
-
-  function setOrderedRole(key: string, tier: string) {
-    if (!currentScope) return;
-    const flat = (roleEdits[key] ?? []).filter((role) =>
-      currentScope.flatRoles.includes(role),
-    );
-    roleEdits[key] = [tier, ...flat];
-    dirty[key] = true;
-  }
-
-  function toggleFlatRole(key: string, role: string) {
-    if (!currentScope) return;
-    const ordered = (roleEdits[key] ?? []).filter((candidate) =>
-      currentScope.orderedRoles.includes(candidate),
-    );
-    const flat = (roleEdits[key] ?? []).filter((candidate) =>
-      currentScope.flatRoles.includes(candidate),
-    );
-    const nextFlat = flat.includes(role)
-      ? flat.filter((candidate) => candidate !== role)
-      : [...flat, role];
-    roleEdits[key] = [...ordered, ...nextFlat];
-    dirty[key] = true;
-  }
-
   async function saveGrant(row: GrantRow) {
     const key = keyOf(row);
     error = "";
@@ -280,14 +248,7 @@
   async function addGrant(event: Event) {
     event.preventDefault();
     if (!selectedSubject || !currentScope) return;
-    const roles: string[] = [];
-    if (selectedTier) roles.push(selectedTier);
-    for (const role of flatRolesForSubject(
-      currentScope,
-      selectedSubject?.subject,
-    )) {
-      if (selectedFlat[role] && !roles.includes(role)) roles.push(role);
-    }
+    const roles = [...new Set(selectedRoles)].filter(Boolean);
     if (roles.length === 0) return;
     error = "";
     try {
@@ -299,7 +260,7 @@
       });
       selectedSubject = undefined;
       grantSubject = "";
-      selectedFlat = {};
+      selectedRoles = [];
       await loadGrants(selectedScope);
     } catch (cause) {
       error = errorText(cause);
@@ -316,7 +277,9 @@
 
   $effect(() => {
     if (selectedScope) {
-      selectedTier = currentScope ? defaultTier(currentScope) : "";
+      selectedRoles = currentScope
+        ? defaultRoles(currentScope, selectedSubject?.subject)
+        : [];
       void loadGrants(selectedScope);
       void loadPasses(selectedScope);
     }
@@ -385,18 +348,12 @@
       <Card><p>{t("selectScope")}</p></Card>
     {:else}
       <div class="grid gap-4">
-        <div>
-          <a
-            class="text-sm font-medium text-brand-700 hover:underline dark:text-brand-300"
-            href="/auth/access"
-          >
-            ← {t("backToList")}
-          </a>
-          <h1 class="mt-1 text-2xl font-semibold">{currentScope.label}</h1>
-          <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
-            {currentScope.scope}
-          </p>
-        </div>
+        <DetailHeader
+          backHref="/auth/access"
+          backLabel={t("backToList")}
+          title={currentScope.label}
+          subtitle={currentScope.scope}
+        />
 
         <Card>
           <div class="grid gap-4">
@@ -407,7 +364,7 @@
                   label={t("searchSubjects")}
                   scope={selectedScope}
                   bind:selectedSubject={grantSubject}
-                  onSelect={(item) => (selectedSubject = item)}
+                  onSelect={chooseSubject}
                   {t}
                 />
               </div>
@@ -418,70 +375,22 @@
                   <p class="font-medium">
                     {subjectDisplayName(selectedSubject, t)}
                   </p>
-                  {#if currentScope.orderedRoles.length > 0}
-                    <Field label={t("accessLevel")}>
-                      <div class="flex flex-wrap gap-2">
-                        {#each orderedRolesForSubject(currentScope, selectedSubject?.subject) as role (role)}
-                          <label
-                            class="rounded-lg border px-3 py-2 text-sm {selectedTier ===
-                            role
-                              ? 'border-brand-500 bg-brand-50 dark:bg-brand-950'
-                              : 'border-neutral-200 dark:border-neutral-700'}"
-                          >
-                            <input
-                              class="sr-only"
-                              aria-label={roleLabel(currentScope, role)}
-                              type="radio"
-                              name="access-tier"
-                              value={role}
-                              bind:group={selectedTier}
-                            />
-                            {roleLabel(currentScope, role)}
-                          </label>
-                        {/each}
-                      </div>
-                    </Field>
-                  {/if}
-                  {#if flatRolesForSubject(currentScope, selectedSubject?.subject).length > 0}
-                    <div class="flex flex-wrap gap-3">
-                      {#each flatRolesForSubject(currentScope, selectedSubject?.subject) as role (role)}
-                        <label class="flex items-center gap-2 text-sm">
-                          <input
-                            type="checkbox"
-                            bind:checked={selectedFlat[role]}
-                          />
-                          <span>
-                            {roleLabel(currentScope, role)}
-                            {#if currentScope.roles.find((candidate) => candidate.role === role)?.implies?.length}
-                              <span
-                                class="block text-xs text-neutral-500 dark:text-neutral-400"
-                              >
-                                {t("includesRoles", {
-                                  roles:
-                                    currentScope.roles
-                                      .find(
-                                        (candidate) => candidate.role === role,
-                                      )
-                                      ?.implies?.join(", ") ?? "",
-                                })}
-                              </span>
-                            {/if}
-                          </span>
-                        </label>
-                      {/each}
-                    </div>
-                  {/if}
+                  <ScopeRolesEditor
+                    scope={currentScope}
+                    roles={selectedRoles}
+                    mode={subjectMode(selectedSubject.subject)}
+                    idPrefix="new-access"
+                    onRolesChange={(next) => (selectedRoles = next)}
+                    {t}
+                  />
                   {#if config.isAdmin}
-                    <Field label={t("level")}>
-                      <select class={inputClass} bind:value={selectedLevel}>
-                        <option value="ordinary">{t("ordinary")}</option>
-                        <option value="admin">{t("adminLevel")}</option>
-                      </select>
-                    </Field>
+                    <GrantLevelPicker bind:value={selectedLevel} {t} />
                   {/if}
-                  <Button variant="primary" type="submit">
-                    {t("addAccess")}
-                  </Button>
+                  <div>
+                    <Button variant="primary" type="submit">
+                      {t("addAccess")}
+                    </Button>
+                  </div>
                 </div>
               {/if}
             </form>
@@ -549,65 +458,20 @@
                         })}
                       </p>
                     {/if}
-                    {#if currentScope.orderedRoles.length > 0}
-                      <div class="flex flex-wrap gap-2">
-                        {#each orderedRolesForSubject(currentScope, row.subject) as role (role)}
-                          {const descriptor = $derived(
-                            currentScope.roles.find(
-                              (candidate) => candidate.role === role,
-                            ),
-                          )}
-                          <label
-                            class={`rounded-lg border px-3 py-2 text-sm ${orderedRoleFor(key) === role ? "border-brand-500 bg-brand-50 dark:bg-brand-950" : "border-neutral-200 dark:border-neutral-700"} ${row.lockedRoles?.includes(role) ? "opacity-55 line-through" : row.partiallyLockedRoles?.includes(role) ? "opacity-75" : ""}`}
-                          >
-                            <input
-                              class="sr-only"
-                              aria-label={descriptor?.label ?? role}
-                              type="radio"
-                              name={`grant-tier-${key}`}
-                              value={role}
-                              disabled={!canEditGrantRow(row)}
-                              checked={orderedRoleFor(key) === role}
-                              onchange={() => setOrderedRole(key, role)}
-                            />
-                            {descriptor?.label ?? role}
-                          </label>
-                        {/each}
-                      </div>
-                    {/if}
-                    {#if currentScope.flatRoles.length > 0}
-                      <div class="flex flex-wrap gap-3 text-sm">
-                        {#each flatRolesForSubject(currentScope, row.subject) as role (role)}
-                          {const descriptor = $derived(
-                            currentScope.roles.find(
-                              (candidate) => candidate.role === role,
-                            ),
-                          )}
-                          <label
-                            class={`flex items-center gap-2 text-sm ${row.lockedRoles?.includes(role) ? "opacity-55 line-through" : row.partiallyLockedRoles?.includes(role) ? "opacity-75" : ""}`}
-                          >
-                            <input
-                              type="checkbox"
-                              disabled={!canEditGrantRow(row)}
-                              checked={(roleEdits[key] ?? []).includes(role)}
-                              onchange={() => toggleFlatRole(key, role)}
-                            />
-                            <span>
-                              {descriptor?.label ?? role}
-                              {#if descriptor?.implies?.length}
-                                <span
-                                  class="block text-xs text-neutral-500 dark:text-neutral-400"
-                                >
-                                  {t("includesRoles", {
-                                    roles: descriptor.implies.join(", "),
-                                  })}
-                                </span>
-                              {/if}
-                            </span>
-                          </label>
-                        {/each}
-                      </div>
-                    {/if}
+                    <ScopeRolesEditor
+                      scope={currentScope}
+                      roles={roleEdits[key] ?? row.roles}
+                      mode={subjectMode(row.subject)}
+                      disabled={!canEditGrantRow(row)}
+                      idPrefix={`access-${key}`}
+                      lockedRoles={row.lockedRoles ?? []}
+                      partiallyLockedRoles={row.partiallyLockedRoles ?? []}
+                      onRolesChange={(next) => {
+                        roleEdits[key] = next;
+                        dirty[key] = true;
+                      }}
+                      {t}
+                    />
                     {#if canEditGrantRow(row)}
                       <div class="flex flex-wrap gap-2">
                         {#if dirty[key]}
@@ -643,14 +507,13 @@
             <div class="grid gap-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 class="text-lg font-semibold">{t("temporaryAccess")}</h3>
-                <Button
+                <LinkButton
                   size="sm"
                   variant="secondary"
-                  onclick={() =>
-                    (window.location.href = `/auth/temporary-access?scope=${encodeURIComponent(selectedScope)}`)}
+                  href={`/auth/temporary-access?scope=${encodeURIComponent(selectedScope)}`}
                 >
                   {t("createTemporaryAccess")}
-                </Button>
+                </LinkButton>
               </div>
               {#if passes.length === 0}
                 <p class="text-sm text-neutral-500 dark:text-neutral-400">

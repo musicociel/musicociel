@@ -8,6 +8,7 @@ import {
   appUrl,
   authenticateAsAdmin,
   createGuestPass,
+  clickPopup,
   desktopViewport,
   openLibraryActions,
   openMoreMenu,
@@ -108,7 +109,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   ).toBeVisible();
 
   await page.getByRole("link", { name: "private", exact: true }).click();
-  await page.getByRole("button", { name: "New song", exact: true }).click();
+  await page.getByRole("link", { name: "New song", exact: true }).click();
   await page.getByLabel("File path", { exact: true }).fill("songs/private.cho");
   await page
     .getByRole("textbox", { name: "Source", exact: true })
@@ -137,10 +138,14 @@ test("private library links, song and setlist deletion, author, and removal", as
   await expect(
     page.getByRole("menuitem", { name: "Make private", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("menuitem", { name: "Access", exact: true }).click();
+  const accessPage = await clickPopup(
+    page,
+    page.getByRole("menuitem", { name: "Manage access", exact: true }),
+  );
   await expect(
-    page.getByRole("heading", { name: "Add access", exact: true }),
+    accessPage.getByRole("heading", { name: "Add access", exact: true }),
   ).toBeVisible();
+  await accessPage.close();
   const readPass = await createGuestPass(page, {
     label: "Private library read",
     scope: "library:private",
@@ -197,7 +202,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   }).trim();
   expect(authorAfterDelete).toBe("E2E Library Author");
 
-  await page.getByRole("button", { name: "New setlist", exact: true }).click();
+  await page.getByRole("link", { name: "New setlist", exact: true }).click();
   await page
     .getByLabel("File path", { exact: true })
     .fill("setlists/private.musicociel");
@@ -219,9 +224,7 @@ test("private library links, song and setlist deletion, author, and removal", as
   await waitForAppUrl(page, (url) => url.pathname === "/");
 
   await openLibraryActions(page, "private");
-  await page
-    .getByRole("menuitem", { name: "Remove library", exact: true })
-    .click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
   const removeDialog = page.getByRole("dialog", { name: "Remove library" });
   await expect(
     removeDialog.getByText(
@@ -349,16 +352,19 @@ test("captures library-management sheets and the private plus CLI home", async (
     page.getByRole("menuitem", { name: "Make private", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("menuitem", { name: "Remove library", exact: true }),
+    page.getByRole("menuitem", { name: "Remove", exact: true }),
   ).toHaveCount(0);
   await openLibraryActions(page, "e2e");
 
   await openLibraryActions(page, "private");
-  await page.getByRole("menuitem", { name: "Access", exact: true }).click();
-  const accessDialog = page.getByRole("main");
+  const libraryAccessPage = await clickPopup(
+    page,
+    page.getByRole("menuitem", { name: "Manage access", exact: true }),
+  );
+  const accessDialog = libraryAccessPage.getByRole("main");
   await expect(
     accessDialog.getByRole("heading", {
-      name: "Access management",
+      name: "Library: private",
       exact: true,
     }),
   ).toBeVisible();
@@ -369,14 +375,15 @@ test("captures library-management sheets and the private plus CLI home", async (
     [phoneViewport, "library-access-390x844.png"],
     [desktopViewport, "library-access-1280x800.png"],
   ] as const) {
-    await page.setViewportSize(size);
-    await page.screenshot({
+    await libraryAccessPage.setViewportSize(size);
+    await libraryAccessPage.screenshot({
       path: join(outputDir, filename),
       animations: "disabled",
     });
   }
+  await libraryAccessPage.close();
 
-  await gotoApp(page, appUrl(server.localUrl, "/lib/private/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/private/edit"));
   await page.getByLabel("File path", { exact: true }).fill("songs/private.cho");
   await page
     .getByRole("textbox", { name: "Source", exact: true })

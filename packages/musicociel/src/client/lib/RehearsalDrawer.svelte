@@ -49,6 +49,8 @@
   import * as m from "./paraglide/messages.js";
   import Button from "@musicociel/ui/Button.svelte";
   import IconButton from "@musicociel/ui/IconButton.svelte";
+  import IconLink from "@musicociel/ui/IconLink.svelte";
+  import LinkButton from "@musicociel/ui/LinkButton.svelte";
   import WaveformCanvas from "./WaveformCanvas.svelte";
 
   export interface AudioInputOption {
@@ -86,6 +88,8 @@
       durationSec: number,
       columnCount: number,
     ) => WaveformEnvelope | null;
+    closeHref: string;
+    markModeHref: string;
     onClose: () => void;
     onPlayPause: () => void;
     onSeek: (time: number) => void;
@@ -104,7 +108,6 @@
     onDeviceChange: (deviceId: string) => void;
     onCountInChange: (beats: number) => void;
     onLatencyChange: (latencyMs: number | undefined) => void;
-    onToggleMarkMode: () => void;
     onSetSectionMarkerNow: (section: number) => void;
     onClearSectionMarker: (section: number) => void;
     onJumpToMarker: (time: number) => void;
@@ -132,6 +135,8 @@
     saveNotice = "",
     sharedTrackIds,
     getWaveformEnvelope,
+    closeHref,
+    markModeHref,
     onClose,
     onPlayPause,
     onSeek,
@@ -147,7 +152,6 @@
     onDeviceChange,
     onCountInChange,
     onLatencyChange,
-    onToggleMarkMode,
     onSetSectionMarkerNow,
     onClearSectionMarker,
     onJumpToMarker,
@@ -674,12 +678,12 @@
     <!-- Top DAW transport & toolbar -->
     <PageHeader class="!h-auto min-h-11 flex-wrap gap-2 px-2.5 py-2 sm:px-4">
       <div class="flex min-w-0 items-center gap-1.5">
-        <IconButton
+        <IconLink
           icon={ArrowLeft}
           label={`${m.close()} ${m.mixer()}`}
           title={m.backToSong()}
           class="h-9 min-h-9 w-9 min-w-9 shrink-0"
-          onclick={onClose}
+          href={closeHref}
         />
         <div class="min-w-0">
           <h2
@@ -1042,17 +1046,14 @@
         class="grid shrink-0 gap-2 border-b border-neutral-200 bg-white px-4 py-3 text-xs dark:border-neutral-800 dark:bg-neutral-900"
       >
         <div class="flex flex-wrap items-center gap-2">
-          <Button
+          <LinkButton
             size="sm"
             variant={markMode ? "primary" : "secondary"}
             icon={Bookmark}
-            onclick={() => {
-              onToggleMarkMode();
-              if (!markMode) onClose();
-            }}
+            href={markModeHref}
           >
             {m.markMode()}
-          </Button>
+          </LinkButton>
           <span class="text-[11px] text-neutral-500 dark:text-neutral-400">
             {m.markModeHint()}
           </span>

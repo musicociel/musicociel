@@ -225,7 +225,7 @@ export async function createAdminViaBootstrap(
   await expect(
     page.getByText("Access granted.", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("link", { name: "Continue", exact: true }).click();
   const origin = new URL(bootstrapUrl).origin;
   await waitForAppUrl(
     page,
@@ -255,6 +255,32 @@ export async function signIn(
   await waitForAppUrl(page, (url) => url.pathname === "/", {
     timeout: 15_000,
   });
+}
+
+export async function chooseComboboxOption(
+  container: Locator,
+  label: string,
+  option: string,
+): Promise<void> {
+  await container
+    .getByRole("combobox", { name: label, exact: true })
+    .fill(option);
+  await container
+    .getByRole("option", {
+      name: new RegExp(
+        `^${option.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+        "u",
+      ),
+    })
+    .click();
+}
+
+export async function clickPopup(page: Page, locator: Locator): Promise<Page> {
+  const popupPromise = page.waitForEvent("popup");
+  await locator.click();
+  const popup = await popupPromise;
+  await popup.waitForLoadState("domcontentloaded");
+  return popup;
 }
 
 export async function openMoreMenu(page: Page): Promise<Locator> {
@@ -293,7 +319,7 @@ export async function redeemGuestPass(
   baseUrl = server.localUrl,
 ): Promise<void> {
   await gotoApp(page, guestPassUrl(server, secret, false, baseUrl));
-  const continueButton = page.getByRole("button", {
+  const continueButton = page.getByRole("link", {
     name: "Continue",
     exact: true,
   });
@@ -370,7 +396,7 @@ export async function openSessionPanel(page: Page): Promise<void> {
 export async function openSessionActivity(page: Page): Promise<void> {
   await openSessionPanel(page);
   await page
-    .getByRole("button", { name: "Displays & participants", exact: true })
+    .getByRole("link", { name: "Displays & participants", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Session activity", exact: true }),
@@ -598,7 +624,7 @@ export async function joinSession(
     page,
     guestPassUrl(server, secret, options.display, options.baseUrl),
   );
-  const continueButton = page.getByRole("button", {
+  const continueButton = page.getByRole("link", {
     name: "Continue",
     exact: true,
   });

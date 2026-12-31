@@ -6,12 +6,14 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
-  import { ChevronLeft, MailPlus, Plus } from "@lucide/svelte";
+  import { autofocus } from "@musicociel/ui/autofocus.js";
+  import { MailPlus, Plus } from "@lucide/svelte";
   import type { InviteInfo } from "@musicociel/auth/client";
   import { authClient, formatAuthUiDateTime, type UiConfig } from "./api";
   import ExpirationInput from "./ExpirationInput.svelte";
   import GrantEditor from "./GrantEditor.svelte";
   import GrantLevelPicker from "./GrantLevelPicker.svelte";
+  import DetailHeader from "./DetailHeader.svelte";
   import GroupSelector from "./GroupSelector.svelte";
   import ShareLink from "./ShareLink.svelte";
   import { authUiErrorText, isExpired, type Translate } from "./page-utils";
@@ -42,7 +44,6 @@
   );
   let newMaxUses = $state(1);
   let newUnlimited = $state(false);
-  let newNoExpiration = $state(false);
   let newLevel = $state<"ordinary" | "admin">("ordinary");
   let newGrants = $state<Array<{ scope: string; roles: string[] }>>([]);
   let newGroups = $state<string[]>([]);
@@ -119,16 +120,15 @@
     }
   }
 
-  function setNewNoExpiration(enabled: boolean) {
-    newNoExpiration = enabled;
-    newExpiry = enabled
-      ? null
-      : new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString();
+  function usageText(item: InviteInfo): string {
+    const params = {
+      uses: item.uses,
+      max: item.maxUses ?? t("unlimited"),
+    };
+    return item.uses === 1
+      ? t("inviteUsageOne", params)
+      : t("inviteUsageMany", params);
   }
-
-  $effect(() => {
-    if (newExpiry !== null) newNoExpiration = false;
-  });
 
   function minutesUntil(iso: string | null): number | undefined {
     if (!iso) return undefined;
@@ -201,42 +201,23 @@
 
 <div class="grid gap-4">
   {#if id}
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={ChevronLeft}
-          ariaLabel={t("backToList")}
-          onclick={() => (window.location.href = "/auth/invites")}
-        >
-          <span class="hidden sm:inline">{t("backToList")}</span>
-        </Button>
-        <div class="min-w-0">
-          <h1 class="truncate text-2xl font-bold tracking-tight">
-            {invite?.label ?? t("invites")}
-          </h1>
-          {#if invite}
-            <p class="truncate text-sm text-neutral-500 dark:text-neutral-400">
-              {t("inviteUsage", {
-                uses: invite.uses,
-                max: invite.maxUses ?? t("unlimited"),
-              })}
-            </p>
-          {/if}
-        </div>
-      </div>
-      {#if invite}
-        <div class="flex gap-1.5">
+    <DetailHeader
+      backHref="/auth/invites"
+      backLabel={t("backToList")}
+      title={invite?.label ?? t("invites")}
+      subtitle={invite ? usageText(invite) : undefined}
+    >
+      {#snippet actions()}
+        {#if invite}
           {#if invite.disabled}<Badge variant="danger">
               {t("disabled")}
             </Badge>{/if}
           {#if isExpired(invite.expires)}<Badge variant="danger">
               {t("expired")}
             </Badge>{/if}
-        </div>
-      {/if}
-    </div>
+        {/if}
+      {/snippet}
+    </DetailHeader>
   {:else}
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -248,12 +229,17 @@
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("invites")}</h1>
           <p class="text-sm text-neutral-500 dark:text-neutral-400">
-            {total}
-            {t("invites").toLowerCase()}
+            {total === 1
+              ? t("inviteCountOne")
+              : t("inviteCountMany", { count: total })}
           </p>
         </div>
       </div>
-      <Button icon={Plus} onclick={() => (showCreate = !showCreate)}>
+      <Button
+        icon={Plus}
+        ariaPressed={showCreate}
+        onclick={() => (showCreate = !showCreate)}
+      >
         {t("createInvite")}
       </Button>
     </div>
@@ -276,8 +262,32 @@
         <form class="grid gap-4" onsubmit={createInvite}>
           <h2 class="font-semibold">{t("createInvite")}</h2>
           <Field label={t("inviteLabel")}>
-            <input class={inputClass} bind:value={newLabel} required />
+            <input
+              class={inputClass}
+              bind:value={newLabel}
+              required
+              {@attach autofocus}
+            />
           </Field>
+          <div class="grid gap-3 md:grid-cols-2">
+            <ExpirationInput bind:value={newExpiry} allowNever {locale} {t} />
+            <div class="grid content-start gap-2">
+              <Field label={t("maxUses")}>
+                <input
+                  class={inputClass}
+                  type="number"
+                  min="1"
+                  bind:value={newMaxUses}
+                  disabled={newUnlimited}
+                  required={!newUnlimited}
+                />
+              </Field>
+              <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" bind:checked={newUnlimited} />
+                {t("unlimited")}
+              </label>
+            </div>
+          </div>
           <div class="grid gap-3">
             <h3 class="text-sm font-medium">{t("inviteGrants")}</h3>
             {#if config.isAdmin}<GrantLevelPicker
@@ -287,41 +297,6 @@
             <GrantEditor {config} mode="invite" bind:grants={newGrants} {t} />
             <h3 class="text-sm font-medium">{t("selectGroups")}</h3>
             <GroupSelector bind:selected={newGroups} {t} />
-          </div>
-          <div class="grid gap-3 md:grid-cols-2">
-            <ExpirationInput bind:value={newExpiry} {locale} {t} />
-            <details
-              class="grid content-start gap-2 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"
-            >
-              <summary class="cursor-pointer text-sm font-medium">
-                {t("advancedInviteOptions")}
-              </summary>
-              <div class="mt-3 grid content-start gap-2">
-                <label class="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={newNoExpiration}
-                    onchange={(event) =>
-                      setNewNoExpiration(event.currentTarget.checked)}
-                  />
-                  {t("noExpiration")}
-                </label>
-                <Field label={t("maxUses")}>
-                  <input
-                    class={inputClass}
-                    type="number"
-                    min="1"
-                    bind:value={newMaxUses}
-                    disabled={newUnlimited}
-                    required={!newUnlimited}
-                  />
-                </Field>
-                <label class="flex items-center gap-2 text-sm">
-                  <input type="checkbox" bind:checked={newUnlimited} />
-                  {t("unlimited")}
-                </label>
-              </div>
-            </details>
           </div>
           <div>
             <Button
@@ -368,10 +343,7 @@
               <p
                 class="truncate text-sm text-neutral-500 dark:text-neutral-400"
               >
-                {t("inviteUsage", {
-                  uses: item.uses,
-                  max: item.maxUses ?? t("unlimited"),
-                })}
+                {usageText(item)}
                 {#if item.expires}
                   · {formatAuthUiDateTime(item.expires, locale)}
                 {/if}
@@ -404,9 +376,7 @@
       </div>
     {/if}
   {:else if invite}
-    <div
-      class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.75fr)]"
-    >
+    <div class="grid min-w-0 gap-4">
       <div class="grid min-w-0 content-start gap-4">
         {#if inviteLink(invite)}
           <ShareLink

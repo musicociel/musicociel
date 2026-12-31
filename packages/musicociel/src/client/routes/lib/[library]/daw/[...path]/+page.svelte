@@ -780,6 +780,11 @@
   {sharedTrackIds}
   getWaveformEnvelope={(id, trimStartSec, durationSec, columnCount) =>
     engine.getTrackWaveformEnvelope(id, trimStartSec, durationSec, columnCount)}
+  closeHref={resolve("/lib/[library]/song/[...path]", { library, path })}
+  markModeHref={resolve("/lib/[library]/song/[...path]#mark=1", {
+    library,
+    path,
+  })}
   onClose={() =>
     void goto(resolve("/lib/[library]/song/[...path]", { library, path }))}
   onPlayPause={handlePlayPause}
@@ -796,10 +801,6 @@
   onDeviceChange={(id) => (selectedDeviceId = id)}
   onCountInChange={(beats) => (countInBeats = beats)}
   onLatencyChange={handleLatencyChange}
-  onToggleMarkMode={() =>
-    void goto(
-      resolve("/lib/[library]/song/[...path]#mark=1", { library, path }),
-    )}
   onSetSectionMarkerNow={handleSetSectionMarkerNow}
   onClearSectionMarker={handleClearSectionMarker}
   onJumpToMarker={(time) => {

@@ -34,7 +34,7 @@ test("song back returns to the page where global search was opened", async ({
     .click();
   await expectAppUrl(page, /\/lib\/e2e\/song\/amazing-grace\.cho$/u);
 
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("link", { name: "Back", exact: true }).click();
 
   await expectAppUrl(page, "/");
   await expect(page.getByRole("region", { name: "Libraries" })).toBeVisible();

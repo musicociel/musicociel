@@ -4,6 +4,7 @@
   import { X } from "@lucide/svelte";
   import * as m from "#lib/paraglide/messages.js";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import { navigationClick } from "@musicociel/ui/navigation-click.js";
   import PageHeader from "#lib/ui/PageHeader.svelte";
   import SessionDisplays from "#lib/ui/SessionDisplays.svelte";
   import SessionPeople from "#lib/ui/SessionPeople.svelte";
@@ -35,10 +36,7 @@
       href={parentHref}
       aria-label={m.closeSessionManage()}
       title={m.closeSessionManage()}
-      onclick={(event) => {
-        event.preventDefault();
-        leave();
-      }}
+      onclick={(event) => navigationClick(event, leave)}
     >
       <X size={18} aria-hidden="true" />
     </a>

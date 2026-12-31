@@ -163,7 +163,7 @@ async function acceptGroupInvite(
   await expect(
     page.getByText("Access granted.", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("link", { name: "Continue", exact: true }).click();
   await waitForAppUrl(page, (url) => url.pathname === "/");
   return { context, page };
 }
@@ -347,7 +347,7 @@ async function pairDeviceThroughDrawer(
       `Redeem response statuses: ${redeemedStatuses.join(", ")}`,
     ).toHaveLength(1);
     await expect(
-      devicePage.getByRole("button", { name: "Continue", exact: true }),
+      devicePage.getByRole("link", { name: "Continue", exact: true }),
     ).toBeVisible();
     const code = (
       await devicePage
@@ -357,7 +357,7 @@ async function pairDeviceThroughDrawer(
     )?.trim();
     expect(code).toBeTruthy();
     await devicePage
-      .getByRole("button", { name: "Continue", exact: true })
+      .getByRole("link", { name: "Continue", exact: true })
       .click();
     await waitForAppUrl(devicePage, (url) => url.pathname === "/");
     if (options.showSessionsOnDevice) {
@@ -485,7 +485,7 @@ test("a Band invite grants library viewer access without edit or Access controls
     await openBandSong(member.page, server, library);
     const menu = await openMoreMenu(member.page);
     await expect(
-      menu.getByRole("button", { name: "Edit song", exact: true }),
+      menu.getByRole("link", { name: "Edit song", exact: true }),
     ).toHaveCount(0);
     await expect(
       menu.getByRole("link", { name: "Access", exact: true }),
@@ -522,7 +522,7 @@ test("upgrading and downgrading a Band group changes a member's song editing acc
     await member.page.reload();
     await openBandSong(member.page, server, library);
     const menu = await openMoreMenu(member.page);
-    const edit = menu.getByRole("button", { name: "Edit song", exact: true });
+    const edit = menu.getByRole("link", { name: "Edit song", exact: true });
     await expect(edit).toBeVisible();
     await edit.click();
     await expect(
@@ -549,7 +549,7 @@ test("upgrading and downgrading a Band group changes a member's song editing acc
     await openBandSong(member.page, server, library, "Edited by the band");
     const viewerMenu = await openMoreMenu(member.page);
     await expect(
-      viewerMenu.getByRole("button", { name: "Edit song", exact: true }),
+      viewerMenu.getByRole("link", { name: "Edit song", exact: true }),
     ).toHaveCount(0);
   } finally {
     await member?.context.close();
@@ -661,8 +661,16 @@ test("changing a password keeps the current session, revokes another, and manage
     ).toBeVisible();
 
     const tokenLabel = "Band Git token";
+    await current
+      .getByRole("button", { name: "Create token", exact: true })
+      .click();
     await current.getByLabel("Token label", { exact: true }).fill(tokenLabel);
-    await current.getByRole("button", { name: "Create token" }).click();
+    const tokenForm = current.locator("form").filter({
+      has: current.getByLabel("Token label", { exact: true }),
+    });
+    await tokenForm
+      .getByRole("button", { name: "Create", exact: true })
+      .click();
     const reveal = current
       .getByRole("status")
       .filter({ hasText: "Copy it now" });

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { House } from "@lucide/svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
   import Login from "./Login.svelte";
   import Join from "./Join.svelte";
   import Account from "./Account.svelte";
@@ -240,22 +241,26 @@
       </nav>
     </div>
     {#if showManagementNav && config}
-      <div
-        class="mx-auto w-full min-w-0 max-w-6xl overflow-x-auto px-4 pb-2 lg:hidden"
-      >
-        <nav class="flex w-max gap-1" aria-label={t("accessHome")}>
-          {#each navItems(config) as item (item.page)}
-            <a
-              href={item.href}
-              class={linkClass(currentManagementPage === item.page, true)}
-              aria-current={currentManagementPage === item.page
-                ? "page"
-                : undefined}
-            >
-              {item.label}
-            </a>
-          {/each}
-        </nav>
+      <div class="relative mx-auto w-full min-w-0 max-w-6xl lg:hidden">
+        <div class="overflow-x-auto px-4 pb-2">
+          <nav class="flex w-max gap-1" aria-label={t("accessHome")}>
+            {#each navItems(config) as item (item.page)}
+              <a
+                href={item.href}
+                class={linkClass(currentManagementPage === item.page, true)}
+                aria-current={currentManagementPage === item.page
+                  ? "page"
+                  : undefined}
+              >
+                {item.label}
+              </a>
+            {/each}
+          </nav>
+        </div>
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white dark:from-neutral-950"
+        ></div>
       </div>
     {/if}
   </header>
@@ -282,12 +287,7 @@
     {/if}
     <main class="w-full min-w-0 px-4 py-6">
       {#if error}
-        <p
-          role="alert"
-          class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
-        >
-          {error}
-        </p>
+        <Alert variant="error">{error}</Alert>
       {:else if !config}
         <div class="grid gap-2 py-4" aria-label={t("loading")}>
           {#each [0, 1, 2, 3] as index (index)}

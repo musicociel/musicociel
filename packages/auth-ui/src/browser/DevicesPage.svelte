@@ -6,13 +6,15 @@
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
-  import { ChevronLeft, MonitorSmartphone, Plus } from "@lucide/svelte";
+  import { autofocus } from "@musicociel/ui/autofocus.js";
+  import { MonitorSmartphone, Plus } from "@lucide/svelte";
   import type { GroupInfo, ListedDeviceInfo } from "@musicociel/auth/client";
   import { authClient, formatAuthUiDateTime, type UiConfig } from "./api";
   import ExpirationInput from "./ExpirationInput.svelte";
   import GrantEditor from "./GrantEditor.svelte";
   import GroupSelector from "./GroupSelector.svelte";
   import ShareLink from "./ShareLink.svelte";
+  import DetailHeader from "./DetailHeader.svelte";
   import {
     authUiErrorText,
     saveSubjectGrantDiff,
@@ -242,34 +244,20 @@
 
 <div class="grid gap-4">
   {#if id}
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={ChevronLeft}
-          ariaLabel={t("backToList")}
-          onclick={() => (window.location.href = "/auth/devices")}
-        >
-          <span class="hidden sm:inline">{t("backToList")}</span>
-        </Button>
-        <div class="min-w-0">
-          <h1 class="truncate text-2xl font-bold tracking-tight">
-            {row?.device.label ?? t("devices")}
-          </h1>
-          {#if row}
-            <p class="text-sm text-neutral-500 dark:text-neutral-400">
-              {row.device.code || row.device.id}
-            </p>
-          {/if}
-        </div>
-      </div>
-      {#if row}
-        <Badge variant={row.device.paired ? "success" : "neutral"}>
-          {row.device.paired ? t("paired") : t("unpaired")}
-        </Badge>
-      {/if}
-    </div>
+    <DetailHeader
+      backHref="/auth/devices"
+      backLabel={t("backToList")}
+      title={row?.device.label ?? t("devices")}
+      subtitle={row ? row.device.code || row.device.id : undefined}
+    >
+      {#snippet actions()}
+        {#if row}
+          <Badge variant={row.device.paired ? "success" : "neutral"}>
+            {row.device.paired ? t("paired") : t("unpaired")}
+          </Badge>
+        {/if}
+      {/snippet}
+    </DetailHeader>
   {:else}
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
@@ -281,12 +269,17 @@
         <div>
           <h1 class="text-2xl font-bold tracking-tight">{t("devices")}</h1>
           <p class="text-sm text-neutral-500 dark:text-neutral-400">
-            {total}
-            {t("devices").toLowerCase()}
+            {total === 1
+              ? t("deviceCountOne")
+              : t("deviceCountMany", { count: total })}
           </p>
         </div>
       </div>
-      <Button icon={Plus} onclick={() => (showCreate = !showCreate)}>
+      <Button
+        icon={Plus}
+        ariaPressed={showCreate}
+        onclick={() => (showCreate = !showCreate)}
+      >
         {t("createDevice")}
       </Button>
     </div>
@@ -312,7 +305,12 @@
             {t("unpairedDeviceHelp")}
           </p>
           <Field label={t("deviceLabel")}>
-            <input class={inputClass} bind:value={newLabel} required />
+            <input
+              class={inputClass}
+              bind:value={newLabel}
+              required
+              {@attach autofocus}
+            />
           </Field>
           <div>
             <Button type="submit" disabled={busy}>{t("create")}</Button>
@@ -382,9 +380,7 @@
       </div>
     {/if}
   {:else if row}
-    <div
-      class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.75fr)]"
-    >
+    <div class="grid min-w-0 gap-4">
       <div class="grid min-w-0 content-start gap-4">
         <Card>
           <form class="grid gap-3" onsubmit={saveDevice}>

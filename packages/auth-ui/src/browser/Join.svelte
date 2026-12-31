@@ -1,6 +1,7 @@
 <script lang="ts">
   import Alert from "@musicociel/ui/Alert.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import LinkButton from "@musicociel/ui/LinkButton.svelte";
   import Card from "@musicociel/ui/Card.svelte";
   import Field from "@musicociel/ui/Field.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
@@ -198,12 +199,9 @@
             {t("verificationCode")} <strong>{deviceCode}</strong>
           </p>
         {/if}
-        <Button
-          variant="primary"
-          onclick={() => window.location.assign(redirect)}
-        >
+        <LinkButton variant="primary" href={redirect}>
           {t("continue")}
-        </Button>
+        </LinkButton>
       </div>
     </Card>
   {:else}

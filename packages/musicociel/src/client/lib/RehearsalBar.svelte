@@ -33,7 +33,7 @@
     onRecordCancel: () => void;
     onLoopClick: () => void;
     onToggleFollow: () => void;
-    onOpenMixer: () => void;
+    mixerHref: string;
     onMarkNextSection: () => void;
     onToggleMarkMode: () => void;
     onClose: () => void;
@@ -53,7 +53,7 @@
     onRecordCancel,
     onLoopClick,
     onToggleFollow,
-    onOpenMixer,
+    mixerHref,
     onMarkNextSection,
     onToggleMarkMode,
     onClose,
@@ -314,11 +314,11 @@
         onclick={onToggleFollow}
       />
 
-      <button
-        type="button"
+      <!-- eslint-disable svelte/no-navigation-without-resolve -->
+      <a
+        href={mixerHref}
         aria-label={m.mixer()}
         title={m.mixer()}
-        onclick={onOpenMixer}
         class="relative inline-flex h-9 min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-white"
       >
         <SlidersHorizontal size={18} strokeWidth={1.9} aria-hidden="true" />
@@ -329,7 +329,8 @@
             {mt.tracks.length}
           </span>
         {/if}
-      </button>
+      </a>
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
 
       <IconButton
         icon={X}

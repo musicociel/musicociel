@@ -16,7 +16,7 @@ test("setlist replaces current session, stages additions from search/song page, 
   await startSession(page, server, "Session replaced by setlist");
   await gotoApp(page, appUrl(server.localUrl, "/lib/e2e"));
   await expect(
-    page.getByRole("button", { name: /^Back to session:/u }),
+    page.getByRole("link", { name: /^Back to session:/u }),
   ).toBeVisible();
 
   await gotoApp(
@@ -32,7 +32,7 @@ test("setlist replaces current session, stages additions from search/song page, 
     page,
     appUrl(server.localUrl, "/lib/e2e/song/be-thou-my-vision.cho"),
   );
-  const setlistBackButton = page.getByRole("button", {
+  const setlistBackButton = page.getByRole("link", {
     name: /^Back to setlist:/u,
   });
   await expect(setlistBackButton).toBeVisible();
@@ -72,7 +72,7 @@ test("song titles open the metadata drawer in setlists, sessions, and standalone
 }) => {
   const expectTitleDrawerWithoutNavigation = async (title: string) => {
     const before = appPath(page.url());
-    const titleButton = page.locator("header").getByRole("button", {
+    const titleButton = page.locator("header").getByRole("link", {
       name: new RegExp(`^Song metadata — ${title}`, "u"),
     });
     const keyPart = page
@@ -85,6 +85,7 @@ test("song titles open the metadata drawer in setlists, sessions, and standalone
         element.lastChild?.textContent?.trim(),
       ),
     ).toBe("G");
+    await expect(titleButton).toHaveAttribute("href", /metadata=1/u);
     await titleButton.click();
     const drawer = page.getByRole("dialog", {
       name: `Song metadata — ${title}`,
@@ -93,7 +94,9 @@ test("song titles open the metadata drawer in setlists, sessions, and standalone
     await expect(drawer).toBeVisible();
     expect(appPath(page.url())).toBe(before);
     expect(page.url()).toContain("metadata=1");
-    await drawer.getByRole("button", { name: "Close", exact: true }).click();
+    const closeLink = drawer.getByRole("link", { name: "Close", exact: true });
+    expect(await closeLink.getAttribute("href")).not.toContain("metadata=1");
+    await closeLink.click();
     await expect(drawer).toHaveCount(0);
     expect(appPath(page.url())).toBe(before);
     expect(page.url()).not.toContain("metadata=1");
@@ -119,7 +122,7 @@ test("song titles open the metadata drawer in setlists, sessions, and standalone
   await expectTitleDrawerWithoutNavigation("Amazing Grace");
   await page
     .locator("header")
-    .getByRole("button", { name: "Back", exact: true })
+    .getByRole("link", { name: "Back", exact: true })
     .click();
   await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
 });
@@ -134,7 +137,7 @@ test("metadata drawer preserves original NWCTXT metadata and navigation links", 
   );
   await page
     .locator("header")
-    .getByRole("button", { name: /^Song metadata — NWCTXT Score/u })
+    .getByRole("link", { name: /^Song metadata — NWCTXT Score/u })
     .click();
   const drawer = page.getByRole("dialog", {
     name: "Song metadata — NWCTXT Score",
@@ -182,7 +185,7 @@ test("back from a metadata drawer folder link reopens the drawer", async ({
   );
   await page
     .locator("header")
-    .getByRole("button", { name: /^Song metadata — Amazing Grace/u })
+    .getByRole("link", { name: /^Song metadata — Amazing Grace/u })
     .click();
   const drawer = page.getByRole("dialog", {
     name: "Song metadata — Amazing Grace",
@@ -195,7 +198,7 @@ test("back from a metadata drawer folder link reopens the drawer", async ({
   await expect.poll(() => appPath(page.url())).toBe("/lib/e2e");
   const backButton = page
     .locator("header")
-    .getByRole("button", { name: "Back", exact: true });
+    .getByRole("link", { name: "Back", exact: true });
   await expect(backButton).toBeVisible();
   await backButton.click();
 
@@ -246,7 +249,7 @@ test("inline songs are visibly marked and editable in place in setlists and sess
   await startSession(page, server, "Parity live session");
   await openSessionPanel(page);
   await page.getByRole("button", { name: "Add inline song" }).click();
-  await expect(page).toHaveURL(/\/session\/[^/]+\/edit\/new/u);
+  await expect(page).toHaveURL(/\/session\/[^/]+\/edit/u);
   await page
     .getByRole("textbox", { name: "Title", exact: true })
     .fill("Session Inline Song");

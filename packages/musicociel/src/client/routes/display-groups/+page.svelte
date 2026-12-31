@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import AuthLink from "#lib/ui/AuthLink.svelte";
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import { elevatedFetch } from "#lib/elevation";
   import * as m from "#lib/paraglide/messages.js";
@@ -144,12 +146,7 @@
 
 <main class="mx-auto grid w-full max-w-5xl gap-4 px-4 py-5">
   {#if error}
-    <p
-      role="alert"
-      class="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200"
-    >
-      {errorText(error)}
-    </p>
+    <Alert variant="error">{errorText(error)}</Alert>
   {/if}
 
   {#if !isAdmin && !loading}
@@ -205,12 +202,12 @@
                   {/if}
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <a
+                  <AuthLink
                     class="inline-flex min-h-9 items-center rounded-lg border border-neutral-200 px-3 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
                     href={`/auth/access/${encodeURIComponent(`displayGroup:${group.id}`)}`}
                   >
                     {m.whoCanCast()}
-                  </a>
+                  </AuthLink>
                   <Button
                     size="sm"
                     variant="danger"

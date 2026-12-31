@@ -11,7 +11,6 @@
   "online": "En ligne",
   "sync": "Synchroniser les bibliothèques",
   "syncing": "Synchronisation",
-  "syncThisLibrary": "Synchroniser cette bibliothèque",
   "preparingSearch": "Préparation de la recherche",
   "preparingSearchProgress": "Préparation de la recherche — {done}/{total} fichiers",
   "indexing": "Indexation",
@@ -572,5 +571,11 @@
   "spessasynthCore": "spessasynth_core",
   "generatedScoreEditHint": "La partition générée ne peut pas être découpée ni supprimée ; utilisez la sourdine ou les commandes du mixeur.",
   "generatedScoreRenderError": "Impossible de générer l'audio de la partition",
-  "seekScorePlaybackPosition": "Aller à cette position dans la partition"
+  "seekScorePlaybackPosition": "Aller à cette position dans la partition",
+  "syncLibrary": "Synchroniser",
+  "copyGitUrl": "Copier l’URL git",
+  "gitUrl": "URL git",
+  "song": "Chant",
+  "newSongInLibrary": "Nouveau chant dans {name}",
+  "newSetlistInLibrary": "Nouvelle liste dans {name}"
 }

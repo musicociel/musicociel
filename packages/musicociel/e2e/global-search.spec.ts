@@ -357,7 +357,7 @@ test("adds a home search result to the current live session", async ({
 }) => {
   await startSession(page, server, "Home search add");
   await gotoApp(page, server.localUrl);
-  const returnButton = page.getByRole("button", {
+  const returnButton = page.getByRole("link", {
     name: /^Back to session:/u,
   });
   await expect(returnButton).toBeVisible();

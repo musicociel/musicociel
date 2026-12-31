@@ -115,6 +115,7 @@
   import {
     closeSongMetadataDrawer,
     openSongMetadataDrawer,
+    songMetadataDrawerHref,
     songMetadataDrawerOpen,
   } from "../../../../song-metadata-drawer.js";
   import SongListEditor, {
@@ -132,7 +133,7 @@
 
   const library = $derived(page.params.library ?? "");
   const routePath = $derived(page.params.path ?? "");
-  const isNew = $derived(routePath === "new");
+  const isNew = $derived(!routePath);
   const isLocalLib = $derived(isLocalLibraryId(library));
   const returnToLibrary = useBackOrFallback(() =>
     libraryFileParentHref(library, isNew ? pathInput : routePath),
@@ -175,6 +176,12 @@
   let activeEntryId = $state<string | undefined>(undefined);
   let settingsOpen = $state(false);
   const metadataOpen = $derived(songMetadataDrawerOpen(page.url.hash));
+  const metadataOpenHref = $derived(
+    songMetadataDrawerHref(page.url.hash, true),
+  );
+  const metadataCloseHref = $derived(
+    songMetadataDrawerHref(page.url.hash, false),
+  );
   let displayMode = $state<SongDisplayMode>("chords");
   let chordNames = $state<ChordNameStyle>("source");
   let transpose = $state(0);
@@ -339,15 +346,22 @@
     ),
   );
 
-  const canEditActiveSong = $derived(
-    Boolean(
-      activeEntry &&
-      ((activeEntry.leadsheet && canEdit) ||
-        (!activeEntry.leadsheet &&
-          canEditActiveLibrarySong &&
-          activeResolvedRef)),
-    ),
-  );
+  const activeEditHref = $derived.by(() => {
+    if (!activeEntry) return undefined;
+    if (activeEntry.leadsheet) {
+      if (!canEdit) return undefined;
+      return resolve("/lib/[library]/setlist/[...path]/entry/[entry]", {
+        library,
+        path: routePath,
+        entry: activeEntry.id,
+      });
+    }
+    if (!canEditActiveLibrarySong || !activeResolvedRef) return undefined;
+    return resolve("/lib/[library]/edit/[...path]", {
+      library: activeResolvedRef.library,
+      path: activeResolvedRef.path,
+    });
+  });
 
   const optionsEntry = $derived(
     optionsEntryId
@@ -762,21 +776,6 @@
     );
   }
 
-  function editActiveSong() {
-    if (!activeEntry) return;
-    if (activeEntry.leadsheet) {
-      if (canEdit) editInlineSong(activeEntry.id);
-      return;
-    }
-    if (!canEditActiveLibrarySong || !activeResolvedRef) return;
-    void goto(
-      resolve("/lib/[library]/edit/[...path]", {
-        library: activeResolvedRef.library,
-        path: activeResolvedRef.path,
-      }),
-    );
-  }
-
   function moveItem(id: string, toIndex: number) {
     if (!canEdit || parseError) return;
     applySource(reorderSong(source, id, toIndex));
@@ -1030,7 +1029,10 @@
   >
     <PageHeader
       class="!h-auto min-h-11 gap-2 px-2.5 py-2 sm:px-4"
-      start={{ onBack: returnToLibrary }}
+      start={{
+        onBack: returnToLibrary,
+        backHref: libraryFileParentHref(library, isNew ? pathInput : routePath),
+      }}
     >
       {#if viewMode === "song" && activeEntry}
         <SongHeaderIdentity
@@ -1040,6 +1042,7 @@
           songKey={displayedSongKey}
           {capo}
           inlineSong={Boolean(activeEntry.leadsheet)}
+          metadataHref={metadataOpenHref}
           onOpenMetadata={openSongMetadataDrawer}
         />
 
@@ -1134,9 +1137,7 @@
       {/if}
 
       <MoreMenu
-        onEdit={viewMode === "song" && canEditActiveSong
-          ? editActiveSong
-          : undefined}
+        editHref={viewMode === "song" ? activeEditHref : undefined}
         fileActionLabel={canEdit && !isNew ? m.delete() : undefined}
         onFileAction={canEdit && !isNew
           ? () => (deleteConfirmOpen = true)
@@ -1249,6 +1250,7 @@
     library={activeResolvedRef?.library}
     format={activeEntry?.leadsheet?.type}
     inlineSong={Boolean(activeEntry?.leadsheet)}
+    closeHref={metadataCloseHref}
     onClose={closeSongMetadataDrawer}
   />
 

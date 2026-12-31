@@ -6,16 +6,20 @@ export function songMetadataDrawerOpen(hash: string): boolean {
   return appLinkParams(hash).get("metadata") === "1";
 }
 
+export function songMetadataDrawerHref(hash: string, open: boolean): string {
+  return setAppLinkParam(hash, "metadata", open ? "1" : undefined);
+}
+
 export function openSongMetadataDrawer(): void {
   if (songMetadataDrawerOpen(page.url.hash)) return;
-  const href = setAppLinkParam(page.url.hash, "metadata", "1");
+  const href = songMetadataDrawerHref(page.url.hash, true);
   // eslint-disable-next-line svelte/no-navigation-without-resolve -- derived from the current resolved hash route
   void goto(href, { replaceState: true });
 }
 
 export function closeSongMetadataDrawer(): void {
   if (!songMetadataDrawerOpen(page.url.hash)) return;
-  const href = setAppLinkParam(page.url.hash, "metadata", undefined);
+  const href = songMetadataDrawerHref(page.url.hash, false);
   // eslint-disable-next-line svelte/no-navigation-without-resolve -- derived from the current resolved hash route
   void goto(href, { replaceState: true });
 }

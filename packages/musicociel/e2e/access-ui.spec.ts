@@ -45,7 +45,7 @@ test("opens reauthentication and retries an access mutation after elevation", as
   await openAccessPage(page, server);
   await removeCookieElevation(page, server.dataDir, server.localUrl);
   await gotoApp(page, `${server.localUrl}/auth/groups`);
-  await page.getByRole("button", { name: "New group", exact: true }).click();
+  await page.getByRole("button", { name: "Create group", exact: true }).click();
   await page
     .getByPlaceholder("Group name", { exact: true })
     .fill("Elevated Team");
@@ -110,16 +110,21 @@ test("entity management pages, pagination, and device pairing", async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   await openAccessPage(page, server);
   await gotoApp(page, `${server.localUrl}/auth/account`);
+  await expect(page.getByLabel("Token label", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
   const tokenLabelBox = await page
     .getByLabel("Token label", { exact: true })
     .boundingBox();
   expect(tokenLabelBox?.height ?? 0).toBeLessThanOrEqual(48);
+  const tokenForm = page.locator("form").filter({
+    has: page.getByLabel("Token label", { exact: true }),
+  });
   await capture(page, "account.png");
 
   await page
     .getByLabel("Token label", { exact: true })
     .fill("UI automation token");
-  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await tokenForm.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByText("Token created", { exact: true })).toBeVisible();
   const createdTokenValue = await page
     .locator("input[readonly]")
@@ -146,7 +151,7 @@ test("entity management pages, pagination, and device pairing", async ({
   await page.getByLabel("All PAT-eligible rights", { exact: true }).uncheck();
   const permissionBoxes = page.locator("fieldset input[type='checkbox']");
   await permissionBoxes.nth(0).check();
-  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await tokenForm.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByText("Token created", { exact: true })).toBeVisible();
   await permissionBoxes.nth(0).uncheck();
   await permissionBoxes.nth(1).check();
@@ -262,7 +267,7 @@ test("entity management pages, pagination, and device pairing", async ({
   expect(removeOwnerLock.status()).toBe(204);
 
   await gotoApp(page, `${server.localUrl}/auth/groups`);
-  await page.getByRole("button", { name: "New group", exact: true }).click();
+  await page.getByRole("button", { name: "Create group", exact: true }).click();
   await page
     .getByPlaceholder("Group name", { exact: true })
     .fill("Access Team");
@@ -381,6 +386,7 @@ test("entity management pages, pagination, and device pairing", async ({
       ["/auth/devices", "devices"],
     ] as const) {
       await gotoApp(page, `${server.localUrl}${path}`);
+      await expect(page.locator(".animate-pulse")).toHaveCount(0);
       await capture(page, `access-${file}-${suffix}.png`);
     }
   }
@@ -393,6 +399,29 @@ test("entity management pages, pagination, and device pairing", async ({
   await page
     .getByLabel("Invite label", { exact: true })
     .fill("Access UI invite");
+  await expect(
+    page.getByRole("button", { name: "30 days", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "No expiration", exact: true }),
+  ).toHaveCount(0);
+  await capture(page, "invite-create-compact.png");
+  await page
+    .getByRole("button", { name: "More expiration options", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "30 days", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "No expiration", exact: true }),
+  ).toBeVisible();
+  const maximumUses = page.getByLabel("Maximum uses", { exact: true });
+  await expect(maximumUses).toBeEnabled();
+  await page.getByLabel("Unlimited", { exact: true }).check();
+  await expect(maximumUses).toBeDisabled();
+  await page.getByLabel("Unlimited", { exact: true }).uncheck();
+  await expect(maximumUses).toBeEnabled();
+  await capture(page, "invite-create.png");
   await page
     .getByPlaceholder("Search groups", { exact: true })
     .fill("Access Team");
@@ -404,7 +433,7 @@ test("entity management pages, pagination, and device pairing", async ({
     .click();
   await page.waitForURL(/\/auth\/invites\/[^/]+/u);
   await expect(page.locator("input[readonly]").first()).toBeVisible();
-  await expect(page.getByText("1 used of 1", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("0 uses of 1", { exact: true })).toBeVisible();
 
   await gotoApp(page, `${server.localUrl}/auth/devices`);
   await page
@@ -459,7 +488,7 @@ test("entity management pages, pagination, and device pairing", async ({
     );
     await devicePage.goto(pairingUrl);
     await devicePage
-      .getByRole("button", { name: "Continue", exact: true })
+      .getByRole("link", { name: "Continue", exact: true })
       .click();
     expect((await redeemedResponse).status()).toBe(200);
     await expect(
@@ -550,6 +579,7 @@ test("entity management pages, pagination, and device pairing", async ({
     await expect(
       ownerPage.getByText("Access Page User 38", { exact: true }),
     ).toBeVisible();
+    await expect(picker).toHaveValue("");
     await capture(ownerPage, "library-access-owner-1280x800.png");
   } finally {
     await ownerContext.close();
@@ -608,13 +638,24 @@ test("scope details, autocomplete filtering, theme, and language controls", asyn
     exact: true,
   });
   await subjectPicker.click();
-  await expect(page.locator("#subject-picker-listbox")).toHaveCount(0);
+  await expect(page.getByRole("listbox")).toHaveCount(0);
   await subjectPicker.fill("Guest");
-  await expect(
-    page.locator("#subject-picker-listbox").getByRole("option", {
-      name: /Guest/u,
-    }),
-  ).toBeVisible();
+  const guestOption = page.getByRole("option", { name: /Guest/u });
+  await expect(guestOption).toBeVisible();
+  await guestOption.click();
+  const newAccessForm = page.locator("form").filter({ has: subjectPicker });
+  const gitPush = newAccessForm.getByRole("checkbox", {
+    name: "Git push",
+    exact: true,
+  });
+  const gitPull = newAccessForm.getByRole("checkbox", {
+    name: "Git pull",
+    exact: true,
+  });
+  await gitPush.check();
+  await expect(gitPush).toBeChecked();
+  await expect(gitPull).toBeChecked();
+  await expect(gitPull).toBeDisabled();
 
   await gotoApp(page, `${server.localUrl}/auth/users`);
   const userSearch = page.getByPlaceholder("Search users", { exact: true });
@@ -697,6 +738,9 @@ test("invite and temporary access details can be edited", async ({
     "Editable invite",
   );
   await expect(page.locator("input[readonly]").first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "15 min", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Maximum uses", { exact: true }).fill("2");
   await page.getByRole("button", { name: "48 hours", exact: true }).click();
   await page
@@ -748,6 +792,9 @@ test("invite and temporary access details can be edited", async ({
     page.getByLabel("Temporary access label", { exact: true }),
   ).toHaveValue("Editable temporary access");
   await expect(page.locator("input[readonly]").first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "1 hour", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "7 days", exact: true }).click();
   await page
     .locator("form")
@@ -1002,7 +1049,7 @@ test("explains device-incompatible group membership and rights", async ({
       `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
     await devicePage
-      .getByRole("button", { name: "Continue", exact: true })
+      .getByRole("link", { name: "Continue", exact: true })
       .click();
     const redeemed = await redeemedResponse;
     expect(redeemed.status()).toBe(200);
@@ -1074,12 +1121,18 @@ test("server admins manage access locks with guided selectors", async ({
   await expect(
     page.getByRole("heading", { name: "Access locks", exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "Scope (optional)", exact: true })
-    .selectOption("library:e2e");
-  await page
-    .getByRole("combobox", { name: "Permission (optional)", exact: true })
-    .selectOption("viewer");
+  const lockScopePicker = page.getByRole("combobox", {
+    name: "Any scope",
+    exact: true,
+  });
+  await lockScopePicker.fill("e2e");
+  await page.getByRole("option", { name: /Library: e2e/u }).click();
+  const lockRolePicker = page.getByRole("combobox", {
+    name: "Any permission",
+    exact: true,
+  });
+  await lockRolePicker.fill("Viewer");
+  await page.getByRole("option", { name: /^Viewer$/u }).click();
   const subject = page.getByRole("combobox", {
     name: "Any subject",
     exact: true,
@@ -1108,12 +1161,10 @@ test("server admins manage access locks with guided selectors", async ({
   await lockRow.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(lockRow).toHaveCount(0);
 
-  await page
-    .getByRole("combobox", { name: "Scope (optional)", exact: true })
-    .selectOption("server");
-  await page
-    .getByRole("combobox", { name: "Permission (optional)", exact: true })
-    .selectOption("createSessions");
+  await lockScopePicker.fill("Server");
+  await page.getByRole("option", { name: /^Server$/u }).click();
+  await lockRolePicker.fill("Create sessions");
+  await page.getByRole("option", { name: /^Create sessions$/u }).click();
   await subject.fill("temporary");
   await page.getByRole("option", { name: /Any temporary access/u }).click();
   await page.getByRole("button", { name: "Add lock", exact: true }).click();
@@ -1163,7 +1214,7 @@ test("a paired device can rename and forget itself", async ({
       `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
     await devicePage
-      .getByRole("button", { name: "Continue", exact: true })
+      .getByRole("link", { name: "Continue", exact: true })
       .click();
     await devicePage.goto(`${server.localUrl}/auth/account`);
     const deviceCard = devicePage
@@ -1226,7 +1277,7 @@ test("server admins manage display groups from the app", async ({
       `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
     await devicePage
-      .getByRole("button", { name: "Continue", exact: true })
+      .getByRole("link", { name: "Continue", exact: true })
       .click();
   } finally {
     await deviceContext.close();

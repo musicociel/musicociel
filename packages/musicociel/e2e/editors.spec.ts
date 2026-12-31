@@ -22,6 +22,66 @@ async function currentHead(page: Page): Promise<string> {
   });
 }
 
+async function writeLibraryFile(
+  page: Page,
+  path: string,
+  content: string,
+): Promise<void> {
+  const head = await currentHead(page);
+  const status = await page.evaluate(
+    async ([filePath, fileContent, baseCommit]) => {
+      const response = await fetch(
+        `/api/libraries/e2e/files/${encodeURIComponent(filePath)}`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "X-Base-Commit": baseCommit,
+          },
+          body: fileContent,
+        },
+      );
+      return response.status;
+    },
+    [path, content, head] as const,
+  );
+  expect(status).toBeLessThan(300);
+}
+
+test("a file named new is edited instead of treated as a new song", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, server.localUrl);
+  await writeLibraryFile(
+    page,
+    "new",
+    "{title: Literal New Song}\n\n[C]Not a creation route\n",
+  );
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await expect(page.getByRole("textbox", { name: "Source" })).toHaveValue(
+    /Literal New Song/u,
+  );
+  await expect(page.getByLabel("File path", { exact: true })).toHaveCount(0);
+});
+
+test("a setlist file named new is opened instead of treated as a new setlist", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, server.localUrl);
+  await writeLibraryFile(
+    page,
+    "new",
+    "format: musicociel/1\ntype: setlist\ntitle: Literal New Setlist\nentries: []\n",
+  );
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  await expect(
+    page.getByRole("heading", { name: "Literal New Setlist", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("File path", { exact: true })).toHaveCount(0);
+});
+
 test("dirty song drafts stay open when navigation is cancelled", async ({
   page,
   server,
@@ -37,7 +97,7 @@ test("dirty song drafts stay open when navigation is cancelled", async ({
   const draft = "{title: Draft}\nDraft lyrics\n";
   await source.fill(draft);
   await expect(source).toHaveValue(draft);
-  const sessionButton = page.getByRole("button", {
+  const sessionButton = page.getByRole("link", {
     name: /^Back to session:/u,
   });
   await expect(sessionButton).toBeVisible();
@@ -54,7 +114,7 @@ test("browser back after creating a song skips the transient editor", async ({
   server,
 }) => {
   await gotoApp(page, server.localUrl);
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
   await page
     .getByLabel("File path", { exact: true })
     .fill("browser-back-created.cho");
@@ -77,7 +137,7 @@ test("a new song path alone prompts before leaving the editor", async ({
   server,
 }) => {
   await startSession(page, server, "Dirty new-song path");
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
   const pathInput = page.getByLabel("File path", { exact: true });
   await expect(pathInput).toBeVisible();
   await pathInput.fill("path-only-draft.cho");
@@ -85,14 +145,14 @@ test("a new song path alone prompts before leaving the editor", async ({
     page.getByRole("status", { name: /unsaved changes/i }),
   ).toBeVisible();
 
-  const sessionButton = page.getByRole("button", {
+  const sessionButton = page.getByRole("link", {
     name: /^Back to session:/u,
   });
   await expect(sessionButton).toBeVisible();
   await sessionButton.click();
   await answerConfirmDialog(page, "Unsaved changes", "Cancel");
 
-  await expectAppUrl(page, /\/lib\/e2e\/edit\/new$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/edit$/u);
   await expect(pathInput).toHaveValue("path-only-draft.cho");
 });
 
@@ -124,7 +184,7 @@ test("the editor close button returns to the song or home", async ({
     appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
   );
 
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
   await expect(source).toBeVisible();
   await page.getByRole("link", { name: "Close editor", exact: true }).click();
   await expectAppUrl(page, appUrl(server.localUrl, "/"));
@@ -135,10 +195,10 @@ test("dirty setlist drafts stay open when navigation is cancelled", async ({
   server,
 }) => {
   await startSession(page, server, "Dirty setlist draft");
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist"));
   await expect(page.getByLabel("File path", { exact: true })).toBeVisible();
   await selectSong(page, "Amazing Grace");
-  const sessionButton = page.getByRole("button", {
+  const sessionButton = page.getByRole("link", {
     name: /^Back to session:/u,
   });
   await expect(sessionButton).toBeVisible();
@@ -146,7 +206,7 @@ test("dirty setlist drafts stay open when navigation is cancelled", async ({
   await sessionButton.click();
   await answerConfirmDialog(page, "Unsaved changes", "Cancel");
 
-  await expectAppUrl(page, /\/lib\/e2e\/setlist\/new$/u);
+  await expectAppUrl(page, /\/lib\/e2e\/setlist$/u);
   await expect(page.getByRole("button", { name: "Add song" })).toBeVisible();
 });
 
@@ -175,7 +235,7 @@ test("song creation keeps edits typed during the first save", async ({
   page,
   server,
 }) => {
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
   await expect(page.getByRole("textbox", { name: "Source" })).toBeVisible();
   const pathInput = page.getByLabel("File path", { exact: true });
   await pathInput.fill("e2e-song-save-race.cho");
@@ -277,7 +337,7 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
     page.getByRole("heading", { name: "E2E setlist" }),
   ).toBeVisible();
   const originalEntryCount = await page.locator("[data-setlist-entry]").count();
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist"));
   const pathInput = page.getByLabel("File path", { exact: true });
   const saveButton = page.getByRole("button", {
     name: "Save",
@@ -399,7 +459,7 @@ test("setlist paths normalize and saving preserves concurrent edits and offline 
   );
 
   await page.unroute(`**/api/libraries/e2e/files/${filePath}*`);
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist"));
   await page
     .getByLabel("File path", { exact: true })
     .fill("setlists/offline-cached.setlist.musicociel");
@@ -471,7 +531,7 @@ test("setlist load failures can be retried and songs can be added via search", a
     beforeCount + 1,
   );
 
-  const leave = gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist/new"));
+  const leave = gotoApp(page, appUrl(server.localUrl, "/lib/e2e/setlist"));
   await answerConfirmDialog(page, "Unsaved changes", "Discard changes");
   await leave;
   await expect(

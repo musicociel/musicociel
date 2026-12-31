@@ -256,7 +256,7 @@ test("creates an ABC file from a .abc path in the song editor", async ({
     await librariesGate;
     await route.continue();
   });
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
 
   const format = page.getByLabel("Format");
   await expect(format).toBeVisible();
@@ -376,7 +376,7 @@ test("creates an NWCTXT file from the explicit song format selector", async ({
   server,
 }) => {
   await page.setViewportSize(desktopViewport);
-  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit/new"));
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/edit"));
 
   await page.getByLabel("Format").selectOption("nwctxt");
   await expect(page.getByLabel("Format")).toHaveValue("nwctxt");

@@ -44,7 +44,7 @@ test("paired device receives scoped roles and admins manage library access", asy
       device,
       `${server.localUrl}/auth/join?c=${encodeURIComponent(pairing.secret)}`,
     );
-    const continueLink = device.getByRole("button", {
+    const continueLink = device.getByRole("link", {
       name: "Continue",
       exact: true,
     });

@@ -2,11 +2,14 @@
   import NewSessionDialog from "#lib/ui/NewSessionDialog.svelte";
   import type { NewSessionRequest } from "#lib/session-links";
   import Menu from "@musicociel/ui/Menu.svelte";
-  import { menuItemClass } from "@musicociel/ui/menu-classes.js";
+  import {
+    menuDangerItemClass,
+    menuItemClass,
+  } from "@musicociel/ui/menu-classes.js";
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { SvelteSet } from "svelte/reactivity";
   import { onMount } from "svelte";
   import {
     EllipsisVertical,
@@ -58,7 +61,11 @@
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import { buttonClass } from "@musicociel/ui/button-classes.js";
-  import Drawer from "@musicociel/ui/Drawer.svelte";
+  import Alert from "@musicociel/ui/Alert.svelte";
+  import Modal from "@musicociel/ui/Modal.svelte";
+  import { inputClass } from "@musicociel/ui/field-classes.js";
+  import CopyValue from "#lib/ui/CopyValue.svelte";
+  import AuthLink from "#lib/ui/AuthLink.svelte";
   import LibraryAvailabilitySwitch from "#lib/ui/LibraryAvailabilitySwitch.svelte";
   import { isLibraryEnabled } from "#lib/library-availability.svelte";
 
@@ -66,7 +73,6 @@
   let localLibraries = $state<LocalLibraryDescriptor[]>([]);
   let fileInput = $state<HTMLInputElement>();
   let folderInput = $state<HTMLInputElement>();
-  const filledLocalLibraries = new SvelteSet<string>();
   let loading = $state(true);
   let error = $state("");
   let offline = $derived(connectivityState.server === "offline");
@@ -88,7 +94,11 @@
     }>
   >([]);
   let sessionRequest = $state<NewSessionRequest>();
-  const actionClass = buttonClass("secondary", "sm", "shrink-0 cursor-pointer");
+  const libraryCreateActionClass = buttonClass(
+    "secondary",
+    "sm",
+    "shrink-0 max-sm:gap-1 max-sm:px-2",
+  );
   const canManageLibraries = $derived(
     Boolean(
       apiConfig?.features.account &&
@@ -193,19 +203,6 @@
       openedFilesLabel: m.openedFilesLibraryName(),
     });
     localLibraries = descriptors;
-    for (const descriptor of descriptors) {
-      if (descriptor.permissionNeeded) continue;
-      try {
-        if ((await descriptor.backend.list()).length)
-          filledLocalLibraries.add(descriptor.id);
-        else filledLocalLibraries.delete(descriptor.id);
-      } catch (cause) {
-        console.error(
-          `Could not scan local library "${descriptor.name}"`,
-          cause,
-        );
-      }
-    }
   }
 
   async function openOpenedFilesResult(opened: OpenedLocalFile[]) {
@@ -303,25 +300,22 @@
     await refreshLocalLibraries();
   }
 
-  const editableServerLibraries = $derived(
-    libraries
-      .filter((library) => canEditLibrary(library.name))
-      .map((library) => ({ id: library.name, label: library.name })),
-  );
-  const editableLibraries = $derived([
-    ...editableServerLibraries,
-    ...localLibraries
-      .filter((library) => {
-        if (!library.canEdit || library.kind === "local-files") return false;
-        if (
-          (library.kind === "indexeddb" || library.kind === "opfs") &&
-          editableServerLibraries.length > 0
-        )
-          return filledLocalLibraries.has(library.id);
-        return true;
-      })
-      .map((library) => ({ id: library.id, label: library.name })),
-  ]);
+  function canCreateInLocalLibrary(library: LocalLibraryDescriptor): boolean {
+    return (
+      library.canEdit &&
+      !library.permissionNeeded &&
+      library.kind !== "local-files"
+    );
+  }
+
+  function libraryAccessHref(library: LibraryHead): string {
+    return `/auth/access/${encodeURIComponent(`library:${library.name}`)}`;
+  }
+
+  function libraryGitUrl(library: LibraryHead): string {
+    return `${page.url.origin}/git/${encodeURIComponent(library.name)}`;
+  }
+
   let visibleLibraries = $derived(
     libraries.map((library) => {
       return {
@@ -530,12 +524,6 @@
     }
   }
 
-  function openLibraryAccess(library: LibraryHead) {
-    window.location.assign(
-      `/auth/access/${encodeURIComponent(`library:${library.name}`)}`,
-    );
-  }
-
   onMount(() => {
     const syncLocalSessions = (event: Event) => {
       const key = (event as Event & { key?: string | null }).key;
@@ -559,76 +547,6 @@
   class="flex min-h-full flex-col gap-3 px-3 py-3 max-sm:px-1.5 md:gap-4 md:px-4 md:py-4"
 >
   <div class="flex min-w-0 flex-wrap items-center gap-2">
-    {#if editableLibraries.length === 1}
-      <a
-        class={actionClass}
-        href={resolve("/lib/[library]/edit/[...path]", {
-          library: editableLibraries[0]!.id,
-          path: "new",
-        })}
-      >
-        <FilePlus size={18} aria-hidden="true" />
-        {m.newSong()}
-      </a>
-    {:else if editableLibraries.length > 1}
-      <Menu
-        label={m.newSong()}
-        class={actionClass}
-        panelClass="left-0 min-w-44 gap-1 p-1"
-      >
-        {#snippet trigger()}
-          <FilePlus size={18} aria-hidden="true" />
-          {m.newSong()}
-        {/snippet}
-
-        {#each editableLibraries as library (library.id)}
-          <a
-            class={menuItemClass}
-            href={resolve("/lib/[library]/edit/[...path]", {
-              library: library.id,
-              path: "new",
-            })}
-          >
-            {library.label}
-          </a>
-        {/each}
-      </Menu>
-    {/if}
-    {#if editableLibraries.length === 1}
-      <a
-        class={actionClass}
-        href={resolve("/lib/[library]/setlist/[...path]", {
-          library: editableLibraries[0]!.id,
-          path: "new",
-        })}
-      >
-        <ListPlus size={18} aria-hidden="true" />
-        {m.newSetlist()}
-      </a>
-    {:else if editableLibraries.length > 1}
-      <Menu
-        label={m.newSetlist()}
-        class={actionClass}
-        panelClass="left-0 min-w-44 gap-1 p-1"
-      >
-        {#snippet trigger()}
-          <ListPlus size={18} aria-hidden="true" />
-          {m.newSetlist()}
-        {/snippet}
-
-        {#each editableLibraries as library (library.id)}
-          <a
-            class={menuItemClass}
-            href={resolve("/lib/[library]/setlist/[...path]", {
-              library: library.id,
-              path: "new",
-            })}
-          >
-            {library.label}
-          </a>
-        {/each}
-      </Menu>
-    {/if}
     {#if canStartAnySession}
       <Button
         variant="secondary"
@@ -718,22 +636,10 @@
       <span>{m.offlineSaved()}</span>
     </p>
   {/if}
-  {#if error}
-    <p
-      class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
-      role="alert"
-    >
-      {error}
-    </p>
-  {/if}
-  {#if libraryActionError}
-    <p
-      class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
-      role="alert"
-    >
+  {#if error}<Alert variant="error">{error}</Alert>{/if}
+  {#if libraryActionError && !addLibraryOpen}<Alert variant="error">
       {libraryActionError}
-    </p>
-  {/if}
+    </Alert>{/if}
   {#if loading}
     <span class="sr-only" role="status">{m.loading()}</span>
   {/if}
@@ -857,6 +763,32 @@
               {/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
+              {#if canCreateInLocalLibrary(local)}
+                <a
+                  class={libraryCreateActionClass}
+                  href={resolve("/lib/[library]/edit/[...path]", {
+                    library: local.id,
+                    path: "",
+                  })}
+                  aria-label={m.newSongInLibrary({ name: local.name })}
+                  title={m.newSongInLibrary({ name: local.name })}
+                >
+                  <FilePlus size={18} aria-hidden="true" />
+                  <span class="max-sm:hidden">{m.song()}</span>
+                </a>
+                <a
+                  class={libraryCreateActionClass}
+                  href={resolve("/lib/[library]/setlist/[...path]", {
+                    library: local.id,
+                    path: "",
+                  })}
+                  aria-label={m.newSetlistInLibrary({ name: local.name })}
+                  title={m.newSetlistInLibrary({ name: local.name })}
+                >
+                  <ListPlus size={18} aria-hidden="true" />
+                  <span class="max-sm:hidden">{m.setlist()}</span>
+                </a>
+              {/if}
               <LibraryAvailabilitySwitch id={local.id} name={local.name} />
               {#if local.permissionNeeded}
                 <Button
@@ -866,20 +798,36 @@
                   {m.reconnectFolder()}
                 </Button>
               {/if}
-              {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
-                <Button
-                  variant="secondary"
-                  onclick={() => void unmountLocalFolder(local.id)}
+              {#if local.kind === "fs-folder" || local.kind === "snapshot-folder" || local.kind === "local-files"}
+                <Menu
+                  label={m.libraryActions({ name: local.name })}
+                  class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
+                  panelRole="menu"
                 >
-                  {m.unmountFolder()}
-                </Button>
-              {:else if local.kind === "local-files"}
-                <Button
-                  variant="secondary"
-                  onclick={() => void closeOpenedFiles()}
-                >
-                  {m.clearOpenedFiles()}
-                </Button>
+                  {#snippet trigger()}
+                    <EllipsisVertical size={19} aria-hidden="true" />
+                  {/snippet}
+                  {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class={menuDangerItemClass}
+                      onclick={() => void unmountLocalFolder(local.id)}
+                    >
+                      {m.unmountFolder()}
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class={menuDangerItemClass}
+                      onclick={() => void closeOpenedFiles()}
+                    >
+                      {m.clearOpenedFiles()}
+                    </button>
+                  {/if}
+                </Menu>
               {/if}
             </div>
           </header>
@@ -924,6 +872,32 @@
               {/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
+              {#if library.canEdit}
+                <a
+                  class={libraryCreateActionClass}
+                  href={resolve("/lib/[library]/edit/[...path]", {
+                    library: library.name,
+                    path: "",
+                  })}
+                  aria-label={m.newSongInLibrary({ name: library.name })}
+                  title={m.newSongInLibrary({ name: library.name })}
+                >
+                  <FilePlus size={18} aria-hidden="true" />
+                  <span class="max-sm:hidden">{m.song()}</span>
+                </a>
+                <a
+                  class={libraryCreateActionClass}
+                  href={resolve("/lib/[library]/setlist/[...path]", {
+                    library: library.name,
+                    path: "",
+                  })}
+                  aria-label={m.newSetlistInLibrary({ name: library.name })}
+                  title={m.newSetlistInLibrary({ name: library.name })}
+                >
+                  <ListPlus size={18} aria-hidden="true" />
+                  <span class="max-sm:hidden">{m.setlist()}</span>
+                </a>
+              {/if}
               <LibraryAvailabilitySwitch
                 id={library.name}
                 name={library.name}
@@ -945,32 +919,40 @@
                   class={menuItemClass}
                   onclick={() => void syncSpecificLibrary(library)}
                 >
-                  {m.syncThisLibrary()}
+                  {m.syncLibrary()}
                 </button>
                 {#if library.canManage}
-                  <button
-                    type="button"
+                  <AuthLink
                     role="menuitem"
-                    class="min-h-10 rounded-md px-3 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    onclick={() => openLibraryAccess(library)}
+                    class={menuItemClass}
+                    href={libraryAccessHref(library)}
                   >
-                    {m.access()}
-                  </button>
+                    {m.manageAccess()}
+                  </AuthLink>
                   {#if library.source === "managed" && canManageLibraries}
                     <button
                       type="button"
                       role="menuitem"
                       disabled={libraryActionBusy}
-                      class="min-h-10 rounded-md px-3 text-left text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950"
+                      class={menuDangerItemClass}
                       onclick={() => requestRemoveLibrary(library)}
                     >
-                      {m.removeLibrary()}
+                      {m.remove()}
                     </button>
                   {/if}
                 {/if}
               </Menu>
             </div>
           </header>
+          {#if library.rights?.git_pull}
+            <div class="mt-3 max-w-xl">
+              <CopyValue
+                value={libraryGitUrl(library)}
+                label={m.gitUrl()}
+                copyLabel={m.copyGitUrl()}
+              />
+            </div>
+          {/if}
         </section>
       {/each}
       {#if !loading && !libraries.length}
@@ -984,46 +966,44 @@
   </section>
 </div>
 
-<Drawer
-  closeLabel={m.close()}
-  open={addLibraryOpen}
-  title={m.addLibrary()}
-  onClose={() => (addLibraryOpen = false)}
->
-  <form class="grid gap-4" onsubmit={createLibrary}>
-    <label class="grid gap-1 text-sm">
-      <span class="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-        {m.libraryName()}
-      </span>
-      <input
-        bind:value={newLibraryName}
-        name="name"
-        required
-        pattern={"[A-Za-z0-9][A-Za-z0-9_\\-]{0,62}"}
-        title={m.invalidLibraryName()}
-        autocomplete="off"
-        class="min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-700 dark:bg-neutral-950"
-      />
-    </label>
-    {#if libraryActionError}
-      <p role="alert" class="text-sm text-red-700 dark:text-red-300">
-        {libraryActionError}
-      </p>
-    {/if}
-    <div class="flex justify-end gap-2">
-      <Button
-        variant="secondary"
-        disabled={libraryActionBusy}
-        onclick={() => (addLibraryOpen = false)}
-      >
-        {m.cancel()}
-      </Button>
-      <Button type="submit" disabled={libraryActionBusy}>
-        {m.createLibrary()}
-      </Button>
-    </div>
-  </form>
-</Drawer>
+{#if addLibraryOpen}
+  <Modal title={m.addLibrary()} onClose={() => (addLibraryOpen = false)}>
+    <form class="grid gap-4" onsubmit={createLibrary}>
+      <label class="grid gap-1 text-sm">
+        <span
+          class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
+        >
+          {m.libraryName()}
+        </span>
+        <input
+          bind:value={newLibraryName}
+          name="name"
+          required
+          pattern={"[A-Za-z0-9][A-Za-z0-9_\\-]{0,62}"}
+          title={m.invalidLibraryName()}
+          autocomplete="off"
+          data-autofocus
+          class={`${inputClass} w-full`}
+        />
+      </label>
+      {#if libraryActionError}
+        <Alert variant="error">{libraryActionError}</Alert>
+      {/if}
+      <div class="flex justify-end gap-2">
+        <Button
+          variant="secondary"
+          disabled={libraryActionBusy}
+          onclick={() => (addLibraryOpen = false)}
+        >
+          {m.cancel()}
+        </Button>
+        <Button type="submit" disabled={libraryActionBusy}>
+          {m.createLibrary()}
+        </Button>
+      </div>
+    </form>
+  </Modal>
+{/if}
 
 {#if libraryToRemove}
   <ConfirmDialog
