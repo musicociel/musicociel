@@ -17,6 +17,7 @@ interface NWCTXTPosition {
 
 interface NWCTXTNoteOptions {
   Lyric?: string | boolean;
+  Stem?: string | boolean;
   [key: string]: unknown;
 }
 
@@ -319,7 +320,7 @@ interface MeasureItem {
   lyricSlot?: LyricSlot;
 }
 
-interface LyricLayerState {
+interface VoiceLayerState {
   slurOpen: boolean;
   ties: Map<number, number>;
 }
@@ -576,7 +577,7 @@ interface PitchedEventEvaluation {
 }
 
 function evaluatePitchedEvent(
-  layer: LyricLayerState,
+  layer: VoiceLayerState,
   positions: NWCTXTPosition[],
   duration: NWCTXTDuration,
   start: number,
@@ -658,8 +659,9 @@ interface StaffConversionState {
   clefBaseNote: number;
   seenMusic: boolean;
   decorationOrder: number;
-  lyricLayer: LyricLayerState;
-  lowerLyricLayer: LyricLayerState;
+  upperVoiceLayer: VoiceLayerState;
+  lowerVoiceLayer: VoiceLayerState;
+  lyricLayer: VoiceLayerState;
 }
 
 function emptyMeasure(): ConvertedMeasure {
@@ -712,7 +714,7 @@ function abcPitchCore(
 
 function makePitchedEvent(
   state: StaffConversionState,
-  layer: LyricLayerState,
+  layer: VoiceLayerState,
   positions: readonly NWCTXTPosition[],
   duration: NWCTXTDuration,
   options: NWCTXTNoteOptions | undefined,
@@ -757,12 +759,13 @@ function makeRestEvent(
   };
 }
 
-function pushUpperEvent(
+function pushStreamEvent(
   state: StaffConversionState,
   event: VoiceEvent,
+  voice: "upper" | "lower",
   lyricSlot?: LyricSlot,
 ): void {
-  state.current.upper.push(event);
+  state.current[voice].push(event);
   state.current.lyricItems.push({
     start: event.start,
     duration: event.duration,
@@ -770,6 +773,68 @@ function pushUpperEvent(
     ...(lyricSlot ? { lyricSlot } : {}),
   });
   state.measureCursor += event.duration;
+}
+
+function stemDirection(
+  options: NWCTXTNoteOptions | undefined,
+): "up" | "down" | undefined {
+  if (typeof options?.Stem !== "string") return undefined;
+  const normalized = options.Stem.toLowerCase();
+  if (normalized === "up") return "up";
+  if (normalized === "down") return "down";
+  return undefined;
+}
+
+function voiceForStem(stem: "up" | "down"): "upper" | "lower" {
+  return stem === "down" ? "lower" : "upper";
+}
+
+function oppositeVoice(voice: "upper" | "lower"): "upper" | "lower" {
+  return voice === "upper" ? "lower" : "upper";
+}
+
+// NWCTXT has no explicit voice numbers; in split-stem measures the stem
+// direction is the only indication of which layer single notes belong to.
+function splitStemMeasures(staff: NWCTXTStaff): ReadonlySet<number> {
+  const measures = new Set<number>();
+  let measureIndex = 0;
+  for (const item of staff.music) {
+    if (
+      (item.name === "Chord" && item.fields.Pos2 && item.fields.Dur2) ||
+      item.name === "RestChord"
+    ) {
+      measures.add(measureIndex);
+    } else if (item.name === "Bar") {
+      measureIndex += 1;
+    }
+  }
+  return measures;
+}
+
+function makePrimaryPitchedEvent(
+  state: StaffConversionState,
+  voice: "upper" | "lower",
+  positions: readonly NWCTXTPosition[],
+  duration: NWCTXTDuration,
+  options: NWCTXTNoteOptions | undefined,
+): { event: VoiceEvent; acceptsLyric: boolean } {
+  const start = state.measureCursor;
+  const absoluteStart = state.staffCursor + start;
+  const lyricEvaluation = evaluatePitchedEvent(
+    state.lyricLayer,
+    [...positions],
+    duration,
+    absoluteStart,
+    options,
+  );
+  const { event } = makePitchedEvent(
+    state,
+    voice === "upper" ? state.upperVoiceLayer : state.lowerVoiceLayer,
+    positions,
+    duration,
+    options,
+  );
+  return { event, acceptsLyric: lyricEvaluation.acceptsLyric };
 }
 
 function staffMeasureStarts(measures: readonly ConvertedMeasure[]): number[] {
@@ -1036,6 +1101,7 @@ function convertStaff(
       (item.name === "Chord" && item.fields.Pos2 && item.fields.Dur2) ||
       item.name === "RestChord",
   );
+  const splitMeasures = splitStemMeasures(staff);
   const state: StaffConversionState = {
     measures: [],
     current: emptyMeasure(),
@@ -1044,8 +1110,9 @@ function convertStaff(
     clefBaseNote: clefToBaseNote(initialClef),
     seenMusic: false,
     decorationOrder: 0,
+    upperVoiceLayer: { slurOpen: false, ties: new Map() },
+    lowerVoiceLayer: { slurOpen: false, ties: new Map() },
     lyricLayer: { slurOpen: false, ties: new Map() },
-    lowerLyricLayer: { slurOpen: false, ties: new Map() },
   };
 
   for (const item of staff.music) {
@@ -1078,27 +1145,38 @@ function convertStaff(
       }
       case "Note": {
         state.seenMusic = true;
+        const stem = stemDirection(item.fields.Opts);
+        const voice =
+          stem && splitMeasures.has(state.measures.length)
+            ? voiceForStem(stem)
+            : "upper";
         const positions = [item.fields.Pos];
-        const { event, acceptsLyric } = makePitchedEvent(
+        const { event, acceptsLyric } = makePrimaryPitchedEvent(
           state,
-          state.lyricLayer,
+          voice,
           positions,
           item.fields.Dur,
           item.fields.Opts,
         );
-        pushUpperEvent(state, event, acceptsLyric ? "lyric" : "skip");
+        pushStreamEvent(state, event, voice, acceptsLyric ? "lyric" : "skip");
         break;
       }
       case "Chord": {
         state.seenMusic = true;
-        const { event, acceptsLyric } = makePitchedEvent(
+        const stem = stemDirection(item.fields.Opts);
+        const primaryVoice =
+          stem && splitMeasures.has(state.measures.length)
+            ? voiceForStem(stem)
+            : "upper";
+        const secondaryVoice = oppositeVoice(primaryVoice);
+        const { event, acceptsLyric } = makePrimaryPitchedEvent(
           state,
-          state.lyricLayer,
+          primaryVoice,
           item.fields.Pos,
           item.fields.Dur,
           item.fields.Opts,
         );
-        const lowerDuration =
+        const secondaryDuration =
           item.fields.Dur2 &&
           item.fields.Dur.Triplet &&
           !item.fields.Dur2.Triplet &&
@@ -1106,23 +1184,30 @@ function convertStaff(
             unscaledDurationTicks(item.fields.Dur2)
             ? { ...item.fields.Dur2, Triplet: item.fields.Dur.Triplet }
             : item.fields.Dur2;
-        const lower =
-          item.fields.Pos2 && lowerDuration
+        const secondary =
+          item.fields.Pos2 && secondaryDuration
             ? makePitchedEvent(
                 state,
-                state.lowerLyricLayer,
+                secondaryVoice === "upper"
+                  ? state.upperVoiceLayer
+                  : state.lowerVoiceLayer,
                 item.fields.Pos2,
-                lowerDuration,
+                secondaryDuration,
                 item.fields.Opts,
               ).event
             : undefined;
-        if (lower) state.current.lower.push(lower);
-        pushUpperEvent(state, event, acceptsLyric ? "lyric" : "skip");
+        if (secondary) state.current[secondaryVoice].push(secondary);
+        pushStreamEvent(
+          state,
+          event,
+          primaryVoice,
+          acceptsLyric ? "lyric" : "skip",
+        );
         break;
       }
       case "Rest": {
         state.seenMusic = true;
-        pushUpperEvent(state, makeRestEvent(state, item.fields.Dur));
+        pushStreamEvent(state, makeRestEvent(state, item.fields.Dur), "upper");
         break;
       }
       case "RestChord": {
@@ -1130,13 +1215,13 @@ function convertStaff(
         const upper = makeRestEvent(state, item.fields.Dur);
         const lower = makePitchedEvent(
           state,
-          state.lowerLyricLayer,
+          state.lowerVoiceLayer,
           item.fields.Pos2,
           item.fields.Dur2,
           item.fields.Opts,
         ).event;
         state.current.lower.push(lower);
-        pushUpperEvent(state, upper);
+        pushStreamEvent(state, upper, "upper");
         break;
       }
       case "Bar":

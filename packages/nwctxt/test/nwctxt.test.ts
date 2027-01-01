@@ -151,6 +151,27 @@ describe("convertNwctxtToAbc", () => {
     expect(abc).toContain("V:2\nF4 G4 A4 B4 |");
   });
 
+  it("uses stem directions to keep split voices synchronized", () => {
+    const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Split handoff"
+|AddStaff|Name:"Voices"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Chord|Dur:8th|Pos:0|Opts:Stem=Up|Dur2:8th|Pos2:-2
+|Chord|Dur:8th|Pos:1|Opts:Stem=Up|Dur2:8th|Pos2:-2
+|Chord|Dur:8th|Pos:2|Opts:Stem=Up|Dur2:8th|Pos2:-2
+|Chord|Dur:8th|Pos:3|Opts:Stem=Up|Dur2:8th|Pos2:-2
+|Chord|Dur:4th,Slur|Pos:-2|Opts:Stem=Down|Dur2:Half|Pos2:4
+|Note|Dur:4th|Pos:-3|Opts:Stem=Down
+|Bar
+!NoteWorthyComposer-End
+`);
+
+    expect(abc).toContain("V:1\nB2 c2 d2 e2 f8 |");
+    expect(abc).toContain("V:2\nG2 G2 G2 G2 (G4 F4) |");
+  });
+
   it("marks simple full-tune repeat counts for playback", () => {
     const abc = nwctxtToAbc(`!NoteWorthyComposer(2.751)
 |SongInfo|Title:"Repeat count"

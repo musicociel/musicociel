@@ -267,6 +267,51 @@ describe("offline score rendering", () => {
     expect(peak).toBeGreaterThan(0.001);
   }, 10_000);
 
+  it("preserves leading silence before a voice's first note", async () => {
+    const abc = [
+      "X:1",
+      "M:4/4",
+      "L:1/4",
+      "Q:1/4=120",
+      "K:C",
+      "%%score (1 2)",
+      "V:1",
+      "C4 z4|]",
+      "V:2",
+      "z4 E4|]",
+    ].join("\n");
+    const prepared = await prepareScorePlayback(abc, 0);
+    const lowerPart = prepared.midiParts.filter(
+      (part) => part.voiceIndex === 1,
+    );
+    expect(lowerPart).toHaveLength(1);
+    const soundFont = await readFile(
+      "node_modules/generaluser/GeneralUser.sf2",
+    );
+    const rendered = await renderMidiPartsToMono(
+      soundFont.buffer.slice(
+        soundFont.byteOffset,
+        soundFont.byteOffset + soundFont.byteLength,
+      ),
+      lowerPart,
+      { sampleRate: 8_000, tailSeconds: 0.05 },
+    );
+    const peakInRange = (start: number, end: number) => {
+      const channel = rendered.channels[0]!;
+      let peak = 0;
+      for (
+        let index = Math.floor(start * rendered.sampleRate);
+        index < Math.floor(end * rendered.sampleRate);
+        index += 1
+      ) {
+        peak = Math.max(peak, Math.abs(channel[index] ?? 0));
+      }
+      return peak;
+    };
+    expect(peakInRange(0, 1.8)).toBeLessThan(0.0001);
+    expect(peakInRange(2.0, 2.4)).toBeGreaterThan(0.001);
+  }, 10_000);
+
   it("renders multiple tunes sequentially into one mono buffer", async () => {
     const abc = [
       "X:1",

@@ -77,6 +77,7 @@ export async function renderMidiPartsToMono(
     synth.setSystemParameter("autoAllocateVoices", true);
 
     const sequencer = new SpessaSynthSequencer(synth);
+    sequencer.skipToFirstNoteOn = false;
     sequencer.loadNewSongList([midi]);
     sequencer.play();
 
