@@ -6,10 +6,6 @@ on:
       tag:
         description: Version (semver, e.g. 0.1.0) for the git tag, the npm package and the container image
         required: true
-      update_latest:
-        description: Also update the latest npm dist-tag and image tag (ignored for prereleases)
-        type: boolean
-        default: true
       publish_pages:
         description: Publish the static site to GitHub Pages
         type: boolean
@@ -116,10 +112,9 @@ jobs:
         if: ${{ inputs.publish_npm_docker }}
         env:
           TAG: ${{ inputs.tag }}
-          UPDATE_LATEST: ${{ inputs.update_latest }}
         run: |
           set -euo pipefail
-          if [ "$UPDATE_LATEST" = "true" ] && [[ "$TAG" != *-* ]]; then
+          if [[ "$TAG" != *-* ]]; then
             npm publish "./release-package/musicociel-${TAG}.tgz" --access public --tag latest
           else
             npm publish "./release-package/musicociel-${TAG}.tgz" --access public --tag next
@@ -129,11 +124,10 @@ jobs:
         if: ${{ inputs.publish_npm_docker }}
         env:
           TAG: ${{ inputs.tag }}
-          UPDATE_LATEST: ${{ inputs.update_latest }}
         run: |
           set -euo pipefail
           podman push "$IMAGE_REPO:$TAG"
-          if [ "$UPDATE_LATEST" = "true" ] && [[ "$TAG" != *-* ]]; then
+          if [[ "$TAG" != *-* ]]; then
             podman tag "$IMAGE_REPO:$TAG" "$IMAGE_REPO:latest"
             podman push "$IMAGE_REPO:latest"
           fi
@@ -150,9 +144,10 @@ jobs:
 
       - name: Upload Pages artifact
         if: ${{ inputs.publish_pages }}
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist-pages
+          include-hidden-files: true
 
   pages-deploy:
     name: Deploy to GitHub Pages
@@ -168,4 +163,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

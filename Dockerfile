@@ -1,28 +1,11 @@
+# syntax=docker/dockerfile:1
 # Multi-stage Docker image for Musicociel (compatible with docker and podman build --format docker)
 FROM node:26-bookworm-slim AS builder
 
 WORKDIR /src
 
 # Copy manifests first for dependency layer caching
-COPY package.json package-lock.json ./
-COPY packages/abc/package.json packages/abc/
-COPY packages/auth/package.json packages/auth/
-COPY packages/auth-ui/package.json packages/auth-ui/
-COPY packages/chordpro/package.json packages/chordpro/
-COPY packages/chords/package.json packages/chords/
-COPY packages/format/package.json packages/format/
-COPY packages/git-lfs/package.json packages/git-lfs/
-COPY packages/git-server/package.json packages/git-server/
-COPY packages/live/package.json packages/live/
-COPY packages/multitrack/package.json packages/multitrack/
-COPY packages/musicociel/package.json packages/musicociel/
-COPY packages/nwctxt/package.json packages/nwctxt/
-COPY packages/opensong/package.json packages/opensong/
-COPY packages/paginate/package.json packages/paginate/
-COPY packages/plain-yaml/package.json packages/plain-yaml/
-COPY packages/publication/package.json packages/publication/
-COPY packages/repository/package.json packages/repository/
-COPY packages/ui/package.json packages/ui/
+COPY --parents package.json package-lock.json packages/*/package.json ./
 
 RUN npm ci
 
