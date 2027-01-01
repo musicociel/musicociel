@@ -16,6 +16,7 @@ interface WorkflowJob {
   needs?: string | string[];
   if?: string;
   environment?: string;
+  env?: Record<string, string>;
   steps: WorkflowStep[];
 }
 
@@ -28,6 +29,12 @@ const workflow = parse(readFileSync(workflowPath, "utf8")) as {
       inputs: Record<string, { type?: string; default?: boolean }>;
     };
   };
+  jobs: Record<string, WorkflowJob>;
+};
+const ciWorkflowPath = fileURLToPath(
+  new URL("../../../.github/workflows/ci.yml", import.meta.url),
+);
+const ciWorkflow = parse(readFileSync(ciWorkflowPath, "utf8")) as {
   jobs: Record<string, WorkflowJob>;
 };
 
@@ -102,7 +109,7 @@ describe("release workflow publishing targets", () => {
     expect(pack?.if).toContain("inputs.publish_npm_docker");
     expect(pack?.run).toContain("npm pack /app --pack-destination /tmp/pack");
     expect(pack?.run).toContain(
-      "podman run --rm --userns=keep-id -e HOME=/tmp",
+      "podman run --rm --userns=keep-id:uid=1000,gid=1000 -e HOME=/tmp",
     );
     expect(pack?.run).toContain('-v "$PWD/release-package:/tmp/pack"');
     expect(pack?.run).not.toContain("podman cp");
@@ -120,7 +127,7 @@ describe("release workflow publishing targets", () => {
     );
     expect(pagesBuild?.if).toContain("inputs.publish_pages");
     expect(pagesBuild?.run).toContain(
-      "podman run --rm --userns=keep-id -e HOME=/tmp",
+      "podman run --rm --userns=keep-id:uid=1000,gid=1000 -e HOME=/tmp",
     );
     expect(pagesBuild?.run).toContain('-v "$PWD/dist-pages:/tmp/pages"');
     expect(pagesBuild?.run).toContain(
@@ -181,5 +188,33 @@ describe("release workflow publishing targets", () => {
         `${name} must not create the release tag`,
       ).toBe(false);
     }
+  });
+});
+
+describe("CI release build parity", () => {
+  it("uses the release image build and artifact steps with a CI-only tag", () => {
+    const podmanJob = ciWorkflow.jobs.podman;
+    expect(podmanJob?.env).toMatchObject({
+      IMAGE_REPO: "localhost/musicociel",
+      TAG: "0.0.0-ci",
+    });
+
+    const releaseSteps = workflow.jobs.publish!.steps;
+    const ciSteps = podmanJob!.steps;
+    for (const name of [
+      "Set package version",
+      "Build image",
+      "Pack npm artifact with the image",
+      "Build static site with the image",
+    ]) {
+      const releaseStep = releaseSteps.find((step) => step.name === name);
+      const ciStep = ciSteps.find((step) => step.name === name);
+      expect(ciStep?.run, name).toBe(releaseStep?.run);
+    }
+
+    const ciRuns = ciSteps.map((step) => step.run ?? "").join("\n");
+    expect(ciRuns).not.toContain("podman push");
+    expect(ciRuns).not.toContain("npm publish");
+    expect(ciRuns).not.toContain("git tag");
   });
 });

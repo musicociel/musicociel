@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-package
-          podman run --rm --userns=keep-id -e HOME=/tmp \
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 -e HOME=/tmp \
             -v "$PWD/release-package:/tmp/pack" \
             --entrypoint sh "$IMAGE_REPO:$TAG" \
             -c 'npm pack /app --pack-destination /tmp/pack'
@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           rm -rf dist-pages
           mkdir -p dist-pages
-          podman run --rm --userns=keep-id -e HOME=/tmp \
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 -e HOME=/tmp \
             -v "$PWD/dist-pages:/tmp/pages" \
             "$IMAGE_REPO:$TAG" publish --out /tmp/pages
 

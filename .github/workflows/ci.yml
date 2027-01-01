@@ -88,6 +88,40 @@ jobs:
   podman:
     name: Podman
     runs-on: ubuntu-latest
+    env:
+      IMAGE_REPO: localhost/musicociel
+      TAG: 0.0.0-ci
     steps:
       - uses: actions/checkout@v7
-      - run: podman build --tag musicociel:ci .
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Set package version
+        run: npm --workspace musicociel version "$TAG" --no-git-tag-version
+
+      - name: Build image
+        run: |
+          podman build --format docker \
+            --build-arg MUSICOCIEL_VERSION="$TAG" \
+            --build-arg MUSICOCIEL_COMMIT="${{ github.sha }}" \
+            --tag "$IMAGE_REPO:$TAG" .
+
+      - name: Pack npm artifact with the image
+        run: |
+          set -euo pipefail
+          mkdir -p release-package
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 -e HOME=/tmp \
+            -v "$PWD/release-package:/tmp/pack" \
+            --entrypoint sh "$IMAGE_REPO:$TAG" \
+            -c 'npm pack /app --pack-destination /tmp/pack'
+
+      - name: Build static site with the image
+        run: |
+          set -euo pipefail
+          rm -rf dist-pages
+          mkdir -p dist-pages
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 -e HOME=/tmp \
+            -v "$PWD/dist-pages:/tmp/pages" \
+            "$IMAGE_REPO:$TAG" publish --out /tmp/pages
