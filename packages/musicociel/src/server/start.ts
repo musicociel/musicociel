@@ -50,8 +50,18 @@ import {
   type AdminFileStore,
   type AuthEngine,
 } from "@musicociel/auth/server";
-import { createAuthUiHandler } from "@musicociel/auth-ui/server";
+import {
+  authUiThemeScript,
+  createAuthUiHandler,
+} from "@musicociel/auth-ui/server";
 import { authUiAssets } from "./auth-ui-assets.js";
+import {
+  applySecurityHeaders,
+  contentSecurityPolicy,
+  inlineScriptContents,
+  scriptHash,
+  validHostSource,
+} from "./security-headers.js";
 import {
   compressContent,
   ConflictError,
@@ -637,16 +647,20 @@ async function compressStaticFile(
   return compressed;
 }
 
-async function serveStatic(
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<void> {
+function staticClientRoot(): string {
   const moduleDirectory = dirname(fileURLToPath(import.meta.url));
   const packageRoot =
     basename(moduleDirectory) === "server"
       ? resolve(moduleDirectory, "../..")
       : resolve(moduleDirectory, "..");
-  const root = join(packageRoot, "build", "client");
+  return join(packageRoot, "build", "client");
+}
+
+async function serveStatic(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const root = staticClientRoot();
   const url = new URL(req.url ?? "/", "http://localhost");
   const rawPath = (req.url ?? "/").split("?", 1)[0]!;
   let decodedRawPath: string;
@@ -1743,7 +1757,25 @@ export async function startServer(
     });
   }
 
+  const indexHtml = await readFile(
+    join(staticClientRoot(), "index.html"),
+    "utf8",
+  ).catch(() => "");
+  const scriptHashes = [
+    ...inlineScriptContents(indexHtml),
+    authUiThemeScript(),
+  ].map(scriptHash);
+  let publicUrlHost: string | undefined;
+  try {
+    if (config.publicUrl)
+      publicUrlHost = validHostSource(new URL(config.publicUrl).host);
+  } catch {
+    publicUrlHost = undefined;
+  }
+
   const server = createHttpServer((req, res) => {
+    const hostSource = validHostSource(req.headers.host) ?? publicUrlHost;
+    applySecurityHeaders(res, contentSecurityPolicy(scriptHashes, hostSource));
     void route(req, res).catch((error: unknown) => {
       if (res.headersSent) {
         res.destroy(error instanceof Error ? error : undefined);

@@ -225,6 +225,12 @@ function scopeConfig(
   };
 }
 
+// Fully static so it can be allowlisted by a single CSP hash: the storage
+// key is read from a data attribute instead of being interpolated.
+export function authUiThemeScript(): string {
+  return '(function(){try{var key=document.documentElement.dataset.themeKey||"";var pref=key?localStorage.getItem(key):null;var dark=pref==="dark"||((!pref||pref==="system")&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",dark)}catch{}})()';
+}
+
 export function createAuthUiHandler(options: AuthUiServerOptions) {
   const auth = options.auth;
   const supportedLocales = options.locales ?? ["en", "fr"];
@@ -323,12 +329,12 @@ export function createAuthUiHandler(options: AuthUiServerOptions) {
     };
     const title = `${options.branding.name} — ${page}`;
     return `<!doctype html>
-<html lang="${escapeHtml(locale)}">
+<html lang="${escapeHtml(locale)}" data-theme-key="${escapeHtml(options.branding.themeStorageKey ?? "")}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <script>(function(){try{var key=${JSON.stringify(options.branding.themeStorageKey ?? "")};var pref=key?localStorage.getItem(key):null;var dark=pref==="dark"||((!pref||pref==="system")&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",dark)}catch{}})()</script>
+  <script>${authUiThemeScript()}</script>
   <title>${escapeHtml(title)}</title>
   <link rel="stylesheet" href="/auth/assets/auth-ui.css">
 </head>
