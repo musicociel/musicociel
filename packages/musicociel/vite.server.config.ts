@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { musicocielSchemaAssetsPlugin } from "./scripts/generate-config-schemas.mjs";
 
 const packageDirectory = dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(
@@ -38,7 +39,7 @@ const copyAuthUiAssets = {
 };
 
 export default defineConfig({
-  plugins: [copyAuthUiAssets],
+  plugins: [copyAuthUiAssets, musicocielSchemaAssetsPlugin()],
   ssr: {
     target: "node",
     noExternal: [/^@musicociel\//u],
@@ -46,6 +47,7 @@ export default defineConfig({
   build: {
     target: "node26",
     ssr: true,
+    ssrEmitAssets: true,
     outDir: resolve(packageDirectory, "lib"),
     emptyOutDir: true,
     rollupOptions: {

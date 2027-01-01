@@ -40,8 +40,8 @@ auth:
   Without it, the server creates `auth/cookie-secret` in its data directory.
 - The server needs the actual value of these three secrets, so a hash can't
   replace them.
-- Files are the only source: a secret in an environment variable or directly in
-  `config.yml` is ignored.
+- Files are the only source: a secret in an environment variable is ignored,
+  and a secret written directly in `config.yml` is rejected by schema validation.
 
 ---
 
@@ -63,7 +63,7 @@ smtp:
   from: Musicociel <no-reply@example.org>
 ```
 
-`requireTls` (or `require_tls`) defaults to true when `secure` is false. Disable
+`requireTls` defaults to true when `secure` is false. Disable
 STARTTLS only for a trusted local plaintext relay. If SMTP or `publicUrl` is
 missing, mail actions stay disabled. Use `musicociel users reset-link
 <username>` to generate a 24-hour set-password link for an account without a

@@ -306,7 +306,7 @@ export function publishUsageText(): string {
     "  -o, --out <dir>       Output directory for the static site (required)",
     "  --name <library>      Library name (can be repeated once per source)",
     "  --include-audio       Include arrangement audio tracks in the static site",
-    "  --ui <file>           Override static library URLs",
+    "  --ui <file>           Override static ui.json settings",
     "  -h, --help            Show this help message",
   ].join("\n");
 }

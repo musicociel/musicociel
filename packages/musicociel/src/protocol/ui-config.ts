@@ -1,30 +1,25 @@
 import {
   validatePublishUiOverride as validatePublishUiOverrideSchema,
-  validateServerUiOverride as validateServerUiOverrideSchema,
   validateUiConfig as validateUiConfigSchema,
-} from "./ui-validators.generated.js";
+} from "./schema-validators.generated.js";
+import { validated } from "./schema-validation.js";
 
-export interface UiConfig {
-  libraries: { index: string; base: string };
-  features: {
-    account: boolean;
-    sessions: false | { urls: string[] };
-    localFiles: boolean;
-    browserLibraries: boolean;
-    localSessions: boolean;
-  };
-}
+import type {
+  PublishUiOverride,
+  UiConfig,
+  UiConfigOverride,
+} from "./ui-config.types.js";
 
-export interface UiConfigOverride {
-  libraries?: { index: string; base: string };
-  features?: {
-    account?: boolean;
-    sessions?: false | { urls: string[] };
-    localFiles?: boolean;
-    browserLibraries?: boolean;
-    localSessions?: boolean;
-  };
-}
+export type {
+  DisabledUiFeatureOverride,
+  PublishUiOverride,
+  ServerUiOverride,
+  UiConfig,
+  UiConfigOverride,
+  UiFeatures,
+  UiLibraries,
+  UiSessions,
+} from "./ui-config.types.js";
 
 export const STATIC_UI_CONFIG: UiConfig = {
   libraries: { index: "./publications.json", base: "./publications/" },
@@ -37,57 +32,8 @@ export const STATIC_UI_CONFIG: UiConfig = {
   },
 };
 
-export interface ServerUiOverride {
-  features?: {
-    account?: false;
-    sessions?: false;
-    localFiles?: false;
-    browserLibraries?: false;
-    localSessions?: false;
-  };
-}
-
-export interface PublishUiOverride {
-  libraries?: UiConfig["libraries"];
-  features?: {
-    account?: false;
-    sessions?: false;
-    localFiles?: false;
-    browserLibraries?: false;
-    localSessions?: false;
-  };
-}
-
-type SchemaValidator = ((value: unknown) => boolean) & {
-  errors?: Array<{ instancePath?: string; message?: string }> | null;
-};
-
-function validationDetails(validator: SchemaValidator): string {
-  return (
-    validator.errors
-      ?.map((error) => `${error.instancePath || "/"} ${error.message}`)
-      .join("; ") ?? "invalid value"
-  );
-}
-
-function validated<T>(
-  value: unknown,
-  validator: SchemaValidator,
-  label: string,
-): T {
-  if (!validator(value))
-    throw new Error(
-      `${label} schema validation failed: ${validationDetails(validator)}`,
-    );
-  return value as T;
-}
-
 export function validateUiConfig(value: unknown): UiConfig {
   return validated(value, validateUiConfigSchema, "ui.json");
-}
-
-export function validateServerUiOverride(value: unknown): ServerUiOverride {
-  return validated(value, validateServerUiOverrideSchema, "ui.yml");
 }
 
 export function validatePublishUiOverride(value: unknown): PublishUiOverride {

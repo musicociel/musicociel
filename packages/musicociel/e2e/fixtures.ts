@@ -57,7 +57,6 @@ function createServer(
   const localUrl = `http://127.0.0.1:${port}`;
   const libraryPath = join(tempDir, "library");
   const dataPath = join(tempDir, "data");
-  const uiPath = join(tempDir, "ui-override.yml");
   let advertisedUrl = localUrl;
   let output = "";
   let serverProcess: ChildProcess | undefined;
@@ -123,20 +122,29 @@ function createServer(
     },
     async start() {
       if (serverProcess) throw new Error("E2E server is already running");
-      if (uiText) await writeFile(uiPath, uiText);
-      if (smtpPort) {
-        await mkdir(dataPath, { recursive: true });
-        await writeFile(
-          join(dataPath, "config.yml"),
-          [
+      if (smtpPort || uiText) {
+        const configLines = [];
+        if (smtpPort)
+          configLines.push(
             `publicUrl: ${localUrl}`,
             "smtp:",
             "  host: 127.0.0.1",
             `  port: ${smtpPort}`,
             "  requireTls: false",
             "  from: Musicociel E2E <mail@example.test>",
-            "",
-          ].join("\n"),
+          );
+        if (uiText)
+          configLines.push(
+            "ui:",
+            ...uiText
+              .trimEnd()
+              .split("\n")
+              .map((line) => (line ? `  ${line}` : line)),
+          );
+        await mkdir(dataPath, { recursive: true });
+        await writeFile(
+          join(dataPath, "config.yml"),
+          `${configLines.join("\n")}\n`,
         );
       }
       const args = [
@@ -149,7 +157,6 @@ function createServer(
         String(port),
       ];
       if (withLibrary) args.push("--lib", `e2e=${libraryPath}`);
-      if (uiText) args.push("--ui", uiPath);
       const child = spawn(process.execPath, args, {
         cwd: repoRoot,
         env: process.env,

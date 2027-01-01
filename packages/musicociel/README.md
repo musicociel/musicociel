@@ -34,11 +34,38 @@ Application URLs use hash routes, with parameters after the second `#`, such
 as `/#/join#i=…` and `/#/login#reset=…`.
 
 The client reads page-relative `ui.json` instead of `/server.json`. On a server,
-pass `--ui <file>` or set `ui: <file>` in `config.yml` to disable account or
-session features; overrides cannot enable features or change the server's
-library URLs. `musicociel publish [source...] --out <dir>` builds a static
-site; without sources, it publishes an empty app. Static publishing accepts
-`--ui <file>` to change library URLs, but cannot enable server features.
+disable account or session features with an inline `ui` object in `config.yml`:
+
+```yaml
+ui:
+  features:
+    sessions: false
+```
+
+Server overrides cannot enable features or change the server's library URLs.
+Move any previous server `ui.yml` contents under this inline `ui` key.
+`config.yml` is strictly validated: unknown keys, snake_case aliases, wrong
+value types and inline secrets stop the server at startup.
+
+`musicociel publish [source...] --out <dir>` builds a static site; without
+sources, it publishes an empty app. Static publishing accepts `--ui <file>` to
+change library URLs or disable local features, but cannot enable server
+features.
+
+The package exports JSON schemas as `musicociel/schemas/...` (stored in `lib/schemas/`):
+
+- `config.schema.json` for the server `config.yml`
+- `publish-ui.schema.json` for a static publishing `ui.yml`
+- `ui-config.schema.json` for the generated `ui.json`
+
+Server UI overrides are embedded in `config.schema.json` rather than exported
+as a separate schema.
+
+For example, an editor using yaml-language-server can use:
+
+```yaml
+# yaml-language-server: $schema=./node_modules/musicociel/lib/schemas/config.schema.json
+```
 
 Releases are made manually with the GitHub Actions **Release** workflow using
 a semver version such as `0.1.0`. See the repository README for package and

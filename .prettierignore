@@ -3,4 +3,4 @@ node_modules
 packages/musicociel/lib/
 package-lock.json
 project.inlang/cache/
-packages/musicociel/src/protocol/ui-validators.generated.ts
+packages/musicociel/src/protocol/schema-validators.generated.ts

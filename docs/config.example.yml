@@ -1,5 +1,11 @@
 publicUrl: https://music.example.org
 
+# Optional inline UI overrides. Server overrides can only disable features.
+# ui:
+#   features:
+#     browserLibraries: false
+#     localFiles: false
+
 smtp:
   host: smtp.example.org
   port: 587
@@ -11,5 +17,6 @@ smtp:
 
 # Set requireTls: false only for a trusted local plaintext SMTP relay.
 # Secrets are read from files: paths are absolute or relative to the data
-# directory. A secret written directly in this file is ignored. Each file
-# contains exactly the secret, without a newline at the end.
+# directory. Each file contains exactly the secret, without a newline at the end.
+# config.yml is strictly validated: unknown keys, wrong value types and inline
+# secrets stop the server at startup.

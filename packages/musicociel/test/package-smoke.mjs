@@ -75,6 +75,15 @@ try {
   const tarball = join(temporaryDirectory, packed.filename);
   const packageFiles = packed.files.map(({ path }) => path);
   assert.ok(packageFiles.every((path) => !path.includes("node_modules/")));
+  for (const schemaPath of [
+    "lib/schemas/config.schema.json",
+    "lib/schemas/publish-ui.schema.json",
+    "lib/schemas/ui-config.schema.json",
+  ])
+    assert.ok(
+      packageFiles.includes(schemaPath),
+      `${schemaPath} missing from package`,
+    );
   console.log(`musicociel tarball: ${packed.filename} (${packed.size} bytes)`);
   console.log(packageFiles.join("\n"));
 
@@ -84,6 +93,19 @@ try {
   const unpackedPackage = join(unpackDirectory, "package");
   const bundledFiles = await filesBelow(join(unpackedPackage, "lib"));
   const declarationFiles = await filesBelow(join(unpackedPackage, "dist"));
+  const configSchema = JSON.parse(
+    await readFile(
+      join(unpackedPackage, "lib/schemas/config.schema.json"),
+      "utf8",
+    ),
+  );
+  assert.equal(configSchema.properties.ui.type, "object");
+  assert.equal(
+    configSchema.properties.ui.properties.features.properties.sessions.const,
+    false,
+  );
+  assert.equal(configSchema.properties.smtp.properties.password, undefined);
+  assert.equal(configSchema.additionalProperties, false);
   const jsFiles = bundledFiles.filter((path) => path.endsWith(".js"));
   const dtsFiles = declarationFiles.filter((path) => path.endsWith(".d.ts"));
   const importPattern =
@@ -132,6 +154,16 @@ try {
     cwd: consumerDirectory,
     stdio: "inherit",
   });
+  for (const subpath of [
+    "config.schema.json",
+    "publish-ui.schema.json",
+    "ui-config.schema.json",
+  ])
+    execFileSync(
+      process.execPath,
+      ["-e", `require.resolve("musicociel/schemas/${subpath}")`],
+      { cwd: consumerDirectory, stdio: "inherit" },
+    );
 
   const libraryDirectory = join(temporaryDirectory, "library");
   const dataDirectory = join(temporaryDirectory, "data");

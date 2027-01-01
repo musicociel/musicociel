@@ -6,10 +6,7 @@ import {
   STATIC_UI_CONFIG,
   type UiConfig,
 } from "../src/protocol/ui-config.js";
-import {
-  parsePublishUiOverride,
-  parseServerUiOverride,
-} from "../src/server/ui-yaml.js";
+import { parsePublishUiOverride } from "../src/server/ui-yaml.js";
 
 const serverConfig: UiConfig = {
   libraries: { index: "/api/libraries", base: "/api/libraries/" },
@@ -94,23 +91,6 @@ describe("ui configuration", () => {
         },
       }),
     ).toEqual(serverConfig);
-    expect(() =>
-      parseServerUiOverride("libraries:\n  index: /other\n  base: /other/\n"),
-    ).toThrow(/schema validation/u);
-    expect(() => parseServerUiOverride("features:\n  account: true\n")).toThrow(
-      /schema validation/u,
-    );
-    expect(
-      parseServerUiOverride(
-        "features:\n  account: false\n  localFiles: false\n  browserLibraries: false\n",
-      ),
-    ).toEqual({
-      features: {
-        account: false,
-        localFiles: false,
-        browserLibraries: false,
-      },
-    });
   });
 
   it("lets static publication override library URLs and disable local features, but never enable server features", () => {

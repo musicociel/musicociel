@@ -1,6 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import type {
+  ConfigFile,
+  OidcProviderFileConfig,
+  PeerFileConfig,
+  PeerRole as ConfigFilePeerRole,
+  PeerVenueFileConfig,
+  SmtpFileConfig,
+} from "../protocol/config-file.js";
+import { validateConfigFile as validateConfigFileSchema } from "../protocol/schema-validators.generated.js";
+import { validated } from "../protocol/schema-validation.js";
+import type { ServerUiOverride } from "../protocol/ui-config.js";
 
 export interface OidcClaimsConfig {
   id?: string;
@@ -30,7 +41,7 @@ export interface SmtpConfig {
   from: string;
 }
 
-export type PeerRole = "standalone" | "primary" | "local";
+export type PeerRole = ConfigFilePeerRole;
 
 /** A venue server the primary accepts. */
 export interface PeerVenueConfig {
@@ -60,7 +71,7 @@ export interface LfsConfig {
 
 export interface ServerConfig {
   publicUrl?: string;
-  ui?: string;
+  ui?: ServerUiOverride;
   trustProxy?: boolean;
   /** Absolute path; the key is generated in the data directory without it. */
   cookieSecretFile?: string;
@@ -72,28 +83,13 @@ export interface ServerConfig {
   peer?: PeerConfig;
 }
 
-function asString(value: unknown): string | undefined {
+function asString(value: string | undefined): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-function asStringArray(value: unknown): string[] {
+function asStringArray(value: string[] | undefined): string[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function asStringMap(value: unknown): Record<string, string> | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return undefined;
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    const key = k.trim();
-    const val = asString(v);
-    if (key && val) out[key] = val;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
+  return value.map((item) => item.trim()).filter(Boolean);
 }
 
 /** The file must contain exactly the secret. `path` is relative to the data directory. */
@@ -114,33 +110,6 @@ export async function readSecretFile(
   return secret;
 }
 
-function parseBoolean(value: unknown): boolean | undefined {
-  if (typeof value === "boolean") return value;
-  if (typeof value !== "string") return undefined;
-  switch (value.trim().toLowerCase()) {
-    case "1":
-    case "true":
-      return true;
-    case "0":
-    case "false":
-      return false;
-    default:
-      return undefined;
-  }
-}
-
-function parsePort(value: unknown): number | undefined {
-  const parsed =
-    typeof value === "number"
-      ? value
-      : typeof value === "string"
-        ? Number(value.trim())
-        : Number.NaN;
-  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535
-    ? parsed
-    : undefined;
-}
-
 function parsePositiveInteger(value: unknown): number | undefined {
   const parsed =
     typeof value === "number"
@@ -151,41 +120,31 @@ function parsePositiveInteger(value: unknown): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-function parseLfs(raw: unknown): LfsConfig | undefined {
-  const obj =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
+function parseLfs(raw: ConfigFile["lfs"]): LfsConfig | undefined {
   const maxObjectBytes =
     parsePositiveInteger(process.env.MUSICOCIEL_LFS_MAX_OBJECT_BYTES) ??
-    parsePositiveInteger(obj.maxObjectBytes ?? obj.max_object_bytes);
+    raw?.maxObjectBytes;
   return maxObjectBytes !== undefined ? { maxObjectBytes } : undefined;
 }
 
 async function parseSmtp(
-  raw: unknown,
+  raw: SmtpFileConfig | undefined,
   dataDir: string,
 ): Promise<SmtpConfig | undefined> {
-  const obj =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
-  const host = asString(obj.host);
-  const port = parsePort(obj.port);
-  const secure = parseBoolean(obj.secure) ?? false;
-  const requireTls = parseBoolean(obj.requireTls ?? obj.require_tls);
-  const user = asString(obj.user);
-  const from = asString(obj.from);
-  if (!host || !port || !from) return undefined;
-  const passwordFile = asString(obj.passwordFile ?? obj.password_file);
+  if (!raw) return undefined;
+  const host = asString(raw.host);
+  const user = asString(raw.user);
+  const from = asString(raw.from);
+  if (!host || !from) throw new Error("smtp host and from must not be empty");
+  const passwordFile = asString(raw.passwordFile);
   const password = passwordFile
     ? await readSecretFile(dataDir, passwordFile, "smtp.passwordFile")
     : undefined;
   return {
     host,
-    port,
-    secure,
-    ...(requireTls === undefined ? {} : { requireTls }),
+    port: raw.port,
+    secure: raw.secure ?? false,
+    ...(raw.requireTls === undefined ? {} : { requireTls: raw.requireTls }),
     ...(user ? { user } : {}),
     ...(password ? { password } : {}),
     from,
@@ -193,19 +152,16 @@ async function parseSmtp(
 }
 
 async function parseOidcProvider(
-  raw: unknown,
+  raw: OidcProviderFileConfig,
   dataDir: string,
-): Promise<OidcProviderConfig | undefined> {
-  if (!raw || typeof raw !== "object") return undefined;
-  const obj = raw as Record<string, unknown>;
-  const id = asString(obj.id);
-  const issuer = asString(obj.issuer);
-  const clientId = asString(obj.clientId ?? obj.client_id);
-  if (!id || !issuer || !clientId) return undefined;
-  const name = asString(obj.name);
-  const clientSecretFile = asString(
-    obj.clientSecretFile ?? obj.client_secret_file,
-  );
+): Promise<OidcProviderConfig> {
+  const id = asString(raw.id);
+  const issuer = asString(raw.issuer);
+  const clientId = asString(raw.clientId);
+  if (!id || !issuer || !clientId)
+    throw new Error("OIDC provider id, issuer and clientId must not be empty");
+  const name = asString(raw.name);
+  const clientSecretFile = asString(raw.clientSecretFile);
   const clientSecret = clientSecretFile
     ? await readSecretFile(
         dataDir,
@@ -213,15 +169,11 @@ async function parseOidcProvider(
         `clientSecretFile of OIDC provider "${id}"`,
       )
     : undefined;
-  const scopes = asStringArray(obj.scopes);
-  const rawClaims =
-    obj.claims && typeof obj.claims === "object"
-      ? (obj.claims as Record<string, unknown>)
-      : undefined;
-  const claimId = rawClaims ? asString(rawClaims.id) : undefined;
-  const claimName = rawClaims ? asString(rawClaims.name) : undefined;
-  const claimEmail = rawClaims ? asString(rawClaims.email) : undefined;
-  const claimGroups = rawClaims ? asString(rawClaims.groups) : undefined;
+  const scopes = asStringArray(raw.scopes);
+  const claimId = asString(raw.claims?.id);
+  const claimName = asString(raw.claims?.name);
+  const claimEmail = asString(raw.claims?.email);
+  const claimGroups = asString(raw.claims?.groups);
   const claims =
     claimId || claimName || claimEmail || claimGroups
       ? {
@@ -231,7 +183,12 @@ async function parseOidcProvider(
           ...(claimGroups ? { groups: claimGroups } : {}),
         }
       : undefined;
-  const groupMapping = asStringMap(obj.groupMapping ?? obj.group_mapping);
+  const groupMappingEntries = Object.entries(raw.groupMapping ?? {})
+    .map(([key, value]) => [key.trim(), value.trim()] as const)
+    .filter(([key, value]) => key && value);
+  const groupMapping = groupMappingEntries.length
+    ? Object.fromEntries(groupMappingEntries)
+    : undefined;
   return {
     id,
     ...(name ? { name } : {}),
@@ -239,7 +196,7 @@ async function parseOidcProvider(
     clientId,
     ...(clientSecret ? { clientSecret } : {}),
     ...(scopes.length > 0 ? { scopes } : {}),
-    ...(claims && Object.keys(claims).length > 0 ? { claims } : {}),
+    ...(claims ? { claims } : {}),
     ...(groupMapping ? { groupMapping } : {}),
   };
 }
@@ -256,13 +213,11 @@ export function normalizePublicUrl(
 }
 
 async function parsePeerVenue(
-  raw: unknown,
+  raw: PeerVenueFileConfig,
   dataDir: string,
 ): Promise<PeerVenueConfig> {
-  const obj =
-    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const id = asString(obj.id);
-  const hashFile = asString(obj.tokenHashFile ?? obj.token_hash_file);
+  const id = asString(raw.id);
+  const hashFile = asString(raw.tokenHashFile);
   if (!id || !hashFile)
     throw new Error("Each peer.peers entry needs an id and a tokenHashFile");
   const setting = `tokenHashFile of peer "${id}"`;
@@ -271,36 +226,22 @@ async function parsePeerVenue(
     throw new Error(
       `${setting} must contain only a SHA-256 hash in hexadecimal, without a newline`,
     );
-  const allowedIps = obj.allowedIps ?? obj.allowed_ips;
-  if (
-    allowedIps !== undefined &&
-    !(
-      Array.isArray(allowedIps) &&
-      allowedIps.every((entry) => typeof entry === "string")
-    )
-  )
-    throw new Error(
-      `allowedIps of peer "${id}" must be a list of IP addresses or ranges`,
-    );
-  return { id, tokenHash, ...(allowedIps ? { allowedIps } : {}) };
+  return {
+    id,
+    tokenHash,
+    ...(raw.allowedIps ? { allowedIps: raw.allowedIps } : {}),
+  };
 }
 
 async function parsePeerConfig(
-  raw: unknown,
+  raw: PeerFileConfig | undefined,
   dataDir: string,
 ): Promise<PeerConfig | undefined> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const obj = raw as Record<string, unknown>;
-  const rawRole = asString(obj.role);
-  const role: PeerRole =
-    rawRole === "primary" || rawRole === "local" || rawRole === "standalone"
-      ? rawRole
-      : "standalone";
-  const id = asString(obj.id);
-  const primaryUrl = normalizePublicUrl(
-    asString(obj.primaryUrl ?? obj.primary_url),
-  );
-  const tokenFile = asString(obj.tokenFile ?? obj.token_file);
+  if (!raw) return undefined;
+  const role: PeerRole = raw.role ?? "standalone";
+  const id = asString(raw.id);
+  const primaryUrl = normalizePublicUrl(raw.primaryUrl);
+  const tokenFile = asString(raw.tokenFile);
   const token =
     role === "local" && tokenFile
       ? await readSecretFile(dataDir, tokenFile, "peer.tokenFile")
@@ -310,20 +251,11 @@ async function parsePeerConfig(
     throw new Error(
       "peer.tokenFile must contain at least 32 characters, without spaces or newlines",
     );
-  if (obj.peers !== undefined && !Array.isArray(obj.peers))
-    throw new Error("peer.peers must be a list");
   const peers =
-    role === "primary" && obj.peers
+    role === "primary" && raw.peers
       ? await Promise.all(
-          (obj.peers as unknown[]).map((peer) => parsePeerVenue(peer, dataDir)),
+          raw.peers.map((peer) => parsePeerVenue(peer, dataDir)),
         )
-      : undefined;
-  const rawInterval = obj.syncIntervalSec ?? obj.sync_interval_sec;
-  const syncIntervalSec =
-    typeof rawInterval === "number" &&
-    Number.isFinite(rawInterval) &&
-    rawInterval >= 5
-      ? Math.floor(rawInterval)
       : undefined;
   return {
     role,
@@ -331,9 +263,15 @@ async function parsePeerConfig(
     ...(primaryUrl ? { primaryUrl } : {}),
     ...(token ? { token } : {}),
     ...(peers ? { peers } : {}),
-    ...(syncIntervalSec !== undefined ? { syncIntervalSec } : {}),
-    ...((obj.allowHttp ?? obj.allow_http) === true ? { allowHttp: true } : {}),
+    ...(raw.syncIntervalSec !== undefined
+      ? { syncIntervalSec: Math.floor(raw.syncIntervalSec) }
+      : {}),
+    ...(raw.allowHttp === true ? { allowHttp: true } : {}),
   };
+}
+
+export function validateConfigFile(value: unknown): ConfigFile {
+  return validated<ConfigFile>(value, validateConfigFileSchema, "config.yml");
 }
 
 export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
@@ -350,34 +288,31 @@ export async function loadServerConfig(dataDir: string): Promise<ServerConfig> {
     throw error;
   }
   const parsed: unknown = parse(rawText);
-  if (!parsed || typeof parsed !== "object") return empty;
-  const root = parsed as Record<string, unknown>;
-  const publicUrl = normalizePublicUrl(
-    asString(root.publicUrl ?? root.public_url),
-  );
-  const ui = asString(root.ui);
-  const rawTrustProxy = root.trustProxy ?? root.trust_proxy;
-  const trustProxy = typeof rawTrustProxy === "boolean" ? rawTrustProxy : false;
-  const cookieSecretFile = asString(
-    root.cookieSecretFile ?? root.cookie_secret_file,
-  );
+  if (parsed === null || parsed === undefined) return empty;
+  if (
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    typeof (parsed as { ui?: unknown }).ui === "string"
+  )
+    throw new Error(
+      "config.yml ui must now be an inline object; move the ui.yml contents under ui:",
+    );
+  const root = validateConfigFile(parsed);
+  const publicUrl = normalizePublicUrl(root.publicUrl);
   const smtp = await parseSmtp(root.smtp, dataDir);
   const lfs = parseLfs(root.lfs);
-  const authObj =
-    root.auth && typeof root.auth === "object"
-      ? (root.auth as Record<string, unknown>)
-      : undefined;
-  const rawOidc = Array.isArray(authObj?.oidc) ? authObj.oidc : [];
-  const oidc = (
-    await Promise.all(rawOidc.map((raw) => parseOidcProvider(raw, dataDir)))
-  ).filter((item): item is OidcProviderConfig => item !== undefined);
+  const oidc = await Promise.all(
+    (root.auth?.oidc ?? []).map((provider) =>
+      parseOidcProvider(provider, dataDir),
+    ),
+  );
   const peer = await parsePeerConfig(root.peer, dataDir);
   return {
     ...(publicUrl ? { publicUrl } : {}),
-    ...(ui ? { ui } : {}),
-    trustProxy,
-    ...(cookieSecretFile
-      ? { cookieSecretFile: resolve(dataDir, cookieSecretFile) }
+    ...(root.ui ? { ui: root.ui } : {}),
+    trustProxy: root.trustProxy === true,
+    ...(root.cookieSecretFile
+      ? { cookieSecretFile: resolve(dataDir, root.cookieSecretFile) }
       : {}),
     ...(smtp ? { smtp } : {}),
     ...(lfs ? { lfs } : {}),

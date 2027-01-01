@@ -1911,7 +1911,7 @@ describe("Musicociel server", () => {
         "  host: file-smtp.example.test",
         "  port: 2525",
         "  secure: false",
-        "  require_tls: false",
+        "  requireTls: false",
         "  user: file-user",
         "  from: file@example.test",
         "  passwordFile: smtp-password",
@@ -1930,7 +1930,7 @@ describe("Musicociel server", () => {
     const configText = await readFile(configPath, "utf8");
     await writeFile(
       configPath,
-      configText.replace("require_tls: false", "requireTls: true"),
+      configText.replace("requireTls: false", "requireTls: true"),
     );
     expect((await loadServerConfig(dataDir)).smtp?.requireTls).toBe(true);
 
@@ -2245,14 +2245,12 @@ describe("Musicociel server", () => {
     ]);
     expect(() => parseCliArgs(["--pair=unknown"])).toThrow();
     expect(parseCliArgs(["--trust-proxy"]).config.trustProxy).toBe(true);
-    expect(parseCliArgs(["--ui", "ui.yml"]).config.uiPath).toBe(
-      join(process.cwd(), "ui.yml"),
-    );
+    expect(() => parseCliArgs(["--ui", "ui.yml"])).toThrow(/Unknown option/u);
     expect(cliUsageText()).toContain("the server starts empty");
     expect(cliUsageText()).toContain("data/libraries/<name>");
   });
 
-  it("loads trustProxy from camelCase and snake_case server config", async () => {
+  it("loads camelCase server config and validates it strictly", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-config-proxy-"));
     directories.push(dataDir);
     const configPath = join(dataDir, "config.yml");
@@ -2261,10 +2259,40 @@ describe("Musicociel server", () => {
     expect((await loadServerConfig(dataDir)).trustProxy).toBe(true);
 
     await writeFile(configPath, "trust_proxy: true\n");
-    expect((await loadServerConfig(dataDir)).trustProxy).toBe(true);
+    await expect(loadServerConfig(dataDir)).rejects.toThrow(
+      /schema validation/u,
+    );
 
     await writeFile(configPath, "ui: ui-override.yml\n");
-    expect((await loadServerConfig(dataDir)).ui).toBe("ui-override.yml");
+    await expect(loadServerConfig(dataDir)).rejects.toThrow(
+      /inline object.*under ui:/u,
+    );
+
+    await writeFile(
+      configPath,
+      "ui:\n  features:\n    sessions: false\n    browserLibraries: false\n",
+    );
+    expect((await loadServerConfig(dataDir)).ui).toEqual({
+      features: { sessions: false, browserLibraries: false },
+    });
+
+    await writeFile(configPath, "ui:\n  features:\n    sessions: true\n");
+    await expect(loadServerConfig(dataDir)).rejects.toThrow(
+      /schema validation/u,
+    );
+
+    await writeFile(
+      configPath,
+      "smtp:\n  host: smtp.example.test\n  port: 25\n  from: test@example.test\n  password: inline-secret\n",
+    );
+    await expect(loadServerConfig(dataDir)).rejects.toThrow(
+      /schema validation/u,
+    );
+
+    await writeFile(configPath, "unknownSetting: true\n");
+    await expect(loadServerConfig(dataDir)).rejects.toThrow(
+      /unknown property "unknownSetting"/u,
+    );
 
     await writeFile(configPath, "\n");
     expect((await loadServerConfig(dataDir)).trustProxy).toBe(false);
@@ -2459,7 +2487,7 @@ describe("Musicociel server", () => {
     expect(noCompression.headers.get("content-encoding")).toBeNull();
   });
 
-  it("serves generated ui.json and applies strict --ui feature overrides", async () => {
+  it("serves generated ui.json and applies inline UI feature overrides", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-ui-config-"));
     directories.push(dataDir);
     const plainServer = await startServer({
@@ -2495,19 +2523,12 @@ describe("Musicociel server", () => {
     await plainServer.close();
     runningServers.splice(runningServers.indexOf(plainServer), 1);
 
-    const overridePath = join(dataDir, "ui-override.yml");
-    await writeFile(overridePath, "features:\n  sessions: false\n");
+    await writeFile(
+      join(dataDir, "config.yml"),
+      "ui:\n  features:\n    sessions: false\n",
+    );
     const overridden = await runCli(
-      [
-        "--data",
-        dataDir,
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "0",
-        "--ui",
-        overridePath,
-      ],
+      ["--data", dataDir, "--host", "127.0.0.1", "--port", "0"],
       () => {},
     );
     runningServers.push(overridden);

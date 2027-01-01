@@ -11,7 +11,7 @@
   "scripts": {
     "paraglide:compile": "npm --workspace musicociel run paraglide:compile",
     "sync": "npm --workspace musicociel run sync",
-    "build:ts": "npm run paraglide:compile && npm run sync && npm --workspace musicociel run generate:ui-validators && tsc -b --pretty false",
+    "build:ts": "npm run paraglide:compile && npm run sync && npm --workspace musicociel run generate:schema-validators && tsc -b --pretty false",
     "build:package": "npm --workspace musicociel run build:package",
     "build:client": "npm --workspace musicociel run build:client",
     "build": "npm run build:ts && npm run build:auth-ui && npm run build:package && npm run build:client",
@@ -44,6 +44,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.26.1",
+    "typescript-json-schema": "^0.68.0",
     "vitest": "^4.1.12",
     "ajv": "^8.17.1"
   },
@@ -54,5 +55,10 @@
   },
   "allowScripts": {
     "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "typescript-json-schema": {
+      "glob": "^15.0.21"
+    }
   }
 }

@@ -106,7 +106,6 @@ import {
   restoreLibraryFolders,
 } from "./library-folders.js";
 import { mergeUiConfig, type ServerUiOverride } from "../protocol/ui-config.js";
-import { parseServerUiOverride } from "./ui-yaml.js";
 import {
   isInlinePlanEntry,
   isLibraryPlanEntry,
@@ -229,7 +228,6 @@ export interface ServerConfig {
   port?: number;
   host?: string;
   publicUrl?: string;
-  uiPath?: string;
   uiOverride?: ServerUiOverride;
   trustProxy?: boolean;
   oidc?: OidcProviderConfig[];
@@ -3327,10 +3325,6 @@ export function parseCliArgs(args: string[]): {
       const value = args[++i];
       if (!value) throw new Error("--config requires a path");
       config.configPath = resolve(value);
-    } else if (arg === "--ui") {
-      const value = args[++i];
-      if (!value) throw new Error("--ui requires a path");
-      config.uiPath = resolve(value);
     } else if (arg === "--lib") {
       const value = args[++i];
       if (!value) throw new Error("--lib requires name=path");
@@ -3402,7 +3396,6 @@ export function cliUsageText(): string {
     "  --host host           Set the bind address",
     "  --port port           Set the listen port",
     "  --trust-proxy         Trust X-Forwarded-For from the configured proxy",
-    "  --ui path             Override available UI features",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
     "",
@@ -3442,12 +3435,7 @@ export async function runCli(
       );
   });
   const fileConfig = await loadServerConfig(parsed.config.dataDir);
-  const uiPath =
-    parsed.config.uiPath ??
-    (fileConfig.ui ? resolve(parsed.config.dataDir, fileConfig.ui) : undefined);
-  const uiOverride = uiPath
-    ? parseServerUiOverride(await readFile(uiPath, "utf8"))
-    : undefined;
+  const uiOverride = fileConfig.ui;
   const publicUrl = normalizePublicUrl(
     parsed.config.publicUrl ?? fileConfig.publicUrl,
   );
