@@ -134,6 +134,8 @@ jobs:
 
       - name: Build static site with the image
         if: ${{ inputs.publish_pages }}
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           rm -rf dist-pages
