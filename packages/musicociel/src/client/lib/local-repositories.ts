@@ -23,6 +23,54 @@ export const LOCAL_FOLDER_PREFIX = "local:folder:";
 export const LOCAL_FILE_ACCEPT =
   ".cho,.chordpro,.chopro,.crd,.pro,.abc,.nwctxt,.opensong,.xml,.musicociel,.txt";
 
+const LOCAL_LIBRARY_NAMES_STORAGE_KEY = "musicociel.localLibraryNames.v1";
+
+function defaultStorage(): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function readLocalLibraryDisplayNames(
+  storage: Storage | undefined = defaultStorage(),
+): Record<string, string> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(LOCAL_LIBRARY_NAMES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] =>
+          typeof entry[1] === "string" && entry[1].trim().length > 0,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function setLocalLibraryDisplayName(
+  id: string,
+  name: string,
+  storage: Storage | undefined = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const names = readLocalLibraryDisplayNames(storage);
+    const trimmed = name.trim();
+    if (trimmed) names[id] = trimmed;
+    else delete names[id];
+    storage.setItem(LOCAL_LIBRARY_NAMES_STORAGE_KEY, JSON.stringify(names));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
 export interface LocalLibraryDescriptor {
   id: string;
   name: string;
@@ -66,11 +114,17 @@ export class LocalRepositoryManager {
     }
   >();
   private readonly handleStore: DirectoryHandleStore;
+  private readonly storage?: Storage;
   private readonly listeners = new Set<() => void>();
   private initialized = false;
   private initPromise?: Promise<void>;
 
-  constructor(options?: { dbName?: string; handleDbName?: string }) {
+  constructor(options?: {
+    dbName?: string;
+    handleDbName?: string;
+    storage?: Storage;
+  }) {
+    this.storage = options?.storage ?? defaultStorage();
     this.browserLibrary = new IndexedDbRepository(
       BROWSER_LOCAL_LIBRARY_ID,
       "Local",
@@ -166,10 +220,14 @@ export class LocalRepositoryManager {
     openedFilesLabel?: string;
   }): LocalLibraryDescriptor[] {
     const result: LocalLibraryDescriptor[] = [];
+    const displayNames = readLocalLibraryDisplayNames(this.storage);
     if (options.browserLibraries) {
       result.push({
         id: this.browserLibrary.id,
-        name: options.browserLibraryLabel ?? this.browserLibrary.name,
+        name:
+          displayNames[this.browserLibrary.id] ??
+          options.browserLibraryLabel ??
+          this.browserLibrary.name,
         kind: this.browserLibrary.kind,
         canEdit: true,
         canDelete: true,
@@ -181,7 +239,7 @@ export class LocalRepositoryManager {
       for (const [id, entry] of this.folders) {
         result.push({
           id,
-          name: entry.backend.name,
+          name: displayNames[id] ?? entry.backend.name,
           kind: entry.backend.kind,
           canEdit: !entry.permissionNeeded && entry.backend.access === "write",
           canDelete:
@@ -193,7 +251,10 @@ export class LocalRepositoryManager {
       if (this.openedFiles.size > 0) {
         result.push({
           id: this.openedFiles.id,
-          name: options.openedFilesLabel ?? this.openedFiles.name,
+          name:
+            displayNames[this.openedFiles.id] ??
+            options.openedFilesLabel ??
+            this.openedFiles.name,
           kind: this.openedFiles.kind,
           canEdit: true,
           canDelete: true,
@@ -203,6 +264,11 @@ export class LocalRepositoryManager {
       }
     }
     return result;
+  }
+
+  setDisplayName(id: string, name: string): void {
+    setLocalLibraryDisplayName(id, name, this.storage);
+    this.notify();
   }
 
   async resolveHandleInMountedFolders(
@@ -359,6 +425,7 @@ export class LocalRepositoryManager {
 
   async unmountFolder(id: string): Promise<void> {
     this.folders.delete(id);
+    setLocalLibraryDisplayName(id, "", this.storage);
     try {
       await this.handleStore.remove(id);
     } catch {

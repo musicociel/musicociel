@@ -170,9 +170,20 @@ test("renames a managed library while keeping its stable route", async ({
   await expect(
     page.getByRole("link", { name: "renamed-book", exact: true }),
   ).toHaveAttribute("href", new RegExp(`/lib/${libraryId}`, "u"));
-  await expect(page.getByLabel("Git URL", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("Git URL", { exact: true })).toHaveCount(0);
+
+  await openLibraryActions(page, "renamed-book");
+  await page.getByRole("menuitem", { name: "Git URL", exact: true }).click();
+  const gitUrlDialog = page.getByRole("dialog", { name: "Git URL" });
+  await expect(gitUrlDialog.getByLabel("Git URL", { exact: true })).toHaveValue(
     new RegExp(`/git/${libraryId}$`, "u"),
   );
+  await expect(
+    gitUrlDialog.getByRole("button", { name: "Copy git URL", exact: true }),
+  ).toBeVisible();
+  await gitUrlDialog
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
 
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
@@ -246,7 +257,20 @@ test("private library links, song and setlist deletion, author, and removal", as
 
   await gotoApp(page, emptyServer.localUrl);
   await openLibraryActions(page, "private");
-  await expect(page.getByRole("menuitem")).toHaveCount(4);
+  await expect(page.getByRole("menuitem")).toHaveCount(5);
+  const menuItemBoxes = await page.getByRole("menuitem").evaluateAll((items) =>
+    items.map((item) => {
+      const box = item.getBoundingClientRect();
+      return {
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        fontSize: getComputedStyle(item).fontSize,
+      };
+    }),
+  );
+  expect(new Set(menuItemBoxes.map((box) => box.width)).size).toBe(1);
+  expect(new Set(menuItemBoxes.map((box) => box.height)).size).toBe(1);
+  expect(new Set(menuItemBoxes.map((box) => box.fontSize)).size).toBe(1);
   await expect(
     page.getByRole("menuitem", { name: "Make public", exact: true }),
   ).toHaveCount(0);

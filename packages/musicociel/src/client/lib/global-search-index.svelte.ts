@@ -141,6 +141,11 @@ export const globalSearchIndex = {
   },
 };
 
+export function updateGlobalSearchLibraryName(id: string, name: string): void {
+  if (!Object.hasOwn(libraryNames, id) || libraryNames[id] === name) return;
+  libraryNames = { ...libraryNames, [id]: name };
+}
+
 function setLibraryStatus(
   library: string,
   status: LibraryPreparationStatus,

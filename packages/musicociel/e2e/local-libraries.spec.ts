@@ -53,6 +53,67 @@ test("browser-local library creates, edits, persists, and deletes a song", async
   await expect(page.getByText("This folder is empty.")).toBeVisible();
 });
 
+test("browser-local library has an aligned actions menu and visual rename", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, server.localUrl);
+
+  const libraries = page.getByRole("region", { name: "Libraries" });
+  const localCard = libraries
+    .locator("section")
+    .filter({ hasText: "Local" })
+    .first();
+  const remoteCard = libraries
+    .locator("section")
+    .filter({ hasText: "e2e" })
+    .first();
+  await expect(localCard).toBeVisible();
+  await expect(remoteCard).toBeVisible();
+
+  const localActions = localCard.getByRole("button", {
+    name: "Actions for Local",
+    exact: true,
+  });
+  const remoteActions = remoteCard.getByRole("button", {
+    name: "Actions for e2e",
+    exact: true,
+  });
+  await expect(localActions).toBeVisible();
+  await expect(remoteActions).toBeVisible();
+  const localBox = await localActions.boundingBox();
+  const remoteBox = await remoteActions.boundingBox();
+  expect(localBox).not.toBeNull();
+  expect(remoteBox).not.toBeNull();
+  expect(
+    Math.abs(localBox!.x + localBox!.width - (remoteBox!.x + remoteBox!.width)),
+  ).toBeLessThanOrEqual(1);
+
+  await localActions.click();
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  const renameDialog = page.getByRole("dialog", { name: "Rename library" });
+  await expect(
+    renameDialog.getByLabel("Library name", { exact: true }),
+  ).toHaveValue("Local");
+  await renameDialog
+    .getByLabel("Library name", { exact: true })
+    .fill("Band songs");
+  await renameDialog
+    .getByRole("button", { name: "Rename", exact: true })
+    .click();
+
+  const renamedLink = libraries.getByRole("link", {
+    name: "Band songs",
+    exact: true,
+  });
+  await expect(renamedLink).toBeVisible();
+  await expect(renamedLink).toHaveAttribute("href", /\/lib\/local:library/u);
+  await page.reload();
+  await expect(
+    libraries.getByRole("link", { name: "Band songs", exact: true }),
+  ).toBeVisible();
+});
+
 test("opening local files via fallback input displays ChordPro songs", async ({
   page,
   server,

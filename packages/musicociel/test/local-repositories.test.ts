@@ -31,6 +31,20 @@ function uniqueDb(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function memoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => values.delete(key),
+    setItem: (key, value) => values.set(key, value),
+  };
+}
+
 async function readIndexedDbRecord(
   databaseName: string,
   storeName: string,
@@ -134,6 +148,42 @@ describe("LocalRepositoryManager", () => {
 
     await manager.unmountFolder(descriptor!.id);
     expect(manager.get(descriptor!.id)).toBeUndefined();
+  });
+
+  it("uses persisted visual display names without renaming repository backends", async () => {
+    const storage = memoryStorage();
+    const manager = new LocalRepositoryManager({
+      dbName: uniqueDb("local-lib"),
+      handleDbName: uniqueDb("local-handles"),
+      storage,
+    });
+    await manager.init();
+
+    manager.setDisplayName(BROWSER_LOCAL_LIBRARY_ID, "  Band songs  ");
+    expect(
+      manager.listDescriptors({ browserLibraries: true, localFiles: false })[0]
+        ?.name,
+    ).toBe("Band songs");
+    expect(manager.getBrowserLibrary().name).toBe("Local");
+
+    const reloaded = new LocalRepositoryManager({
+      dbName: uniqueDb("local-lib"),
+      handleDbName: uniqueDb("local-handles"),
+      storage,
+    });
+    expect(
+      reloaded.listDescriptors({ browserLibraries: true, localFiles: false })[0]
+        ?.name,
+    ).toBe("Band songs");
+
+    reloaded.setDisplayName(BROWSER_LOCAL_LIBRARY_ID, "");
+    expect(
+      reloaded.listDescriptors({
+        browserLibraries: true,
+        localFiles: false,
+        browserLibraryLabel: "Local",
+      })[0]?.name,
+    ).toBe("Local");
   });
 
   it("uses IndexedDB for the browser-local library", async () => {

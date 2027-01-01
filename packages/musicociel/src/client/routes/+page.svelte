@@ -52,6 +52,7 @@
   import {
     globalSearchIndex,
     refreshGlobalSearchIndex,
+    updateGlobalSearchLibraryName,
     type LibraryPreparationStatus,
   } from "#lib/global-search-index.svelte";
   import {
@@ -66,6 +67,7 @@
   import { inputClass } from "@musicociel/ui/field-classes.js";
   import CopyValue from "#lib/ui/CopyValue.svelte";
   import AuthLink from "#lib/ui/AuthLink.svelte";
+  import RenameLibraryDialog from "#lib/ui/RenameLibraryDialog.svelte";
   import LibraryAvailabilitySwitch from "#lib/ui/LibraryAvailabilitySwitch.svelte";
   import { isLibraryEnabled } from "#lib/library-availability.svelte";
 
@@ -85,6 +87,9 @@
   let libraryToRemove = $state<LibraryHead>();
   let libraryToRename = $state<LibraryHead>();
   let renameLibraryName = $state("");
+  let libraryGitUrlTarget = $state<LibraryHead>();
+  let localLibraryToRename = $state<LocalLibraryDescriptor>();
+  let renameLocalLibraryName = $state("");
   let activeSessions = $state<
     Array<{
       id: string;
@@ -531,6 +536,24 @@
     }
   }
 
+  function requestRenameLocalLibrary(library: LocalLibraryDescriptor) {
+    libraryActionError = "";
+    renameLocalLibraryName = library.name;
+    localLibraryToRename = library;
+  }
+
+  async function renameLocalLibrary(event: Event) {
+    event.preventDefault();
+    const library = localLibraryToRename;
+    const name = renameLocalLibraryName.trim();
+    if (!library || !name) return;
+    localRepositories.setDisplayName(library.id, name);
+    updateGlobalSearchLibraryName(library.id, name);
+    localLibraryToRename = undefined;
+    renameLocalLibraryName = "";
+    await refreshLocalLibraries();
+  }
+
   function requestRemoveLibrary(library: LibraryHead) {
     if (
       !canManageLibrary(library) ||
@@ -850,37 +873,45 @@
                   {m.reconnectFolder()}
                 </Button>
               {/if}
-              {#if local.kind === "fs-folder" || local.kind === "snapshot-folder" || local.kind === "local-files"}
-                <Menu
-                  label={m.libraryActions({ name: local.name })}
-                  class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                  panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
-                  panelRole="menu"
-                >
-                  {#snippet trigger()}
-                    <EllipsisVertical size={19} aria-hidden="true" />
-                  {/snippet}
-                  {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class={menuDangerItemClass}
-                      onclick={() => void unmountLocalFolder(local.id)}
-                    >
-                      {m.unmountFolder()}
-                    </button>
-                  {:else}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class={menuDangerItemClass}
-                      onclick={() => void closeOpenedFiles()}
-                    >
-                      {m.clearOpenedFiles()}
-                    </button>
-                  {/if}
-                </Menu>
-              {/if}
+              <Menu
+                label={m.libraryActions({ name: local.name })}
+                class="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                panelClass="right-0 w-56 max-w-[calc(100vw-2rem)] gap-1 p-1"
+                panelRole="menu"
+              >
+                {#snippet trigger()}
+                  <EllipsisVertical size={19} aria-hidden="true" />
+                {/snippet}
+                {#if local.kind === "indexeddb"}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class={menuItemClass}
+                    onclick={() => requestRenameLocalLibrary(local)}
+                  >
+                    {m.rename()}
+                  </button>
+                {/if}
+                {#if local.kind === "fs-folder" || local.kind === "snapshot-folder"}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class={menuDangerItemClass}
+                    onclick={() => void unmountLocalFolder(local.id)}
+                  >
+                    {m.unmountFolder()}
+                  </button>
+                {:else if local.kind === "local-files"}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class={menuDangerItemClass}
+                    onclick={() => void closeOpenedFiles()}
+                  >
+                    {m.clearOpenedFiles()}
+                  </button>
+                {/if}
+              </Menu>
             </div>
           </header>
         </section>
@@ -961,6 +992,16 @@
                   <EllipsisVertical size={19} aria-hidden="true" />
                 {/snippet}
 
+                {#if library.rights?.git_pull}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class={menuItemClass}
+                    onclick={() => (libraryGitUrlTarget = library)}
+                  >
+                    {m.gitUrl()}
+                  </button>
+                {/if}
                 <button
                   type="button"
                   role="menuitem"
@@ -1004,15 +1045,6 @@
               </Menu>
             </div>
           </header>
-          {#if library.rights?.git_pull}
-            <div class="mt-3 max-w-xl">
-              <CopyValue
-                value={libraryGitUrl(library)}
-                label={m.gitUrl()}
-                copyLabel={m.copyGitUrl()}
-              />
-            </div>
-          {/if}
         </section>
       {/each}
       {#if !loading && !libraries.length}
@@ -1065,46 +1097,41 @@
   </Modal>
 {/if}
 
-{#if libraryToRename}
-  <Modal
-    title={m.renameLibrary()}
-    onClose={() => (libraryToRename = undefined)}
-  >
-    <form class="grid gap-4" onsubmit={renameLibrary}>
-      <label class="grid gap-1 text-sm">
-        <span
-          class="text-xs font-medium text-neutral-600 dark:text-neutral-300"
-        >
-          {m.libraryName()}
-        </span>
-        <input
-          bind:value={renameLibraryName}
-          name="name"
-          required
-          pattern={"[A-Za-z0-9][A-Za-z0-9_-]{0,62}"}
-          title={m.invalidLibraryName()}
-          autocomplete="off"
-          data-autofocus
-          class={`${inputClass} w-full`}
-        />
-      </label>
-      {#if libraryActionError}
-        <Alert variant="error">{libraryActionError}</Alert>
-      {/if}
-      <div class="flex justify-end gap-2">
-        <Button
-          variant="secondary"
-          disabled={libraryActionBusy}
-          onclick={() => (libraryToRename = undefined)}
-        >
-          {m.cancel()}
-        </Button>
-        <Button type="submit" disabled={libraryActionBusy}>
-          {m.rename()}
-        </Button>
-      </div>
-    </form>
+{#if libraryGitUrlTarget}
+  <Modal title={m.gitUrl()} onClose={() => (libraryGitUrlTarget = undefined)}>
+    <CopyValue
+      value={libraryGitUrl(libraryGitUrlTarget)}
+      label={m.gitUrl()}
+      copyLabel={m.copyGitUrl()}
+    />
+    <div class="flex justify-end">
+      <Button
+        variant="secondary"
+        onclick={() => (libraryGitUrlTarget = undefined)}
+      >
+        {m.close()}
+      </Button>
+    </div>
   </Modal>
+{/if}
+
+{#if localLibraryToRename}
+  <RenameLibraryDialog
+    bind:name={renameLocalLibraryName}
+    onSubmit={renameLocalLibrary}
+    onClose={() => (localLibraryToRename = undefined)}
+  />
+{/if}
+
+{#if libraryToRename}
+  <RenameLibraryDialog
+    bind:name={renameLibraryName}
+    busy={libraryActionBusy}
+    error={libraryActionError}
+    pattern={"[A-Za-z0-9][A-Za-z0-9_-]{0,62}"}
+    onSubmit={renameLibrary}
+    onClose={() => (libraryToRename = undefined)}
+  />
 {/if}
 
 {#if libraryToRemove}

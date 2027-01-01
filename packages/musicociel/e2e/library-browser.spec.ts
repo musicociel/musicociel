@@ -199,9 +199,17 @@ test("home lists libraries and buttons without a song table", async ({
   await expect(
     libraries.getByRole("link", { name: "New setlist in e2e", exact: true }),
   ).toBeVisible();
-  await expect(libraries.getByLabel("Git URL", { exact: true })).toHaveValue(
+  await libraries
+    .getByRole("button", { name: "Actions for e2e", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Git URL", exact: true }).click();
+  const gitUrlDialog = page.getByRole("dialog", { name: "Git URL" });
+  await expect(gitUrlDialog.getByLabel("Git URL", { exact: true })).toHaveValue(
     /\/git\/e2e$/u,
   );
+  await gitUrlDialog
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
   await expect(main.getByText("New session", { exact: true })).toBeVisible();
   await main.getByRole("button", { name: "New session", exact: true }).click();
   const newSession = page.getByRole("dialog", { name: "New session" });
