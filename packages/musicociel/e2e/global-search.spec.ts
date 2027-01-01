@@ -62,10 +62,132 @@ test("home shows proactive preparation progress and search results expose song m
     expect(searchIconGap).toBeGreaterThanOrEqual(0);
     expect(searchIconGap).toBeLessThan(24);
     expect(searchIconBox!.width).toBeGreaterThanOrEqual(14);
+
+    await input.fill("Multi Voice Score");
+    const multiVoiceRow = search
+      .locator("li")
+      .filter({ hasText: "Multi Voice Score" });
+    await expect(multiVoiceRow).toBeVisible();
+    await expect(multiVoiceRow.getByTitle("Score voices: 2")).toBeVisible();
   } finally {
     releaseDownloads();
     await page.unroute("**/api/libraries/e2e/at/**");
   }
+});
+
+test("global search popup filters songs and persists filters across reload", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(page, server.localUrl);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  const chordRow = search.locator("li").filter({ hasText: "Chord Style" });
+  const multiVoiceRow = search
+    .locator("li")
+    .filter({ hasText: "Multi Voice Score" });
+  const nwctxtRow = search.locator("li").filter({ hasText: "NWCTXT Score" });
+  const instrumentalRow = search
+    .locator("li")
+    .filter({ hasText: "Instrumental Chords" });
+  await expect(chordRow).toBeVisible();
+  await expect(instrumentalRow).toBeVisible();
+
+  const filterTrigger = search.getByRole("button", {
+    name: "Search filters",
+    exact: true,
+  });
+  await expect(filterTrigger).toHaveText("");
+  await filterTrigger.click();
+  const filtersPopup = search.getByRole("dialog", { name: "Search filters" });
+  await expect(filtersPopup).toBeVisible();
+  const libraryPicker = filtersPopup.getByRole("combobox", {
+    name: "Add a library filter",
+  });
+  const libraryBox = await libraryPicker.boundingBox();
+  const kindBox = await filtersPopup
+    .getByRole("button", { name: "Songs" })
+    .boundingBox();
+  expect(libraryBox!.y).toBeLessThan(kindBox!.y);
+  await filtersPopup.getByRole("switch", { name: "Score" }).click();
+  await filtersPopup.getByRole("button", { name: "2", exact: true }).click();
+  await expect(filterTrigger.getByText("2", { exact: true })).toBeVisible();
+  await expect(chordRow).toHaveCount(0);
+  await expect(instrumentalRow).toHaveCount(0);
+  await expect(multiVoiceRow).toBeVisible();
+  await expect(multiVoiceRow.getByTitle("Score voices: 2")).toBeVisible();
+  await expect(nwctxtRow).toBeVisible();
+  await expect(nwctxtRow.getByTitle("Score voices: 2")).toBeVisible();
+
+  await libraryPicker.fill("e2e");
+  await filtersPopup.getByRole("option", { name: "e2e" }).click();
+  await expect(
+    filtersPopup.getByRole("button", { name: "Remove filter e2e" }),
+  ).toBeVisible();
+  await expect(filterTrigger.getByText("3", { exact: true })).toBeVisible();
+  await libraryPicker.fill("e2e");
+  await expect(filtersPopup.getByText("No matching libraries")).toBeVisible();
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(async () => {
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible({
+      timeout: 250,
+    });
+  }).toPass();
+  const reopened = page.getByRole("dialog", { name: "Search" });
+  await expect(
+    reopened.locator("li").filter({ hasText: "Chord Style" }),
+  ).toHaveCount(0);
+  await expect(
+    reopened.locator("li").filter({ hasText: "Multi Voice Score" }),
+  ).toBeVisible();
+
+  await reopened.getByRole("button", { name: "Search filters" }).click();
+  const reopenedPopup = reopened.getByRole("dialog", {
+    name: "Search filters",
+  });
+  await expect(
+    reopenedPopup.getByRole("switch", { name: "Score" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    reopenedPopup.getByRole("button", { name: "2", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    reopenedPopup.getByRole("button", { name: "Remove filter e2e" }),
+  ).toBeVisible();
+
+  await reopenedPopup.getByRole("button", { name: "Setlists" }).click();
+  await expect(
+    reopened.getByRole("searchbox", { name: "Search setlists" }),
+  ).toBeVisible();
+  await expect(
+    reopenedPopup.getByRole("switch", { name: "Score" }),
+  ).toHaveCount(0);
+  await expect(
+    reopenedPopup.getByRole("button", { name: "2", exact: true }),
+  ).toHaveCount(0);
+  const reopenedFilterTrigger = reopened.getByRole("button", {
+    name: "Search filters",
+  });
+  await expect(
+    reopenedFilterTrigger.getByText("1", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    reopenedFilterTrigger.getByText("3", { exact: true }),
+  ).toHaveCount(0);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(async () => {
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible({
+      timeout: 250,
+    });
+  }).toPass();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Search" })
+      .getByRole("searchbox", { name: "Search setlists" }),
+  ).toBeVisible();
 });
 
 test("library browsing stays responsive while publication files download", async ({

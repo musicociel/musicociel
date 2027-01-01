@@ -34,10 +34,70 @@
   let searching = $state(false);
   let open = $state(false);
   let activeIndex = $state(-1);
+  let inputElement = $state<HTMLInputElement>();
   let searchRequest = 0;
   let searchTimeout: ReturnType<typeof setTimeout> | undefined;
   const componentId = $props.id();
   const listboxId = `search-combobox-${componentId}`;
+
+  function positionDropdown(node: HTMLElement) {
+    if (!inputElement) return;
+    const inputRect = inputElement.getBoundingClientRect();
+    const margin = 8;
+    const gap = 4;
+    const below = window.innerHeight - inputRect.bottom - gap - margin;
+    const above = inputRect.top - gap - margin;
+    const openBelow = below >= 96 || below >= above;
+    const available = Math.max(80, Math.min(256, openBelow ? below : above));
+    node.style.maxHeight = `${Math.floor(available)}px`;
+    node.style.width = `${inputRect.width}px`;
+    node.style.left = `${Math.max(
+      margin,
+      Math.min(inputRect.left, window.innerWidth - inputRect.width - margin),
+    )}px`;
+    const height = node.getBoundingClientRect().height;
+    node.style.top = openBelow
+      ? `${inputRect.bottom + gap}px`
+      : `${Math.max(margin, inputRect.top - gap - height)}px`;
+  }
+
+  function floatingDropdown(node: HTMLElement) {
+    const popover = node as HTMLElement & {
+      showPopover?: () => void;
+      hidePopover?: () => void;
+    };
+    try {
+      popover.showPopover?.();
+    } catch {
+      // Already open or unsupported.
+    }
+    const position = () => positionDropdown(node);
+    position();
+    const visibilityObserver = inputElement
+      ? new window.IntersectionObserver(
+          ([entry]) => {
+            if (!entry?.isIntersecting || entry.intersectionRatio < 0.5) {
+              open = false;
+              activeIndex = -1;
+            }
+          },
+          { threshold: [0, 0.5, 1] },
+        )
+      : undefined;
+    if (inputElement) visibilityObserver?.observe(inputElement);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      visibilityObserver?.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      try {
+        if (popover.matches(":popover-open")) popover.hidePopover?.();
+      } catch {
+        // Unsupported popover pseudo-class.
+      }
+    };
+  }
 
   async function runSearch() {
     const text = query.trim();
@@ -111,6 +171,7 @@
 
 <div class="relative min-w-0 flex-1">
   <input
+    bind:this={inputElement}
     class={`${inputClass} min-h-10 w-full`}
     type="search"
     role="combobox"
@@ -141,7 +202,9 @@
   />
   {#if open}
     <div
-      class="absolute z-30 mt-1 grid max-h-64 w-full overflow-auto rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+      popover="manual"
+      class="fixed z-[130] m-0 grid max-h-64 overflow-auto rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+      {@attach floatingDropdown}
     >
       <ul id={listboxId} role="listbox" aria-label={label}>
         {#each results as item, index (item.key)}

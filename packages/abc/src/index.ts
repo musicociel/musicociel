@@ -61,6 +61,60 @@ export function abcMetadata(source: string): AbcMetadata {
   return metadata;
 }
 
+/**
+ * Counts the greatest number of simultaneous voices used by any tune in an
+ * ABC document. Header-only voice declarations do not count until the voice
+ * is selected in the music body; unmarked music is one implicit voice.
+ */
+export function countAbcVoices(source: string): number | undefined {
+  let maximum = 0;
+  let voices = new Set<string>();
+  let inBody = false;
+  let voiceSelected = false;
+  let implicitVoice = false;
+
+  function finishTune() {
+    maximum = Math.max(maximum, voices.size + (implicitVoice ? 1 : 0));
+    voices = new Set();
+    inBody = false;
+    voiceSelected = false;
+    implicitVoice = false;
+  }
+
+  for (const rawLine of normalizeLineEndings(source).split("\n")) {
+    const trimmed = rawLine.trim();
+    if (/^X:/u.test(trimmed)) {
+      finishTune();
+      continue;
+    }
+    if (!inBody) {
+      if (/^K:/u.test(trimmed)) inBody = true;
+      continue;
+    }
+    if (!trimmed || trimmed.startsWith("%")) continue;
+
+    const voiceLine = /^V:\s*([^\s]+)/u.exec(trimmed);
+    if (voiceLine) {
+      voices.add(voiceLine[1]!);
+      voiceSelected = true;
+      continue;
+    }
+    if (/^%%/u.test(trimmed) || abcHeaderLinePattern.test(trimmed)) continue;
+
+    const music = stripAbcComment(rawLine);
+    const inlineVoices = [...music.matchAll(/\[V:\s*([^\s\]]+)\]/gu)];
+    const firstInline = inlineVoices[0];
+    const beforeInline = firstInline
+      ? music.slice(0, firstInline.index)
+      : music;
+    if (!voiceSelected && beforeInline.trim()) implicitVoice = true;
+    for (const match of inlineVoices) voices.add(match[1]!);
+    if (inlineVoices.length) voiceSelected = true;
+  }
+  finishTune();
+  return maximum > 0 ? maximum : undefined;
+}
+
 const abcHeaderLinePattern = /^[A-Za-z]:/;
 
 function stripAbcComment(line: string): string {

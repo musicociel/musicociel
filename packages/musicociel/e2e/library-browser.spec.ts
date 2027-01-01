@@ -448,11 +448,16 @@ test("top search switches to setlists and starts a session from one", async ({
     page.getByRole("button", { name: "Search", exact: true }).click();
   await open();
   const search = page.getByRole("dialog", { name: "Search" });
-  await expect(search.getByRole("button", { name: "Songs" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await search.getByRole("button", { name: "Setlists" }).click();
+  const filterTrigger = search.getByRole("button", {
+    name: /Search filters/u,
+  });
+  await filterTrigger.click();
+  const filtersPopup = search.getByRole("dialog", { name: "Search filters" });
+  await expect(
+    filtersPopup.getByRole("button", { name: "Songs" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await filtersPopup.getByRole("button", { name: "Setlists" }).click();
+  await filterTrigger.click();
   await search
     .getByRole("searchbox", { name: "Search setlists" })
     .fill("E2E setlist");
@@ -464,9 +469,13 @@ test("top search switches to setlists and starts a session from one", async ({
   await gotoApp(page, server.localUrl);
   await open();
   await expect(
-    search.getByRole("searchbox", { name: /Search songs/u }),
+    search.getByRole("searchbox", { name: "Search setlists" }),
   ).toBeVisible();
-  await search.getByRole("button", { name: "Setlists" }).click();
+  await filterTrigger.click();
+  await expect(
+    filtersPopup.getByRole("button", { name: "Setlists" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await filterTrigger.click();
   await search.getByRole("button", { name: "Start session" }).first().click();
   const dialog = page.getByRole("dialog", { name: "New session" });
   await expect(dialog.getByLabel("Session name")).toHaveValue("E2E setlist");

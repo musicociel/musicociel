@@ -13,9 +13,12 @@ import {
 
 export type SearchIndexFileKind = "song" | "setlist" | "arrangement" | "other";
 
+export const SEARCH_INDEX_FORMAT_VERSION = 1;
+
 export interface SearchIndexFileState {
   path: string;
   fingerprint: string;
+  formatVersion: number;
   kind: SearchIndexFileKind;
   leadsheet?: string;
   songPath?: string;
@@ -43,6 +46,14 @@ export interface SearchIndexInputFile {
 
 export function emptySearchIndexLibrary(): SearchIndexLibraryData {
   return { songs: [], setlists: [], files: [], complete: false };
+}
+
+export function searchIndexHasCurrentFormat(
+  data: SearchIndexLibraryData,
+): boolean {
+  return data.files.every(
+    (file) => file.formatVersion === SEARCH_INDEX_FORMAT_VERSION,
+  );
 }
 
 const READ_BATCH_SIZE = 100;
@@ -137,6 +148,7 @@ export async function updateSearchIndexFiles(options: {
     const previousSetlist = previousSetlists.get(file.path);
     if (
       previous?.fingerprint === file.fingerprint &&
+      previous.formatVersion === SEARCH_INDEX_FORMAT_VERSION &&
       ((previous.kind === "song" && previousSong) ||
         (previous.kind === "setlist" && previousSetlist) ||
         previous.kind === "arrangement" ||
@@ -147,6 +159,7 @@ export async function updateSearchIndexFiles(options: {
       states.set(file.path, {
         path: file.path,
         fingerprint: file.fingerprint,
+        formatVersion: SEARCH_INDEX_FORMAT_VERSION,
         kind: "other",
       });
     } else {
@@ -198,6 +211,7 @@ export async function updateSearchIndexFiles(options: {
           states.set(item.file.path, {
             path: item.file.path,
             fingerprint,
+            formatVersion: SEARCH_INDEX_FORMAT_VERSION,
             kind: "song",
           });
         } else if (inspected.type === "setlist") {
@@ -212,12 +226,14 @@ export async function updateSearchIndexFiles(options: {
           states.set(item.file.path, {
             path: item.file.path,
             fingerprint,
+            formatVersion: SEARCH_INDEX_FORMAT_VERSION,
             kind: "setlist",
           });
         } else if (inspected.type === "arrangement") {
           states.set(item.file.path, {
             path: item.file.path,
             fingerprint,
+            formatVersion: SEARCH_INDEX_FORMAT_VERSION,
             kind: "arrangement",
             ...(inspected.arrangement.leadsheet
               ? { leadsheet: inspected.arrangement.leadsheet }
@@ -227,6 +243,7 @@ export async function updateSearchIndexFiles(options: {
           states.set(item.file.path, {
             path: item.file.path,
             fingerprint,
+            formatVersion: SEARCH_INDEX_FORMAT_VERSION,
             kind: "other",
           });
         }
@@ -255,6 +272,7 @@ export async function updateSearchIndexFiles(options: {
       states.set(path, {
         path: state.path,
         fingerprint: state.fingerprint,
+        formatVersion: state.formatVersion,
         kind: "arrangement",
         ...(state.leadsheet ? { leadsheet: state.leadsheet } : {}),
         ...(songPath ? { songPath } : {}),

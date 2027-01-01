@@ -9,6 +9,7 @@ import { connectivityState } from "#lib/connectivity.svelte";
 import type { GlobalSearchSetlist, GlobalSearchSong } from "#lib/global-search";
 import {
   emptySearchIndexLibrary,
+  searchIndexHasCurrentFormat,
   updateSearchIndexFiles,
   type SearchIndexFileState,
   type SearchIndexInputFile,
@@ -218,7 +219,7 @@ async function indexLibrary(
   forceSync = false,
 ): Promise<IndexedLibrary> {
   const previous = await existingIndex(library.id);
-  if (!sync && previous?.complete) {
+  if (!sync && previous?.complete && searchIndexHasCurrentFormat(previous)) {
     setLibraryStatus(library.id, {
       phase: "ready",
       done: previous.files.length,
@@ -229,6 +230,7 @@ async function indexLibrary(
   if (
     headIsCurrent &&
     previous?.complete &&
+    searchIndexHasCurrentFormat(previous) &&
     previous.syncedHead === library.head &&
     !forceSync
   ) {

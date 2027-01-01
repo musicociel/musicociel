@@ -6,7 +6,9 @@ import {
 } from "../src/client/lib/global-search.js";
 import {
   emptySearchIndexLibrary,
+  searchIndexHasCurrentFormat,
   updateSearchIndexFiles,
+  type SearchIndexFileState,
 } from "../src/client/lib/global-search-indexer.js";
 import { GlobalSearchIndexStore } from "../src/client/lib/global-search-store.js";
 import { scanLibrary } from "../src/core/index.js";
@@ -103,6 +105,38 @@ describe("incremental global search indexing", () => {
     });
     expect(deleted.data.songs.map((song) => song.path)).toEqual(["a.cho"]);
     expect(deleted.data.files.map((file) => file.path)).toEqual(["a.cho"]);
+  });
+
+  it("reindexes unchanged files stored by an older index format", async () => {
+    const first = await updateSearchIndexFiles({
+      library: "band",
+      commit: "commit",
+      files: [input("a.cho", "1")],
+      existing: emptySearchIndexLibrary(),
+      readMany: async () => contents({ "a.cho": "{title: Alpha}\nLyrics" }),
+    });
+    const legacyFiles = first.data.files.map(
+      ({ formatVersion: _formatVersion, ...file }) => file,
+    ) as SearchIndexFileState[];
+    const reads: string[] = [];
+
+    const migrated = await updateSearchIndexFiles({
+      library: "band",
+      commit: "commit",
+      files: [input("a.cho", "1")],
+      existing: { ...first.data, files: legacyFiles },
+      readMany: async (paths) => {
+        reads.push(...paths);
+        return contents({ "a.cho": "{title: Alpha}\nLyrics" });
+      },
+    });
+
+    expect(searchIndexHasCurrentFormat(first.data)).toBe(true);
+    expect(
+      searchIndexHasCurrentFormat({ ...first.data, files: legacyFiles }),
+    ).toBe(false);
+    expect(reads).toEqual(["a.cho"]);
+    expect(migrated.data.songs[0]?.title).toBe("Alpha");
   });
 
   it("keeps publication commits for unchanged and changed files", async () => {
@@ -356,6 +390,9 @@ describe("global search query performance", () => {
           searchArtist: "",
           searchPath: `songs/song-${index}.cho song-${index}.cho`,
           searchLyrics: lyrics,
+          ...(index % 5 === 0
+            ? { hasScore: true as const, scoreVoiceCount: (index % 4) + 1 }
+            : {}),
         };
       },
     );
@@ -363,9 +400,15 @@ describe("global search query performance", () => {
     searchGlobalSongs(songs, "common words");
     const start = performance.now();
     const results = searchGlobalSongs(songs, "common words");
+    const filtered = searchGlobalSongs(songs, "common words", {
+      requireScore: true,
+      voiceCounts: ["1", "4+"],
+      libraries: ["band"],
+    });
     const duration = performance.now() - start;
 
     expect(results).toHaveLength(5000);
+    expect(filtered.length).toBeGreaterThan(0);
     expect(duration).toBeLessThan(100);
   });
 });

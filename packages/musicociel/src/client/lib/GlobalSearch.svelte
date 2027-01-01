@@ -3,7 +3,14 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { onMount } from "svelte";
-  import { CirclePlay, CirclePlus, ListPlus, Search, X } from "@lucide/svelte";
+  import {
+    CirclePlay,
+    CirclePlus,
+    ListPlus,
+    Search,
+    SlidersHorizontal,
+    X,
+  } from "@lucide/svelte";
   import { connectivityState } from "#lib/connectivity.svelte";
   import {
     addToCurrentSetlist,
@@ -20,12 +27,16 @@
   import { isLocalSessionId } from "#lib/local-sessions";
   import {
     globalSearchActionsEnabled,
+    globalSearchActiveFilterCount,
     globalSearchQueryMatchesLyrics,
     globalSearchResultPage,
     GLOBAL_SEARCH_PAGE_SIZE,
+    GLOBAL_SEARCH_VOICE_COUNT_OPTIONS,
     nextGlobalSearchResultLimit,
     searchGlobalSetlists,
     searchGlobalSongs,
+    type GlobalSearchFilters,
+    type GlobalSearchVoiceCountFilter,
   } from "#lib/global-search";
   import {
     sessionCapabilitiesFromRoles,
@@ -41,15 +52,25 @@
   import SongFeatureIcons from "#lib/SongFeatureIcons.svelte";
   import SegmentedControl from "@musicociel/ui/SegmentedControl.svelte";
   import type { SessionPlanEntry } from "../../protocol/index.js";
-  import { globalSearchQuery } from "#lib/global-search-state";
+  import {
+    globalSearchFilters,
+    globalSearchKind,
+    globalSearchQuery,
+    type GlobalSearchKind,
+  } from "#lib/global-search-state";
   import {
     globalSearchIndex,
     refreshGlobalSearchIndex,
   } from "#lib/global-search-index.svelte";
   import { GLOBAL_SEARCH_OPEN_EVENT } from "#lib/header-search";
   import * as m from "#lib/paraglide/messages.js";
+  import { isLibraryEnabled } from "#lib/library-availability.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import IconButton from "@musicociel/ui/IconButton.svelte";
+  import SearchCombobox, {
+    type SearchComboboxItem,
+  } from "@musicociel/ui/SearchCombobox.svelte";
+  import Switch from "@musicociel/ui/Switch.svelte";
   import StatusOverlay from "@musicociel/ui/StatusOverlay.svelte";
   import type { GlobalSearchSong } from "#lib/global-search";
 
@@ -87,7 +108,10 @@
     open = false;
     sessionRequest = undefined;
   });
-  let kind = $state<"songs" | "setlists">("songs");
+  let filtersOpen = $state(false);
+  let filterPanel = $state<HTMLElement>();
+  let filterTrigger = $state<HTMLElement>();
+  let libraryFilterQuery = $state("");
   let sessionRequest = $state<NewSessionRequest>();
   let apiConfig = $state<ApiConfig>();
   const canStartRemoteSession = $derived(
@@ -113,12 +137,46 @@
   let currentSessionPlanLoaded = $state(false);
   const songs = $derived(globalSearchIndex.songs);
   const searchQuery = $derived($globalSearchQuery);
+  const kind = $derived($globalSearchKind);
+  const filters = $derived($globalSearchFilters);
+  const totalFilterCount = $derived(globalSearchActiveFilterCount(filters));
+  const libraryOptions = $derived.by(() =>
+    Object.entries(globalSearchIndex.libraryNames)
+      .filter(([id]) => isLibraryEnabled(id))
+      .map(([id, label]) => ({ id, label }))
+      .sort((left, right) => left.label.localeCompare(right.label)),
+  );
+  const selectedLibraryOptions = $derived(
+    (filters.libraries ?? []).map((id) => ({ id, label: libraryLabel(id) })),
+  );
+  const effectiveFilters = $derived.by((): GlobalSearchFilters => {
+    const selected = filters.libraries ?? [];
+    if (!selected.length || !globalSearchIndex.ready) return filters;
+    const known = new Set(libraryOptions.map((library) => library.id));
+    const libraries = selected.filter((library) => known.has(library));
+    return libraries.length === selected.length
+      ? filters
+      : { ...filters, libraries };
+  });
+  const activeFilterCount = $derived(
+    globalSearchActiveFilterCount(
+      kind === "songs"
+        ? effectiveFilters
+        : { libraries: effectiveFilters.libraries },
+    ),
+  );
   let resultLimit = $state(GLOBAL_SEARCH_PAGE_SIZE);
   let sessionPlanGeneration = 0;
-  const results = $derived(searchGlobalSongs(songs, searchQuery));
+  const results = $derived(
+    searchGlobalSongs(songs, searchQuery, effectiveFilters),
+  );
   const visibleResults = $derived(globalSearchResultPage(results, resultLimit));
   const setlistResults = $derived(
-    searchGlobalSetlists(globalSearchIndex.setlists, searchQuery),
+    searchGlobalSetlists(
+      globalSearchIndex.setlists,
+      searchQuery,
+      effectiveFilters,
+    ),
   );
   const visibleSetlists = $derived(
     globalSearchResultPage(setlistResults, resultLimit),
@@ -131,6 +189,15 @@
   );
   const searchLabel = $derived(
     kind === "songs" ? m.searchPlaceholder() : m.searchSetlistsPlaceholder(),
+  );
+  const filterTriggerLabel = $derived(m.searchFilters());
+  const contentFilterOptions = $derived.by(
+    () =>
+      [
+        { key: "requireScore", label: m.score() },
+        { key: "requireLyrics", label: m.lyrics() },
+        { key: "requireChords", label: m.chords() },
+      ] as const,
   );
   const actionPlan = $derived(onAddToPlan ? (plan ?? []) : currentSessionPlan);
   const actionLiveEntryId = $derived(
@@ -199,14 +266,77 @@
       : "";
   }
 
+  function updateFilters(patch: Partial<GlobalSearchFilters>) {
+    globalSearchFilters.update((current) => ({ ...current, ...patch }));
+  }
+
+  function toggleVoiceCount(option: GlobalSearchVoiceCountFilter) {
+    globalSearchFilters.update((current) => {
+      const selected = current.voiceCounts ?? [];
+      return {
+        ...current,
+        voiceCounts: selected.includes(option)
+          ? selected.filter((value) => value !== option)
+          : [...selected, option],
+      };
+    });
+  }
+
+  function searchLibraryFilters(text: string): Promise<SearchComboboxItem[]> {
+    const needle = text.trim().toLowerCase();
+    const selected = new Set(filters.libraries ?? []);
+    return Promise.resolve(
+      libraryOptions
+        .filter(
+          (library) =>
+            !selected.has(library.id) &&
+            library.label.toLowerCase().includes(needle),
+        )
+        .slice(0, 8)
+        .map((library) => ({ key: library.id, label: library.label })),
+    );
+  }
+
+  function addLibraryFilter(item: SearchComboboxItem) {
+    globalSearchFilters.update((current) => ({
+      ...current,
+      libraries: [...(current.libraries ?? []), item.key],
+    }));
+  }
+
+  function removeLibraryFilter(library: string) {
+    globalSearchFilters.update((current) => ({
+      ...current,
+      libraries: (current.libraries ?? []).filter((id) => id !== library),
+    }));
+  }
+
+  function closeFilters(restoreFocus = false) {
+    if (!filtersOpen) return;
+    filtersOpen = false;
+    if (restoreFocus) filterTrigger?.focus();
+  }
+
+  function handleFiltersPointerDown(event: Event) {
+    if (!filtersOpen) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (filterPanel?.contains(target) || filterTrigger?.contains(target))
+    )
+      return;
+    closeFilters();
+  }
+
   $effect(() => {
     void $globalSearchQuery;
+    void $globalSearchFilters;
     resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
   });
 
   $effect(() => {
     if (!open) {
-      kind = "songs";
+      closeFilters();
       sessionRequest = undefined;
       return;
     }
@@ -397,7 +527,8 @@
       } else if (event.key === "Escape" && open) {
         event.preventDefault();
         event.stopPropagation();
-        open = false;
+        if (filtersOpen) closeFilters(true);
+        else open = false;
       }
     }
     window.addEventListener("keydown", handleShortcut, { capture: true });
@@ -432,6 +563,7 @@
 
 <svelte:window
   onkeydown={trapFocus}
+  onpointerdowncapture={handleFiltersPointerDown}
   ontouchmove={blurSearchOnResultsTouchMove}
 />
 
@@ -454,25 +586,166 @@
       <input
         bind:this={searchInput}
         bind:value={$globalSearchQuery}
-        class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 max-[400px]:min-w-[calc(100%-3rem)] dark:border-neutral-700 dark:bg-neutral-900"
+        class="min-h-11 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-base outline-none focus:border-brand-500 dark:border-neutral-700 dark:bg-neutral-900"
         type="search"
         placeholder={searchLabel}
         aria-label={searchLabel}
         autocomplete="off"
       />
-      <SegmentedControl
-        ariaLabel={m.searchKind()}
-        compactOnSmallScreen
-        options={[
-          { value: "songs", label: m.songs() },
-          { value: "setlists", label: m.setlists() },
-        ]}
-        value={kind}
-        onChange={(value) => {
-          kind = value as "songs" | "setlists";
-          resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
-        }}
-      />
+      <div class="relative shrink-0">
+        <button
+          bind:this={filterTrigger}
+          type="button"
+          aria-label={filterTriggerLabel}
+          title={filterTriggerLabel}
+          aria-expanded={filtersOpen}
+          class="relative flex size-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-sm font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          onclick={() => (filtersOpen = !filtersOpen)}
+        >
+          <SlidersHorizontal size={18} strokeWidth={2} aria-hidden="true" />
+          {#if activeFilterCount}
+            <span
+              class="absolute -right-1.5 -top-1.5 min-w-5 rounded-full border border-white bg-brand-100 px-1 text-center text-[11px] font-semibold leading-5 text-brand-800 dark:border-neutral-900 dark:bg-brand-900 dark:text-brand-100"
+            >
+              {activeFilterCount}
+            </span>
+          {/if}
+        </button>
+        {#if filtersOpen}
+          <div
+            bind:this={filterPanel}
+            role="dialog"
+            aria-label={m.searchFilters()}
+            class="absolute right-0 top-full z-[110] mt-1 max-h-[calc(100vh-5rem)] w-[min(21rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-neutral-200 bg-white shadow-xl dark:border-neutral-700 dark:bg-neutral-900"
+          >
+            <div class="grid gap-4 p-3">
+              <div class="grid gap-2">
+                <div class="flex items-baseline justify-between gap-2">
+                  <span
+                    class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+                  >
+                    {m.libraries()}
+                  </span>
+                  {#if !selectedLibraryOptions.length}
+                    <span
+                      class="text-xs text-neutral-500 dark:text-neutral-400"
+                    >
+                      {m.allLibraries()}
+                    </span>
+                  {/if}
+                </div>
+                {#if selectedLibraryOptions.length}
+                  <div class="flex flex-wrap gap-1">
+                    {#each selectedLibraryOptions as library (library.id)}
+                      <span
+                        class="inline-flex min-h-7 items-center gap-1 rounded-full bg-neutral-100 py-0.5 pl-2.5 pr-1 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                      >
+                        <span class="max-w-40 truncate">{library.label}</span>
+                        <button
+                          type="button"
+                          aria-label={m.removeLibraryFilter({
+                            name: library.label,
+                          })}
+                          class="flex size-6 items-center justify-center rounded-full hover:bg-neutral-200 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:bg-neutral-700"
+                          onclick={() => removeLibraryFilter(library.id)}
+                        >
+                          <X size={12} strokeWidth={2.4} aria-hidden="true" />
+                        </button>
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
+                <SearchCombobox
+                  label={m.addLibraryFilter()}
+                  loadingLabel={m.loading()}
+                  noResultsLabel={m.noMatchingLibraries()}
+                  search={searchLibraryFilters}
+                  onPick={addLibraryFilter}
+                  clearOnPick
+                  bind:query={libraryFilterQuery}
+                />
+              </div>
+
+              <div class="grid gap-2">
+                <span
+                  class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+                >
+                  {m.searchKind()}
+                </span>
+                <SegmentedControl
+                  ariaLabel={m.searchKind()}
+                  options={[
+                    { value: "songs", label: m.songs() },
+                    { value: "setlists", label: m.setlists() },
+                  ]}
+                  value={kind}
+                  onChange={(value) => {
+                    globalSearchKind.set(value as GlobalSearchKind);
+                    resultLimit = GLOBAL_SEARCH_PAGE_SIZE;
+                  }}
+                />
+              </div>
+
+              {#if kind === "songs"}
+                <div class="grid gap-1">
+                  <span
+                    class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+                  >
+                    {m.searchContent()}
+                  </span>
+                  {#each contentFilterOptions as option (option.key)}
+                    <div
+                      class="flex min-h-9 items-center justify-between gap-3"
+                    >
+                      <span class="text-sm">{option.label}</span>
+                      <Switch
+                        checked={filters[option.key] === true}
+                        ariaLabel={option.label}
+                        onChange={(checked) =>
+                          updateFilters({ [option.key]: checked })}
+                      />
+                    </div>
+                  {/each}
+                </div>
+
+                <div class="grid gap-2">
+                  <span
+                    class="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+                  >
+                    {m.voices()}
+                  </span>
+                  <div
+                    class="flex flex-wrap gap-1"
+                    role="group"
+                    aria-label={m.voices()}
+                  >
+                    {#each GLOBAL_SEARCH_VOICE_COUNT_OPTIONS as option (option)}
+                      <button
+                        type="button"
+                        aria-pressed={filters.voiceCounts?.includes(option) ===
+                          true}
+                        class="min-h-8 rounded-full border border-neutral-200 px-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-45 aria-pressed:border-brand-500 aria-pressed:bg-brand-50 aria-pressed:text-brand-800 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:aria-pressed:border-brand-500 dark:aria-pressed:bg-brand-950 dark:aria-pressed:text-brand-200"
+                        onclick={() => toggleVoiceCount(option)}
+                      >
+                        {option}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={totalFilterCount === 0}
+                onclick={() => globalSearchFilters.set({})}
+              >
+                {m.clearFilters()}
+              </Button>
+            </div>
+          </div>
+        {/if}
+      </div>
     </header>
     <div class="relative min-h-0 flex-1">
       <StatusOverlay loadingText={m.loading()} {loading} {error} />
@@ -536,6 +809,7 @@
                     hasLyrics={song.hasLyrics}
                     hasChords={song.hasChords}
                     hasScore={song.hasScore}
+                    voiceCount={song.scoreVoiceCount}
                   />
                 </span>
                 <span

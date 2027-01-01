@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   abcMetadata,
   abcToChordPro,
+  countAbcVoices,
   extractAbcLeadsheet,
   extractAbcLyrics,
 } from "../src/index.js";
@@ -32,6 +33,55 @@ describe("abcMetadata", () => {
   it("recognizes minor keys without confusing modes for minor", () => {
     expect(abcMetadata("X:1\nK:Cm\nC4\n").key).toBe("Cm");
     expect(abcMetadata("X:1\nK:Cmix\nC4\n").key).toBe("C");
+  });
+});
+
+describe("countAbcVoices", () => {
+  it("counts unmarked music as one implicit voice", () => {
+    expect(countAbcVoices(source)).toBe(1);
+  });
+
+  it("counts distinct voices selected in the music body", () => {
+    expect(
+      countAbcVoices(`X:1
+K:C
+V:1 clef=treble
+V:2 clef=bass
+V:1
+C D E F |
+V:2
+C, D, E, F, |
+`),
+    ).toBe(2);
+  });
+
+  it("counts inline voice changes and ignores header-only declarations", () => {
+    expect(
+      countAbcVoices(`X:1
+V:unused clef=treble
+K:C
+C D [V:melody] E F [V:harmony] G A |
+`),
+    ).toBe(3);
+  });
+
+  it("uses the maximum voice count across independent tunes", () => {
+    expect(
+      countAbcVoices(`X:1
+K:C
+C D E F |
+X:2
+K:C
+V:1
+C D E F |
+V:2
+C, D, E, F, |
+`),
+    ).toBe(2);
+  });
+
+  it("returns undefined for ABC without music", () => {
+    expect(countAbcVoices("X:1\nT:Empty\nK:C\n")).toBeUndefined();
   });
 });
 

@@ -20,8 +20,21 @@ describe("extractGlobalSearchSong with ABC", () => {
       format: "abc",
       hasLyrics: true,
       hasScore: true,
+      scoreVoiceCount: 1,
     });
     expect(song.hasChords).toBeUndefined();
+  });
+
+  it("indexes the number of ABC voices", () => {
+    const song = extractGlobalSearchSong(
+      "e2e",
+      "tune.abc",
+      "commit",
+      "hash",
+      "X:1\nT:Two voices\nK:G\nV:1\nG4 |\nV:2\nG,4 |\n",
+    );
+
+    expect(song.scoreVoiceCount).toBe(2);
   });
 
   it("detects ABC chord annotations", () => {
@@ -72,7 +85,30 @@ describe("extractGlobalSearchSong with NWCTXT", () => {
       format: "nwctxt",
       hasLyrics: true,
       hasScore: true,
+      scoreVoiceCount: 1,
     });
+  });
+
+  it("counts split-stem NWCTXT voices", () => {
+    const song = extractGlobalSearchSong(
+      "e2e",
+      "split.nwctxt",
+      "commit",
+      "hash",
+      `!NoteWorthyComposer(2.751)
+|SongInfo|Title:"Split voices"
+|AddStaff|Name:"Women"
+|Clef|Type:Treble
+|Key|Signature:|Tonic:C
+|TimeSig|Signature:4/4
+|Chord|Dur:4th|Pos:0|Dur2:4th|Pos2:-3
+|Chord|Dur:4th|Pos:1|Dur2:4th|Pos2:-2
+|Bar
+!NoteWorthyComposer-End
+`,
+    );
+
+    expect(song.scoreVoiceCount).toBe(2);
   });
 });
 

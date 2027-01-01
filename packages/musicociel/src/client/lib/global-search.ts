@@ -1,4 +1,8 @@
-import { extractAbcLeadsheet, extractAbcLyrics } from "@musicociel/abc";
+import {
+  countAbcVoices,
+  extractAbcLeadsheet,
+  extractAbcLyrics,
+} from "@musicociel/abc";
 import { validChordName } from "@musicociel/chords";
 import {
   metadata,
@@ -36,11 +40,68 @@ export interface GlobalSearchSong {
   hasLyrics?: true;
   hasChords?: true;
   hasScore?: true;
+  scoreVoiceCount?: number;
   firstLyricLine: string;
   searchTitle: string;
   searchArtist: string;
   searchPath: string;
   searchLyrics: string;
+}
+
+export const GLOBAL_SEARCH_VOICE_COUNT_OPTIONS = ["1", "2", "3", "4+"] as const;
+export type GlobalSearchVoiceCountFilter =
+  (typeof GLOBAL_SEARCH_VOICE_COUNT_OPTIONS)[number];
+
+export interface GlobalSearchFilters {
+  requireScore?: boolean;
+  requireLyrics?: boolean;
+  requireChords?: boolean;
+  voiceCounts?: GlobalSearchVoiceCountFilter[];
+  libraries?: string[];
+}
+
+function selectedLibrarySet(
+  filters: GlobalSearchFilters,
+): ReadonlySet<string> | undefined {
+  return filters.libraries?.length ? new Set(filters.libraries) : undefined;
+}
+
+function globalSearchVoiceCountMatches(
+  voiceCount: number | undefined,
+  selection: readonly GlobalSearchVoiceCountFilter[],
+): boolean {
+  if (!selection.length) return true;
+  if (voiceCount === undefined) return false;
+  return selection.some((option) =>
+    option === "4+" ? voiceCount >= 4 : voiceCount === Number(option),
+  );
+}
+
+function songMatchesFilters(
+  song: GlobalSearchSong,
+  filters: GlobalSearchFilters,
+  libraries: ReadonlySet<string> | undefined,
+): boolean {
+  if (libraries && !libraries.has(song.library)) return false;
+  if (filters.requireScore && !song.hasScore) return false;
+  if (filters.requireLyrics && !song.hasLyrics) return false;
+  if (filters.requireChords && !song.hasChords) return false;
+  return globalSearchVoiceCountMatches(
+    song.scoreVoiceCount,
+    filters.voiceCounts ?? [],
+  );
+}
+
+export function globalSearchActiveFilterCount(
+  filters: GlobalSearchFilters,
+): number {
+  return (
+    (filters.requireScore ? 1 : 0) +
+    (filters.requireLyrics ? 1 : 0) +
+    (filters.requireChords ? 1 : 0) +
+    (filters.voiceCounts?.length ? 1 : 0) +
+    (filters.libraries?.length ? 1 : 0)
+  );
 }
 
 export function globalSearchResultPage<T>(
@@ -148,6 +209,8 @@ export function extractGlobalSearchSong(
   }
   const title = details.title?.trim() || songTitleFromPath(path);
   const artist = details.artist?.trim();
+  const scoreVoiceCount =
+    abcSource !== undefined ? countAbcVoices(abcSource) : undefined;
   return {
     library,
     path,
@@ -160,6 +223,7 @@ export function extractGlobalSearchSong(
     ...(lyricLines.length ? { hasLyrics: true as const } : {}),
     ...(hasChords ? { hasChords: true as const } : {}),
     ...(abcSource !== undefined ? { hasScore: true as const } : {}),
+    ...(scoreVoiceCount !== undefined ? { scoreVoiceCount } : {}),
     firstLyricLine: lyricLines[0] ?? "",
     searchTitle: normalizeSearch(title),
     searchArtist: normalizeSearch(artist ?? ""),
@@ -188,16 +252,21 @@ function globalSearchTermRank(song: GlobalSearchSong, term: string): number {
 export function searchGlobalSongs(
   songs: GlobalSearchSong[],
   query: string,
+  filters: GlobalSearchFilters = {},
 ): GlobalSearchSong[] {
+  const libraries = selectedLibrarySet(filters);
+  const filteredSongs = songs.filter((song) =>
+    songMatchesFilters(song, filters, libraries),
+  );
   const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
-  if (!terms.length) return songs;
+  if (!terms.length) return filteredSongs;
   const ranked: Array<{
     song: GlobalSearchSong;
     index: number;
     score: number;
   }> = [];
-  for (let index = 0; index < songs.length; index += 1) {
-    const song = songs[index]!;
+  for (let index = 0; index < filteredSongs.length; index += 1) {
+    const song = filteredSongs[index]!;
     let score = 0;
     let matches = true;
     for (const term of terms) {
@@ -238,9 +307,13 @@ export function makeGlobalSearchSetlist(
 export function searchGlobalSetlists(
   setlists: GlobalSearchSetlist[],
   query: string,
+  filters: GlobalSearchFilters = {},
 ): GlobalSearchSetlist[] {
+  const libraries = selectedLibrarySet(filters);
   const terms = normalizeSearch(query).split(/\s+/u).filter(Boolean);
-  return setlists.filter((setlist) =>
-    terms.every((term) => setlist.searchText.includes(term)),
+  return setlists.filter(
+    (setlist) =>
+      (!libraries || libraries.has(setlist.library)) &&
+      terms.every((term) => setlist.searchText.includes(term)),
   );
 }

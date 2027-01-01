@@ -6,6 +6,7 @@
     hasLyrics?: boolean;
     hasChords?: boolean;
     hasScore?: boolean;
+    voiceCount?: number;
     size?: number;
     class?: string;
   }
@@ -14,9 +15,14 @@
     hasLyrics = false,
     hasChords = false,
     hasScore = false,
+    voiceCount,
     size = 15,
     class: className = "",
   }: Props = $props();
+
+  const scoreVoiceTitle = $derived(
+    voiceCount !== undefined ? m.scoreVoices({ count: voiceCount }) : "",
+  );
 </script>
 
 {#if hasLyrics || hasChords || hasScore}
@@ -36,9 +42,22 @@
       </span>
     {/if}
     {#if hasScore}
-      <span class="inline-flex" title={m.songHasScore()}>
-        <FileMusic {size} strokeWidth={2.2} aria-hidden="true" />
-        <span class="sr-only">{m.songHasScore()}</span>
+      <span class="inline-flex items-center gap-0.5">
+        <span class="inline-flex" title={m.songHasScore()}>
+          <FileMusic {size} strokeWidth={2.2} aria-hidden="true" />
+          <span class="sr-only">{m.songHasScore()}</span>
+        </span>
+        {#if voiceCount !== undefined}
+          <span class="inline-flex" title={scoreVoiceTitle}>
+            <span
+              class="text-[10px] font-semibold leading-none"
+              aria-hidden="true"
+            >
+              ×{voiceCount}
+            </span>
+            <span class="sr-only">{scoreVoiceTitle}</span>
+          </span>
+        {/if}
       </span>
     {/if}
   </span>
