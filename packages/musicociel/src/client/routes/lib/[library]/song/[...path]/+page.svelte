@@ -85,6 +85,7 @@
     songMetadataDrawerHref(page.url.hash, false),
   );
   let loading = $state(true);
+  let songContentLoading: Promise<void> = Promise.resolve();
   let error = $state("");
   let canEdit = $state(false);
   let baseCommit = $state("");
@@ -127,6 +128,10 @@
       return path;
     },
     get source() {
+      return source;
+    },
+    waitForSource: async () => {
+      await songContentLoading;
       return source;
     },
     get tempo() {
@@ -437,7 +442,7 @@
     const requestedLibrary = library;
     const requestedPath = path;
     if (!requestedLibrary || !requestedPath) return;
-    void load(requestedLibrary, requestedPath);
+    songContentLoading = load(requestedLibrary, requestedPath);
     untrack(() => void rehearsal.load(requestedLibrary, requestedPath));
     return () => loadController?.abort();
   });
@@ -639,6 +644,12 @@
       markMode={rehearsal.markMode}
       loopDraftStart={rehearsal.loopDraftStart}
       nextSectionLabel={rehearsal.nextUnmarkedSection?.label}
+      playlistQueue={rehearsal.playlistQueue}
+      playlistLoop={rehearsal.playlistLoop}
+      canStartPlayback={rehearsal.canStartPlayback}
+      onPreviousSong={rehearsal.previousSong}
+      onNextSong={rehearsal.nextSong}
+      onTogglePlaylistLoop={rehearsal.togglePlaylistLoop}
       onPlayPause={rehearsal.playPause}
       onSeek={rehearsal.seek}
       onRecordStart={() => void rehearsal.recordStart()}

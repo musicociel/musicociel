@@ -7,6 +7,142 @@ test.use({
   },
 });
 
+test("shares generated playback across song, mixer, and playlist contexts", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/playlist-one.abc"),
+  );
+  await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+  const bar = page.locator("[data-rehearsal-bar]");
+  await expect(bar).toBeVisible();
+  const play = bar.getByRole("button", { name: "Play", exact: true });
+  await expect(play).toBeEnabled({ timeout: 20_000 });
+  await play.click();
+  await expect(
+    bar.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+
+  await gotoApp(page, appUrl(server.localUrl, "/"));
+  const miniplayer = page.locator("[data-global-playback-miniplayer]");
+  await expect(miniplayer).toBeVisible();
+  await expect(
+    miniplayer.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+
+  await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/daw/playlist-one.abc"));
+  const drawer = page.locator("#rehearsal-drawer");
+  await expect(
+    drawer.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+  await expect(miniplayer).toHaveCount(0);
+
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/playlist-two.abc"),
+  );
+  await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+  const replacePlay = bar.getByRole("button", { name: "Play", exact: true });
+  await expect(replacePlay).toBeEnabled();
+  await replacePlay.click();
+  await expect(
+    bar.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible({ timeout: 20_000 });
+
+  await gotoApp(page, appUrl(server.localUrl, "/"));
+  await miniplayer
+    .getByRole("button", { name: "Stop playback", exact: true })
+    .click();
+  await expect(miniplayer).toHaveCount(0);
+
+  await gotoApp(
+    page,
+    appUrl(
+      server.localUrl,
+      "/lib/e2e/setlist/playback-plan.setlist.musicociel",
+    ),
+  );
+  await page
+    .getByRole("button", { name: "Play playlist", exact: true })
+    .click();
+  await expect(miniplayer).toBeVisible();
+  await expect(miniplayer.getByRole("link")).toHaveText("Playlist One", {
+    timeout: 20_000,
+  });
+
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/song/playlist-one.abc"),
+  );
+  await expect(bar).toBeVisible();
+  await expect(
+    bar.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+  await expect(miniplayer).toHaveCount(0);
+  await expect(
+    bar.getByRole("button", { name: "Next song", exact: true }),
+  ).toBeVisible();
+
+  await bar.getByRole("button", { name: "Next song", exact: true }).click();
+  await expect(miniplayer).toBeVisible();
+  await expect(miniplayer.getByRole("link")).toHaveText("Playlist Two", {
+    timeout: 20_000,
+  });
+  await expect(miniplayer.getByText("3/3")).toBeVisible();
+});
+
+test("loops back to the first song when playlist playback ends", async ({
+  page,
+  server,
+}) => {
+  await gotoApp(
+    page,
+    appUrl(
+      server.localUrl,
+      "/lib/e2e/setlist/playback-plan.setlist.musicociel",
+    ),
+  );
+  await page
+    .getByRole("button", { name: "Play playlist", exact: true })
+    .click();
+  const miniplayer = page.locator("[data-global-playback-miniplayer]");
+  await expect(miniplayer.getByRole("link")).toHaveText("Playlist One", {
+    timeout: 20_000,
+  });
+  const repeat = miniplayer.getByRole("button", {
+    name: "Repeat playlist",
+    exact: true,
+  });
+  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  await repeat.click();
+  await expect(repeat).toHaveAttribute("aria-pressed", "true");
+
+  await miniplayer
+    .getByRole("button", { name: "Next song", exact: true })
+    .click();
+  await expect(miniplayer.getByRole("link")).toHaveText("Playlist Two", {
+    timeout: 20_000,
+  });
+  await expect(miniplayer.getByText("3/3")).toBeVisible();
+  const seek = miniplayer.getByRole("slider", { name: "Seek playback" });
+  await expect(seek).toBeEnabled({ timeout: 20_000 });
+  await seek.evaluate((element) => {
+    const input = element as HTMLInputElement;
+    input.value = String(Math.max(0, Number(input.max) - 0.2));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  await expect(miniplayer.getByRole("link")).toHaveText("Playlist One", {
+    timeout: 20_000,
+  });
+  await expect(miniplayer.getByText("1/3")).toBeVisible();
+  await expect(
+    miniplayer.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+});
+
 test("plays a setlist continuously with navigation, following, and voice controls", async ({
   page,
   server,

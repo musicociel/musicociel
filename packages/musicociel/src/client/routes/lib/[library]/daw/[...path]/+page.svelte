@@ -2,11 +2,10 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { metadata, sections } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
   import {
-    MultitrackEngine,
     newTrackId,
     normalizeTrackName,
     removeSectionMarker,
@@ -15,24 +14,13 @@
     type SpatialMode,
     type TrackConfig,
   } from "@musicociel/multitrack";
-  import { LfsBlobCache } from "@musicociel/git-lfs/client";
   import { parseSong } from "../../../../../../core/index.js";
   import { abcAudioTransposition } from "#lib/abc";
-  import {
-    installGeneratedScoreTrack,
-    removeGeneratedScoreTrack,
-  } from "#lib/generated-score-track";
+  import { removeGeneratedScoreTrack } from "#lib/generated-score-track";
   import { abcScoreSourceFromSong } from "#lib/score-playback";
   import { getSongTransposition } from "#lib/song-transposition";
+  import { libraryFileUrl, loadUiConfig } from "#lib/api";
   import {
-    hasLibraryRight,
-    libraryFileUrl,
-    loadApiConfig,
-    loadUiConfig,
-  } from "#lib/api";
-  import {
-    fetchSharedTrackBlob,
-    loadSharedArrangement,
     saveArrangementToLibrary,
     type LoadedSharedArrangement,
   } from "#lib/shared-tracks";
@@ -44,9 +32,29 @@
   import { BrowserPublicationStore } from "#lib/storage";
   import { isLocalLibraryId } from "#lib/local-repositories";
   import { repositories } from "#lib/repositories";
-  import { LocalTrackStore } from "#lib/local-tracks";
   import * as m from "#lib/paraglide/messages.js";
-  import { stopGlobalPlayback } from "#lib/playback-controller.svelte.js";
+  import {
+    getPlaybackEngine,
+    inactivePlaybackViewState,
+    playbackItemMatchesSong,
+    playbackNextSong,
+    playbackPlayPause,
+    playbackPreviousSong,
+    playbackState,
+    setStandaloneScorePlayback,
+    standalonePlaybackKey,
+    togglePlaylistLoop,
+  } from "#lib/playback-controller.svelte.js";
+  import {
+    getSongArrangementLfsCache,
+    getSongArrangementTrackStore,
+    installSongArrangementGeneratedScore,
+    type SongArrangementPlaybackData,
+  } from "#lib/song-arrangement";
+  import {
+    currentSongArrangementPlaybackData,
+    prepareSongArrangementPlayback,
+  } from "#lib/song-playback";
   import RehearsalDrawer, {
     type AudioInputOption,
     type SectionItem,
@@ -57,9 +65,7 @@
   let source = $state<ChordProSong>();
   let songMetadata = $state<SongMetadata>({});
 
-  const engine = new MultitrackEngine();
-  let trackStore: LocalTrackStore | undefined;
-  let lfsCache: LfsBlobCache | undefined;
+  const engine = getPlaybackEngine();
   let trackBlobs: Record<string, Blob> = {};
   let trackFileNames: Record<string, string> = {};
   let sharedArrangement = $state<LoadedSharedArrangement | null>(null);
@@ -86,12 +92,38 @@
   let scoreRenderController:
     InstanceType<typeof window.AbortController> | undefined;
   let generatedScoreBaseConfigs: TrackConfig[] = [];
+  let arrangementReady = $state(false);
   let arrangementLoading: Promise<void> = Promise.resolve();
-  // Incremented by user edits so a slow initial load cannot overwrite them.
-  let trackMutationEpoch = 0;
+  let metadataLoading: Promise<void> = Promise.resolve();
+  const ownerKey = $derived(standalonePlaybackKey(library, path));
+  const arrangementData = $derived(
+    currentSongArrangementPlaybackData(library, path),
+  );
+  const attachedToSongPlayback = $derived(
+    playbackItemMatchesSong(playbackState.item, library, path),
+  );
+  const playlistQueue = $derived(
+    playbackState.item?.kind === "playlist-entry" &&
+      playbackState.playlistActive,
+  );
+  const arrangementLoadIncomplete = $derived(
+    playbackState.item?.key === ownerKey &&
+      !playbackState.itemLoading &&
+      arrangementData === undefined,
+  );
+  const canStartPlayback = $derived(
+    !playbackItemMatchesSong(playbackState.item, library, path) ||
+      arrangementLoadIncomplete,
+  );
+  const controlsArrangement = $derived(
+    playbackState.item?.key === ownerKey && arrangementData !== undefined,
+  );
+  const drawerState = $derived.by<MultitrackState>(() => {
+    if (controlsArrangement || attachedToSongPlayback) return mtState;
+    return inactivePlaybackViewState(mtState);
+  });
 
   function markTracksMutated() {
-    trackMutationEpoch += 1;
     hasUnsavedChanges = true;
     saveNotice = "";
   }
@@ -105,17 +137,6 @@
     }));
   });
 
-  function getTrackStore(): LocalTrackStore {
-    if (!trackStore) trackStore = new LocalTrackStore();
-    return trackStore;
-  }
-
-  function getLfsCache(): LfsBlobCache | undefined {
-    if (typeof indexedDB === "undefined") return undefined;
-    if (!lfsCache) lfsCache = new LfsBlobCache();
-    return lfsCache;
-  }
-
   let draftSyncQueue: Promise<void> = Promise.resolve();
 
   function syncDraftToLocalStore(): Promise<void> {
@@ -125,7 +146,8 @@
   }
 
   async function writeDraftToLocalStore() {
-    const store = getTrackStore();
+    if (!controlsArrangement) return;
+    const store = getSongArrangementTrackStore();
     await store.clearSongDraft(library, path).catch(() => undefined);
     for (const track of mtState.tracks) {
       const blob = trackBlobs[track.id];
@@ -232,24 +254,48 @@
     scoreRenderController?.abort();
     const controller = new window.AbortController();
     scoreRenderController = controller;
-    if (!source) return;
+    if (
+      !arrangementReady ||
+      playbackState.item?.key !== ownerKey ||
+      !currentSongArrangementPlaybackData(library, path) ||
+      !source
+    ) {
+      return;
+    }
     const abcSource = abcScoreSourceFromSong(source);
     if (!abcSource) {
       removeGeneratedScoreTrack(engine);
+      setStandaloneScorePlayback(ownerKey, "", undefined);
+      return;
+    }
+    const audioTransposition = abcAudioTransposition(
+      songMetadata.key,
+      undefined,
+      getSongTransposition(library, path),
+    );
+    const scoreKey = `${audioTransposition}\n${abcSource}`;
+    if (
+      playbackState.scoreKey === scoreKey &&
+      playbackState.scoreTimeline !== undefined
+    ) {
+      scoreRenderController = undefined;
       return;
     }
     try {
-      await installGeneratedScoreTrack(
+      const rendered = await installSongArrangementGeneratedScore({
         engine,
-        abcSource,
-        abcAudioTransposition(
-          songMetadata.key,
-          undefined,
-          getSongTransposition(library, path),
-        ),
-        controller.signal,
-        generatedScoreBaseConfigs,
-      );
+        source,
+        audioTransposition,
+        signal: controller.signal,
+        baseConfigs: generatedScoreBaseConfigs,
+      });
+      if (generation === scoreRenderGeneration) {
+        setStandaloneScorePlayback(
+          ownerKey,
+          rendered.timeline ? scoreKey : "",
+          rendered.timeline,
+        );
+      }
     } catch (cause) {
       if (cause instanceof Error && cause.name === "AbortError") return;
       // The generated mixer track carries the load error state.
@@ -260,147 +306,121 @@
     }
   }
 
-  async function loadLocalTracks(
+  function applyArrangementPlaybackData(data: SongArrangementPlaybackData) {
+    trackBlobs = data.trackBlobs;
+    trackFileNames = data.trackFileNames;
+    sharedArrangement = data.sharedArrangement;
+    sharedTrackRefs = data.sharedTrackRefs;
+    sharedTrackIds = data.sharedTrackIds;
+    generatedScoreBaseConfigs = data.generatedScoreBaseConfigs;
+    canEdit = data.canEdit;
+    hasUnsavedChanges = data.hasLocalDraft;
+    latencyMs = data.latencyMs;
+    arrangementReady = true;
+    if (data.trackLoadErrors > 0) rehearsalError = m.audioDecodeError();
+  }
+
+  async function preparePlayback(
+    options: {
+      force?: boolean;
+      autoplay?: boolean;
+      reload?: boolean;
+    } = {},
+    generation?: number,
+  ) {
+    const targetLibrary = library;
+    const targetPath = path;
+    const targetMetadataLoading = metadataLoading;
+    const result = await prepareSongArrangementPlayback({
+      library: targetLibrary,
+      path: targetPath,
+      title: songMetadata.title ?? targetPath.split("/").at(-1) ?? targetPath,
+      returnHref: resolve("/lib/[library]/daw/[...path]", {
+        library: targetLibrary,
+        path: targetPath,
+      }),
+      getScore: async () => {
+        await targetMetadataLoading;
+        return {
+          source:
+            library === targetLibrary && path === targetPath
+              ? source
+              : undefined,
+          audioTransposition: abcAudioTransposition(
+            songMetadata.key,
+            undefined,
+            getSongTransposition(targetLibrary, targetPath),
+          ),
+        };
+      },
+      ...(options.force !== undefined ? { force: options.force } : {}),
+      ...(options.autoplay !== undefined ? { autoplay: options.autoplay } : {}),
+      ...(options.reload !== undefined ? { reload: options.reload } : {}),
+    });
+    if (generation !== undefined && generation !== loadGeneration) {
+      return result;
+    }
+    if (result === "started" || result === "attached") {
+      const data = currentSongArrangementPlaybackData(library, path);
+      if (data) applyArrangementPlaybackData(data);
+    } else {
+      arrangementReady = true;
+    }
+    return result;
+  }
+
+  async function loadPlaybackArrangement(
     requestedLibrary: string,
     requestedPath: string,
     generation: number,
   ) {
-    const mutationEpoch = trackMutationEpoch;
-    const routeStale = () => generation !== loadGeneration;
-    const stale = () => routeStale() || mutationEpoch !== trackMutationEpoch;
-    engine.cancelRecording();
-    engine.clearTracks();
-    engine.setMarkers([]);
-    engine.setLoop(null);
-    engine.setSpatialMode("stereo");
-    trackBlobs = {};
-    generatedScoreBaseConfigs = [];
-    loopDraftStart = null;
-    rehearsalError = "";
-    latencyMs = undefined;
-
-    try {
-      if (isLocalLibraryId(requestedLibrary)) {
-        const backend = await repositories.get(requestedLibrary);
-        if (routeStale()) return;
-        canEdit = Boolean(
-          backend &&
-          backend.capabilities.write &&
-          backend.kind !== "local-files",
-        );
-      } else {
-        const apiConfig = await loadApiConfig().catch(() => undefined);
-        if (routeStale()) return;
-        canEdit = apiConfig
-          ? hasLibraryRight(
-              apiConfig.roles.libraries,
-              requestedLibrary,
-              "editor",
-            )
-          : false;
-      }
-    } catch {
-      canEdit = false;
-    }
-
-    let localLoaded:
-      Awaited<ReturnType<LocalTrackStore["loadSong"]>> | undefined;
-    try {
-      localLoaded = await getTrackStore().loadSong(
-        requestedLibrary,
-        requestedPath,
-      );
-      if (stale()) return;
-      latencyMs = localLoaded.latencyMs;
-      engine.setSpatialMode(localLoaded.spatialMode);
-    } catch {
-      // Local tracks are optional; keep DAW view usable even if IDB fails
-    }
-    if (stale()) return;
-
+    arrangementReady = false;
     sharedArrangement = null;
     sharedTrackRefs = {};
     sharedTrackIds = {};
+    trackBlobs = {};
     trackFileNames = {};
+    generatedScoreBaseConfigs = [];
     hasUnsavedChanges = false;
     saveNotice = "";
+    rehearsalError = "";
+    latencyMs = undefined;
+    loopDraftStart = null;
+    if (!requestedLibrary || !requestedPath) return;
+    await preparePlayback({}, generation);
+  }
 
-    let shared: LoadedSharedArrangement | null = null;
-    try {
-      shared = await loadSharedArrangement(requestedLibrary, requestedPath);
-      if (stale()) return;
-      sharedArrangement = shared;
-      generatedScoreBaseConfigs = shared?.generatedTracks ?? [];
-      if (shared) {
-        const nextRefs: typeof sharedTrackRefs = {};
-        const nextIds: Record<string, boolean> = {};
-        for (const item of shared.tracks) {
-          nextRefs[item.config.id] = {
-            repoPath: item.repoPath,
-            ...(item.oid ? { oid: item.oid } : {}),
-            ...(item.size !== undefined ? { size: item.size } : {}),
-          };
-          nextIds[item.config.id] = true;
-        }
-        sharedTrackRefs = nextRefs;
-        sharedTrackIds = nextIds;
-      }
-    } catch {
-      // Offline or unavailable: fall back to local drafts
-    }
-
-    const hasLocalDraft = Boolean(
-      localLoaded &&
-      (localLoaded.tracks.length > 0 ||
-        localLoaded.generatedTracks.length > 0 ||
-        localLoaded.markers.length > 0),
+  async function ensureEditableArrangement(): Promise<boolean> {
+    if (currentSongArrangementPlaybackData(library, path)) return true;
+    const result = await preparePlayback({
+      force: true,
+      autoplay: false,
+      reload: arrangementLoadIncomplete,
+    });
+    return (
+      (result === "started" || result === "attached") &&
+      Boolean(currentSongArrangementPlaybackData(library, path))
     );
-    if (hasLocalDraft && localLoaded) {
-      if (localLoaded.generatedTracks.length > 0) {
-        generatedScoreBaseConfigs = localLoaded.generatedTracks;
-      }
-      hasUnsavedChanges = true;
-      engine.setMarkers(localLoaded.markers);
-      for (const item of localLoaded.tracks) {
-        if (stale()) return;
-        trackBlobs[item.config.id] = item.blob;
-        await engine.loadTrack(item.config, item.blob);
-      }
-      return;
-    }
-
-    if (shared) {
-      engine.setMarkers(shared.markers);
-      const cache = getLfsCache();
-      for (const item of shared.tracks) {
-        if (stale()) return;
-        try {
-          const blob = await fetchSharedTrackBlob(
-            requestedLibrary,
-            item.repoPath,
-            item.oid,
-            cache,
-          );
-          if (stale()) return;
-          trackBlobs[item.config.id] = blob;
-          await engine.loadTrack(item.config, blob);
-        } catch {
-          rehearsalError = m.audioDecodeError();
-        }
-      }
-    }
   }
 
   function handlePlayPause() {
     rehearsalError = "";
-    if (mtState.playing) {
-      engine.pause();
-    } else {
-      stopGlobalPlayback();
-      void engine.play().catch(() => {
-        rehearsalError = m.audioDecodeError();
-      });
+    if (
+      playbackItemMatchesSong(playbackState.item, library, path) &&
+      !arrangementLoadIncomplete
+    ) {
+      playbackPlayPause();
+      return;
     }
+    void preparePlayback({
+      force: true,
+      autoplay: true,
+      reload: arrangementLoadIncomplete,
+    }).then((result) => {
+      if (result !== "started" && result !== "attached") {
+        rehearsalError = m.audioDecodeError();
+      }
+    });
   }
 
   function handleSeek(time: number) {
@@ -408,8 +428,9 @@
   }
 
   function handleSpatialModeChange(mode: SpatialMode) {
+    if (!controlsArrangement) return;
     engine.setSpatialMode(mode);
-    void getTrackStore()
+    void getSongArrangementTrackStore()
       .saveSpatialMode(library, path, mode)
       .catch(() => undefined);
   }
@@ -420,12 +441,15 @@
       rehearsalError = m.microphoneNeedsHttps();
       return;
     }
+    if (!(await ensureEditableArrangement())) {
+      rehearsalError = m.audioDecodeError();
+      return;
+    }
     const parsedTempo = Number(songMetadata.tempo);
     const bpm =
       Number.isFinite(parsedTempo) && parsedTempo >= 40 && parsedTempo <= 240
         ? parsedTempo
         : 100;
-    stopGlobalPlayback();
     try {
       await engine.startRecording({
         ...(selectedDeviceId ? { deviceId: selectedDeviceId } : {}),
@@ -442,7 +466,7 @@
   async function handleRecordStop() {
     rehearsalError = "";
     const take = await engine.stopRecording();
-    if (!take) return;
+    if (!take || !controlsArrangement) return;
     const config: TrackConfig = {
       id: newTrackId(),
       name: normalizeTrackName(
@@ -471,6 +495,10 @@
     const importedFiles = Array.from(files);
     await arrangementLoading;
     rehearsalError = "";
+    if (!(await ensureEditableArrangement())) {
+      rehearsalError = m.audioDecodeError();
+      return;
+    }
     let count = mtState.tracks.length;
     let addedAny = false;
     for (const file of importedFiles) {
@@ -510,6 +538,7 @@
     id: string,
     patch: Partial<Omit<TrackConfig, "id">>,
   ) {
+    if (!controlsArrangement) return;
     const existing = mtState.tracks.find((track) => track.id === id);
     if (existing?.generated !== undefined && patch.clips !== undefined) return;
     const normalizedPatch =
@@ -537,13 +566,14 @@
     } else if (existing?.generated !== undefined) {
       void syncDraftToLocalStore();
     } else {
-      void getTrackStore()
+      void getSongArrangementTrackStore()
         .updateTrack(library, path, id, normalizedPatch)
         .catch(() => undefined);
     }
   }
 
   function handleDeleteTrack(id: string) {
+    if (!controlsArrangement) return;
     if (mtState.tracks.find((track) => track.id === id)?.generated) return;
     engine.removeTrack(id);
     delete trackBlobs[id];
@@ -553,7 +583,7 @@
   }
 
   async function handleSaveToLibrary() {
-    if (!canEdit || saving) return;
+    if (!canEdit || saving || !controlsArrangement) return;
     saving = true;
     uploadPercent = null;
     rehearsalError = "";
@@ -608,7 +638,7 @@
           (track) => track.generated === "abc-score",
         ),
         markers: mtState.markers,
-        cache: getLfsCache(),
+        cache: getSongArrangementLfsCache(),
         onProgress: (progress) => {
           if (progress.totalBytes > 0) {
             uploadPercent = Math.min(
@@ -631,7 +661,14 @@
       }
       sharedTrackRefs = nextRefs;
       sharedTrackIds = nextIds;
-      await getTrackStore()
+      const playbackData = currentSongArrangementPlaybackData(library, path);
+      if (playbackData) {
+        playbackData.sharedArrangement = result.arrangement;
+        playbackData.sharedTrackRefs = nextRefs;
+        playbackData.sharedTrackIds = nextIds;
+        playbackData.hasLocalDraft = false;
+      }
+      await getSongArrangementTrackStore()
         .clearSongDraft(library, path)
         .catch(() => undefined);
       hasUnsavedChanges = false;
@@ -648,13 +685,13 @@
   }
 
   async function handleDiscardChanges() {
-    if (saving) return;
-    await getTrackStore()
+    if (saving || !controlsArrangement) return;
+    await getSongArrangementTrackStore()
       .clearSongDraft(library, path)
       .catch(() => undefined);
-    const generation = ++loadGeneration;
-    await loadLocalTracks(library, path, generation);
-    if (generation === loadGeneration) void syncGeneratedScoreTrack();
+    hasUnsavedChanges = false;
+    await preparePlayback({ force: true, reload: true });
+    void syncGeneratedScoreTrack();
   }
 
   function handleDownloadTrack(id: string) {
@@ -696,13 +733,15 @@
   }
 
   function handleLatencyChange(nextLatency: number | undefined) {
+    if (!controlsArrangement) return;
     latencyMs = nextLatency;
-    void getTrackStore()
+    void getSongArrangementTrackStore()
       .saveLatencyMs(library, path, nextLatency)
       .catch(() => undefined);
   }
 
   function handleSetSectionMarkerNow(section: number) {
+    if (!controlsArrangement) return;
     const updated = upsertSectionMarker(
       mtState.markers,
       section,
@@ -714,6 +753,7 @@
   }
 
   function handleClearSectionMarker(section: number) {
+    if (!controlsArrangement) return;
     const updated = removeSectionMarker(mtState.markers, section);
     engine.setMarkers(updated);
     markTracksMutated();
@@ -734,18 +774,24 @@
 
   onDestroy(() => {
     unsubscribeEngine();
-    engine.dispose();
-    void trackStore?.close();
-    void lfsCache?.close();
+    if (engine.getState().recording || engine.getState().countingIn) {
+      engine.cancelRecording();
+    }
+  });
+
+  $effect(() => {
+    const title = songMetadata.title;
+    if (!title || playbackState.item?.key !== ownerKey) return;
+    if (playbackState.item.title !== title) void preparePlayback({});
   });
 
   $effect(() => {
     if (library && path) {
       const generation = ++loadGeneration;
-      const metadataLoading = loadSongMetadata(library, path, generation);
-      arrangementLoading = loadLocalTracks(library, path, generation).catch(
-        () => undefined,
-      );
+      metadataLoading = loadSongMetadata(library, path, generation);
+      arrangementLoading = untrack(() =>
+        loadPlaybackArrangement(library, path, generation),
+      ).catch(() => undefined);
       void Promise.all([metadataLoading, arrangementLoading]).then(() => {
         if (generation === loadGeneration) void syncGeneratedScoreTrack();
       });
@@ -762,7 +808,7 @@
 <RehearsalDrawer
   open={true}
   songTitle={songMetadata.title ?? ""}
-  state={mtState}
+  state={drawerState}
   {canRecord}
   error={rehearsalError}
   {audioInputs}
@@ -772,7 +818,7 @@
   markMode={false}
   {loopDraftStart}
   sections={songSectionItems}
-  canSaveToLibrary={canEdit}
+  canSaveToLibrary={canEdit && controlsArrangement}
   {hasUnsavedChanges}
   {saving}
   {uploadPercent}
@@ -787,6 +833,12 @@
   })}
   onClose={() =>
     void goto(resolve("/lib/[library]/song/[...path]", { library, path }))}
+  playlistQueue={playlistQueue && attachedToSongPlayback}
+  playlistLoop={playbackState.playlistLoop}
+  {canStartPlayback}
+  onPreviousSong={() => void playbackPreviousSong()}
+  onNextSong={() => void playbackNextSong()}
+  onTogglePlaylistLoop={togglePlaylistLoop}
   onPlayPause={handlePlayPause}
   onSeek={handleSeek}
   onReturnToStart={() => handleSeek(0)}

@@ -2,7 +2,10 @@
   import {
     Bookmark,
     BookOpenCheck,
+    ChevronFirst,
+    ChevronLast,
     Circle,
+    ListRestart,
     Pause,
     Play,
     Repeat,
@@ -26,6 +29,12 @@
     markMode: boolean;
     loopDraftStart: number | null;
     nextSectionLabel?: string;
+    playlistQueue?: boolean;
+    playlistLoop?: boolean;
+    canStartPlayback?: boolean;
+    onPreviousSong?: () => void;
+    onNextSong?: () => void;
+    onTogglePlaylistLoop?: () => void;
     onPlayPause: () => void;
     onSeek: (time: number) => void;
     onRecordStart: () => void;
@@ -46,6 +55,12 @@
     markMode,
     loopDraftStart,
     nextSectionLabel,
+    playlistQueue = false,
+    playlistLoop = false,
+    canStartPlayback = false,
+    onPreviousSong,
+    onNextSong,
+    onTogglePlaylistLoop,
     onPlayPause,
     onSeek,
     onRecordStart,
@@ -208,15 +223,45 @@
     </div>
   {:else}
     <div class="flex h-12 items-center gap-1 px-1.5 sm:gap-2 sm:px-3">
+      {#if playlistQueue && onPreviousSong}
+        <IconButton
+          icon={ChevronFirst}
+          label={m.previousSong()}
+          class="!h-9 !min-h-9 !w-9 !min-w-9 shrink-0"
+          onclick={onPreviousSong}
+        />
+      {/if}
       <IconButton
         icon={mt.playing ? Pause : Play}
         label={mt.playing ? m.pause() : m.play()}
-        disabled={!hasAudio}
+        disabled={!hasAudio && !canStartPlayback}
         class={`!h-9 !min-h-9 !w-9 !min-w-9 shrink-0 ${
           mt.playing ? "!bg-brand-600 !text-white hover:!bg-brand-700" : ""
         }`}
         onclick={onPlayPause}
       />
+
+      {#if playlistQueue && onNextSong}
+        <IconButton
+          icon={ChevronLast}
+          label={m.nextSong()}
+          class="!h-9 !min-h-9 !w-9 !min-w-9 shrink-0"
+          onclick={onNextSong}
+        />
+      {/if}
+      {#if playlistQueue && onTogglePlaylistLoop}
+        <IconButton
+          icon={ListRestart}
+          label={m.repeatPlaylist()}
+          pressed={playlistLoop}
+          class={`!h-9 !min-h-9 !w-9 !min-w-9 shrink-0 ${
+            playlistLoop
+              ? "!bg-brand-50 !text-brand-700 dark:!bg-brand-950 dark:!text-brand-200"
+              : ""
+          }`}
+          onclick={onTogglePlaylistLoop}
+        />
+      {/if}
 
       <IconButton
         icon={Circle}

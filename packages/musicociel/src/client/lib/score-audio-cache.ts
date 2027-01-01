@@ -181,17 +181,46 @@ async function prunePersistent(database: IDBDatabase): Promise<void> {
     const store = transaction.objectStore(storeName);
     const entries = (await requestResult(store.getAll())) as StoredScoreAudio[];
     let total = entries.reduce((sum, entry) => sum + entry.size, 0);
-    if (total <= persistentByteBudget) return;
-    entries.sort((left, right) => left.lastUsed - right.lastUsed);
-    for (const entry of entries) {
-      if (total <= persistentByteBudget) break;
-      store.delete(entry.key);
-      total -= entry.size;
+    if (total > persistentByteBudget) {
+      entries.sort((left, right) => left.lastUsed - right.lastUsed);
+      for (const entry of entries) {
+        if (total <= persistentByteBudget) break;
+        store.delete(entry.key);
+        total -= entry.size;
+      }
     }
     await transactionComplete(transaction);
   } catch {
     // Cache eviction is best-effort.
   }
+}
+
+async function deletePersistent(key: string): Promise<void> {
+  const database = await openDatabase();
+  if (!database) return;
+  try {
+    const transaction = database.transaction(storeName, "readwrite");
+    transaction.objectStore(storeName).delete(key);
+    await transactionComplete(transaction);
+  } catch {
+    // Cache cleanup is best-effort.
+  }
+}
+
+function touchPersistent(stored: StoredScoreAudio): void {
+  void openDatabase().then(async (database) => {
+    if (!database) return;
+    try {
+      const transaction = database.transaction(storeName, "readwrite");
+      transaction.objectStore(storeName).put({
+        ...stored,
+        lastUsed: now(),
+      });
+      await transactionComplete(transaction);
+    } catch {
+      // Usage statistics are best-effort.
+    }
+  });
 }
 
 async function readPersistent(
@@ -200,10 +229,12 @@ async function readPersistent(
   const database = await openDatabase();
   if (!database) return undefined;
   try {
-    const transaction = database.transaction(storeName, "readwrite");
-    const store = transaction.objectStore(storeName);
-    const stored = (await requestResult(store.get(key))) as
-      StoredScoreAudio | undefined;
+    const transaction = database.transaction(storeName, "readonly");
+    const completion = transactionComplete(transaction);
+    const stored = (await requestResult(
+      transaction.objectStore(storeName).get(key),
+    )) as StoredScoreAudio | undefined;
+    await completion;
     if (!stored) return undefined;
     const expectedBytes = stored.frameCount * stored.channelCount * 2;
     if (
@@ -213,14 +244,11 @@ async function readPersistent(
       stored.channelCount <= 0 ||
       stored.blob.size !== expectedBytes
     ) {
-      store.delete(key);
-      await transactionComplete(transaction);
+      await deletePersistent(key);
       return undefined;
     }
-    stored.lastUsed = now();
-    store.put(stored);
     const bytes = await stored.blob.arrayBuffer();
-    await transactionComplete(transaction);
+    touchPersistent(stored);
     return {
       sampleRate: stored.sampleRate,
       duration: stored.duration,

@@ -415,23 +415,41 @@
     return follow ? setAppLinkParam(linked, "follow", "1") : linked;
   }
 
+  function entryPlaybackSongRef(entry: SetlistEntry) {
+    if (!entry.extends) return undefined;
+    try {
+      const ref = resolveSetlistReference(
+        library,
+        referencePath,
+        entry.extends,
+      );
+      return { library: ref.library, path: ref.path };
+    } catch {
+      return undefined;
+    }
+  }
+
   function playlistPlaybackEntries() {
-    return setlist.entries.map((entry) => ({
-      entryId: entry.id,
-      title: entryTitle(entry),
-      returnHref: entryPlaybackHref(entry.id, true),
-      loadSong: async () => {
-        await ensureEntryLoaded(entry);
-        const loaded = loadedSongs.get(entry.id);
-        if (!loaded) throw new Error("Playlist song is unavailable");
-        const meta = metadata(loaded.song);
-        return {
-          song: loaded.song,
-          audioTransposition: abcAudioTransposition(meta.key, entry.key, 0),
-          title: meta.title || entryTitle(entry),
-        };
-      },
-    }));
+    return setlist.entries.map((entry) => {
+      const songRef = entryPlaybackSongRef(entry);
+      return {
+        entryId: entry.id,
+        title: entryTitle(entry),
+        returnHref: entryPlaybackHref(entry.id, true),
+        ...(songRef ? { songRef } : {}),
+        loadSong: async () => {
+          await ensureEntryLoaded(entry);
+          const loaded = loadedSongs.get(entry.id);
+          if (!loaded) throw new Error("Playlist song is unavailable");
+          const meta = metadata(loaded.song);
+          return {
+            song: loaded.song,
+            audioTransposition: abcAudioTransposition(meta.key, entry.key, 0),
+            title: meta.title || entryTitle(entry),
+          };
+        },
+      };
+    });
   }
 
   function playPlaylist(startIndex = 0): void {

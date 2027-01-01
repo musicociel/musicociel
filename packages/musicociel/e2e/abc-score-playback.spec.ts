@@ -190,6 +190,7 @@ test("adds generated score tracks for NWCTXT and embedded ABC songs", async ({
   }
 
   await gotoApp(page, appUrl(server.localUrl, "/lib/e2e/daw/abc-mixed.cho"));
+  await drawer.getByRole("button", { name: "Play", exact: true }).click();
   const scoreTrack = await waitForGeneratedScoreTrack(page);
   await expect(scoreTrack.getByLabel("Track name")).toHaveValue("Score");
   await expect(scoreTrack.locator("[data-waveform-canvas]")).toHaveCount(1);

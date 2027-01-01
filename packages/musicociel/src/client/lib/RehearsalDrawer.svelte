@@ -6,11 +6,14 @@
     ArrowLeft,
     Bookmark,
     ChevronDown,
+    ChevronFirst,
+    ChevronLast,
     ChevronLeft,
     ChevronRight,
     ChevronUp,
     Download,
     Headphones,
+    ListRestart,
     Mic,
     Pause,
     Play,
@@ -76,6 +79,12 @@
     markMode: boolean;
     loopDraftStart: number | null;
     sections: SectionItem[];
+    playlistQueue?: boolean;
+    playlistLoop?: boolean;
+    canStartPlayback?: boolean;
+    onPreviousSong?: () => void;
+    onNextSong?: () => void;
+    onTogglePlaylistLoop?: () => void;
     canSaveToLibrary?: boolean;
     hasUnsavedChanges?: boolean;
     saving?: boolean;
@@ -128,6 +137,12 @@
     markMode,
     loopDraftStart,
     sections,
+    playlistQueue = false,
+    playlistLoop = false,
+    canStartPlayback = false,
+    onPreviousSong,
+    onNextSong,
+    onTogglePlaylistLoop,
     canSaveToLibrary = false,
     hasUnsavedChanges = false,
     saving = false,
@@ -719,13 +734,45 @@
           class="!h-8 !min-h-8 !w-8 !min-w-8"
           onclick={onReturnToStart}
         />
+        {#if playlistQueue && onPreviousSong}
+          <IconButton
+            icon={ChevronFirst}
+            label={m.previousSong()}
+            class="!h-8 !min-h-8 !w-8 !min-w-8"
+            onclick={onPreviousSong}
+          />
+        {/if}
         <IconButton
           icon={mt.playing ? Pause : Play}
           label={mt.playing ? m.pause() : m.play()}
-          disabled={mt.tracks.length === 0 || mt.recording || mt.countingIn}
+          disabled={((mt.tracks.length === 0 || mt.duration <= 0) &&
+            !canStartPlayback) ||
+            mt.recording ||
+            mt.countingIn}
           class="!h-8 !min-h-8 !w-8 !min-w-8 !bg-brand-600 !text-white hover:!bg-brand-700 disabled:!bg-neutral-200 disabled:!text-neutral-400 dark:disabled:!bg-neutral-800"
           onclick={onPlayPause}
         />
+        {#if playlistQueue && onNextSong}
+          <IconButton
+            icon={ChevronLast}
+            label={m.nextSong()}
+            class="!h-8 !min-h-8 !w-8 !min-w-8"
+            onclick={onNextSong}
+          />
+        {/if}
+        {#if playlistQueue && onTogglePlaylistLoop}
+          <IconButton
+            icon={ListRestart}
+            label={m.repeatPlaylist()}
+            pressed={playlistLoop}
+            class={`!h-8 !min-h-8 !w-8 !min-w-8 ${
+              playlistLoop
+                ? "!bg-brand-50 !text-brand-700 dark:!bg-brand-950 dark:!text-brand-200"
+                : ""
+            }`}
+            onclick={onTogglePlaylistLoop}
+          />
+        {/if}
         {#if mt.recording || mt.countingIn}
           <IconButton
             icon={Square}

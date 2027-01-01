@@ -268,6 +268,70 @@ test.describe("local multitrack rehearsal", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
+  test("continues the same playback across song, mixer, and other pages", async ({
+    page,
+    server,
+  }) => {
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+    );
+    await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+    await page
+      .getByRole("link", { name: "Mixer & tracks", exact: true })
+      .click();
+    const drawer = page.locator("#rehearsal-drawer");
+    await expect(drawer).toBeVisible();
+    await drawer.locator('input[type="file"]').setInputFiles([
+      {
+        name: "continuous-playback.wav",
+        mimeType: "audio/wav",
+        buffer: createWavBuffer(8, 330),
+      },
+    ]);
+    await expect(drawer.locator("[data-track-row]")).toHaveCount(1);
+
+    await drawer.getByRole("button", { name: "Play", exact: true }).click();
+    await expect(
+      drawer.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/song/amazing-grace.cho"),
+    );
+    const bar = page.locator("[data-rehearsal-bar]");
+    await expect(bar).toBeVisible();
+    await expect(
+      bar.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("[data-global-playback-miniplayer]")).toHaveCount(
+      0,
+    );
+
+    await gotoApp(page, appUrl(server.localUrl, "/"));
+    const miniplayer = page.locator("[data-global-playback-miniplayer]");
+    await expect(miniplayer).toBeVisible();
+    await expect(
+      miniplayer.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+    const seek = miniplayer.getByRole("slider", { name: "Seek playback" });
+    await expect
+      .poll(async () =>
+        seek.evaluate((input: HTMLInputElement) => Number(input.value)),
+      )
+      .toBeGreaterThan(0);
+
+    await gotoApp(
+      page,
+      appUrl(server.localUrl, "/lib/e2e/daw/amazing-grace.cho"),
+    );
+    await expect(
+      drawer.getByRole("button", { name: "Pause", exact: true }),
+    ).toBeVisible();
+    await expect(miniplayer).toHaveCount(0);
+  });
+
   test("records a local take with native MediaRecorder directly into the track list", async ({
     page,
     server,

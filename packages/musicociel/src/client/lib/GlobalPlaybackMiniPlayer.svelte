@@ -4,6 +4,7 @@
     ChevronFirst,
     ChevronLast,
     ListMusic,
+    ListRestart,
     Pause,
     Play,
     X,
@@ -14,9 +15,10 @@
     playbackPlayPause,
     playbackPreviousSong,
     playbackSeek,
+    playbackItemMatchesSong,
     playbackState,
-    standalonePlaybackKey,
     stopGlobalPlayback,
+    togglePlaylistLoop,
   } from "./playback-controller.svelte.js";
   import PlaylistVoiceSettingsDrawer from "./PlaylistVoiceSettingsDrawer.svelte";
   import * as m from "./paraglide/messages.js";
@@ -30,13 +32,13 @@
     item?.kind === "playlist-entry" && playbackState.playlistActive,
   );
   const hiddenOnFullPlayerPage = $derived(
-    item?.kind === "song" &&
-      page.route.id === "/lib/[library]/song/[...path]" &&
-      item.key ===
-        standalonePlaybackKey(
-          page.params.library ?? "",
-          page.params.path ?? "",
-        ),
+    (page.route.id === "/lib/[library]/song/[...path]" ||
+      page.route.id === "/lib/[library]/daw/[...path]") &&
+      playbackItemMatchesSong(
+        item,
+        page.params.library ?? "",
+        page.params.path ?? "",
+      ),
   );
   const outputRoute = $derived(
     page.route.id === "/obs" ||
@@ -46,7 +48,7 @@
   const visible = $derived(
     Boolean(item) &&
       (mt.tracks.length > 0 ||
-        playbackState.playlistLoading ||
+        playbackState.itemLoading ||
         playbackState.skippedSongs > 0) &&
       !hiddenOnFullPlayerPage &&
       !outputRoute,
@@ -80,7 +82,7 @@
       <IconButton
         icon={mt.playing ? Pause : Play}
         label={mt.playing ? m.pause() : m.play()}
-        disabled={playbackState.playlistLoading || mt.duration <= 0}
+        disabled={playbackState.itemLoading || mt.duration <= 0}
         class={`!h-10 !min-h-10 !w-10 !min-w-10 shrink-0 ${
           mt.playing ? "!bg-brand-600 !text-white hover:!bg-brand-700" : ""
         }`}
@@ -92,6 +94,17 @@
           label={m.nextSong()}
           class="!h-9 !min-h-9 !w-9 !min-w-9 shrink-0"
           onclick={() => void playbackNextSong()}
+        />
+        <IconButton
+          icon={ListRestart}
+          label={m.repeatPlaylist()}
+          pressed={playbackState.playlistLoop}
+          class={`!h-9 !min-h-9 !w-9 !min-w-9 shrink-0 ${
+            playbackState.playlistLoop
+              ? "!bg-brand-50 !text-brand-700 dark:!bg-brand-950 dark:!text-brand-200"
+              : ""
+          }`}
+          onclick={togglePlaylistLoop}
         />
       {/if}
 
@@ -116,7 +129,7 @@
           <span
             class="hidden shrink-0 text-[11px] text-neutral-500 tabular-nums sm:inline dark:text-neutral-400"
           >
-            {#if playbackState.playlistLoading}
+            {#if playbackState.itemLoading}
               {m.loading()}
             {:else}
               {formatTime(progress)} / {formatTime(mt.duration)}

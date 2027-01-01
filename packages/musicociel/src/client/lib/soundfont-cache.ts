@@ -53,9 +53,11 @@ async function readCached(key: string): Promise<ArrayBuffer | undefined> {
   try {
     const database = await openDatabase();
     const transaction = database.transaction(storeName, "readonly");
+    const completion = transactionComplete(transaction);
     const stored = (await requestResult(
       transaction.objectStore(storeName).get(key),
     )) as StoredSoundfont | undefined;
+    await completion;
     database.close();
     return stored ? await stored.blob.arrayBuffer() : undefined;
   } catch {

@@ -15,33 +15,38 @@ import {
   type AbcPlaybackPosition,
   type AbcPlaybackTimeline,
 } from "../../../../../../core/abc-playback.js";
-import {
-  installGeneratedScoreTrack,
-  removeGeneratedScoreTrack,
-} from "#lib/generated-score-track";
+import { removeGeneratedScoreTrack } from "#lib/generated-score-track";
 import { abcScoreSourceFromSong } from "#lib/score-playback";
 import { appLinkParams } from "#lib/api";
 import * as m from "#lib/paraglide/messages.js";
 import type { SectionItem } from "#lib/RehearsalDrawer.svelte";
-import { LfsBlobCache } from "@musicociel/git-lfs/client";
-import { LocalTrackStore } from "#lib/local-tracks";
-import {
-  fetchSharedTrackBlob,
-  loadSharedArrangement,
-} from "#lib/shared-tracks";
 import { sectionLabel } from "#lib/section-label";
 import {
-  adoptStandalonePlayback,
   getPlaybackEngine,
+  inactivePlaybackViewState,
+  playbackItemMatchesSong,
+  playbackNextSong,
+  playbackPlayPause,
+  playbackPreviousSong,
   playbackState,
   setStandaloneScorePlayback,
   standalonePlaybackKey,
+  togglePlaylistLoop,
 } from "#lib/playback-controller.svelte.js";
+import {
+  getSongArrangementTrackStore,
+  installSongArrangementGeneratedScore,
+} from "#lib/song-arrangement";
+import {
+  currentSongArrangementPlaybackData,
+  prepareSongArrangementPlayback,
+} from "#lib/song-playback";
 
 export interface RehearsalSong {
   readonly library: string;
   readonly path: string;
   readonly source: ChordProSong | undefined;
+  readonly waitForSource: () => Promise<ChordProSong | undefined>;
   readonly tempo: unknown;
   readonly audioTransposition: number;
   readonly title: string | undefined;
@@ -50,8 +55,6 @@ export interface RehearsalSong {
 
 export function createRehearsal(song: RehearsalSong) {
   const engine = getPlaybackEngine();
-  let trackStore: LocalTrackStore | undefined;
-  let lfsCache: LfsBlobCache | undefined;
   let mtState = $state<MultitrackState>(engine.getState());
   let rehearsalOpen = $state(false);
   let followPlayback = $state(true);
@@ -66,6 +69,38 @@ export function createRehearsal(song: RehearsalSong) {
   let sharedGeneratedScoreConfigs = $state<TrackConfig[]>([]);
   let generatedScoreConfigResolved = $state(false);
 
+  const ownerKey = $derived(standalonePlaybackKey(song.library, song.path));
+  const attachedPlayback = $derived(
+    playbackItemMatchesSong(playbackState.item, song.library, song.path),
+  );
+  const playlistQueue = $derived(
+    attachedPlayback &&
+      playbackState.item?.kind === "playlist-entry" &&
+      playbackState.playlistActive,
+  );
+  const arrangementLoadIncomplete = $derived(
+    playbackState.item?.key === ownerKey &&
+      !playbackState.itemLoading &&
+      currentSongArrangementPlaybackData(song.library, song.path) === undefined,
+  );
+  const canStartPlayback = $derived(
+    !playbackItemMatchesSong(playbackState.item, song.library, song.path) ||
+      arrangementLoadIncomplete,
+  );
+  const displayedState = $derived.by<MultitrackState>(() => {
+    if (playbackState.item?.key === ownerKey || attachedPlayback) {
+      return mtState;
+    }
+    return inactivePlaybackViewState(mtState);
+  });
+  const effectiveScoreTimeline = $derived(
+    playbackState.item?.key === ownerKey
+      ? scoreTimeline
+      : attachedPlayback
+        ? playbackState.scoreTimeline
+        : undefined,
+  );
+
   const songSectionItems = $derived.by<SectionItem[]>(() => {
     if (!song.source) return [];
     const list = sections(song.source);
@@ -75,44 +110,105 @@ export function createRehearsal(song: RehearsalSong) {
     }));
   });
   const nextUnmarkedSection = $derived.by<SectionItem | undefined>(() => {
-    const marked = mtState.markers.map((item) => item.position.section);
+    const marked = displayedState.markers.map((item) => item.position.section);
     return songSectionItems.find((item) => !marked.includes(item.index));
   });
   const rehearsalActiveSection = $derived(
-    rehearsalOpen && followPlayback && mtState.markers.length > 0
-      ? mtState.activeSection
+    rehearsalOpen && followPlayback && displayedState.markers.length > 0
+      ? displayedState.activeSection
       : undefined,
   );
   const canSelectSectionForRehearsal = $derived(
-    rehearsalOpen && (markMode || mtState.markers.length > 0),
+    rehearsalOpen && (markMode || displayedState.markers.length > 0),
   );
   const generatedScorePositions = $derived.by<AbcPlaybackPosition[]>(() => {
-    if (!rehearsalOpen || !scoreTimeline) return [];
-    const track = mtState.tracks.find((item) => item.generated === "abc-score");
+    if (!rehearsalOpen || !effectiveScoreTimeline) return [];
+    const track = displayedState.tracks.find(
+      (item) => item.generated === "abc-score",
+    );
     if (!track?.loaded) return [];
-    const scoreTime = mtState.currentTime - track.offset;
+    const scoreTime = displayedState.currentTime - track.offset;
     if (scoreTime < 0) return [];
-    return abcPlaybackPositionsAt(scoreTimeline, scoreTime);
+    return abcPlaybackPositionsAt(effectiveScoreTimeline, scoreTime);
   });
+
+  function playbackTitle(path: string): string {
+    return song.title ?? path.split("/").at(-1) ?? path;
+  }
+
+  function controlsArrangement(): boolean {
+    return (
+      playbackState.item?.key === ownerKey &&
+      currentSongArrangementPlaybackData(song.library, song.path) !== undefined
+    );
+  }
+
+  function applyArrangementData(library: string, path: string): void {
+    const data = currentSongArrangementPlaybackData(library, path);
+    if (!data) {
+      generatedScoreConfigResolved = false;
+      return;
+    }
+    sharedGeneratedScoreConfigs = data.generatedScoreBaseConfigs;
+    latencyMs = data.latencyMs;
+    generatedScoreConfigResolved = true;
+    if (engine.getState().tracks.length > 0) rehearsalOpen = true;
+  }
+
+  async function preparePlayback(options: {
+    force?: boolean;
+    autoplay?: boolean;
+    reload?: boolean;
+  }) {
+    const targetLibrary = song.library;
+    const targetPath = song.path;
+    const result = await prepareSongArrangementPlayback({
+      library: targetLibrary,
+      path: targetPath,
+      title: playbackTitle(targetPath),
+      returnHref: song.returnHref,
+      getScore: async () => {
+        const loadedSource = (await song.waitForSource()) ?? song.source;
+        return {
+          source:
+            rehearsalOpen &&
+            song.library === targetLibrary &&
+            song.path === targetPath
+              ? loadedSource
+              : undefined,
+          audioTransposition: song.audioTransposition,
+        };
+      },
+      ...(options.force !== undefined ? { force: options.force } : {}),
+      ...(options.autoplay !== undefined ? { autoplay: options.autoplay } : {}),
+      ...(options.reload !== undefined ? { reload: options.reload } : {}),
+    });
+    if (result === "started" || result === "attached") {
+      applyArrangementData(song.library, song.path);
+    }
+    return result;
+  }
 
   $effect(() => {
     const open = rehearsalOpen;
     const source = song.source;
     const audioTransposition = song.audioTransposition;
     const configResolved = generatedScoreConfigResolved;
+    const keyOwner = ownerKey;
     if (!open || !source || !configResolved) return;
+    if (playbackState.item?.key !== keyOwner) return;
     const abcSource = abcScoreSourceFromSong(source);
     if (!abcSource) {
       renderedScoreKey = "";
       scoreTimeline = undefined;
       removeGeneratedScoreTrack(engine);
+      setStandaloneScorePlayback(keyOwner, "", undefined);
       return;
     }
     const key = `${audioTransposition}\n${abcSource}`;
     if (key === renderedScoreKey && scoreTimeline) return;
-    const ownerKey = standalonePlaybackKey(song.library, song.path);
     if (
-      playbackState.item?.key === ownerKey &&
+      playbackState.item?.key === keyOwner &&
       playbackState.scoreKey === key &&
       playbackState.scoreTimeline
     ) {
@@ -123,24 +219,29 @@ export function createRehearsal(song: RehearsalSong) {
 
     const generation = ++scoreRenderGeneration;
     const controller = new AbortController();
-    void installGeneratedScoreTrack(
+    void installSongArrangementGeneratedScore({
       engine,
-      abcSource,
+      source,
       audioTransposition,
-      controller.signal,
-      sharedGeneratedScoreConfigs,
-    )
-      .then((timeline) => {
+      signal: controller.signal,
+      baseConfigs: sharedGeneratedScoreConfigs,
+    })
+      .then((rendered) => {
         if (generation !== scoreRenderGeneration) return;
-        renderedScoreKey = key;
-        scoreTimeline = timeline;
-        setStandaloneScorePlayback(ownerKey, key, timeline);
+        renderedScoreKey = rendered.timeline ? key : "";
+        scoreTimeline = rendered.timeline;
+        setStandaloneScorePlayback(
+          keyOwner,
+          rendered.timeline ? key : "",
+          rendered.timeline,
+        );
       })
       .catch((cause) => {
         if (generation !== scoreRenderGeneration) return;
         if (cause instanceof Error && cause.name === "AbortError") return;
         renderedScoreKey = "";
         scoreTimeline = undefined;
+        setStandaloneScorePlayback(keyOwner, "", undefined);
       });
     return () => {
       controller.abort();
@@ -148,140 +249,85 @@ export function createRehearsal(song: RehearsalSong) {
     };
   });
 
-  function getTrackStore(): LocalTrackStore {
-    trackStore ??= new LocalTrackStore();
-    return trackStore;
-  }
-
-  function getLfsCache(): LfsBlobCache | undefined {
-    if (typeof indexedDB === "undefined") return undefined;
-    lfsCache ??= new LfsBlobCache();
-    return lfsCache;
-  }
+  $effect(() => {
+    const title = song.title;
+    if (!title || playbackState.item?.key !== ownerKey) return;
+    if (playbackState.item.title !== title) {
+      void preparePlayback({});
+    }
+  });
 
   async function loadLocalTracks(
     requestedLibrary: string,
     requestedPath: string,
     force = false,
   ) {
-    const ownerKey = standalonePlaybackKey(requestedLibrary, requestedPath);
-    const wasCurrent = playbackState.item?.key === ownerKey;
-    if (
-      !adoptStandalonePlayback(
-        {
-          key: ownerKey,
-          title: song.title ?? requestedPath.split("/").at(-1) ?? requestedPath,
-          returnHref: song.returnHref,
-        },
-        { force },
-      )
-    ) {
-      return;
-    }
     const generation = ++tracksLoadGeneration;
-    const ownsPlayback = () => playbackState.item?.key === ownerKey;
-    if (wasCurrent && !force && engine.getState().tracks.length > 0) {
-      sharedGeneratedScoreConfigs = engine
-        .getState()
-        .tracks.filter((track) => track.generated === "abc-score")
-        .map((track) => ({ ...track }));
-      generatedScoreConfigResolved = true;
-      if (engine.getState().tracks.length > 0) rehearsalOpen = true;
-      return;
-    }
-    engine.cancelRecording();
-    engine.clearTracks();
-    scoreRenderGeneration += 1;
-    renderedScoreKey = "";
-    scoreTimeline = undefined;
-    sharedGeneratedScoreConfigs = [];
-    generatedScoreConfigResolved = false;
-    engine.setMarkers([]);
-    engine.setLoop(null);
-    engine.setSpatialMode("stereo");
-    loopDraftStart = null;
     markMode = appLinkParams(page.url.hash).get("mark") === "1";
     if (markMode) rehearsalOpen = true;
-    latencyMs = undefined;
-
-    let loadedLocal:
-      Awaited<ReturnType<LocalTrackStore["loadSong"]>> | undefined;
-    try {
-      loadedLocal = await getTrackStore().loadSong(
-        requestedLibrary,
-        requestedPath,
-      );
-      if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
-      latencyMs = loadedLocal.latencyMs;
-      engine.setSpatialMode(loadedLocal.spatialMode);
-    } catch {
-      // Local tracks are optional; keep song view working even if IDB fails
-    }
-
-    if (
-      loadedLocal &&
-      (loadedLocal.tracks.length > 0 ||
-        loadedLocal.generatedTracks.length > 0 ||
-        loadedLocal.markers.length > 0)
-    ) {
-      sharedGeneratedScoreConfigs = loadedLocal.generatedTracks;
-      generatedScoreConfigResolved = true;
-      engine.setMarkers(loadedLocal.markers);
-      if (loadedLocal.tracks.length > 0) rehearsalOpen = true;
-      for (const item of loadedLocal.tracks) {
-        if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
-        await engine.loadTrack(item.config, item.blob);
-      }
-      return;
-    }
-
-    try {
-      const shared = await loadSharedArrangement(
-        requestedLibrary,
-        requestedPath,
-      );
-      if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
-      generatedScoreConfigResolved = true;
-      if (!shared) return;
-      sharedGeneratedScoreConfigs = shared.generatedTracks;
-      engine.setMarkers(shared.markers);
-      if (shared.tracks.length > 0) rehearsalOpen = true;
-      const cache = getLfsCache();
-      for (const item of shared.tracks) {
-        if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
-        try {
-          const blob = await fetchSharedTrackBlob(
-            requestedLibrary,
-            item.repoPath,
-            item.oid,
-            cache,
-          );
-          if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
-          await engine.loadTrack(item.config, blob);
-        } catch {
-          // Skip audio tracks that cannot be fetched offline
-        }
-      }
-    } catch {
-      if (generation === tracksLoadGeneration) {
-        generatedScoreConfigResolved = true;
-      }
-      // Shared tracks are optional; keep song view working offline
+    const result = await prepareSongArrangementPlayback({
+      library: requestedLibrary,
+      path: requestedPath,
+      title: song.title ?? requestedPath.split("/").at(-1) ?? requestedPath,
+      returnHref: song.returnHref,
+      getScore: async () => {
+        const loadedSource = (await song.waitForSource()) ?? song.source;
+        return {
+          source:
+            rehearsalOpen &&
+            song.library === requestedLibrary &&
+            song.path === requestedPath
+              ? loadedSource
+              : undefined,
+          audioTransposition: song.audioTransposition,
+        };
+      },
+      ...(force ? { force } : {}),
+    });
+    if (generation !== tracksLoadGeneration) return;
+    if (result === "started" || result === "attached") {
+      applyArrangementData(requestedLibrary, requestedPath);
+    } else if (result === "active-in-queue") {
+      generatedScoreConfigResolved = false;
+      if (playbackState.mt.tracks.length > 0) rehearsalOpen = true;
+    } else {
+      generatedScoreConfigResolved = false;
     }
   }
 
   function handlePlayPause() {
-    if (mtState.playing) engine.pause();
-    else void engine.play();
+    if (
+      playbackItemMatchesSong(playbackState.item, song.library, song.path) &&
+      !arrangementLoadIncomplete
+    ) {
+      playbackPlayPause();
+      return;
+    }
+    void preparePlayback({
+      force: true,
+      autoplay: true,
+      reload: arrangementLoadIncomplete,
+    });
   }
 
   function handleSeek(time: number) {
+    if (!playbackItemMatchesSong(playbackState.item, song.library, song.path)) {
+      return;
+    }
     engine.seek(time);
   }
 
   async function handleRecordStart() {
     if (!canRecord) return;
     rehearsalOpen = true;
+    if (!controlsArrangement()) {
+      const result = await preparePlayback({
+        force: true,
+        autoplay: false,
+        reload: arrangementLoadIncomplete,
+      });
+      if (result !== "started" && result !== "attached") return;
+    }
     const parsedTempo = Number(song.tempo);
     const bpm =
       Number.isFinite(parsedTempo) && parsedTempo >= 40 && parsedTempo <= 240
@@ -300,7 +346,7 @@ export function createRehearsal(song: RehearsalSong) {
 
   async function handleRecordStop() {
     const take = await engine.stopRecording();
-    if (!take) return;
+    if (!take || !controlsArrangement()) return;
     const config: TrackConfig = {
       id: newTrackId(),
       name: normalizeTrackName(
@@ -318,7 +364,9 @@ export function createRehearsal(song: RehearsalSong) {
       engine.removeTrack(config.id);
       return;
     }
-    await getTrackStore()
+    const data = currentSongArrangementPlaybackData(song.library, song.path);
+    if (data) data.trackBlobs[config.id] = take.blob;
+    await getSongArrangementTrackStore()
       .addTrack(song.library, song.path, config, take.blob)
       .catch(() => undefined);
   }
@@ -328,6 +376,9 @@ export function createRehearsal(song: RehearsalSong) {
   }
 
   function handleLoopClick() {
+    if (!playbackItemMatchesSong(playbackState.item, song.library, song.path)) {
+      return;
+    }
     if (mtState.loop?.enabled) {
       engine.setLoop(null);
       loopDraftStart = null;
@@ -348,13 +399,14 @@ export function createRehearsal(song: RehearsalSong) {
   }
 
   function handleSetSectionMarkerNow(sectionIndex: number) {
+    if (!controlsArrangement()) return;
     const next = upsertSectionMarker(
       mtState.markers,
       sectionIndex,
       mtState.currentTime,
     );
     engine.setMarkers(next);
-    void getTrackStore()
+    void getSongArrangementTrackStore()
       .saveMarkers(song.library, song.path, next)
       .catch(() => undefined);
   }
@@ -371,10 +423,12 @@ export function createRehearsal(song: RehearsalSong) {
   }
 
   function handleScorePositionSelect(position: AbcPlaybackPosition) {
-    if (!scoreTimeline) return;
-    const time = abcPlaybackTimeAtPosition(scoreTimeline, position);
+    if (!effectiveScoreTimeline) return;
+    const time = abcPlaybackTimeAtPosition(effectiveScoreTimeline, position);
     if (time === undefined) return;
-    const track = mtState.tracks.find((item) => item.generated === "abc-score");
+    const track = displayedState.tracks.find(
+      (item) => item.generated === "abc-score",
+    );
     engine.seek(time + (track?.offset ?? 0));
   }
 
@@ -383,15 +437,27 @@ export function createRehearsal(song: RehearsalSong) {
     handleSetSectionMarkerNow(nextUnmarkedSection.index);
   }
 
+  function nextSong() {
+    void playbackNextSong();
+  }
+
+  function previousSong() {
+    void playbackPreviousSong();
+  }
+
   function toggleRehearsal() {
     if (rehearsalOpen) {
       engine.cancelRecording();
-      engine.pause();
+      if (
+        playbackItemMatchesSong(playbackState.item, song.library, song.path)
+      ) {
+        engine.pause();
+      }
       markMode = false;
       rehearsalOpen = false;
     } else {
       rehearsalOpen = true;
-      void loadLocalTracks(song.library, song.path, true);
+      void loadLocalTracks(song.library, song.path);
     }
   }
 
@@ -407,16 +473,23 @@ export function createRehearsal(song: RehearsalSong) {
 
   function destroy() {
     if (mtState.recording || mtState.countingIn) engine.cancelRecording();
-    void trackStore?.close().catch(() => undefined);
-    void lfsCache?.close().catch(() => undefined);
   }
 
   return {
     get state() {
-      return mtState;
+      return displayedState;
     },
     get open() {
       return rehearsalOpen;
+    },
+    get playlistQueue() {
+      return playlistQueue;
+    },
+    get playlistLoop() {
+      return playbackState.playlistLoop;
+    },
+    get canStartPlayback() {
+      return canStartPlayback;
     },
     get followPlayback() {
       return followPlayback;
@@ -449,6 +522,9 @@ export function createRehearsal(song: RehearsalSong) {
     toggle: toggleRehearsal,
     load: loadLocalTracks,
     playPause: handlePlayPause,
+    nextSong,
+    previousSong,
+    togglePlaylistLoop,
     seek: handleSeek,
     recordStart: handleRecordStart,
     recordStop: handleRecordStop,
