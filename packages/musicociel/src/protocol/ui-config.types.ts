@@ -19,6 +19,8 @@ export interface UiFeatures {
 }
 
 export interface UiConfig {
+  /** Whether this app instance is served by the Musicociel server or as static files. */
+  deployment: "server" | "static";
   libraries: UiLibraries;
   features: UiFeatures;
 }

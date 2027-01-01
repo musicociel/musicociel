@@ -7,6 +7,7 @@
   import "../lib/app.css";
   import {
     APP_HEADER_CONTEXT,
+    isDisplayOutputRoute,
     isImmersiveRoute,
     type AppHeaderAction,
     type AppHeaderContext,
@@ -29,6 +30,7 @@
   import Button from "@musicociel/ui/Button.svelte";
   import IconButton from "@musicociel/ui/IconButton.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import ExperimentalWarningBanner from "#lib/ui/ExperimentalWarningBanner.svelte";
   import Alert from "@musicociel/ui/Alert.svelte";
   import ConfirmDialog from "@musicociel/ui/ConfirmDialog.svelte";
   import Menu from "@musicociel/ui/Menu.svelte";
@@ -66,7 +68,7 @@
       appLinkParams(page.url.hash).get("display") === "projector",
   );
   const hideGlobalToast = $derived(
-    projector || page.route.id === "/obs" || page.route.id === "/display",
+    projector || isDisplayOutputRoute(page.route.id),
   );
   const routeId = $derived(page.route.id ?? null);
   const immersivePage = $derived(isImmersiveRoute(routeId));
@@ -76,6 +78,7 @@
   const showBack = $derived(!isHome && Boolean(backFallback));
   const routeTitle = $derived.by(() => {
     if (isHome) return m.appName();
+    if (routeId === "/about") return m.aboutMusicociel();
     if (routeId === "/lib/[library]/edit/[...path]") return m.edit();
     if (routeId === "/lib/[library]/setlist/[...path]") return m.setlist();
     if (routeId === "/display-groups") return m.displayGroupsTitle();
@@ -90,10 +93,7 @@
       routeId === "/lib/[library]/setlist/[...path]",
   );
   const showLayoutGlobalSearch = $derived(
-    !ownsGlobalSearch &&
-      !projector &&
-      routeId !== "/obs" &&
-      routeId !== "/display",
+    !ownsGlobalSearch && !projector && !isDisplayOutputRoute(routeId),
   );
   beforeNavigate(({ willUnload, to }) => {
     if (updated.current && !willUnload && to?.url) {
@@ -103,11 +103,7 @@
   onMount(() => {
     let searchIndexFrame = window.requestAnimationFrame(() => {
       searchIndexFrame = window.requestAnimationFrame(() => {
-        if (
-          page.route.id !== "/obs" &&
-          page.route.id !== "/display" &&
-          !projector
-        )
+        if (!isDisplayOutputRoute(page.route.id) && !projector)
           void refreshGlobalSearchIndex();
       });
     });
@@ -222,6 +218,9 @@
   {@render children()}
 {:else if immersivePage}
   <div class="flex h-dvh flex-col overflow-hidden">
+    {#if !isDisplayOutputRoute(routeId)}
+      <ExperimentalWarningBanner />
+    {/if}
     <main id="main" class="min-h-0 flex-1 overflow-hidden">
       {@render children()}
     </main>
@@ -308,6 +307,7 @@
         onDownload={headerMenuActions.onDownload}
       />
     </PageHeader>
+    <ExperimentalWarningBanner />
     <main
       id="main"
       class="min-h-0 flex-1 overflow-auto overscroll-contain"

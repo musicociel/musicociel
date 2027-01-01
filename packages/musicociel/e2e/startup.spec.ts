@@ -27,6 +27,63 @@ test("a fresh server without libraries shows the empty admin state", async ({
   await expect(response.json()).resolves.toEqual([]);
 });
 
+test("home welcomes newcomers and links to the public about page", async ({
+  emptyServer,
+  page,
+}) => {
+  await gotoApp(page, emptyServer.localUrl);
+  await expect(
+    page.getByRole("heading", { name: "Welcome to Musicociel", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Musician or not, organize lyrics, chords, scores/u),
+  ).toBeVisible();
+  await expect(page.getByText(/expect bugs/u)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .locator("#header-more-menu")
+    .getByRole("link", { name: "About Musicociel", exact: true })
+    .click();
+  await expectAppUrl(page, appUrl(emptyServer.localUrl, "/about"));
+
+  await expect(page.locator("#about-heading")).toBeVisible();
+  await expect(page.getByText(/easy to self-host/u)).toBeVisible();
+  await expect(
+    page.getByText(/musicians and non-musicians alike/u),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Hosting options", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/read-only snapshots/u)).toBeVisible();
+  await expect(
+    page.getByText(/shared editing and synchronization/u),
+  ).toBeVisible();
+  await expect(
+    page.getByText("This instance uses the Musicociel server.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Open app\.musicociel\.fr/u }),
+  ).toHaveAttribute("href", "https://app.musicociel.fr/");
+  await expect(page.getByText(/static public version/u)).toBeVisible();
+  await expect(page.getByText("0.0.0", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /View the source repository/u }),
+  ).toHaveAttribute("href", "https://github.com/musicociel/musicociel");
+  await expect(page.getByRole("link", { name: /MIT/u })).toHaveAttribute(
+    "href",
+    "https://github.com/musicociel/musicociel/blob/main/LICENSE",
+  );
+  await expect(
+    page.getByRole("link", { name: /^[0-9a-f]{10}/u }),
+  ).toHaveAttribute(
+    "href",
+    /github\.com\/musicociel\/musicociel\/commit\/[0-9a-f]+/u,
+  );
+});
+
 test("sessions disabled by ui.json are hidden and not fetched", async ({
   sessionsDisabledServer,
   page,

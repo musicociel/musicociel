@@ -23,7 +23,8 @@ export function structuralBackFallback(
   routeId: string | null,
   params: Record<string, string | undefined> | null,
 ): string | undefined {
-  if (routeId === "/display-groups") return resolve("/");
+  if (routeId === "/display-groups" || routeId === "/about")
+    return resolve("/");
   if (routeId === "/lib/[library]/[...folder]") {
     const library = params?.library ?? "";
     if (!library) return resolve("/");

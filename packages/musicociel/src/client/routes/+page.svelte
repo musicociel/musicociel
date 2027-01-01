@@ -13,6 +13,7 @@
   import { onMount } from "svelte";
   import {
     EllipsisVertical,
+    FileMusic,
     FilePlus,
     FileUp,
     FolderOpen,
@@ -618,6 +619,37 @@
 <div
   class="flex min-h-full flex-col gap-3 px-3 py-3 max-sm:px-1.5 md:gap-4 md:px-4 md:py-4"
 >
+  <section
+    class="rounded-xl border border-brand-200 bg-gradient-to-r from-white via-brand-50 to-indigo-50 px-3 py-2.5 shadow-sm dark:border-brand-900 dark:from-neutral-900 dark:via-brand-950/70 dark:to-indigo-950/70 sm:px-4"
+    aria-labelledby="welcome-heading"
+  >
+    <div class="flex items-center gap-3">
+      <div
+        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-800 max-sm:hidden dark:bg-brand-900 dark:text-brand-100"
+      >
+        <FileMusic size={22} strokeWidth={1.8} aria-hidden="true" />
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 id="welcome-heading" class="text-sm font-semibold tracking-tight">
+            {m.homeWelcomeTitle()}
+          </h2>
+          <a
+            class="text-xs font-semibold text-brand-800 hover:underline dark:text-brand-200"
+            href={resolve("/about")}
+          >
+            {m.aboutMusicociel()}
+          </a>
+        </div>
+        <p
+          class="mt-0.5 max-w-4xl text-sm leading-5 text-neutral-700 dark:text-neutral-200"
+        >
+          {m.homeWelcomeDescription()}
+        </p>
+      </div>
+    </div>
+  </section>
+
   <div class="flex min-w-0 flex-wrap items-center gap-2">
     {#if canStartAnySession}
       <Button

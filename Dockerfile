@@ -32,13 +32,15 @@ COPY messages ./messages
 COPY project.inlang ./project.inlang
 COPY packages ./packages
 
-RUN npm run build
+ARG MUSICOCIEL_VERSION=""
+ARG MUSICOCIEL_COMMIT=""
+RUN MUSICOCIEL_VERSION="${MUSICOCIEL_VERSION}" MUSICOCIEL_COMMIT="${MUSICOCIEL_COMMIT}" npm run build
 
-# Pack the publishable musicociel package and install only its runtime dependencies
+# Extract the publishable package and install only its runtime dependencies.
+# Keep complete package metadata for npm artifacts packed from /app.
 RUN mkdir -p /pack /app \
   && npm pack --workspace musicociel --pack-destination /pack \
   && tar -xzf /pack/musicociel-*.tgz --strip-components=1 -C /app \
-  && node -e "const fs = require('node:fs'); const pkg = JSON.parse(fs.readFileSync('/app/package.json', 'utf8')); delete pkg.devDependencies; fs.writeFileSync('/app/package.json', JSON.stringify(pkg, null, 2));" \
   && cd /app \
   && npm install --omit=dev --no-audit --no-fund \
   && rm -rf /pack

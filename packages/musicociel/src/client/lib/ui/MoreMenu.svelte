@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import {
@@ -6,6 +7,7 @@
     Download,
     EllipsisVertical,
     Headphones,
+    Info,
     Maximize,
     Minimize,
     Pencil,
@@ -388,6 +390,10 @@
       {/if}
     </div>
   {/if}
+  <a href={resolve("/about")} class={menuItemClass}>
+    <Info size={16} aria-hidden="true" />
+    {m.aboutMusicociel()}
+  </a>
   {#if fileActionLabel && onFileAction}
     <button
       type="button"

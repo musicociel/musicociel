@@ -22,6 +22,7 @@ export type {
 } from "./ui-config.types.js";
 
 export const STATIC_UI_CONFIG: UiConfig = {
+  deployment: "static",
   libraries: { index: "./publications.json", base: "./publications/" },
   features: {
     account: false,
@@ -57,6 +58,7 @@ export function mergeUiConfig(
   override: UiConfigOverride,
 ): UiConfig {
   return {
+    deployment: available.deployment,
     libraries: available.libraries,
     features: {
       account:
@@ -92,6 +94,7 @@ export function mergeStaticUiConfig(override: PublishUiOverride): UiConfig {
   )
     throw new Error("Static ui.json cannot enable server features.");
   return {
+    deployment: "static",
     libraries: {
       ...STATIC_UI_CONFIG.libraries,
       ...override.libraries,

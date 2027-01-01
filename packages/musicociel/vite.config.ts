@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
+import { musicocielViteDefines } from "./scripts/build-info.mjs";
 
 const staticAdapter = adapter({
   pages: "build/client",
@@ -30,6 +31,7 @@ const relativeHashAssetsAdapter = {
 };
 
 export default defineConfig({
+  define: musicocielViteDefines(),
   plugins: [
     paraglideVitePlugin({
       project: "../../project.inlang",

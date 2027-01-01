@@ -9,6 +9,7 @@ import {
 import { parsePublishUiOverride } from "../src/server/ui-yaml.js";
 
 const serverConfig: UiConfig = {
+  deployment: "server",
   libraries: { index: "/api/libraries", base: "/api/libraries/" },
   features: {
     account: true,
@@ -98,6 +99,7 @@ describe("ui configuration", () => {
       "libraries:\n  index: ./catalog.json\n  base: ./songs/\nfeatures:\n  browserLibraries: false\n",
     );
     expect(mergeStaticUiConfig(override)).toEqual({
+      deployment: "static",
       libraries: { index: "./catalog.json", base: "./songs/" },
       features: {
         account: false,

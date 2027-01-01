@@ -2122,6 +2122,7 @@ export async function startServer(
     if (url.pathname === "/ui.json" && req.method === "GET") {
       const uiConfig = mergeUiConfig(
         {
+          deployment: "server",
           libraries: {
             index: "/api/libraries",
             base: "/api/libraries/",

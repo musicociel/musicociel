@@ -93,6 +93,21 @@ test("published static site works under a subpath with hash routing and no serve
   try {
     await gotoApp(page, staticBaseUrl);
     await expect(page.locator("header h1")).toHaveText("Musicociel");
+
+    await gotoApp(page, `${staticBaseUrl}#/about`);
+    await expect(
+      page.getByText("This instance is statically hosted.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("This instance uses the Musicociel server.", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: /Open app\.musicociel\.fr/u }),
+    ).toBeVisible();
+
+    await gotoApp(page, staticBaseUrl);
     await page.getByRole("link", { name: "demo", exact: true }).click();
 
     await page

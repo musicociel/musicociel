@@ -27,11 +27,15 @@ export interface AppHeaderContext {
   setMenuActions(actions?: AppHeaderMenuActions): void;
 }
 
+export function isDisplayOutputRoute(routeId: string | null): boolean {
+  return (
+    routeId === "/obs" || routeId === "/display" || routeId === "/projector"
+  );
+}
+
 export function isImmersiveRoute(routeId: string | null): boolean {
   return (
-    routeId === "/obs" ||
-    routeId === "/display" ||
-    routeId === "/projector" ||
+    isDisplayOutputRoute(routeId) ||
     routeId?.startsWith("/session/[room]") === true ||
     routeId === "/lib/[library]/song/[...path]" ||
     routeId?.startsWith("/lib/[library]/setlist/[...path]") === true ||

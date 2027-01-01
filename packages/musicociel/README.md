@@ -68,5 +68,9 @@ For example, an editor using yaml-language-server can use:
 ```
 
 Releases are made manually with the GitHub Actions **Release** workflow using
-a semver version such as `0.1.0`. See the repository README for package and
-image publishing details.
+a semver version such as `0.1.0`. GitHub Pages and the coupled npm/Docker
+targets can be selected independently; the npm package and container image are
+always published together. The workflow builds the application once inside the
+container image, then uses that image to produce the npm package and static
+site. The semver git tag is created only when the npm/Docker target is
+selected.

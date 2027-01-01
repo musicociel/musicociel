@@ -2636,10 +2636,12 @@ describe("Musicociel server", () => {
     );
     expect(plainResponse.headers.get("cache-control")).toBe("no-store");
     const plainConfig = JSON.parse(await plainResponse.text()) as {
+      deployment: string;
       libraries: { index: string; base: string };
       features: { account: boolean; sessions: { urls: string[] } | false };
     };
     expect(plainConfig).toEqual({
+      deployment: "server",
       libraries: { index: "/api/libraries", base: "/api/libraries/" },
       features: {
         account: true,
@@ -2668,10 +2670,12 @@ describe("Musicociel server", () => {
       `http://127.0.0.1:${overridden.port}/ui.json`,
     );
     const overrideConfig = JSON.parse(await overrideResponse.text()) as {
+      deployment: string;
       libraries: { index: string; base: string };
       features: { account: boolean; sessions: false | { urls: string[] } };
     };
     expect(overrideConfig).toEqual({
+      deployment: "server",
       libraries: { index: "/api/libraries", base: "/api/libraries/" },
       features: {
         account: true,

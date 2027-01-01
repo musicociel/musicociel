@@ -28,7 +28,11 @@ async function tempDir(prefix = "musicociel-lfs-srv-"): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(
-    dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })),
+    dirs
+      .splice(0)
+      .map((d) =>
+        rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+      ),
   );
 });
 

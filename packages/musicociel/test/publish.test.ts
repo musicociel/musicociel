@@ -192,6 +192,7 @@ describe("static site publication", () => {
     expect(
       parseUiConfigJson(await readFile(join(outDir, "ui.json"), "utf8")),
     ).toEqual({
+      deployment: "static",
       libraries: { index: "./catalog.json", base: "./songs/" },
       features: {
         account: false,

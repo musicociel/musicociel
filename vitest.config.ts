@@ -1,7 +1,9 @@
 import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import { defineConfig } from "vitest/config";
+import { musicocielViteDefines } from "./packages/musicociel/scripts/build-info.mjs";
 
 export default defineConfig({
+  define: musicocielViteDefines(),
   plugins: [
     paraglideVitePlugin({
       project: "./project.inlang",

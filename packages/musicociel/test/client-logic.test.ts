@@ -30,7 +30,10 @@ import {
   parseObsOptions,
   parseProjectorSettings,
 } from "../src/client/lib/projector-options.js";
-import { isImmersiveRoute } from "../src/client/lib/app-header.js";
+import {
+  isDisplayOutputRoute,
+  isImmersiveRoute,
+} from "../src/client/lib/app-header.js";
 import {
   cacheOnlineSongContent,
   resolveSongContent,
@@ -171,6 +174,7 @@ describe("client helpers", () => {
     features: { account?: boolean; sessions?: false | { urls: string[] } } = {},
   ): string {
     return JSON.stringify({
+      deployment: features.account ? "server" : "static",
       libraries: { index, base },
       features: {
         account: features.account ?? false,
@@ -402,6 +406,7 @@ describe("client helpers", () => {
             }),
         ),
       ).resolves.toEqual({
+        deployment: "static",
         libraries: { index: "./catalog.json", base: "./songs/" },
         features: {
           account: false,
@@ -543,6 +548,15 @@ describe("client helpers", () => {
     expect(isImmersiveRoute("/lib/[library]/edit/[...path]")).toBe(true);
     expect(isImmersiveRoute("/lib/[library]/setlist/[...path]")).toBe(true);
     expect(isImmersiveRoute(null)).toBe(false);
+  });
+
+  it("recognizes display output routes that must stay free of app warnings", () => {
+    expect(isDisplayOutputRoute("/projector")).toBe(true);
+    expect(isDisplayOutputRoute("/obs")).toBe(true);
+    expect(isDisplayOutputRoute("/display")).toBe(true);
+    expect(isDisplayOutputRoute("/session/[room]")).toBe(false);
+    expect(isDisplayOutputRoute("/")).toBe(false);
+    expect(isDisplayOutputRoute(null)).toBe(false);
   });
 
   it("keeps the editor save disabled until its source has loaded", () => {
