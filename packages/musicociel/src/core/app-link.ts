@@ -11,9 +11,11 @@ export function appLink(
 }
 
 export function appLinkParams(hash: string): URLSearchParams {
-  const paramsStart = hash.indexOf("#", 1);
+  const fragment = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!fragment.startsWith("/")) return new URLSearchParams(fragment);
+  const paramsStart = fragment.indexOf("#");
   return new URLSearchParams(
-    paramsStart === -1 ? "" : hash.slice(paramsStart + 1),
+    paramsStart === -1 ? "" : fragment.slice(paramsStart + 1),
   );
 }
 
@@ -22,11 +24,18 @@ export function setAppLinkParam(
   name: string,
   value: string | undefined,
 ): string {
-  const paramsStart = hash.indexOf("#", 1);
-  const route = paramsStart === -1 ? hash : hash.slice(0, paramsStart);
+  const fragment = hash.startsWith("#") ? hash.slice(1) : hash;
+  const hashRouter = fragment.startsWith("/");
+  const paramsStart = hashRouter ? fragment.indexOf("#") : -1;
+  const route = hashRouter
+    ? paramsStart === -1
+      ? hash
+      : hash.slice(0, paramsStart + 1)
+    : "";
   const params = appLinkParams(hash);
   if (value === undefined) params.delete(name);
   else params.set(name, value);
   const query = params.toString();
-  return query ? `${route}#${query}` : route;
+  if (!query) return route;
+  return hashRouter ? `${route}#${query}` : `#${query}`;
 }

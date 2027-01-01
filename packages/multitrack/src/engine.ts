@@ -476,6 +476,11 @@ export class MultitrackEngine {
     this.emit();
   }
 
+  async unlockAudio(): Promise<void> {
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended") await ctx.resume();
+  }
+
   async play(fromTime?: number): Promise<void> {
     this.stopPreview();
     const ctx = this.ensureContext();

@@ -577,5 +577,16 @@
   "gitUrl": "URL git",
   "song": "Chant",
   "newSongInLibrary": "Nouveau chant dans {name}",
-  "newSetlistInLibrary": "Nouvelle liste dans {name}"
+  "newSetlistInLibrary": "Nouvelle liste dans {name}",
+  "playPlaylist": "Lire la liste",
+  "playFromHere": "Lire depuis ici",
+  "playlistVoices": "Voix de la liste",
+  "allVoices": "Toutes les voix",
+  "myVoiceOnly": "Ma voix seule",
+  "withoutMyVoice": "Sans ma voix",
+  "myVoice": "Ma voix",
+  "noPlaylistVoices": "Aucune voix de liste trouvée pour l’instant",
+  "returnToPlayback": "Revenir à la lecture",
+  "stopPlayback": "Arrêter la lecture",
+  "playlistSkippedSongs": "Chants indisponibles ignorés : {count}"
 }

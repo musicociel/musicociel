@@ -102,7 +102,7 @@ test("plays a generated ABC score track with score cursor and click-to-seek", as
     .getByRole("link", { name: "Close Mixer & tracks", exact: true })
     .click();
   await expectAppUrl(page, /\/lib\/e2e\/song\/multi-tune\.abc$/u);
-  await page.getByRole("button", { name: "Rehearsal", exact: true }).click();
+  await expect(bar).toBeVisible();
   await expect(seek).toBeEnabled({ timeout: 20_000 });
 
   await seek.evaluate((input: HTMLInputElement) => {

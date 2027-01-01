@@ -45,6 +45,7 @@
     emptyText?: string;
     onSelect: (id: string, index: number) => void;
     onMakeCurrent?: (id: string, index: number) => void;
+    onPlayFromHere?: (id: string, index: number) => void;
     onEditOptions?: (id: string, index: number) => void;
     onEditInline?: (id: string, index: number) => void;
     onConvertToInline?: (id: string, index: number) => void;
@@ -63,6 +64,7 @@
     emptyText,
     onSelect,
     onMakeCurrent,
+    onPlayFromHere,
     onEditOptions,
     onEditInline,
     onConvertToInline,
@@ -293,7 +295,7 @@
             ></span>
           {/if}
 
-          {#if (item.canMakeCurrent && onMakeCurrent) || canEdit}
+          {#if (item.canMakeCurrent && onMakeCurrent) || onPlayFromHere || canEdit}
             <div class="hidden shrink-0 items-center gap-1 md:flex">
               {#if item.canMakeCurrent && onMakeCurrent}
                 <IconButton
@@ -301,6 +303,14 @@
                   label={m.makeCurrent()}
                   {disabled}
                   onclick={() => onMakeCurrent(item.id, index)}
+                />
+              {/if}
+              {#if onPlayFromHere}
+                <IconButton
+                  icon={CirclePlay}
+                  label={m.playFromHere()}
+                  {disabled}
+                  onclick={() => onPlayFromHere(item.id, index)}
                 />
               {/if}
               {#if canEdit && item.isInline && onEditInline}
@@ -375,6 +385,20 @@
                   >
                     <CirclePlay size={18} aria-hidden="true" />
                     <span>{m.makeCurrent()}</span>
+                  </button>
+                {/if}
+                {#if onPlayFromHere}
+                  <button
+                    type="button"
+                    class="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm text-neutral-800 hover:bg-neutral-100 disabled:opacity-45 dark:text-neutral-100 dark:hover:bg-neutral-800"
+                    {disabled}
+                    onclick={() => {
+                      closeMenu(index);
+                      onPlayFromHere(item.id, index);
+                    }}
+                  >
+                    <CirclePlay size={18} aria-hidden="true" />
+                    <span>{m.playFromHere()}</span>
                   </button>
                 {/if}
                 {#if canEdit && item.isInline && onEditInline}

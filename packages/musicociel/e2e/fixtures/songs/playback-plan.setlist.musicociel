@@ -1,0 +1,10 @@
+format: musicociel/1
+type: setlist
+title: Playback playlist
+entries:
+  - id: first
+    extends: playlist-one.abc
+  - id: invalid
+    extends: playlist-invalid.cho
+  - id: second
+    extends: playlist-two.abc

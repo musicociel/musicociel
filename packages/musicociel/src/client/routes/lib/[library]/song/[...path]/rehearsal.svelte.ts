@@ -3,7 +3,6 @@ import { sections } from "@musicociel/chordpro";
 import type { ChordProSong } from "@musicociel/chordpro";
 import {
   markerTimeForSection,
-  MultitrackEngine,
   newTrackId,
   normalizeTrackName,
   upsertSectionMarker,
@@ -31,6 +30,13 @@ import {
   loadSharedArrangement,
 } from "#lib/shared-tracks";
 import { sectionLabel } from "#lib/section-label";
+import {
+  adoptStandalonePlayback,
+  getPlaybackEngine,
+  playbackState,
+  setStandaloneScorePlayback,
+  standalonePlaybackKey,
+} from "#lib/playback-controller.svelte.js";
 
 export interface RehearsalSong {
   readonly library: string;
@@ -38,10 +44,12 @@ export interface RehearsalSong {
   readonly source: ChordProSong | undefined;
   readonly tempo: unknown;
   readonly audioTransposition: number;
+  readonly title: string | undefined;
+  readonly returnHref: string;
 }
 
 export function createRehearsal(song: RehearsalSong) {
-  const engine = new MultitrackEngine();
+  const engine = getPlaybackEngine();
   let trackStore: LocalTrackStore | undefined;
   let lfsCache: LfsBlobCache | undefined;
   let mtState = $state<MultitrackState>(engine.getState());
@@ -102,6 +110,16 @@ export function createRehearsal(song: RehearsalSong) {
     }
     const key = `${audioTransposition}\n${abcSource}`;
     if (key === renderedScoreKey && scoreTimeline) return;
+    const ownerKey = standalonePlaybackKey(song.library, song.path);
+    if (
+      playbackState.item?.key === ownerKey &&
+      playbackState.scoreKey === key &&
+      playbackState.scoreTimeline
+    ) {
+      renderedScoreKey = key;
+      scoreTimeline = playbackState.scoreTimeline;
+      return;
+    }
 
     const generation = ++scoreRenderGeneration;
     const controller = new AbortController();
@@ -116,6 +134,7 @@ export function createRehearsal(song: RehearsalSong) {
         if (generation !== scoreRenderGeneration) return;
         renderedScoreKey = key;
         scoreTimeline = timeline;
+        setStandaloneScorePlayback(ownerKey, key, timeline);
       })
       .catch((cause) => {
         if (generation !== scoreRenderGeneration) return;
@@ -143,8 +162,33 @@ export function createRehearsal(song: RehearsalSong) {
   async function loadLocalTracks(
     requestedLibrary: string,
     requestedPath: string,
+    force = false,
   ) {
+    const ownerKey = standalonePlaybackKey(requestedLibrary, requestedPath);
+    const wasCurrent = playbackState.item?.key === ownerKey;
+    if (
+      !adoptStandalonePlayback(
+        {
+          key: ownerKey,
+          title: song.title ?? requestedPath.split("/").at(-1) ?? requestedPath,
+          returnHref: song.returnHref,
+        },
+        { force },
+      )
+    ) {
+      return;
+    }
     const generation = ++tracksLoadGeneration;
+    const ownsPlayback = () => playbackState.item?.key === ownerKey;
+    if (wasCurrent && !force && engine.getState().tracks.length > 0) {
+      sharedGeneratedScoreConfigs = engine
+        .getState()
+        .tracks.filter((track) => track.generated === "abc-score")
+        .map((track) => ({ ...track }));
+      generatedScoreConfigResolved = true;
+      if (engine.getState().tracks.length > 0) rehearsalOpen = true;
+      return;
+    }
     engine.cancelRecording();
     engine.clearTracks();
     scoreRenderGeneration += 1;
@@ -167,7 +211,7 @@ export function createRehearsal(song: RehearsalSong) {
         requestedLibrary,
         requestedPath,
       );
-      if (generation !== tracksLoadGeneration) return;
+      if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
       latencyMs = loadedLocal.latencyMs;
       engine.setSpatialMode(loadedLocal.spatialMode);
     } catch {
@@ -185,7 +229,7 @@ export function createRehearsal(song: RehearsalSong) {
       engine.setMarkers(loadedLocal.markers);
       if (loadedLocal.tracks.length > 0) rehearsalOpen = true;
       for (const item of loadedLocal.tracks) {
-        if (generation !== tracksLoadGeneration) return;
+        if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
         await engine.loadTrack(item.config, item.blob);
       }
       return;
@@ -196,7 +240,7 @@ export function createRehearsal(song: RehearsalSong) {
         requestedLibrary,
         requestedPath,
       );
-      if (generation !== tracksLoadGeneration) return;
+      if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
       generatedScoreConfigResolved = true;
       if (!shared) return;
       sharedGeneratedScoreConfigs = shared.generatedTracks;
@@ -204,7 +248,7 @@ export function createRehearsal(song: RehearsalSong) {
       if (shared.tracks.length > 0) rehearsalOpen = true;
       const cache = getLfsCache();
       for (const item of shared.tracks) {
-        if (generation !== tracksLoadGeneration) return;
+        if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
         try {
           const blob = await fetchSharedTrackBlob(
             requestedLibrary,
@@ -212,7 +256,7 @@ export function createRehearsal(song: RehearsalSong) {
             item.oid,
             cache,
           );
-          if (generation !== tracksLoadGeneration) return;
+          if (generation !== tracksLoadGeneration || !ownsPlayback()) return;
           await engine.loadTrack(item.config, blob);
         } catch {
           // Skip audio tracks that cannot be fetched offline
@@ -347,6 +391,7 @@ export function createRehearsal(song: RehearsalSong) {
       rehearsalOpen = false;
     } else {
       rehearsalOpen = true;
+      void loadLocalTracks(song.library, song.path, true);
     }
   }
 
@@ -361,7 +406,7 @@ export function createRehearsal(song: RehearsalSong) {
   }
 
   function destroy() {
-    engine.dispose();
+    if (mtState.recording || mtState.countingIn) engine.cancelRecording();
     void trackStore?.close().catch(() => undefined);
     void lfsCache?.close().catch(() => undefined);
   }

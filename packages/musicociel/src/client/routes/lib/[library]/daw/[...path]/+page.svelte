@@ -46,6 +46,7 @@
   import { repositories } from "#lib/repositories";
   import { LocalTrackStore } from "#lib/local-tracks";
   import * as m from "#lib/paraglide/messages.js";
+  import { stopGlobalPlayback } from "#lib/playback-controller.svelte.js";
   import RehearsalDrawer, {
     type AudioInputOption,
     type SectionItem,
@@ -395,6 +396,7 @@
     if (mtState.playing) {
       engine.pause();
     } else {
+      stopGlobalPlayback();
       void engine.play().catch(() => {
         rehearsalError = m.audioDecodeError();
       });
@@ -423,6 +425,7 @@
       Number.isFinite(parsedTempo) && parsedTempo >= 40 && parsedTempo <= 240
         ? parsedTempo
         : 100;
+    stopGlobalPlayback();
     try {
       await engine.startRecording({
         ...(selectedDeviceId ? { deviceId: selectedDeviceId } : {}),

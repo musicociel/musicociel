@@ -5,7 +5,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { Headphones, Settings2, X } from "@lucide/svelte";
   import { metadata } from "@musicociel/chordpro";
   import type { ChordProSong, SongMetadata } from "@musicociel/chordpro";
@@ -108,6 +108,9 @@
   const mixerHref = $derived(
     resolve("/lib/[library]/daw/[...path]", { library, path }),
   );
+  const songHref = $derived(
+    resolve("/lib/[library]/song/[...path]", { library, path }),
+  );
   const editHref = $derived(
     resolve("/lib/[library]/edit/[...path]", { library, path }),
   );
@@ -131,6 +134,12 @@
     },
     get audioTransposition() {
       return audioTransposition;
+    },
+    get title() {
+      return songMetadata.title;
+    },
+    get returnHref() {
+      return songHref;
     },
   });
   let lastFollowedSection: number | undefined;
@@ -429,7 +438,7 @@
     const requestedPath = path;
     if (!requestedLibrary || !requestedPath) return;
     void load(requestedLibrary, requestedPath);
-    void rehearsal.load(requestedLibrary, requestedPath);
+    untrack(() => void rehearsal.load(requestedLibrary, requestedPath));
     return () => loadController?.abort();
   });
 </script>
@@ -441,7 +450,7 @@
 <svelte:window onkeydown={handleSongPageKeyboard} />
 
 <div
-  class="flex h-dvh min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+  class="flex h-full min-h-0 flex-col overflow-hidden bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
 >
   <a class="skip-link" href="#song-content">{m.skipToContent()}</a>
   <PageHeader

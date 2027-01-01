@@ -7,6 +7,7 @@
     ListMusic,
   } from "@lucide/svelte";
   import type { ChordProSong } from "@musicociel/chordpro";
+  import type { AbcScoreMusicPosition } from "../../../../../../core/abc-score-sync.js";
   import {
     notationForChordNameStyle,
     type ChordNameStyle,
@@ -30,6 +31,9 @@
     page: number;
     pageCount: number;
     onPageCount: (count: number) => void;
+    scorePositions?: AbcScoreMusicPosition[];
+    followScorePosition?: boolean;
+    onSelectScorePosition?: (position: AbcScoreMusicPosition) => void;
     entryIndex: number;
     entryCount: number;
     onStepSong: (direction: 1 | -1) => void;
@@ -52,6 +56,9 @@
     page,
     pageCount,
     onPageCount,
+    scorePositions = [],
+    followScorePosition = false,
+    onSelectScorePosition,
     entryIndex,
     entryCount,
     onStepSong,
@@ -88,6 +95,9 @@
         {scoreZoom}
         {page}
         {onPageCount}
+        {scorePositions}
+        {followScorePosition}
+        {onSelectScorePosition}
       />
     {:else if error}
       <p class="p-6 text-center text-sm text-red-700 dark:text-red-300">

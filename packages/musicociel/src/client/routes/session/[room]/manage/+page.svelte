@@ -24,7 +24,7 @@
 </svelte:head>
 
 <div
-  class="flex h-dvh min-h-0 flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+  class="flex h-full min-h-0 flex-col bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
 >
   <PageHeader>
     <h1 class="min-w-0 flex-1 truncate text-sm font-semibold md:text-base">

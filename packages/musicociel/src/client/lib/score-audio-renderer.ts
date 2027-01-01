@@ -2,6 +2,8 @@ import soundFontUrl from "generaluser/GeneralUser.sf2?url";
 import { scoreRenderingAbortError } from "./score-audio-errors.js";
 import type { PositionedMidiPart } from "./score-audio-render-core.js";
 
+export const scoreAudioRendererKey = soundFontUrl;
+
 export interface RenderedScoreAudioData {
   sampleRate: number;
   channels: Float32Array<ArrayBuffer>[];

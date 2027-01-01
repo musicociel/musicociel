@@ -35,6 +35,13 @@ describe("application links", () => {
     expect(appLinkParams("#/join").toString()).toBe("");
   });
 
+  it("also parses plain parameter hashes used by nested application routes", () => {
+    expect(appLinkParams("#song=abc&follow=1").get("song")).toBe("abc");
+    expect(setAppLinkParam("#song=abc", "follow", "1")).toBe(
+      "#song=abc&follow=1",
+    );
+  });
+
   it("sets, replaces, and removes hash parameters without losing the route", () => {
     expect(setAppLinkParam("#/join", "metadata", "1")).toBe(
       "#/join#metadata=1",

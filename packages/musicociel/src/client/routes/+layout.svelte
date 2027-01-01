@@ -24,6 +24,7 @@
   import GlobalSearch from "#lib/GlobalSearch.svelte";
   import { refreshGlobalSearchIndex } from "#lib/global-search-index.svelte";
   import CurrentSessionToast from "#lib/CurrentSessionToast.svelte";
+  import GlobalPlaybackMiniPlayer from "#lib/GlobalPlaybackMiniPlayer.svelte";
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
   import IconButton from "@musicociel/ui/IconButton.svelte";
@@ -220,9 +221,12 @@
 {#if projector}
   {@render children()}
 {:else if immersivePage}
-  <main id="main" class="h-dvh min-h-0 overflow-hidden">
-    {@render children()}
-  </main>
+  <div class="flex h-dvh flex-col overflow-hidden">
+    <main id="main" class="min-h-0 flex-1 overflow-hidden">
+      {@render children()}
+    </main>
+    <GlobalPlaybackMiniPlayer />
+  </div>
 {:else}
   <a class="skip-link" href="#main">{m.skipToContent()}</a>
   <div
@@ -311,6 +315,7 @@
     >
       {@render children()}
     </main>
+    <GlobalPlaybackMiniPlayer />
   </div>
 {/if}
 

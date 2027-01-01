@@ -577,5 +577,16 @@
   "gitUrl": "Git URL",
   "song": "Song",
   "newSongInLibrary": "New song in {name}",
-  "newSetlistInLibrary": "New setlist in {name}"
+  "newSetlistInLibrary": "New setlist in {name}",
+  "playPlaylist": "Play playlist",
+  "playFromHere": "Play from here",
+  "playlistVoices": "Playlist voices",
+  "allVoices": "All voices",
+  "myVoiceOnly": "My voice only",
+  "withoutMyVoice": "Without my voice",
+  "myVoice": "My voice",
+  "noPlaylistVoices": "No playlist voices found yet",
+  "returnToPlayback": "Return to playback",
+  "stopPlayback": "Stop playback",
+  "playlistSkippedSongs": "Skipped unavailable songs: {count}"
 }

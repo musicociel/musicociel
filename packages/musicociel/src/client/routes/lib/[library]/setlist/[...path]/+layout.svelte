@@ -25,6 +25,7 @@
   import { installUnsavedGuard } from "../../../../unsaved-guard.js";
   import {
     Check,
+    CirclePlay,
     ListMusic,
     Pencil,
     Play,
@@ -33,6 +34,12 @@
     X,
   } from "@lucide/svelte";
   import { metadata, type ChordProSong } from "@musicociel/chordpro";
+  import {
+    abcPlaybackPositionsAt,
+    abcPlaybackTimeAtPosition,
+    type AbcPlaybackPosition,
+  } from "../../../../../../core/abc-playback.js";
+  import { setAppLinkParam } from "../../../../../../core/app-link.js";
   import {
     resolveSetlistReference,
     type InlineLeadsheet,
@@ -50,7 +57,13 @@
     type ApiConfig,
     appLinkParams,
   } from "#lib/api";
+  import { abcAudioTransposition } from "#lib/abc";
   import { capoFromInput } from "#lib/capo";
+  import {
+    playbackSeek,
+    playbackState,
+    startPlaylistPlayback,
+  } from "#lib/playback-controller.svelte.js";
   import {
     buildSetlistEntryForSong,
     clearCurrentSetlist,
@@ -190,13 +203,18 @@
   let scoreZoom = $state(SCORE_ZOOM_DEFAULT);
   let songPage = $state(0);
   let songPageCount = $state(1);
+  let followPlaybackInSetlist = $state(false);
+  let pendingSongHash = $state<string | undefined>(undefined);
 
   // Loaded songs cache (keyed by entry source signature)
   let loadedSongs = new SvelteMap<
     string,
     { sourceKey: string; song: ChordProSong; text: string }
   >();
-  let loadingSongIds = new SvelteMap<string, string>();
+  let loadingSongIds = new SvelteMap<
+    string,
+    { key: string; promise: Promise<void> }
+  >();
   let songLoadError = $state("");
 
   // Touch swipe for song view
@@ -363,6 +381,78 @@
     });
   });
 
+  const playlistId = $derived(`${library}\0${routePath}`);
+  const activePlaybackPositions = $derived.by<AbcPlaybackPosition[]>(() => {
+    const item = playbackState.item;
+    const timeline = playbackState.scoreTimeline;
+    if (
+      item?.kind !== "playlist-entry" ||
+      item.playlistId !== playlistId ||
+      item.entryId !== activeEntryId ||
+      !timeline
+    ) {
+      return [];
+    }
+    const track = playbackState.mt.tracks.find(
+      (entry) => entry.generated === "abc-score",
+    );
+    if (!track?.loaded) return [];
+    const scoreTime = playbackState.mt.currentTime - track.offset;
+    if (scoreTime < 0) return [];
+    return abcPlaybackPositionsAt(timeline, scoreTime);
+  });
+
+  function entryPlaybackHref(entryId: string, follow = false): string {
+    const base = resolve("/lib/[library]/setlist/[...path]", {
+      library,
+      path: routePath,
+    });
+    const linked = setAppLinkParam(base, "song", entryId);
+    return follow ? setAppLinkParam(linked, "follow", "1") : linked;
+  }
+
+  function playlistPlaybackEntries() {
+    return setlist.entries.map((entry) => ({
+      entryId: entry.id,
+      title: entryTitle(entry),
+      returnHref: entryPlaybackHref(entry.id, true),
+      loadSong: async () => {
+        await ensureEntryLoaded(entry);
+        const loaded = loadedSongs.get(entry.id);
+        if (!loaded) throw new Error("Playlist song is unavailable");
+        const meta = metadata(loaded.song);
+        return {
+          song: loaded.song,
+          audioTransposition: abcAudioTransposition(meta.key, entry.key, 0),
+          title: meta.title || entryTitle(entry),
+        };
+      },
+    }));
+  }
+
+  function playPlaylist(startIndex = 0): void {
+    if (!setlist.entries.length || parseError) return;
+    void startPlaylistPlayback({
+      playlistId,
+      playlistTitle: setlist.title || routePath,
+      entries: playlistPlaybackEntries(),
+      startIndex,
+    }).catch((cause) => {
+      console.error("Playlist playback failed", cause);
+    });
+  }
+
+  function handleSelectPlaybackPosition(position: AbcPlaybackPosition): void {
+    const timeline = playbackState.scoreTimeline;
+    if (!timeline) return;
+    const time = abcPlaybackTimeAtPosition(timeline, position);
+    if (time === undefined) return;
+    const track = playbackState.mt.tracks.find(
+      (entry) => entry.generated === "abc-score",
+    );
+    playbackSeek(time + (track?.offset ?? 0));
+  }
+
   const optionsEntry = $derived(
     optionsEntryId
       ? setlist.entries.find((entry) => entry.id === optionsEntryId)
@@ -457,32 +547,38 @@
       return;
     }
     if (!entry.extends) return;
-    if (loadingSongIds.get(entry.id) === key) return;
-    loadingSongIds.set(entry.id, key);
-    try {
-      const target = resolveSetlistReference(
-        library,
-        referencePath,
-        entry.extends,
-      );
-      await repositories.init();
-      const targetBackend = await repositories.get(target.library);
-      if (!targetBackend)
-        throw new Error(`Library not found: ${target.library}`);
-      const text = await targetBackend.readText(target.path);
-      const parsed = parseSongOrEmpty(target.path, text);
-      loadedSongs.set(entry.id, {
-        sourceKey: key,
-        song: parsed.song,
-        text,
-      });
-    } catch {
-      if (activeEntryId === entry.id) songLoadError = m.error();
-    } finally {
-      if (loadingSongIds.get(entry.id) === key) {
-        loadingSongIds.delete(entry.id);
+    const entrySourcePath = entry.extends;
+    const existingLoad = loadingSongIds.get(entry.id);
+    if (existingLoad?.key === key) return existingLoad.promise;
+    const pending = { key, promise: Promise.resolve() };
+    loadingSongIds.set(entry.id, pending);
+    pending.promise = (async () => {
+      try {
+        const target = resolveSetlistReference(
+          library,
+          referencePath,
+          entrySourcePath,
+        );
+        await repositories.init();
+        const targetBackend = await repositories.get(target.library);
+        if (!targetBackend)
+          throw new Error(`Library not found: ${target.library}`);
+        const text = await targetBackend.readText(target.path);
+        const parsed = parseSongOrEmpty(target.path, text);
+        loadedSongs.set(entry.id, {
+          sourceKey: key,
+          song: parsed.song,
+          text,
+        });
+      } catch {
+        if (activeEntryId === entry.id) songLoadError = m.error();
+      } finally {
+        if (loadingSongIds.get(entry.id) === pending) {
+          loadingSongIds.delete(entry.id);
+        }
       }
-    }
+    })();
+    return pending.promise;
   }
 
   function currentDraftOwner(): string {
@@ -867,7 +963,32 @@
     applySource(renameSetlist(source, trimmed));
   }
 
-  async function openSongInShell(id: string) {
+  function navigateHash(href: string, replaceState = false): void {
+    if (href === page.url.hash) return;
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- href is already resolved by the owning route
+    void goto(href, { replaceState });
+  }
+
+  function updateSongHash(id: string, clearFollow = false): void {
+    pendingSongHash = id;
+    const base = clearFollow
+      ? setAppLinkParam(page.url.hash, "follow", undefined)
+      : page.url.hash;
+    navigateHash(setAppLinkParam(base, "song", id));
+  }
+
+  function showList(): void {
+    followPlaybackInSetlist = false;
+    viewMode = "list";
+    const withoutSong = setAppLinkParam(page.url.hash, "song", undefined);
+    navigateHash(setAppLinkParam(withoutSong, "follow", undefined), true);
+  }
+
+  async function openSongInShell(
+    id: string,
+    updateHash = true,
+    clearFollow = false,
+  ) {
     const entry = setlist.entries.find((item) => item.id === id);
     if (!entry) return;
     activeEntryId = id;
@@ -875,6 +996,8 @@
     songPage = 0;
     songLoadError = "";
     transpose = 0;
+    if (clearFollow) followPlaybackInSetlist = false;
+    if (updateHash) updateSongHash(id, clearFollow);
     await ensureEntryLoaded(entry);
     const loaded = loadedSongs.get(entry.id);
     const meta = loaded ? metadata(loaded.song) : undefined;
@@ -884,7 +1007,7 @@
   function stepSong(direction: -1 | 1) {
     if (activeEntryIndex < 0) return;
     const target = setlist.entries[activeEntryIndex + direction];
-    if (target) void openSongInShell(target.id);
+    if (target) void openSongInShell(target.id, true, true);
   }
 
   function changeSongPage(delta: number) {
@@ -985,6 +1108,42 @@
     if (activeEntry) void ensureEntryLoaded(activeEntry);
   });
 
+  // Deep-link songs through the hash while preserving the list as the default view.
+  $effect(() => {
+    const params = appLinkParams(page.url.hash);
+    const requested = params.get("song");
+    followPlaybackInSetlist =
+      Boolean(requested) && params.get("follow") === "1";
+    if (pendingSongHash) {
+      if (requested === pendingSongHash) pendingSongHash = undefined;
+      else return;
+    }
+    if (!requested) {
+      if (viewMode === "song") viewMode = "list";
+      return;
+    }
+    if (requested === activeEntryId && viewMode === "song") return;
+    if (setlist.entries.some((entry) => entry.id === requested)) {
+      void openSongInShell(requested, false);
+    }
+  });
+
+  // When explicitly following playlist playback, advance the visible song with the queue.
+  $effect(() => {
+    const item = playbackState.item;
+    if (
+      !followPlaybackInSetlist ||
+      item?.kind !== "playlist-entry" ||
+      item.playlistId !== playlistId ||
+      !item.entryId ||
+      item.entryId === activeEntryId ||
+      !setlist.entries.some((entry) => entry.id === item.entryId)
+    ) {
+      return;
+    }
+    void openSongInShell(item.entryId);
+  });
+
   onMount(() => {
     chordNames = storedChordNameStyle();
     displayMode = songDisplayModeFromStorage(
@@ -1025,7 +1184,7 @@
   {@render children()}
 {:else}
   <main
-    class="flex h-dvh min-h-0 flex-col overflow-hidden bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+    class="flex h-full min-h-0 flex-col overflow-hidden bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
   >
     <PageHeader
       class="!h-auto min-h-11 gap-2 px-2.5 py-2 sm:px-4"
@@ -1051,7 +1210,7 @@
           label={m.backToList()}
           title={m.backToList()}
           class="h-9 min-h-9 w-9 min-w-9 sm:h-10 sm:min-h-10 sm:w-10 sm:min-w-10"
-          onclick={() => (viewMode = "list")}
+          onclick={showList}
         />
         <IconButton
           icon={Settings2}
@@ -1191,11 +1350,15 @@
           page={songPage}
           pageCount={songPageCount}
           onPageCount={(count) => (songPageCount = count)}
+          scorePositions={activePlaybackPositions}
+          followScorePosition={followPlaybackInSetlist &&
+            playbackState.item?.entryId === activeEntryId}
+          onSelectScorePosition={handleSelectPlaybackPosition}
           entryIndex={activeEntryIndex}
           entryCount={setlist.entries.length}
           onStepSong={stepSong}
           onChangePage={changeSongPage}
-          onShowList={() => (viewMode = "list")}
+          onShowList={showList}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         />
@@ -1212,6 +1375,19 @@
           {parseError}
           {message}
         >
+          {#if !isNew}
+            <div class="flex">
+              <Button
+                variant="primary"
+                size="sm"
+                icon={CirclePlay}
+                disabled={!setlist.entries.length || Boolean(parseError)}
+                onclick={() => playPlaylist(0)}
+              >
+                {m.playPlaylist()}
+              </Button>
+            </div>
+          {/if}
           <SongListEditor
             items={listItems}
             {chordNames}
@@ -1219,7 +1395,8 @@
             disabled={Boolean(parseError)}
             menuIdPrefix="setlist-row-menu"
             emptyText={m.noSongsFound()}
-            onSelect={(id) => void openSongInShell(id)}
+            onSelect={(id) => void openSongInShell(id, true, true)}
+            onPlayFromHere={(_id, index) => playPlaylist(index)}
             onEditOptions={(id) => void openEntryOptions(id)}
             onEditInline={editInlineSong}
             onConvertToInline={(id) => void convertToInline(id)}

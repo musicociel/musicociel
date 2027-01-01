@@ -6,7 +6,16 @@ import type {
 import type { AbcPlaybackTimeline } from "../../core/abc-playback.js";
 import * as m from "./paraglide/messages.js";
 import { scoreRenderingAbortError } from "./score-audio-errors.js";
-import { renderScoreAudio } from "./score-audio-renderer.js";
+import {
+  cacheScoreAudio,
+  getCachedScoreAudio,
+  scoreAudioCacheKey,
+} from "./score-audio-cache.js";
+import {
+  renderScoreAudio,
+  scoreAudioRendererKey,
+  type RenderedScoreAudioData,
+} from "./score-audio-renderer.js";
 import {
   prepareScorePlayback,
   type PreparedScorePlayback,
@@ -68,6 +77,83 @@ async function installGeneratedScoreError(
   );
 }
 
+const scoreRenderSampleRate = 32_000;
+
+interface SharedScoreRender {
+  controller: AbortController;
+  consumers: number;
+  promise: Promise<RenderedScoreAudioData>;
+}
+
+const sharedScoreRenders = new Map<string, SharedScoreRender>();
+
+async function renderScoreAudioCached(
+  parts: PreparedScorePlayback["midiParts"],
+  signal?: AbortSignal,
+): Promise<RenderedScoreAudioData> {
+  const key = scoreAudioCacheKey(parts, {
+    sampleRate: scoreRenderSampleRate,
+    rendererKey: scoreAudioRendererKey,
+  });
+  const cached = await getCachedScoreAudio(key);
+  if (cached) return cached;
+  if (signal?.aborted) throw scoreRenderingAbortError();
+
+  let shared = sharedScoreRenders.get(key);
+  if (!shared) {
+    const controller = new AbortController();
+    const promise = renderScoreAudio(parts, {
+      sampleRate: scoreRenderSampleRate,
+      signal: controller.signal,
+    })
+      .then(async (audio) => {
+        await cacheScoreAudio(key, audio);
+        return audio;
+      })
+      .finally(() => {
+        sharedScoreRenders.delete(key);
+      });
+    shared = { controller, consumers: 0, promise };
+    sharedScoreRenders.set(key, shared);
+  }
+
+  const current = shared;
+  current.consumers += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    current.consumers -= 1;
+    if (current.consumers <= 0) current.controller.abort();
+  };
+
+  return new Promise<RenderedScoreAudioData>((resolve, reject) => {
+    const abort = () => {
+      release();
+      reject(scoreRenderingAbortError());
+    };
+    if (signal) {
+      if (signal.aborted) {
+        abort();
+        return;
+      }
+      signal.addEventListener("abort", abort, { once: true });
+    }
+    current.promise.then(
+      (audio) => {
+        signal?.removeEventListener("abort", abort);
+        release();
+        resolve(audio);
+      },
+      (cause) => {
+        signal?.removeEventListener("abort", abort);
+        release();
+        reject(cause);
+      },
+    );
+  });
+}
+
 async function renderVoiceParts(
   prepared: PreparedScorePlayback,
   voice: ScorePlaybackVoice,
@@ -78,27 +164,23 @@ async function renderVoiceParts(
   );
   if (!parts.length) throw new Error("ABC score has no playable notes");
   if (signal?.aborted) throw scoreRenderingAbortError();
-  return renderScoreAudio(parts, {
-    ...(signal ? { signal } : {}),
-  });
+  return renderScoreAudioCached(parts, signal);
 }
 
-export async function installGeneratedScoreTrack(
+export type GeneratedScoreVoiceConfigurator = (
+  voice: ScorePlaybackVoice,
+  config: TrackConfig,
+  voices: readonly ScorePlaybackVoice[],
+) => TrackConfig;
+
+export async function installPreparedGeneratedScoreTracks(
   engine: MultitrackEngine,
-  abcSource: string,
-  audioTransposition: number,
+  prepared: PreparedScorePlayback,
   signal?: AbortSignal,
   baseConfigs: readonly TrackConfig[] = [],
+  configureVoice?: GeneratedScoreVoiceConfigurator,
 ): Promise<AbcPlaybackTimeline> {
-  let prepared: PreparedScorePlayback;
-  try {
-    prepared = await prepareScorePlayback(abcSource, audioTransposition);
-  } catch (cause) {
-    await installGeneratedScoreError(engine, cause);
-    throw cause;
-  }
   if (signal?.aborted) throw scoreRenderingAbortError();
-
   const existingTracks = engine.getState().tracks;
   const keptIds = new Set(
     prepared.voices.map((voice) => generatedScoreTrackId(voice.index)),
@@ -110,8 +192,9 @@ export async function installGeneratedScoreTrack(
       const existing =
         existingTracks.find((track) => track.id === id) ??
         baseConfigs.find((track) => track.id === id);
+      const config = generatedScoreTrackConfig(voice, existing);
       return {
-        config: generatedScoreTrackConfig(voice, existing),
+        config: configureVoice?.(voice, config, prepared.voices) ?? config,
         audio: await renderVoiceParts(prepared, voice, signal),
       };
     }),
@@ -128,6 +211,39 @@ export async function installGeneratedScoreTrack(
     throw new Error(failed.error);
   }
   return prepared.timeline;
+}
+
+export async function prewarmPreparedScoreTracks(
+  prepared: PreparedScorePlayback,
+  signal?: AbortSignal,
+): Promise<void> {
+  await Promise.all(
+    prepared.voices.map((voice) => renderVoiceParts(prepared, voice, signal)),
+  );
+}
+
+export async function installGeneratedScoreTrack(
+  engine: MultitrackEngine,
+  abcSource: string,
+  audioTransposition: number,
+  signal?: AbortSignal,
+  baseConfigs: readonly TrackConfig[] = [],
+  configureVoice?: GeneratedScoreVoiceConfigurator,
+): Promise<AbcPlaybackTimeline> {
+  let prepared: PreparedScorePlayback;
+  try {
+    prepared = await prepareScorePlayback(abcSource, audioTransposition);
+  } catch (cause) {
+    await installGeneratedScoreError(engine, cause);
+    throw cause;
+  }
+  return installPreparedGeneratedScoreTracks(
+    engine,
+    prepared,
+    signal,
+    baseConfigs,
+    configureVoice,
+  );
 }
 
 export function removeGeneratedScoreTrack(engine: MultitrackEngine): void {

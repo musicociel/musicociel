@@ -1,0 +1,14 @@
+X:1
+T:Playlist Two
+C:E2E Ensemble
+M:4/4
+L:1/8
+Q:1/4=240
+K:D
+V:1 clef=treble name="Tenor"
+V:2 clef=bass name="Accompaniment"
+V:1
+D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 | D2 E2 F2 G2 | A4 |
+w:six seven eight nine ten six seven eight nine ten six seven eight nine ten six seven eight nine ten six seven eight nine ten six seven eight nine ten six seven eight nine ten six seven eight nine ten
+V:2
+D,4 A,4 | D,4 A,4 | D,4 A,4 | D,4 A,4 | D,4 A,4 | D,4 A,4 | D,4 A,4 | D,4 A,4 |
