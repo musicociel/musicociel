@@ -1,0 +1,21 @@
+# Internet-facing Musicociel configuration.
+# Copy to config.production.yml and replace the example values.
+
+publicUrl: "https://songs.example.org"
+
+# Required when the application is only reached through the trusted Traefik
+# container. Do not publish Musicociel port 8080 when this is enabled.
+trustProxy: true
+
+cookieSecretFile: "/run/secrets/cookie-secret"
+
+# Recommended for e-mail verification and password recovery. Also uncomment
+# the smtp-password secret in docker-compose.production.yml.
+# smtp:
+#   host: smtp.example.org
+#   port: 587
+#   secure: false
+#   requireTls: true
+#   user: musicociel
+#   passwordFile: "/run/secrets/smtp-password"
+#   from: "Musicociel <no-reply@example.org>"

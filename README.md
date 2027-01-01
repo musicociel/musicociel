@@ -24,5 +24,10 @@ as `https://music.example/#/join#i=…` and `https://music.example/#/login#reset
 The client reads page-relative `ui.json` for its library URLs and enabled
 features.
 
+For internet-facing production behind Traefik, including TLS, secrets, backups
+and upgrades, see [deploy/PRODUCTION.md](deploy/PRODUCTION.md). The
+[local-peer example](deploy/LOCAL_PEER.md) is an advanced failover setup, not
+the starting point for a single server.
+
 Each package has a short README with its public purpose and a minimal usage
 example.

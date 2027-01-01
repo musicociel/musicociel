@@ -1037,13 +1037,17 @@ export async function startServer(
   const oidc = createOidcManager(config.oidc ?? [], {
     signer: auth.cookieSigner,
   });
+  function forwardedProtoOf(req: IncomingMessage): string | undefined {
+    if (!config.trustProxy) return undefined;
+    const proto = req.headers["x-forwarded-proto"];
+    if (typeof proto !== "string") return undefined;
+    const value = proto.split(",")[0]?.trim().toLowerCase();
+    return value === "http" || value === "https" ? value : undefined;
+  }
   function requestOriginOf(req: IncomingMessage): string {
     const proto =
-      typeof req.headers["x-forwarded-proto"] === "string"
-        ? req.headers["x-forwarded-proto"].split(",")[0]?.trim()
-        : (req.socket as { encrypted?: boolean }).encrypted
-          ? "https"
-          : "http";
+      forwardedProtoOf(req) ??
+      ((req.socket as { encrypted?: boolean }).encrypted ? "https" : "http");
     const hostHeader = req.headers.host ?? `localhost:${serverPort}`;
     return `${proto}://${hostHeader}`;
   }
@@ -1053,9 +1057,7 @@ export async function startServer(
   }
   function isSecureReq(req: IncomingMessage): boolean {
     if (config.publicUrl?.startsWith("https://")) return true;
-    const proto = req.headers["x-forwarded-proto"];
-    if (typeof proto === "string" && proto.split(",")[0]?.trim() === "https")
-      return true;
+    if (forwardedProtoOf(req) === "https") return true;
     return Boolean((req.socket as { encrypted?: boolean }).encrypted);
   }
   function clientAddress(req: IncomingMessage): string {
@@ -3471,7 +3473,7 @@ export function cliUsageText(): string {
     "  --data path           Set the server data directory",
     "  --host host           Set the bind address",
     "  --port port           Set the listen port",
-    "  --trust-proxy         Trust X-Forwarded-For from the configured proxy",
+    "  --trust-proxy         Trust X-Forwarded-For and X-Forwarded-Proto",
     "  --pair[=rights]       Create a one-use server access link",
     "  -h, --help            Show this help",
     "",

@@ -111,7 +111,7 @@ export interface ConfigFile {
   publicUrl?: string;
   /** Inline UI feature overrides. Features may only be disabled, not enabled. */
   ui?: ServerUiOverride;
-  /** Trust X-Forwarded-For from the immediate reverse proxy. */
+  /** Trust X-Forwarded-For and X-Forwarded-Proto from the immediate reverse proxy. */
   trustProxy?: boolean;
   /** Path to the file containing at least 64 hexadecimal cookie-secret characters. */
   cookieSecretFile?: string;

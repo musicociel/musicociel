@@ -1,0 +1,106 @@
+services:
+  traefik:
+    image: traefik:v3.8.3
+    restart: unless-stopped
+    command:
+      # A fixed route rather than the Docker provider: the Docker socket gives control of the host.
+      - --providers.file.filename=/etc/traefik/routes.yml
+      - --log.level=INFO
+      - --accesslog=true
+      # Invite and recovery links carry secrets in query parameters.
+      - --accesslog.fields.queryparameters.defaultmode=drop
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.web.http.redirections.entrypoint.permanent=true
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge=true
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?Set ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - traefik_acme:/letsencrypt
+    configs:
+      - source: traefik-routes
+        target: /etc/traefik/routes.yml
+
+  musicociel:
+    image: ${MUSICOCIEL_IMAGE:?Set MUSICOCIEL_IMAGE to a tagged release image}
+    restart: unless-stopped
+    secrets:
+      - source: cookie-secret
+        target: cookie-secret
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
+      # Uncomment with the matching top-level secret for SMTP password recovery.
+      # - source: smtp-password
+      #   target: smtp-password
+      #   uid: "1000"
+      #   gid: "1000"
+      #   mode: 0400
+    volumes:
+      - data:/data
+      - ./config.production.yml:/data/config.yml:ro
+    # Deliberately no published port: only Traefik may reach the application.
+    command: ["--data", "/data", "--host", "0.0.0.0", "--port", "8080"]
+
+configs:
+  traefik-routes:
+    content: |
+      http:
+        routers:
+          musicociel-auth:
+            rule: Host(`${MUSICOCIEL_HOST:?Set the public host name}`) && (PathPrefix(`/api/auth`) || PathPrefix(`/auth`))
+            entryPoints: [websecure]
+            service: musicociel
+            middlewares:
+              - musicociel-security
+              - musicociel-auth-rate-limit
+            tls:
+              certResolver: letsencrypt
+            priority: 100
+          musicociel:
+            rule: Host(`${MUSICOCIEL_HOST:?Set the public host name}`)
+            entryPoints: [websecure]
+            service: musicociel
+            middlewares:
+              - musicociel-security
+              - musicociel-rate-limit
+            tls:
+              certResolver: letsencrypt
+            priority: 10
+        services:
+          musicociel:
+            loadBalancer:
+              servers:
+                - url: http://musicociel:8080
+        middlewares:
+          musicociel-security:
+            headers:
+              # Musicociel emits the other security headers. HSTS belongs at the TLS endpoint.
+              stsSeconds: 15552000
+          musicociel-rate-limit:
+            rateLimit:
+              average: 30
+              period: 1s
+              burst: 60
+          musicociel-auth-rate-limit:
+            rateLimit:
+              average: 2
+              period: 1s
+              burst: 20
+
+secrets:
+  cookie-secret:
+    file: ./secrets/cookie-secret
+  # Uncomment with the matching service secret when using SMTP.
+  # smtp-password:
+  #   file: ./secrets/smtp-password
+
+volumes:
+  traefik_acme:
+  data:

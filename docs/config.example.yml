@@ -1,5 +1,9 @@
 publicUrl: https://music.example.org
 
+# Enable only when the application is reachable exclusively through a trusted
+# reverse proxy that controls X-Forwarded-For and X-Forwarded-Proto.
+# trustProxy: true
+
 # Optional inline UI overrides. Server overrides can only disable features.
 # ui:
 #   features:

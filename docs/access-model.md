@@ -8,8 +8,10 @@ Set `trustProxy: true` in `config.yml`, pass `--trust-proxy`, or set
 `MUSICOCIEL_TRUST_PROXY=1` when the server is behind a trusted reverse proxy.
 This defaults to false. Without it, requests forwarded by the proxy share the
 proxy's per-address authentication throttle. When enabled, throttling uses the
-last address in `X-Forwarded-For`; only enable it when the proxy controls that
-header. Direct requests without that header use the socket address.
+last address in `X-Forwarded-For`, and the external scheme uses
+`X-Forwarded-Proto`; only enable it when the proxy controls those headers and
+untrusted clients cannot connect to the application port directly. Direct
+requests without those headers use the socket address and protocol.
 
 ---
 

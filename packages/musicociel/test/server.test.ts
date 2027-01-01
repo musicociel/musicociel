@@ -299,6 +299,43 @@ describe("Musicociel server", () => {
     }
   });
 
+  it("trusts forwarded proto only when trustProxy is enabled", async () => {
+    const issuer = "https://auth.example.com";
+    const oidcMock = mockOidcProvider(issuer, "musicociel");
+    try {
+      for (const trustProxy of [false, true]) {
+        const dataDir = await mkdtemp(
+          join(tmpdir(), `musicociel-forwarded-proto-${trustProxy}-`),
+        );
+        directories.push(dataDir);
+        const server = await startServer({
+          dataDir,
+          port: 0,
+          host: "127.0.0.1",
+          trustProxy,
+          oidc: [{ id: "authelia", clientId: "musicociel", issuer }],
+        });
+        runningServers.push(server);
+        const base = `http://127.0.0.1:${server.port}`;
+        const login = await fetch(`${base}/auth/oidc/start?provider=authelia`, {
+          headers: { "X-Forwarded-Proto": "https" },
+          redirect: "manual",
+        });
+        expect(login.status).toBe(302);
+        const location = new URL(login.headers.get("location") ?? "");
+        const expectedScheme = trustProxy ? "https" : "http";
+        expect(location.searchParams.get("redirect_uri")).toBe(
+          `${expectedScheme}://127.0.0.1:${server.port}/auth/oidc/callback`,
+        );
+        expect((login.headers.get("set-cookie") ?? "").includes("Secure")).toBe(
+          trustProxy,
+        );
+      }
+    } finally {
+      oidcMock.restore();
+    }
+  });
+
   it("uses effective anonymous rights for public OIDC provisioning while invites remain additive", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "musicociel-oidc-public-"));
     directories.push(dataDir);
