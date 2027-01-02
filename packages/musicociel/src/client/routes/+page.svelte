@@ -12,6 +12,7 @@
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import {
+    ClockAlert,
     EllipsisVertical,
     FileMusic,
     FilePlus,
@@ -62,6 +63,7 @@
   } from "#lib/session-availability";
   import Badge from "@musicociel/ui/Badge.svelte";
   import Button from "@musicociel/ui/Button.svelte";
+  import Switch from "@musicociel/ui/Switch.svelte";
   import { buttonClass } from "@musicociel/ui/button-classes.js";
   import Alert from "@musicociel/ui/Alert.svelte";
   import Modal from "@musicociel/ui/Modal.svelte";
@@ -71,6 +73,10 @@
   import RenameLibraryDialog from "#lib/ui/RenameLibraryDialog.svelte";
   import LibraryAvailabilitySwitch from "#lib/ui/LibraryAvailabilitySwitch.svelte";
   import { isLibraryEnabled } from "#lib/library-availability.svelte";
+  import {
+    automaticLibrarySyncEnabled,
+    setAutomaticLibrarySync,
+  } from "#lib/library-sync.svelte";
 
   let libraries = $state<LibraryHead[]>([]);
   let localLibraries = $state<LocalLibraryDescriptor[]>([]);
@@ -361,6 +367,15 @@
     return `${status.done}/${status.total}`;
   }
 
+  function libraryOutdated(id: string): boolean {
+    return Boolean(libraryPreparation(id)?.outdated);
+  }
+
+  function changeAutomaticLibrarySync(enabled: boolean) {
+    setAutomaticLibrarySync(enabled);
+    if (enabled) void refreshGlobalSearchIndex(undefined, false, true);
+  }
+
   async function refresh() {
     loading = true;
     error = "";
@@ -432,7 +447,7 @@
     syncing = library.id;
     error = "";
     try {
-      await refreshGlobalSearchIndex(library.id, true);
+      await refreshGlobalSearchIndex(library.id, true, true);
     } catch (cause) {
       console.error(`Could not sync library "${library.name}"`, cause);
       const reachability = await checkServerReachability();
@@ -669,12 +684,24 @@
       disabled={loading}
       class={`shrink-0 ${loading ? "[&_svg]:animate-spin" : ""}`}
       onclick={() => {
-        void refreshGlobalSearchIndex();
+        void refreshGlobalSearchIndex(undefined, false, true);
         void refresh();
       }}
     >
       {m.sync()}
     </Button>
+    <div
+      class="flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-neutral-300 bg-white px-1.5 text-xs font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+      title={m.automaticLibrarySync()}
+    >
+      <Switch
+        checked={automaticLibrarySyncEnabled()}
+        ariaLabel={m.automaticLibrarySync()}
+        class="min-h-8 min-w-8"
+        onChange={changeAutomaticLibrarySync}
+      />
+      <span>{m.automaticLibrarySyncShort()}</span>
+    </div>
     {#if canUseLocalFiles}
       <Button
         icon={FileUp}
@@ -846,8 +873,10 @@
           class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
         >
           <header class="flex items-center justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-2">
-              <h3 class="truncate text-base font-semibold tracking-tight">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <h3
+                class="min-w-0 truncate text-base font-semibold tracking-tight"
+              >
                 <a
                   class="hover:underline"
                   href={resolve("/lib/[library]/[...folder]", {
@@ -863,7 +892,9 @@
                 <Badge>{m.disabledBadge()}</Badge>
               {/if}
               {#if libraryPreparationLabel(local.id)}
-                <span class="shrink-0 text-xs text-neutral-500">
+                <span
+                  class="basis-full text-xs text-neutral-500 sm:basis-auto sm:shrink-0"
+                >
                   {libraryPreparationLabel(local.id)}
                   {libraryPreparationProgress(local.id)}
                 </span>
@@ -954,8 +985,10 @@
           class="min-w-0 rounded-lg border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 md:p-4"
         >
           <header class="flex items-center justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-2">
-              <h3 class="truncate text-base font-semibold tracking-tight">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <h3
+                class="min-w-0 truncate text-base font-semibold tracking-tight"
+              >
                 <a
                   class="hover:underline"
                   href={resolve("/lib/[library]/[...folder]", {
@@ -977,13 +1010,27 @@
               {#if !library.enabled}
                 <Badge>{m.disabledBadge()}</Badge>
               {/if}
+              {#if libraryOutdated(library.id)}
+                <span
+                  role="img"
+                  aria-label={m.libraryOutdated()}
+                  title={m.libraryOutdated()}
+                  class="shrink-0 text-amber-600 dark:text-amber-400"
+                >
+                  <ClockAlert size={15} aria-hidden="true" />
+                </span>
+              {/if}
               {#if libraryPreparationLabel(library.id)}
-                <span class="shrink-0 text-xs text-neutral-500">
+                <span
+                  class="basis-full text-xs text-neutral-500 sm:basis-auto sm:shrink-0"
+                >
                   {libraryPreparationLabel(library.id)}
                   {libraryPreparationProgress(library.id)}
                 </span>
               {:else if syncing === library.id}
-                <span class="text-xs text-neutral-500">{m.syncing()}</span>
+                <span class="basis-full text-xs text-neutral-500 sm:basis-auto">
+                  {m.syncing()}
+                </span>
               {/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">

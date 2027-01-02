@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type BrowserContext } from "@playwright/test";
 import { parse as parseYaml } from "@musicociel/plain-yaml";
 import { SMTPServer } from "smtp-server";
+import { automaticLibrarySyncStorageKey } from "../src/client/lib/library-sync.js";
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(e2eDir, "../../..");
@@ -236,6 +237,14 @@ export const test = base.extend<{
   smtpCapture: E2ESmtpCapture;
   mailEnabledServer: E2EServer;
 }>({
+  context: async ({ context }, use) => {
+    // Most tests exercise indexed-search behavior rather than the sync default.
+    await context.addInitScript((storageKey) => {
+      if (localStorage.getItem(storageKey) === null)
+        localStorage.setItem(storageKey, "true");
+    }, automaticLibrarySyncStorageKey);
+    await use(context);
+  },
   server: async ({ context }, use, testInfo) => {
     const tempDir = await mkdtemp(join(tmpdir(), "musicociel-e2e-"));
     const libraryPath = join(tempDir, "library");
