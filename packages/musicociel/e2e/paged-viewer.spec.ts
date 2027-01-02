@@ -982,3 +982,54 @@ test("controllers page through adaptive live fragments", async ({
     ),
   ).toBeVisible();
 });
+
+test("setlist song view paginates and turns pages", async ({
+  page,
+  server,
+}) => {
+  await authenticateAsAdmin(page, server);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await gotoApp(
+    page,
+    appUrl(server.localUrl, "/lib/e2e/setlist/paged-reader.setlist.musicociel"),
+  );
+  const rows = page.locator(".plan-row");
+  await expect(rows.first()).toBeVisible();
+  await rows.first().locator("button").first().click();
+
+  const reader = page.locator(".paged-view");
+  await expect(reader).toBeVisible();
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-page-count")))
+    .toBeGreaterThan(1);
+  await expect(reader.locator(".paged-view-pager")).toHaveCount(0);
+
+  const nextPage = page.getByRole("button", { name: "Next page", exact: true });
+  await expect(nextPage).toBeVisible();
+  await nextPage.click();
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-current-page")))
+    .toBe(1);
+
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-current-page")))
+    .toBe(2);
+
+  await page.keyboard.press("PageUp");
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-current-page")))
+    .toBe(1);
+
+  const previousPage = page.getByRole("button", {
+    name: "Previous page",
+    exact: true,
+  });
+  await previousPage.click();
+  await expect
+    .poll(async () => Number(await reader.getAttribute("data-current-page")))
+    .toBe(0);
+
+  const currentItems = reader.locator('[data-page-item][data-page-index="0"]');
+  await expect(currentItems.first()).toBeVisible();
+});
