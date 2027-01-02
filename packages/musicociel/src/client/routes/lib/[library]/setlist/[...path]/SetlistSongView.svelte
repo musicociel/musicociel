@@ -39,8 +39,6 @@
     onStepSong: (direction: 1 | -1) => void;
     onChangePage: (offset: number) => void;
     onShowList: () => void;
-    onTouchStart: (event: globalThis.TouchEvent) => void;
-    onTouchEnd: (event: globalThis.TouchEvent) => void;
   }
 
   let {
@@ -53,7 +51,7 @@
     chordNames,
     fontSize,
     scoreZoom,
-    page,
+    page = $bindable(0),
     pageCount,
     onPageCount,
     scorePositions = [],
@@ -64,17 +62,10 @@
     onStepSong,
     onChangePage,
     onShowList,
-    onTouchStart,
-    onTouchEnd,
   }: Props = $props();
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="flex h-full min-h-0 flex-col"
-  ontouchstart={onTouchStart}
-  ontouchend={onTouchEnd}
->
+<div class="flex h-full min-h-0 flex-col">
   <div class="relative min-h-0 flex-1 overflow-hidden">
     {#if comment}
       <div
@@ -93,7 +84,9 @@
         displayNotation={notationForChordNameStyle(chordNames)}
         {fontSize}
         {scoreZoom}
-        {page}
+        paged
+        bind:page
+        showPager={false}
         {onPageCount}
         {scorePositions}
         {followScorePosition}

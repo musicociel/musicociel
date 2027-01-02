@@ -222,8 +222,6 @@
   let songLoadError = $state("");
 
   // Touch swipe for song view
-  let touchStartX = 0;
-  let touchStartY = 0;
 
   let skipUnsavedGuard = false;
   let skipNextLoadForPath = "";
@@ -1019,6 +1017,7 @@
     activeEntryId = id;
     viewMode = "song";
     songPage = 0;
+    songPageCount = 1;
     songLoadError = "";
     transpose = 0;
     if (clearFollow) followPlaybackInSetlist = false;
@@ -1081,32 +1080,6 @@
       event.preventDefault();
       changeSongPage(pageDir);
     }
-  }
-
-  function handleTouchStart(event: Event) {
-    const touches = (
-      event as {
-        changedTouches?: ArrayLike<{ clientX: number; clientY: number }>;
-      }
-    ).changedTouches;
-    const touch = touches?.[0];
-    if (!touch) return;
-    touchStartX = touch.clientX;
-    touchStartY = touch.clientY;
-  }
-
-  function handleTouchEnd(event: Event) {
-    const touches = (
-      event as {
-        changedTouches?: ArrayLike<{ clientX: number; clientY: number }>;
-      }
-    ).changedTouches;
-    const touch = touches?.[0];
-    if (!touch) return;
-    const dx = touch.clientX - touchStartX;
-    const dy = touch.clientY - touchStartY;
-    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
-    changeSongPage(dx < 0 ? 1 : -1);
   }
 
   let attemptedPreloads: Record<string, true> = {};
@@ -1372,7 +1345,7 @@
           {chordNames}
           {fontSize}
           {scoreZoom}
-          page={songPage}
+          bind:page={songPage}
           pageCount={songPageCount}
           onPageCount={(count) => (songPageCount = count)}
           scorePositions={activePlaybackPositions}
@@ -1384,8 +1357,6 @@
           onStepSong={stepSong}
           onChangePage={changeSongPage}
           onShowList={showList}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
         />
       {:else if !loading && !loadError}
         <SetlistListView
