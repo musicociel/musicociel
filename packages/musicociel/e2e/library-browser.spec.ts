@@ -1,7 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Page } from "@playwright/test";
+import { automaticLibrarySyncStorageKey } from "../src/client/lib/library-sync.js";
 import { expect, test } from "./fixtures.js";
-import { appPath, appUrl, gotoApp } from "./helpers.js";
+import { appPath, appUrl, gotoApp, phoneViewport } from "./helpers.js";
 
 const binary = Buffer.from([0, 255, 128, 10, 13, 200]);
 
@@ -29,6 +32,32 @@ async function dropFiles(page: Page, selector: string, names: string[]) {
 
 async function dropFile(page: Page, selector: string, name: string) {
   await dropFiles(page, selector, [name]);
+}
+
+async function commitExternalLibraryChange(
+  dataDir: string,
+  path: string,
+  contents: string,
+) {
+  const libraryPath = resolve(dataDir, "../library");
+  await writeFile(resolve(libraryPath, path), contents);
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Musicociel E2E",
+    GIT_AUTHOR_EMAIL: "e2e@musicociel.invalid",
+    GIT_COMMITTER_NAME: "Musicociel E2E",
+    GIT_COMMITTER_EMAIL: "e2e@musicociel.invalid",
+  };
+  execFileSync("git", ["add", "--", path], {
+    cwd: libraryPath,
+    env: gitEnv,
+    stdio: "pipe",
+  });
+  execFileSync("git", ["commit", "--quiet", "-m", `Update ${path}`], {
+    cwd: libraryPath,
+    env: gitEnv,
+    stdio: "pipe",
+  });
 }
 
 async function exerciseBrowser(page: Page, rootUrl: string, library: string) {
@@ -225,18 +254,40 @@ test("library availability excludes search and automatic sync, and a library can
   page,
   server,
 }) => {
+  await page.addInitScript((storageKey) => {
+    localStorage.removeItem(storageKey);
+  }, automaticLibrarySyncStorageKey);
+  await page.setViewportSize(phoneViewport);
   let publicationRequests = 0;
+  let holdPublication = false;
+  let releasePublication!: () => void;
+  let publicationGate = Promise.resolve();
   await page.route("**/api/libraries/e2e/publication.json", async (route) => {
     publicationRequests += 1;
+    if (holdPublication) await publicationGate;
     await route.continue();
   });
-  const initialPublication = page.waitForResponse(
-    "**/api/libraries/e2e/publication.json",
-  );
   await gotoApp(page, server.localUrl);
-  await initialPublication;
 
   const card = page.getByRole("region", { name: "e2e", exact: true });
+  await expect(
+    card.getByRole("link", { name: "e2e", exact: true }),
+  ).toBeVisible();
+  expect(publicationRequests).toBe(0);
+  const automaticSync = page.getByRole("switch", {
+    name: "Synchronize libraries automatically",
+    exact: true,
+  });
+  await expect(automaticSync).toHaveAttribute("aria-checked", "false");
+  const automaticPublication = page.waitForResponse(
+    "**/api/libraries/e2e/publication.json",
+  );
+  await automaticSync.click();
+  await automaticPublication;
+  await expect(automaticSync).toHaveAttribute("aria-checked", "true");
+  expect(publicationRequests).toBe(1);
+  await automaticSync.click();
+  await expect(automaticSync).toHaveAttribute("aria-checked", "false");
   const availability = card.getByRole("switch", {
     name: "Include e2e in search results",
     exact: true,
@@ -261,12 +312,29 @@ test("library availability excludes search and automatic sync, and a library can
   const syncOne = await openSyncItem();
   await expect(syncOne).toBeEnabled();
 
+  holdPublication = true;
+  publicationGate = new Promise<void>((resolve) => {
+    releasePublication = resolve;
+  });
   const specificPublication = page.waitForResponse(
     "**/api/libraries/e2e/publication.json",
   );
   const beforeSpecificSync = publicationRequests;
   await syncOne.click();
+  const syncing = card.getByText("Syncing", { exact: true });
+  await expect(syncing).toBeVisible();
+  const titleBox = await card
+    .getByRole("link", { name: "e2e", exact: true })
+    .boundingBox();
+  const syncingBox = await syncing.boundingBox();
+  expect(titleBox).not.toBeNull();
+  expect(syncingBox).not.toBeNull();
+  expect(syncingBox!.y).toBeGreaterThanOrEqual(
+    titleBox!.y + titleBox!.height - 1,
+  );
+  releasePublication();
   await specificPublication;
+  holdPublication = false;
   expect(publicationRequests).toBe(beforeSpecificSync + 1);
 
   const searchTrigger = page.getByRole("button", {
@@ -283,6 +351,26 @@ test("library availability excludes search and automatic sync, and a library can
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
+  await commitExternalLibraryChange(
+    server.dataDir,
+    "outdated.cho",
+    "{title: Outdated}\n\n[C]New remote version\n",
+  );
+  const beforeStaleReload = publicationRequests;
+  await page.reload();
+  const outdated = card.getByRole("img", {
+    name: "The cached copy is outdated",
+    exact: true,
+  });
+  await expect(outdated).toBeVisible();
+  expect(publicationRequests).toBe(beforeStaleReload);
+  const stalePublication = page.waitForResponse(
+    "**/api/libraries/e2e/publication.json",
+  );
+  await (await openSyncItem()).click();
+  await stalePublication;
+  await expect(outdated).toHaveCount(0);
+
   await availability.click();
   await expect(availability).toHaveAttribute("aria-checked", "false");
   await expect(card.getByText("Disabled", { exact: true })).toBeVisible();
@@ -297,6 +385,17 @@ test("library availability excludes search and automatic sync, and a library can
   expect(publicationRequests).toBe(beforeDisabledSync + 1);
   await page.keyboard.press("Escape");
 
+  await commitExternalLibraryChange(
+    server.dataDir,
+    "disabled-outdated.cho",
+    "{title: Disabled Outdated}\n\n[C]New disabled version\n",
+  );
+  const beforeDisabledReload = publicationRequests;
+  await page.reload();
+  await expect(availability).toHaveAttribute("aria-checked", "false");
+  await expect(outdated).toBeVisible();
+  expect(publicationRequests).toBe(beforeDisabledReload);
+
   publicationRequests = 0;
   const syncAll = page
     .getByRole("main")
@@ -306,6 +405,7 @@ test("library availability excludes search and automatic sync, and a library can
   await syncAllResponse;
   await expect(syncAll).toBeEnabled();
   expect(publicationRequests).toBe(0);
+  await expect(outdated).toBeVisible();
 
   let releaseIndexRefresh!: () => void;
   const indexRefreshGate = new Promise<void>((resolve) => {

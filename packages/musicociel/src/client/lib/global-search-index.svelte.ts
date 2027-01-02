@@ -23,6 +23,7 @@ import {
 } from "#lib/local-repositories";
 import { LOCAL_SONG_COMMIT } from "#lib/local-sessions";
 import { isLibraryEnabled } from "#lib/library-availability.svelte";
+import { automaticLibrarySyncEnabled } from "#lib/library-sync.svelte";
 import { BrowserPublicationStore } from "#lib/storage";
 import { sha256 } from "@musicociel/publication/client";
 
@@ -43,6 +44,7 @@ export interface LibraryPreparationStatus {
   phase: LibraryPreparationPhase;
   done?: number;
   total?: number;
+  outdated?: boolean;
 }
 
 export interface LibraryPreparationSummary {
@@ -101,6 +103,7 @@ let loading = $state(false);
 let cacheUnavailable = $state(false);
 let refreshing: Promise<void> | undefined;
 let refreshAgain = false;
+let refreshSyncRequested = false;
 let priorityLibraries: string[] = [];
 let forcedLibraries: string[] = [];
 
@@ -169,6 +172,17 @@ async function existingIndex(
   return await persistentIndex.load(library).catch(() => undefined);
 }
 
+async function cachedPublicationHead(
+  library: string,
+): Promise<string | undefined> {
+  const store = new BrowserPublicationStore(library);
+  try {
+    return await store.getMeta("head").catch(() => undefined);
+  } finally {
+    await store.close().catch(() => {});
+  }
+}
+
 async function saveIndex(
   library: string,
   previous: IndexedLibrary | undefined,
@@ -182,17 +196,29 @@ async function saveIndex(
 function statusForFailure(
   headIsCurrent: boolean,
   fileCount: number,
+  outdated = false,
 ): LibraryPreparationStatus {
-  return {
-    phase: headIsCurrent ? "error" : "offline",
-    done: fileCount,
-    total: fileCount,
-  };
+  return withOutdated(
+    {
+      phase: headIsCurrent ? "error" : "offline",
+      done: fileCount,
+      total: fileCount,
+    },
+    outdated,
+  );
+}
+
+function withOutdated(
+  status: LibraryPreparationStatus,
+  outdated: boolean,
+): LibraryPreparationStatus {
+  return outdated ? { ...status, outdated: true } : status;
 }
 
 function throttledProgressStatus(
   library: string,
   phase: "syncing" | "indexing",
+  outdated = false,
 ): (progress: { done: number; total: number }) => void {
   let lastUpdate = 0;
   return (progress) => {
@@ -204,11 +230,17 @@ function throttledProgressStatus(
     )
       return;
     lastUpdate = current;
-    setLibraryStatus(library, {
-      phase,
-      done: progress.done,
-      total: progress.total,
-    });
+    setLibraryStatus(
+      library,
+      withOutdated(
+        {
+          phase,
+          done: progress.done,
+          total: progress.total,
+        },
+        outdated,
+      ),
+    );
   };
 }
 
@@ -219,12 +251,23 @@ async function indexLibrary(
   forceSync = false,
 ): Promise<IndexedLibrary> {
   const previous = await existingIndex(library.id);
+  const cachedHead =
+    previous?.syncedHead ?? (await cachedPublicationHead(library.id));
+  const outdated = Boolean(
+    headIsCurrent && cachedHead && cachedHead !== library.head,
+  );
   if (!sync && previous?.complete && searchIndexHasCurrentFormat(previous)) {
-    setLibraryStatus(library.id, {
-      phase: "ready",
-      done: previous.files.length,
-      total: previous.files.length,
-    });
+    setLibraryStatus(
+      library.id,
+      withOutdated(
+        {
+          phase: "ready",
+          done: previous.files.length,
+          total: previous.files.length,
+        },
+        outdated,
+      ),
+    );
     return previous;
   }
   if (
@@ -244,7 +287,7 @@ async function indexLibrary(
 
   setLibraryStatus(
     library.id,
-    sync ? { phase: "syncing" } : { phase: "indexing" },
+    withOutdated(sync ? { phase: "syncing" } : { phase: "indexing" }, outdated),
   );
   const store = new BrowserPublicationStore(library.id);
   try {
@@ -258,7 +301,11 @@ async function indexLibrary(
           location.origin,
           browserFetch,
           {
-            onProgress: throttledProgressStatus(library.id, "syncing"),
+            onProgress: throttledProgressStatus(
+              library.id,
+              "syncing",
+              outdated,
+            ),
           },
         );
         synced = true;
@@ -267,13 +314,13 @@ async function indexLibrary(
         if (previous) {
           setLibraryStatus(
             library.id,
-            statusForFailure(headIsCurrent, previous.files.length),
+            statusForFailure(headIsCurrent, previous.files.length, outdated),
           );
           return previous;
         }
       }
     }
-    setLibraryStatus(library.id, { phase: "indexing" });
+    setLibraryStatus(library.id, withOutdated({ phase: "indexing" }, outdated));
     const metadata = await store.listMetadata();
     const files: SearchIndexInputFile[] = metadata.map((file) => ({
       path: file.path,
@@ -292,7 +339,7 @@ async function indexLibrary(
           [...contents].map(([path, file]) => [path, file.bytes] as const),
         );
       },
-      onProgress: throttledProgressStatus(library.id, "indexing"),
+      onProgress: throttledProgressStatus(library.id, "indexing", outdated),
     });
     const next: IndexedLibrary = { ...updated.data };
     if (synced) next.syncedHead = library.head;
@@ -301,19 +348,22 @@ async function indexLibrary(
     setLibraryStatus(
       library.id,
       syncFailed
-        ? statusForFailure(headIsCurrent, next.files.length)
-        : {
-            phase: "ready",
-            done: next.files.length,
-            total: next.files.length,
-          },
+        ? statusForFailure(headIsCurrent, next.files.length, outdated)
+        : withOutdated(
+            {
+              phase: "ready",
+              done: next.files.length,
+              total: next.files.length,
+            },
+            outdated && !synced,
+          ),
     );
     return next;
   } catch {
     const fallback = previous ?? emptySearchIndexLibrary();
     setLibraryStatus(
       library.id,
-      statusForFailure(headIsCurrent, fallback.files.length),
+      statusForFailure(headIsCurrent, fallback.files.length, outdated),
     );
     return fallback;
   } finally {
@@ -435,10 +485,21 @@ async function indexLibraries(
     ...localDescriptors.map((descriptor) => descriptor.id),
   ]);
   removeMissingStatuses(currentIds);
-  for (const library of heads) {
-    if (!isLibraryEnabled(library.id) && !forced.has(library.id))
-      setLibraryStatus(library.id, { phase: "disabled" });
-  }
+  await Promise.all(
+    heads.map(async (library) => {
+      if (isLibraryEnabled(library.id) || forced.has(library.id)) return;
+      const previous = await existingIndex(library.id);
+      const cachedHead =
+        previous?.syncedHead ?? (await cachedPublicationHead(library.id));
+      setLibraryStatus(
+        library.id,
+        withOutdated(
+          { phase: "disabled" },
+          Boolean(headsAreCurrent && cachedHead && cachedHead !== library.head),
+        ),
+      );
+    }),
+  );
   for (const descriptor of localDescriptors) {
     if (!isLibraryEnabled(descriptor.id) && !forced.has(descriptor.id))
       setLibraryStatus(descriptor.id, { phase: "disabled" });
@@ -502,7 +563,7 @@ async function indexLibraries(
   ready = true;
 }
 
-async function refresh() {
+async function refresh(sync: boolean) {
   loading = true;
   try {
     const librariesPromise = loadLibraries(browserFetch);
@@ -516,7 +577,7 @@ async function refresh() {
     forcedLibraries = [];
     await indexLibraries(
       result.libraries,
-      true,
+      sync,
       result.reachable,
       prioritized,
       forced,
@@ -532,7 +593,9 @@ async function refresh() {
 export function refreshGlobalSearchIndex(
   priorityLibrary?: string,
   includeDisabled = false,
+  sync = automaticLibrarySyncEnabled(),
 ): Promise<void> {
+  if (sync) refreshSyncRequested = true;
   if (priorityLibrary && !priorityLibraries.includes(priorityLibrary))
     priorityLibraries.push(priorityLibrary);
   if (
@@ -549,7 +612,9 @@ export function refreshGlobalSearchIndex(
     try {
       do {
         refreshAgain = false;
-        await refresh();
+        const syncRequested = refreshSyncRequested;
+        refreshSyncRequested = false;
+        await refresh(syncRequested);
       } while (refreshAgain);
     } finally {
       refreshing = undefined;
